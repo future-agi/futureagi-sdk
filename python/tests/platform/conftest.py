@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from . import _live_operation_ledger
+
 ENV_FILE = Path(__file__).resolve().parents[3] / ".env.local"
 
 
@@ -29,9 +31,15 @@ def _require_backend() -> None:
         pytest.skip(message)
 
 
+def pytest_configure(config):
+    _live_operation_ledger.install(config)
+
+
 @pytest.fixture
-def client():
+def client(request):
     _require_backend()
+    # A catalog live module reached the backend: check coverage when the session ends.
+    _live_operation_ledger.recording_ledger(request.config, request.node)
     from fi.platform import Client
 
     # strict: a response that does not match the contract fails the test instead of warning
@@ -46,6 +54,11 @@ def client():
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
 from _skills_routes import SKILLS_PROBE, skills_served  # noqa: E402
 
+# The extended live module shares these fixture objects (same scope and teardown).
+from .test_all_operations_live import code_template as code_template  # noqa: E402
+from .test_all_operations_live import dataset as dataset  # noqa: E402
+from .test_all_operations_live import prompt as prompt  # noqa: E402
+
 
 @pytest.fixture
 def requires_skills(client):
@@ -58,19 +71,30 @@ def requires_skills(client):
 # Coverage: which catalog operations did the live tests actually call?
 # --------------------------------------------------------------------------- #
 
-CALLED: dict[str, list[str]] = {}  # op id -> outcomes ("ok" or the HTTP status of an APIError)
+_LIVE_TEST = {"running": False}
+
+
+@pytest.fixture(autouse=True)
+def _count_live_module_calls_only(request):
+    # Only the catalog live modules (with their fixtures) count toward coverage; tests that
+    # answer from a mock transport in the same session do not.
+    _LIVE_TEST["running"] = Path(str(request.node.fspath)).name in _live_operation_ledger.OPERATION_MODULES
+    yield
+    _LIVE_TEST["running"] = False
 
 
 @pytest.fixture(scope="session", autouse=True)
-def record_calls():
+def record_calls(request):
+    # op id -> outcomes ("ok" or the HTTP status of an APIError), shared by both live modules
+    called = _live_operation_ledger.install(request.config).calls
     from fi.platform import APIError
     from fi.platform._transport import AsyncTransport, SyncTransport
 
     sync_request, async_request = SyncTransport.request, AsyncTransport.request
 
     def record(op, outcome):
-        if not op.id.startswith("raw:"):  # client.request() / resource .raw() calls are not catalog ops
-            CALLED.setdefault(op.id, []).append(outcome)
+        if _LIVE_TEST["running"] and not op.id.startswith("raw:"):  # raw calls are not catalog ops
+            called.setdefault(op.id, []).append(outcome)
 
     def request(self, op, **kwargs):
         try:
@@ -91,5 +115,5 @@ def record_calls():
         return result
 
     SyncTransport.request, AsyncTransport.request = request, arequest
-    yield CALLED
+    yield called
     SyncTransport.request, AsyncTransport.request = sync_request, async_request

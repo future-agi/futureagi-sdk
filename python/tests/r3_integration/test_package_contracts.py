@@ -71,7 +71,7 @@ def test_paired_telemetry_and_no_otel_have_distinct_required_coverage():
     code = commands(backend)
     assert code.index("pip wheel --no-deps .traceai/python") < code.index("fi_instrumentation_otel-*.whl") < code.index("python/tests/telemetry")
     sdk = jobs["python"]
-    assert "3.9" in sdk["strategy"]["matrix"]["python"]
+    assert sdk["strategy"]["matrix"]["python"] == ["3.10", "3.11", "3.13"]
     assert "python" in jobs["ci-pass"]["needs"]
     assert "--ignore=python/tests/telemetry" in commands(sdk)
     assert "pytest -q python/tests/telemetry/test_no_otel.py" in commands(sdk)

@@ -4,46 +4,62 @@ version = "0.8.0"
 description = "We help GenAI teams maintain high-accuracy for their Models in production."
 authors = ["Future AGI <no-reply@futureagi.com>"]
 readme = "README.md"
-packages = [
-    { include = "fi" }
+license = "Apache-2.0"
+include = [
+    { path = "CHANGELOG.md", format = "sdist" },
+    # Outside fi so an older learning-kit wheel cannot overwrite the guard.
+    { path = "futureagi_namespace_guard.pth", format = ["wheel", "sdist"] }
 ]
+packages = [
+    { include = "fi" },
+    { include = "_futureagi_namespace_guard.py" }
+]
+# Archive exclusions apply to both release formats.
+# fi/gateway, the gateway data-plane client, ships in both archives.
 exclude = [
+    "fi/alk",
     "fi/integrations/otel",
-    "fi/evals"
+    "fi/evals",
+    "fi/deployments",
+    "fi/deployments.py",
+    "fi/**/__pycache__",
+    "fi/**/*.pyc"
+]
+classifiers = [
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed"
 ]
 
 [tool.poetry.dependencies]
-python = ">3.9"
-certifi = ">=2024.6"
+python = ">=3.10"
+certifi = ">=2026.10.18"
 charset-normalizer = ">=3.3"
-idna = ">=3.7"
+idna = ">=3.15"
 numpy = ">=1.26"
 pandas = ">=2.0"
 python-dateutil = ">=2.9"
 pytz = ">=2024.1"
-requests = ">=2.32"
+requests = ">=2.33.0"
 requests-futures = ">=1.0"
+httpx = ">=0.27,<1.0"
+anyio = ">=4.14.2,<5.0"
 six = ">=1.16"
 tzdata = ">=2024.1"
-urllib3 = ">=2.2"
+urllib3 = ">=2.8.0"
 pydantic = ">=2.9,<3.0"
+# fi.gateway imports it at load time (Self, TypedDict, Required); pydantic's own floor.
+typing-extensions = ">=4.12.2"
 tqdm = ">=4.67"
 rouge_score = "*"
 Levenshtein = "*"
-scipy = [
-    {version = ">=1.13.0,<1.15.0", python = "<3.10"},
-    {version = ">=1.15.0", python = ">=3.10"}
-]
+scipy = ">=1.15.0"
 jsonschema = ">=4.25"
-# fi.platform (the generated client) and fi.gateway (the AgentCC data-plane client) (the AgentCC data-plane client, vendored from agent-command-center-sdk)
-httpx = ">=0.27,<1.0"
-anyio = ">=4.0,<5.0"
-typing-extensions = ">=4.7"
-# pydantic needs it to read `X | None` annotations in fi.gateway types on Python 3.9
-eval-type-backport = { version = ">=0.2", python = "<3.10" }
-tiktoken = { version = ">=0.5", optional = true }
-opentelemetry-api = { version = ">=1.20", optional = true }
-opentelemetry-sdk = { version = ">=1.20", optional = true }
+tiktoken = {version = ">=0.5", optional = true}
+opentelemetry-api = {version = ">=1.39.1,<2", optional = true, python = ">=3.10"}
+opentelemetry-sdk = {version = ">=1.39.1,<2", optional = true, python = ">=3.10"}
 # Backend protocol conformance is qualified on Python 3.11, not a native-session certification.
 deepagents = { version = "==0.4.11", python = ">=3.11,<3.12", optional = true }
 
@@ -55,12 +71,13 @@ otel = ["opentelemetry-api", "opentelemetry-sdk"]
 context-deepagents = ["deepagents"]
 
 [tool.poetry.group.dev.dependencies]
-pre-commit = "^4.0.1"
+pre-commit = {version = "^4.0.1", python = ">=3.11"}
 pytest = "^8.3.3"
 pytest-cov = "^6.0.0"
-tox = "^4.23.2"
-pyyaml = ">=6.0"
-pytest-asyncio = ">=0.23"
+tox = {version = "^4.23.2", python = ">=3.11"}
+pytest-xdist = "^3.6"
+pytest-asyncio = "^0.24"
+pyyaml = "^6.0"
 respx = ">=0.21"
 
 [tool.pytest.ini_options]
@@ -70,5 +87,5 @@ asyncio_mode = "auto"
 addopts = "-rs"
 
 [build-system]
-requires = ["poetry-core"]
+requires = ["poetry-core==2.0.1"]
 build-backend = "poetry.core.masonry.api"

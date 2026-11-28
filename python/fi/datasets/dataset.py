@@ -1,6 +1,9 @@
+import copy
+import hashlib
 import os
 import re
-from typing import Any, Dict, List, Optional, Union
+import threading
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import time
 import logging
 from urllib.parse import parse_qs, urlparse
@@ -11,7 +14,26 @@ from requests.exceptions import ConnectionError, Timeout
 from tqdm import tqdm
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi._credentials import auth_failure_message
 from fi.api.types import HttpMethod, RequestConfig
+# Published 0.6.13 eval helpers remain importable, without eagerly importing the
+# eval stack for callers that only use datasets. Each resolves to the canonical
+# supported implementation, retaining its public members.
+def __getattr__(name):
+    if name == "EvalInfoResponseHandler":
+        from fi.evals.evaluator import EvalInfoResponseHandler
+        globals()[name] = EvalInfoResponseHandler
+        return EvalInfoResponseHandler
+    if name == "EvalTemplate":
+        from fi.evals.templates import EvalTemplate
+        globals()[name] = EvalTemplate
+        return EvalTemplate
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | {"EvalInfoResponseHandler", "EvalTemplate"})
+
 from fi.datasets.types import (
     Cell,
     Column,
@@ -20,12 +42,6 @@ from fi.datasets.types import (
     HuggingfaceDatasetConfig,
     Row,
 )
-try :
-    from fi.evals.evaluator import EvalInfoResponseHandler
-    from fi.evals.templates import EvalTemplate
-except ImportError:
-    logging.warning(f"ai-evaluation is not installed. Please install it to add evaluations to your dataset.")
-
 from fi.utils.constants import (
     DATASET_TEMP_FILE_PREFIX,
     DATASET_TEMP_FILE_SUFFIX,
@@ -49,29 +65,41 @@ DEFAULT_API_TIMEOUT = 30  # seconds
 
 
 class LRUCache:
+    """A bounded least-recently-used map; every operation holds one lock, so threads can share it."""
+
     def __init__(self, capacity: int = 100):
         self.capacity = capacity
         self.cache: Dict[Any, Any] = {}
         self.access_order: List[Any] = []
+        self._lock = threading.Lock()
 
     def get(self, key: Any) -> Optional[Any]:
-        if key in self.cache:
-            self.access_order.remove(key)
-            self.access_order.append(key)
-            return self.cache[key]
-        return None
-    
+        with self._lock:
+            if key in self.cache:
+                self.access_order.remove(key)
+                self.access_order.append(key)
+                return self.cache[key]
+            return None
+
     def put(self, key: Any, value: Any) -> None:
-        if key in self.cache:
-            self.access_order.remove(key)
-        elif len(self.cache) >= self.capacity:
-            if self.access_order:
-                oldest = self.access_order.pop(0)
-                if oldest in self.cache:
-                    del self.cache[oldest]
-            
-        self.cache[key] = value
-        self.access_order.append(key)
+        with self._lock:
+            if key in self.cache:
+                self.access_order.remove(key)
+            elif len(self.cache) >= self.capacity:
+                if self.access_order:
+                    oldest = self.access_order.pop(0)
+                    if oldest in self.cache:
+                        del self.cache[oldest]
+
+            self.cache[key] = value
+            self.access_order.append(key)
+
+    def evict(self, matches: Callable[[Any], bool]) -> None:
+        """Remove every entry whose key ``matches``."""
+        with self._lock:
+            for key in [k for k in self.cache if matches(k)]:
+                del self.cache[key]
+                self.access_order.remove(key)
 
 
 class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
@@ -233,6 +261,8 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         except ValueError:
             message = response.text or f"HTTP error {response.status_code} with no descriptive message."
 
+        if response.status_code in (401, 403):
+            message = auth_failure_message(message)
         raise error_cls(message)
 
 
@@ -248,6 +278,7 @@ class Dataset(APIKeyAuth):
         client.create().download("output.csv").delete()
     """
 
+    # Looked-up DatasetConfig copies keyed by (caller scope, dataset name, exclusions); clients are not cached.
     _dataset_instance_cache = LRUCache(capacity=100)
     __static_attributes__ = ["get_dataset_config"]
 
@@ -323,6 +354,10 @@ class Dataset(APIKeyAuth):
             raise DatasetError("Dataset ID must be configured to delete.")
         self._delete()
         original_name = self.dataset_config.name # type: ignore
+        scope = self._config_cache_scope(self)
+        if scope is not None:
+            # the deleted dataset's looked-up configuration goes for this caller (any exclusions)
+            type(self)._dataset_instance_cache.evict(lambda key: key[0] == scope and key[1] == original_name)
         original_model_type = self.dataset_config.model_type # type: ignore
         self.dataset_config = None
 
@@ -434,7 +469,13 @@ class Dataset(APIKeyAuth):
         tool_choice: Optional[Any] = None,
         response_format: Optional[Dict] = None,
     ) -> "Dataset":
+        """Add a prompt column and return this dataset.
 
+        Numeric generation options are sent in ``config.run_prompt_config``;
+        model, messages, output format, concurrency, tools, tool choice and
+        response format remain directly under ``config``. Explicit empty tools
+        and response formats are retained; ``None`` omits those optional fields.
+        """
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset must be configured with an ID to add a run prompt column.")
         if not name:
@@ -513,19 +554,21 @@ class Dataset(APIKeyAuth):
                 "output_format": output_format,
                 "concurrency": concurrency,
                 "messages": processed_messages,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "presence_penalty": presence_penalty,
-                "frequency_penalty": frequency_penalty,
-                "top_p": top_p,
+                "run_prompt_config": {
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                    "presence_penalty": presence_penalty,
+                    "frequency_penalty": frequency_penalty,
+                    "top_p": top_p,
+                },
             },
         }
 
-        if tools:
+        if tools is not None:
             config["config"]["tools"] = tools
         if tool_choice is not None:
             config["config"]["tool_choice"] = tool_choice
-        if response_format:
+        if response_format is not None:
             config["config"]["response_format"] = response_format
 
         url = f"{self._base_url}/{Routes.dataset_add_run_prompt_column.value}"
@@ -550,11 +593,18 @@ class Dataset(APIKeyAuth):
         error_localizer: bool = False,
         kb_id: Optional[str] = None
         ) -> "Dataset":
-        try :
-            from fi.evals.evaluator import EvalInfoResponseHandler
-            from fi.evals.templates import EvalTemplate
-        except ImportError:
-            raise DatasetError("ai-evaluation is not installed. Please install it to add evaluations to your dataset.")
+        """Add a dataset evaluation using the legacy dataset client.
+
+        Selecting Turing/Protect models requires an Enterprise licence including
+        those models on self-managed servers; cloud plan checks are separate.
+        A model-gate denial returns HTTP 402 ENTITLEMENT_DENIED. This legacy
+        method retains DatasetError; FutureAGIClient.evals.add_dataset_user_eval
+        instead raises PaymentRequiredError, not LicenseRequiredError.
+        Select another model or ask the server administrator to enable the
+        licensed models. Code evaluations are exempt from this model gate.
+        """
+        # imported here so `import fi.datasets` does not load the evals package
+        from fi.evals.evaluator import EvalInfoResponseHandler
 
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset must be configured with an ID to add an evaluation.")
@@ -746,7 +796,7 @@ class Dataset(APIKeyAuth):
             "user_eval_template_ids": eval_template_ids,
             "dataset_id": str(self.dataset_config.id),
             "model_config": model_config or {},
-            "messages": [],  # Required field, empty array for now
+            "messages": [],  # Required by the API; send an empty array.
             "user_eval_template_mapping": user_eval_template_mapping,
         }
 
@@ -1050,6 +1100,27 @@ class Dataset(APIKeyAuth):
         instance = cls.get_dataset_config(dataset_name, **kwargs)
         instance.delete()
 
+    @staticmethod
+    def _config_cache_scope(instance: "Dataset") -> Optional[str]:
+        """A fingerprint of who a request is sent as and where: the base URL, the keys and the effective
+        headers (with the extra headers for the base URL). ``None`` when the keys are not resolved, so
+        such a caller has no cache entry."""
+        api_key = getattr(instance, "_fi_api_key", None)
+        secret_key = getattr(instance, "_fi_secret_key", None)
+        base_url = getattr(instance, "_base_url", None)
+        if not all(isinstance(v, str) and v for v in (api_key, secret_key, base_url)):
+            return None
+        headers = instance._platform_headers(base_url + "/", dict(getattr(instance, "_default_headers", {}) or {}))
+        parts = [base_url, api_key, secret_key]
+        for name, value in sorted((str(k).lower(), str(v)) for k, v in headers.items()):
+            parts.extend((name, value))
+        digest = hashlib.sha256()
+        for part in parts:
+            data = part.encode("utf-8", "surrogatepass")
+            digest.update(len(data).to_bytes(8, "big"))
+            digest.update(data)
+        return digest.hexdigest()
+
     @classmethod
     def get_dataset_config(
         cls,
@@ -1057,15 +1128,22 @@ class Dataset(APIKeyAuth):
         excluded_datasets: Optional[List[str]] = None,
         **kwargs,
     ) -> "Dataset":
-        """Get dataset configuration with caching"""
-        cache_key = f"{dataset_name}_{str(excluded_datasets)}"
-        
-        cached_instance = cls._dataset_instance_cache.get(cache_key)
-        if cached_instance:
-            return cached_instance
+        """Get a dataset client for ``dataset_name``, built with this caller's keys and base URL.
 
+        The looked-up configuration is cached per caller (base URL, keys and effective headers), so a
+        repeat lookup by the same caller skips the request. Every call returns a new client of its own.
+        """
         request_instance = cls._get_instance(**kwargs)
-        
+        scope = cls._config_cache_scope(request_instance)
+        cache_key: Optional[Tuple[str, str, Tuple[str, ...]]] = (
+            None if scope is None else (scope, dataset_name, tuple(excluded_datasets or ()))
+        )
+
+        cached_config = cls._dataset_instance_cache.get(cache_key) if cache_key is not None else None
+        if cached_config is not None:
+            request_instance.dataset_config = copy.deepcopy(cached_config)
+            return request_instance
+
         params = {"search_text": dataset_name}
         if excluded_datasets:
             params["excluded_datasets"] = excluded_datasets
@@ -1090,10 +1168,10 @@ class Dataset(APIKeyAuth):
         if not isinstance(fetched_dataset_config, DatasetConfig):
             raise DatasetError(f"API did not return a valid DatasetConfig for '{dataset_name}'. Got: {type(fetched_dataset_config)}")
 
-        instance_to_cache = cls(dataset_config=fetched_dataset_config, **kwargs)
-
-        cls._dataset_instance_cache.put(cache_key, instance_to_cache)
-        return instance_to_cache
+        if cache_key is not None:
+            cls._dataset_instance_cache.put(cache_key, copy.deepcopy(fetched_dataset_config))
+        request_instance.dataset_config = fetched_dataset_config
+        return request_instance
 
     @classmethod
     def add_dataset_columns(
@@ -1121,3 +1199,10 @@ class Dataset(APIKeyAuth):
 
         instance = cls.get_dataset_config(dataset_name, **kwargs)
         return instance.add_rows(rows=rows)
+
+
+# Preserve star-import visibility as well as direct imports and dir() for the
+# lazily resolved published helpers. Ordinary dataset imports stay lightweight.
+__all__ = [name for name in globals() if not name.startswith("_")] + [
+    "EvalInfoResponseHandler", "EvalTemplate",
+]

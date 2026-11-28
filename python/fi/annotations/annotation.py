@@ -32,7 +32,7 @@ class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationR
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         else:
             try:
@@ -58,7 +58,7 @@ class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], Lis
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         else:
             response.raise_for_status()
@@ -89,7 +89,7 @@ class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Projec
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         else:
             response.raise_for_status()

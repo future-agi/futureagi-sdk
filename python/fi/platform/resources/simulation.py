@@ -1,6 +1,6 @@
 """Hand-written additions to `client.simulation`.
 
-Scaffolded once by sdkgen/generate.py and never overwritten: methods added here survive
+Scaffolded once by sdkgen/generate.py and not overwritten: methods added here survive
 regeneration. The generated methods live in `fi.platform.resources.base`.
 
 The wait helpers poll the generated read methods the way the futureagi CLI's `--wait`
