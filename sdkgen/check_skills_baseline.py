@@ -14,8 +14,10 @@ unscoped operations share is still compared here.
 
 Product-side pairing re-syncs only the Skills scope (sync_scoped_contract.py --scopes skills) over
 the paired SDK commit. --paired compares everything that is not Skills, including every other
-x-contract-sources record, byte for byte with that commit instead, and requires the Skills record
-to name the product commit synced in the same run (its scope check ran in that sync).
+x-contract-sources record, byte for byte with that commit instead, and requires
+x-contract-sources.skills.backend_commit to equal --product-commit. That is all it checks about
+Skills: it does not prove the Skills scope check ran. sync_scoped_contract.compose() enforces that
+check itself, by writing the slice only after check_scopes passes.
 """
 from __future__ import annotations
 
@@ -42,8 +44,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--paired", metavar="SDK_COMMIT", help="compare with this SDK commit, not x-contract-sources.other")
     parser.add_argument("--product-commit", help="with --paired: the product commit the Skills scope was synced from")
     args = parser.parse_args(argv)
-    if bool(args.paired) != bool(args.product_commit):
+    # Presence, not truthiness: an empty value must not fall back to the default mode.
+    if (args.paired is None) != (args.product_commit is None):
         raise SystemExit("--paired and --product-commit go together")
+    if args.paired is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", args.paired):
+            raise SystemExit("invalid SDK baseline commit")
+        if not re.fullmatch(r"[0-9a-f]{40}", args.product_commit):
+            raise SystemExit("invalid product commit")
     contracts = ROOT / "sdkgen/contracts"
     after = json.loads((contracts / "swagger.json").read_bytes())
     if "x-contract-sources" not in after and "x-source-sha256" in after:
@@ -94,8 +102,6 @@ def main(argv: list[str] | None = None) -> None:
     digest = hashlib.sha256(raw).hexdigest()
     before = json.loads(raw)
     if args.paired:
-        if not re.fullmatch(r"[0-9a-f]{40}", args.product_commit):
-            raise SystemExit("invalid product commit")
         # Only the Skills record may change; sql, epoch and other stay as the paired commit ships them.
         pinned = before.get("x-contract-sources") or {}
         recorded = after["x-contract-sources"]
