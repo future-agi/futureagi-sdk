@@ -92,3 +92,31 @@ operations:
     bucket: c
     asserts: '404 {"error": "not_found"} on an unknown Epoch; with an override_reason from an API key, 403 {"error": "fix_override_needs_person"}'
     reason: "opening the pull request needs a GitHub App installation and real GitHub writes"
+  simulation.issue_epochs.plan:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found"} on an unknown project'
+    needs: "an Error Feed issue in a project the caller may read (product seeder)"
+  simulation.issue_epochs.list:
+    bucket: a
+    asserts: '200 {"results": []} for an issue ID no project holds, with and without a project_id'
+  simulation.issue_epochs.start:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found"} on an unknown project'
+    needs: "an Error Feed issue with traces and an environment that may take its evidence (product seeder)"
+  simulation.issue_epochs.get:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found"} on an unknown Epoch from an issue'
+    needs: "an Epoch from an issue, from start"
+  simulation.issue_epochs.run:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found"} on an unknown Epoch from an issue'
+    needs: "an Epoch from an issue with drafted cases to keep (product seeder)"
+  simulation.issue_epochs.stop:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found"} on an unknown Epoch from an issue'
+    needs: "an Epoch from an issue, from start"

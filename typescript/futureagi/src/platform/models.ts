@@ -264,6 +264,112 @@ export interface AgentFixFlakyProtected {
   runs?: number | null;
 }
 
+export interface AgentFixIssue {
+  cluster_id?: string | null;
+  project_id?: string | null;
+  title?: string | null;
+}
+
+export interface AgentFixIssueBaseline {
+  run_id?: string | null;
+  state?: string | null;
+  scenarios?: number | null;
+  completed_count?: number | null;
+  failed_count?: number | null;
+}
+
+export interface AgentFixIssueDefaults {
+  surfaces?: Array<AgentFixLaunchSurface | null> | null;
+  budget_credits?: number | null;
+  budget_credits_max?: number | null;
+  max_minutes_max?: number | null;
+  reply_latency_margin_pct?: number | null;
+  cost_margin_pct?: number | null;
+}
+
+export interface AgentFixIssueEnvironment {
+  id?: string | null;
+  name?: string | null;
+}
+
+export interface AgentFixIssueEpoch {
+  id?: string | null;
+  number?: number | null;
+  environment_id?: string | null;
+  state?: string | null;
+  step?: string | null; // one of: variations, reproduce, search, verify, done
+  failure_code?: string | null;
+  retryable?: boolean | null;
+  limited_validation?: boolean | null;
+  pull_request_url?: string | null;
+}
+
+export interface AgentFixIssueJob {
+  id?: string | null;
+  phase?: string | null; // one of: drafting, review, blocked, measuring, launched, ended
+  issue?: AgentFixIssue | null;
+  environment?: AgentFixIssueEnvironment | null;
+  sample?: Array<AgentFixIssueSamplePick | null> | null;
+  ending?: AgentFixFailure | null;
+  baseline?: AgentFixIssueBaseline | null;
+  epoch?: AgentFixIssueEpoch | null;
+  created_at?: string | null;
+}
+
+export interface AgentFixIssueJobDetail {
+  id?: string | null;
+  phase?: string | null; // one of: drafting, review, blocked, measuring, launched, ended
+  issue?: AgentFixIssue | null;
+  environment?: AgentFixIssueEnvironment | null;
+  sample?: Array<AgentFixIssueSamplePick | null> | null;
+  ending?: AgentFixFailure | null;
+  baseline?: AgentFixIssueBaseline | null;
+  epoch?: AgentFixIssueEpoch | null;
+  created_at?: string | null;
+  evidence_import?: EvidenceImport | null;
+  defaults?: AgentFixIssueDefaults | null;
+}
+
+export interface AgentFixIssuePlan {
+  issue?: AgentFixIssue | null;
+  environment?: AgentFixIssueEnvironment | null;
+  blocked?: AgentFixFailure | null;
+  sample?: AgentFixIssueSample | null;
+  open_job_id?: string | null;
+  issue_scenarios?: AgentFixIssueScenarios | null;
+  defaults?: AgentFixIssueDefaults | null;
+  ship?: AgentFixShipReadiness | null;
+}
+
+export interface AgentFixIssueSample {
+  unit?: string | null; // one of: call, session, trace
+  picks?: Array<AgentFixIssueSamplePick | null> | null;
+  alternates?: Array<AgentFixIssueSamplePick | null> | null;
+}
+
+export interface AgentFixIssueSamplePick {
+  member_id?: string | null;
+  unit?: string | null; // one of: call, session, trace
+  source_id?: string | null;
+  reason?: string | null; // one of: example, cited, recent
+  started_at?: string | null;
+}
+
+export interface AgentFixIssueScenarios {
+  held?: number | null;
+  limit?: number | null;
+}
+
+export interface AgentFixIssueStatus {
+  cluster_id?: string | null;
+  project_id?: string | null;
+  job?: AgentFixIssueJob | null;
+}
+
+export interface AgentFixIssueStatusList {
+  results?: Array<AgentFixIssueStatus | null> | null;
+}
+
 export interface AgentFixLaunchBlocked {
   code?: string | null;
   message?: string | null;

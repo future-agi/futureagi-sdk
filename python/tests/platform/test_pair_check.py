@@ -160,10 +160,10 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     coverage, problems = pc.live_coverage(entries)
     assert problems == []
     assert coverage["tracking"] == "pending-live-seeding"
-    assert sum(coverage["counts"].values()) == 19
+    assert sum(coverage["counts"].values()) == 25
     rows = coverage["operations"]
-    # Reading Debug failures, listing Epochs and an evidence import's list, create, get and discard
-    # succeed live today; the rest wait for PR2 or cannot succeed.
+    # Reading Debug failures, listing Epochs, listing issues' Epochs and an evidence import's list,
+    # create, get and discard succeed live today; the rest wait for seeded state or cannot succeed.
     assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
         "simulation.executions.insights.get",
         "simulation.environments.evidence_imports.list",
@@ -171,6 +171,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
         "simulation.environments.evidence_imports.get",
         "simulation.environments.evidence_imports.discard",
         "simulation.epochs.list",
+        "simulation.issue_epochs.list",
     }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
         "simulation.epochs.candidates.open_pull_request"}
@@ -181,7 +182,7 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 6, "b": 12, "c": 1}
+    assert record["live_coverage"]["counts"] == {"a": 7, "b": 17, "c": 1}
 
 
 @pytest.mark.parametrize("edit, message", [

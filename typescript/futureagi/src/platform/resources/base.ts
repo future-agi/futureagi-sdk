@@ -1769,6 +1769,45 @@ export interface SimulationExecutionsRerunCallsParams {
   environment_values?: Record<string, unknown> | null;
 }
 
+export interface SimulationIssueEpochsListParams {
+  /** The issues' ids, comma-separated: one page of the issue list. */
+  cluster_ids: string;
+  project_id?: string | null;
+}
+
+export interface SimulationIssueEpochsPlanParams {
+  cluster_id: string;
+  project_id: string;
+  environment_id?: string | null;
+}
+
+export interface SimulationIssueEpochsRunParams {
+  surfaces: Array<"prompt" | "tools" | "settings" | "code">;
+  /** Budget credits */
+  budget_credits: number;
+  case_ids: Array<string>;
+  locked_paths?: Array<string> | null;
+  /** Max minutes */
+  max_minutes?: number | null;
+  allowed_models?: Array<string> | null;
+  /** Reply latency margin pct */
+  reply_latency_margin_pct?: number | null;
+  /** Cost margin pct */
+  cost_margin_pct?: number | null;
+  /** Cost limit usd */
+  cost_limit_usd?: number | null;
+}
+
+export interface SimulationIssueEpochsStartParams {
+  /** Cluster id */
+  cluster_id: string;
+  /** Project id */
+  project_id: string;
+  /** Environment id */
+  environment_id: string;
+  member_ids: Array<string>;
+}
+
 export interface SimulationJobsAdjustParams {
   /** Instruction */
   instruction: string;
@@ -3889,6 +3928,66 @@ export class SimulationExecutionsResource extends Resource {
 }
 
 /**
+ * `client.simulation.issueEpochs`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationIssueEpochsResource extends Resource {
+
+  /**
+   * Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.
+   *
+   * GET /simulate/api/agent-fix-issues/{id}/
+   */
+  get(id: string, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_GET, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
+   * Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.
+   *
+   * GET /simulate/api/agent-fix-issues/
+   */
+  list(params: SimulationIssueEpochsListParams, options?: RequestOptions): Promise<models.AgentFixIssueStatusList> {
+    return this._t.call<models.AgentFixIssueStatusList>(ops.OP_SIMULATION_ISSUE_EPOCHS_LIST, { path: {}, query: { cluster_ids: params.cluster_ids, project_id: params.project_id } }, options);
+  }
+
+  /**
+   * Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.
+   *
+   * GET /simulate/api/agent-fix-issues/plan/
+   */
+  plan(params: SimulationIssueEpochsPlanParams, options?: RequestOptions): Promise<models.AgentFixIssuePlan> {
+    return this._t.call<models.AgentFixIssuePlan>(ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, { path: {}, query: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id } }, options);
+  }
+
+  /**
+   * Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
+   *
+   * POST /simulate/api/agent-fix-issues/{id}/run/
+   */
+  run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd } }, options);
+  }
+
+  /**
+   * Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.
+   *
+   * POST /simulate/api/agent-fix-issues/
+   */
+  start(params: SimulationIssueEpochsStartParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_START, { path: {}, query: {}, body: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id, member_ids: params.member_ids } }, options);
+  }
+
+  /**
+   * Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.
+   *
+   * POST /simulate/api/agent-fix-issues/{id}/stop/
+   */
+  stop(id: string, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_STOP, { path: { id: id }, query: {}, body: {} }, options);
+  }
+}
+
+/**
  * `client.simulation.jobs`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationJobsResource extends Resource {
@@ -5223,6 +5322,7 @@ export class SimulationResource extends Resource {
   environments: SimulationEnvironmentsResource;
   epochs: SimulationEpochsResource;
   executions: SimulationExecutionsResource;
+  issueEpochs: SimulationIssueEpochsResource;
   jobs: SimulationJobsResource;
   personas: SimulationPersonasResource;
   scenarios: SimulationScenariosResource;
@@ -5234,6 +5334,7 @@ export class SimulationResource extends Resource {
     this.environments = new SimulationEnvironmentsResource(transport);
     this.epochs = new SimulationEpochsResource(transport);
     this.executions = new SimulationExecutionsResource(transport);
+    this.issueEpochs = new SimulationIssueEpochsResource(transport);
     this.jobs = new SimulationJobsResource(transport);
     this.personas = new SimulationPersonasResource(transport);
     this.scenarios = new SimulationScenariosResource(transport);

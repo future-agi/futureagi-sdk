@@ -1675,6 +1675,72 @@ class SimulationExecutionsResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, path=path, query=query, body=body, model=models.RerunCallsResponse, options=options)
 
 
+class SimulationIssueEpochsResource(Resource):
+    """`client.simulation.issue_epochs`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.
+
+        GET /simulate/api/agent-fix-issues/{id}/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    def list(self, *, cluster_ids: str, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueStatusList:
+        """Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.
+
+        GET /simulate/api/agent-fix-issues/
+        """
+        path = None
+        query = {'cluster_ids': cluster_ids, 'project_id': project_id, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_LIST, path=path, query=query, body=body, model=models.AgentFixIssueStatusList, options=options)
+
+    def plan(self, *, cluster_id: str, project_id: str, environment_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssuePlan:
+        """Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.
+
+        GET /simulate/api/agent-fix-issues/plan/
+        """
+        path = None
+        query = {'cluster_id': cluster_id, 'project_id': project_id, 'environment_id': environment_id, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
+
+    def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
+
+        POST /simulate/api/agent-fix-issues/{id}/run/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.
+
+        POST /simulate/api/agent-fix-issues/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'cluster_id': cluster_id, 'project_id': project_id, 'environment_id': environment_id, 'member_ids': member_ids, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_START, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    def stop(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.
+
+        POST /simulate/api/agent-fix-issues/{id}/stop/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_STOP, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+
 class SimulationJobsResource(Resource):
     """`client.simulation.jobs`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -3064,11 +3130,12 @@ class SimulationResource(Resource):
     environments: SimulationEnvironmentsResource
     epochs: SimulationEpochsResource
     executions: SimulationExecutionsResource
+    issue_epochs: SimulationIssueEpochsResource
     jobs: SimulationJobsResource
     personas: SimulationPersonasResource
     scenarios: SimulationScenariosResource
     tests: SimulationTestsResource
-    _children: Dict[str, type] = {'calls': SimulationCallsResource, 'environments': SimulationEnvironmentsResource, 'epochs': SimulationEpochsResource, 'executions': SimulationExecutionsResource, 'jobs': SimulationJobsResource, 'personas': SimulationPersonasResource, 'scenarios': SimulationScenariosResource, 'tests': SimulationTestsResource}
+    _children: Dict[str, type] = {'calls': SimulationCallsResource, 'environments': SimulationEnvironmentsResource, 'epochs': SimulationEpochsResource, 'executions': SimulationExecutionsResource, 'issue_epochs': SimulationIssueEpochsResource, 'jobs': SimulationJobsResource, 'personas': SimulationPersonasResource, 'scenarios': SimulationScenariosResource, 'tests': SimulationTestsResource}
 
 
 class SkillConsumptionResource(Resource):
@@ -5032,6 +5099,72 @@ class AsyncSimulationExecutionsResource(Resource):
         return await self._t.acall(_ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, path=path, query=query, body=body, model=models.RerunCallsResponse, options=options)
 
 
+class AsyncSimulationIssueEpochsResource(Resource):
+    """`client.simulation.issue_epochs`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.
+
+        GET /simulate/api/agent-fix-issues/{id}/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    async def list(self, *, cluster_ids: str, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueStatusList:
+        """Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.
+
+        GET /simulate/api/agent-fix-issues/
+        """
+        path = None
+        query = {'cluster_ids': cluster_ids, 'project_id': project_id, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_LIST, path=path, query=query, body=body, model=models.AgentFixIssueStatusList, options=options)
+
+    async def plan(self, *, cluster_id: str, project_id: str, environment_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssuePlan:
+        """Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.
+
+        GET /simulate/api/agent-fix-issues/plan/
+        """
+        path = None
+        query = {'cluster_id': cluster_id, 'project_id': project_id, 'environment_id': environment_id, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
+
+    async def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
+
+        POST /simulate/api/agent-fix-issues/{id}/run/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    async def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.
+
+        POST /simulate/api/agent-fix-issues/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'cluster_id': cluster_id, 'project_id': project_id, 'environment_id': environment_id, 'member_ids': member_ids, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_START, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+    async def stop(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+        """Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.
+
+        POST /simulate/api/agent-fix-issues/{id}/stop/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_STOP, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
+
+
 class AsyncSimulationJobsResource(Resource):
     """`client.simulation.jobs`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -6421,11 +6554,12 @@ class AsyncSimulationResource(Resource):
     environments: AsyncSimulationEnvironmentsResource
     epochs: AsyncSimulationEpochsResource
     executions: AsyncSimulationExecutionsResource
+    issue_epochs: AsyncSimulationIssueEpochsResource
     jobs: AsyncSimulationJobsResource
     personas: AsyncSimulationPersonasResource
     scenarios: AsyncSimulationScenariosResource
     tests: AsyncSimulationTestsResource
-    _children: Dict[str, type] = {'calls': AsyncSimulationCallsResource, 'environments': AsyncSimulationEnvironmentsResource, 'epochs': AsyncSimulationEpochsResource, 'executions': AsyncSimulationExecutionsResource, 'jobs': AsyncSimulationJobsResource, 'personas': AsyncSimulationPersonasResource, 'scenarios': AsyncSimulationScenariosResource, 'tests': AsyncSimulationTestsResource}
+    _children: Dict[str, type] = {'calls': AsyncSimulationCallsResource, 'environments': AsyncSimulationEnvironmentsResource, 'epochs': AsyncSimulationEpochsResource, 'executions': AsyncSimulationExecutionsResource, 'issue_epochs': AsyncSimulationIssueEpochsResource, 'jobs': AsyncSimulationJobsResource, 'personas': AsyncSimulationPersonasResource, 'scenarios': AsyncSimulationScenariosResource, 'tests': AsyncSimulationTestsResource}
 
 
 class AsyncSkillConsumptionResource(Resource):
@@ -6804,6 +6938,7 @@ __all__ = [
     'SimulationEpochsCandidatesResource',
     'SimulationExecutionsResource',
     'SimulationExecutionsInsightsResource',
+    'SimulationIssueEpochsResource',
     'SimulationJobsResource',
     'SimulationJobsScenariosResource',
     'SimulationPersonasResource',
@@ -6878,6 +7013,7 @@ __all__ = [
     'AsyncSimulationEpochsCandidatesResource',
     'AsyncSimulationExecutionsResource',
     'AsyncSimulationExecutionsInsightsResource',
+    'AsyncSimulationIssueEpochsResource',
     'AsyncSimulationJobsResource',
     'AsyncSimulationJobsScenariosResource',
     'AsyncSimulationPersonasResource',
