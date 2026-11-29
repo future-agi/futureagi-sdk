@@ -6,96 +6,86 @@
 #
 #   a  succeeds live through public calls
 #   b  can succeed once the stack holds state no public call made by the suite creates yet;
-#      until then the suite asserts the view's exact refusal ("refusal-only until PR2")
+#      until then the suite asserts the view's exact refusal (status: refusal-only)
 #   c  cannot succeed on an isolated stack; the suite asserts the exact refusal
-tracking: TH-10732
+tracking: pending-live-seeding
 operations:
   simulation.executions.insights.get:
     bucket: a
     asserts: "not_requested on a real run; 404 in the product's error envelope for an unknown run"
   simulation.executions.insights.start:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: "202 pending, or 409 with exactly one eligibility code (execution_not_completed, execution_calls_unfinished, investigation_too_few_calls, investigation_nothing_failed)"
     needs: "a finished run with at least 15 connected calls and a failing call"
   simulation.environments.evidence_imports.list:
-    bucket: b
-    status: refusal-only until PR2 TH-10732
-    asserts: '404 {"detail": "Environment not found"} on an unknown environment'
-    needs: "a top-level environment job; try simulation.jobs.create first"
+    bucket: a
+    asserts: "[] on a fresh top-level environment from simulation.jobs.create; the transcript import (waiting, 1 case, 0 added, can_discard) after create; [] again after discard"
   simulation.environments.evidence_imports.create:
-    bucket: b
-    status: refusal-only until PR2 TH-10732
-    asserts: '404 {"detail": "Environment not found"} on an unknown environment'
-    needs: "a top-level environment job; try simulation.jobs.create first"
+    bucket: a
+    asserts: "201 transcript import on a top-level environment from simulation.jobs.create: one pending case transcript-1 whose turns are the user and agent lines"
   simulation.environments.evidence_imports.get:
-    bucket: b
-    status: refusal-only until PR2 TH-10732
-    asserts: '404 {"detail": "Environment not found"} on an unknown environment'
-    needs: "an evidence import, from create"
+    bucket: a
+    asserts: "200 the created import with its one pending case; 404 Evidence import not found after discard"
   simulation.environments.evidence_imports.draft:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"detail": "Environment not found"} on an unknown environment'
     needs: "an environment with an agent and suite version and pending cases"
   simulation.environments.evidence_imports.add_cases:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"detail": "Environment not found"} on an unknown environment'
     needs: "drafted cases (product seeder)"
   simulation.environments.evidence_imports.discard:
-    bucket: b
-    status: refusal-only until PR2 TH-10732
-    asserts: '404 {"detail": "Environment not found"} on an unknown environment'
-    needs: "an evidence import, from create"
+    bucket: a
+    asserts: "204, after which list is empty and get answers 404"
   simulation.epochs.launch_options:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown run'
     needs: "a finished run job on an environment (product seeder)"
   simulation.epochs.coding_agent_brief:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"}: the route is off on the stack (AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED unset)'
     needs: "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED=true on the stack, then a finished run job on an environment (product seeder)"
   simulation.epochs.attempt_verdict:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"}: the route is off on the stack (AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED unset)'
     needs: "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED=true on the stack, then an attempt submitted by a coding agent (product seeder)"
   simulation.epochs.list:
-    bucket: b
-    status: refusal-only until PR2 TH-10732
-    asserts: '404 {"error": "not_found"} on an unknown environment'
-    needs: "a top-level environment job; try simulation.jobs.create first"
+    bucket: a
+    asserts: "200 an empty first page (count 0, results []) on a top-level environment from simulation.jobs.create"
   simulation.epochs.get:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown Epoch'
     needs: "an Epoch, from launch"
   simulation.epochs.launch:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown run'
     needs: "a finished run job with at least 12 failing scenario receipts (product seeder)"
   simulation.epochs.stop:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown Epoch'
     needs: "an Epoch, from launch"
   simulation.epochs.retry:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown Epoch'
     needs: "a FAILED Epoch (product seeder)"
   simulation.epochs.candidates.patch:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown Epoch'
     needs: "an Epoch candidate (product seeder)"
   simulation.epochs.candidates.make_default:
     bucket: b
-    status: refusal-only until PR2 TH-10732
+    status: refusal-only
     asserts: '404 {"error": "not_found"} on an unknown Epoch; with an override_reason from an API key, 403 {"error": "fix_override_needs_person"}'
     needs: "an ended Epoch with a winning candidate (product seeder)"
   simulation.epochs.candidates.open_pull_request:
