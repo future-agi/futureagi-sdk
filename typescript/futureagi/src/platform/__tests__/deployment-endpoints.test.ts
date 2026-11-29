@@ -56,7 +56,7 @@ test.each([
 ] as const)("usage overview keeps compatible errors for status %s", async (status, oldType) => {
   const body = { detail: "unavailable", type: "test-type", code: "test-code" };
   const fetch = jest.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), {
-    status, headers: { "x-request-id": "test-request" },
+    status, headers: { "x-request-id": "usage-request" },
   }));
   const client = new Client({
     apiKey: "test-key", secretKey: "test-secret", baseUrl: "https://deployment.example.invalid",
@@ -75,7 +75,7 @@ test.each([
   const typed = error as NotFoundError;
   expect(typed.status).toBe(status);
   expect(typed.body).toEqual(body);
-  expect(typed.requestId).toBe("test-request");
+  expect(typed.requestId).toBe("usage-request");
   expect(fetch).toHaveBeenCalledTimes(1);
   const [url, init] = fetch.mock.calls[0];
   expect(new URL(url).pathname).toBe("/usage/v2/usage-overview/");

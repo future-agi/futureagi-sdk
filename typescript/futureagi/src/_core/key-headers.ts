@@ -276,7 +276,7 @@ export function queryCarriesKey(url: string, params: unknown, options: { configu
 }
 
 /** Whether a param name, or any part of a bracketed or dotted one (`auth[api_key]`, `api_key[]`, `auth.api_key`), names a key. */
-function keyParamName(name: string): boolean {
+export function keyParamName(name: string): boolean {
   return decodedForms(name).some((form) => form.split(/[\[\].]+/u).some((part) => KEY_QUERY_NAMES.has(part.toLowerCase().replace(/[-_\s]/gu, ""))));
 }
 

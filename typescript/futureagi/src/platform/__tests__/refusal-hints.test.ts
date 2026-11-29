@@ -1,5 +1,6 @@
 // What a refused platform call tells the user: which keys are missing, and what to check after a 401 or 403.
-// Mock fetch only; synthetic credentials; no message may carry a key or header value.
+// The message is the refusal's cause, then " Next: " and the step to take.
+// Mock fetch only; synthetic credentials built at run time; no message may carry a key or header value.
 
 import { MissingAuthError } from "../../utils/errors";
 import { Client, ClientConfig } from "../client";
@@ -7,11 +8,24 @@ import { APIError, AuthenticationError, NotFoundError, PermissionDeniedError, Wr
 import type { FetchLike } from "../transport";
 
 const BASE = "https://platform.test";
-const KEY = "synthetic-hint-api-key-value";
-const SECRET = "synthetic-hint-secret-key-value";
-const TOKEN = "11111111-1111-4111-8111-111111111111." + "synthetic-hint-".repeat(4);
-const PREFIX = "pass apiKey and secretKey, or set FI_API_KEY and FI_SECRET_KEY";
+/** A deterministic random-looking value: no real credential, and no literal for a scanner to read as one. */
+function synthetic(seed: number, length = 28): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  let state = seed;
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    out += chars[Math.floor(state / 65536) % chars.length];
+  }
+  return out;
+}
+const KEY = synthetic(3);
+const SECRET = synthetic(7);
+const TOKEN = "11111111-1111-4111-8111-111111111111." + synthetic(13, 40);
+const PREFIX = "The platform Client was not created because";
+const NEXT = "Set FI_API_KEY and FI_SECRET_KEY, or pass apiKey and secretKey to the platform Client.";
 const HINT = "Check FI_API_KEY and FI_SECRET_KEY, or the apiKey and secretKey options of the platform Client.";
+const REFUSED = "The server refused this call for the API key pair";
 const SECRETS = [KEY, SECRET, TOKEN];
 
 const ok: FetchLike = async () => new Response(JSON.stringify({ status: true, result: {} }), { status: 200 });
@@ -68,7 +82,7 @@ describe("missing keys", () => {
     expect(err.missingApiKey).toBe(true);
     expect(err.missingSecretKey).toBe(true);
     expect(err.message.startsWith(PREFIX)).toBe(true);
-    expect(err.message).toBe(`${PREFIX}. Missing: FI_API_KEY (apiKey) and FI_SECRET_KEY (secretKey).`);
+    expect(err.message).toBe(`${PREFIX} FI_API_KEY (apiKey) and FI_SECRET_KEY (secretKey) are not set. Next: ${NEXT}`);
     expect(err.getMessage()).toBe(err.message);
     expect(String(err)).toContain(err.message);
     expect(err.getErrorCode()).toBe("MISSING_FI_CLIENT_AUTHENTICATION");
@@ -80,7 +94,7 @@ describe("missing keys", () => {
     const err = error as MissingAuthError;
     expect(err.missingApiKey).toBe(false);
     expect(err.missingSecretKey).toBe(true);
-    expect(err.message).toBe(`${PREFIX}. Missing: FI_SECRET_KEY (secretKey).`);
+    expect(err.message).toBe(`${PREFIX} FI_SECRET_KEY (secretKey) is not set. Next: ${NEXT}`);
     noValues(err);
   });
 
@@ -91,14 +105,14 @@ describe("missing keys", () => {
     const err = error as MissingAuthError;
     expect(err.missingApiKey).toBe(true);
     expect(err.missingSecretKey).toBe(false);
-    expect(err.message).toBe(`${PREFIX}. Missing: FI_API_KEY (apiKey).`);
+    expect(err.message).toBe(`${PREFIX} FI_API_KEY (apiKey) is not set. Next: ${NEXT}`);
     noValues(err);
   });
 
   test("an empty key counts as missing", () => {
     const error = construct({ apiKey: "", secretKey: SECRET, fetch: ok, customFetchReceivesKeys: true });
     expect(error).toBeInstanceOf(MissingAuthError);
-    expect((error as MissingAuthError).message).toBe(`${PREFIX}. Missing: FI_API_KEY (apiKey).`);
+    expect((error as MissingAuthError).message).toBe(`${PREFIX} FI_API_KEY (apiKey) is not set. Next: ${NEXT}`);
     noValues(error);
   });
 
@@ -110,41 +124,41 @@ describe("missing keys", () => {
 });
 
 describe("refused calls", () => {
-  test("401: AuthenticationError with the server message, then what to check", async () => {
+  test("401: AuthenticationError with the server message in the cause, then what to check", async () => {
     const body = { detail: "Invalid API key or secret key" };
     const error = await refused(answer(401, body));
     expect(error).toBeInstanceOf(AuthenticationError);
     const err = error as AuthenticationError;
-    expect(err.message).toBe(`401 Invalid API key or secret key. ${HINT}`);
+    expect(err.message).toBe(`${REFUSED} (401: Invalid API key or secret key). Next: ${HINT}`);
     expect(err.status).toBe(401);
     expect(err.body).toEqual(body);
     expect(err.requestId).toBe("req-hint");
     noValues(err);
   });
 
-  test("a server message with trailing spaces gets one separator before the hint", async () => {
+  test("a server message with trailing spaces and a full stop is trimmed inside the cause", async () => {
     const error = await refused(answer(403, { status: false, message: "Forbidden.  " }));
-    expect((error as APIError).message).toBe(`403 Forbidden. ${HINT}`);
+    expect((error as APIError).message).toBe(`${REFUSED} (403: Forbidden). Next: ${HINT}`);
     noValues(error);
   });
 
-  test("403: PermissionDeniedError gets the same hint", async () => {
+  test("403: PermissionDeniedError gets the same next step", async () => {
     const error = await refused(answer(403, { status: false, message: "Forbidden." }));
     expect(error).toBeInstanceOf(PermissionDeniedError);
-    expect((error as APIError).message).toBe(`403 Forbidden. ${HINT}`);
+    expect((error as APIError).message).toBe(`${REFUSED} (403: Forbidden). Next: ${HINT}`);
     noValues(error);
   });
 
   test("401 without a JSON body still names what to check", async () => {
     const error = await refused(answer(401, "unauthorized"));
     expect(error).toBeInstanceOf(AuthenticationError);
-    expect((error as APIError).message).toBe(`401 HTTP 401. ${HINT}`);
+    expect((error as APIError).message).toBe(`${REFUSED} (401). Next: ${HINT}`);
     noValues(error);
   });
 
-  test("a server message that already carries the hint is not repeated", async () => {
+  test("a server message that names the settings stays in the cause; the next step is the same", async () => {
     const error = await refused(answer(401, { message: `Denied. ${HINT}` }));
-    expect((error as APIError).message).toBe(`401 Denied. ${HINT}`);
+    expect((error as APIError).message).toBe(`${REFUSED} (401: Denied; ${HINT.slice(0, -1)}). Next: ${HINT}`);
   });
 
   test("the wrong_region 403 keeps its own remedy", async () => {

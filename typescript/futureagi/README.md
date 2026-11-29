@@ -17,6 +17,7 @@ generative-AI models – all from code.
 - [Authentication](#authentication)
 - [Quick-start](#quick-start)
 - [API overview](#api-overview)
+- [Score your traces](#score-your-traces)
 - [Error handling](#error-handling)
 - [Contributing](#contributing)
 - [License](#license)
@@ -104,11 +105,30 @@ await client.request('GET', '/some/new/endpoint/', { query: { page: 1 } });     
 ```
 
 Errors are typed (`platform.NotFoundError`, `platform.BadRequestError`, ...) and carry the backend's `type`,
-`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Without both keys,
-`new Client()` throws `MissingAuthError` naming the missing variables; the message of a 401 or 403 to a call
-signed with keys ends with the settings to check. Extend the client by
+`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Every server string the SDK
+copies onto an error is one line of plain text with credentials masked: the call's keys or context credential and
+the key headers the request sent, in the spellings an encoder gives them (percent-encoded, JSON- or HTML-escaped,
+base64) and in part, and the home directory as `~`. The server's words in the message and each string in `detail`
+also have secret-shaped text masked; `type`, `code`, `serverCode`, `requestId` and the field names in `detail` are
+read as identifiers, so only the keys are masked there (in `requestId`, a part of a key is eight characters or more,
+so an ordinary id stays readable). A structured `detail` is
+read up to a size limit. `body` is the server's response as received and is not masked; it is not enumerable, so
+`JSON.stringify(error)` and `util.inspect(error)` leave it out. Extend the client by
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
+
+A refused call carries read-only `kind` (`auth`), `code`, `cause` (what was refused and why, by name), `next` (the
+step that gets past it) and `retryable` (`false`); its message is `cause + " Next: " + next`. The server's text in
+`cause` is decoded, masked and then made plain, so it is one line with no control sequences, markup or part of a
+key; the SDK's own words in `cause` and `next` are the same for every call. The server's own code stays in
+`serverCode`. On
+`MissingAuthError`, `cause` is that sentence, so its type there is `Error | string`.
+
+| `code` | When | `next` |
+| --- | --- | --- |
+| `SDK_AUTH_KEYS_MISSING` | `new Client()` without both keys (`MissingAuthError`) | Set FI_API_KEY and FI_SECRET_KEY, or pass apiKey and secretKey to the platform Client. |
+| `SDK_AUTH_KEYS_REJECTED` | A 401 to a call signed with the key pair (`AuthenticationError`) | Check FI_API_KEY and FI_SECRET_KEY, or the apiKey and secretKey options of the platform Client. |
+| `SDK_AUTH_KEYS_REJECTED` | A 403 to a call signed with the key pair (`PermissionDeniedError`; not `WrongRegionError`) | Check FI_API_KEY and FI_SECRET_KEY, or the apiKey and secretKey options of the platform Client. |
 
 The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) keep working unchanged.
 
@@ -187,6 +207,40 @@ import {
 
 See the full **TypeDoc API reference** at  
 <https://futureagi.com/docs/sdk/typescript>.
+
+## Score your traces
+
+Run an eval template on traces your app exported, and read one result per trace:
+
+```ts
+import { Client } from "@future-agi/sdk";
+const client = new Client();
+const traceIds = ["0af7651916cd43dd8448eb211c80319c"];   // as your tracer printed them, or the API's UUIDs
+const scores = await client.evals.scoreTraces({ project: "my-app", traceIds, evalTemplate: "is_json" });
+for (const s of scores) console.log(s.traceId, s.evalName, s.status, s.result);
+```
+
+`scoreTraces` finds the eval template by exact name, gets or creates the project's eval config for it,
+starts a historical eval task on exactly those traces' root spans, and waits for each trace's result
+(default 2 minutes, `timeoutMs` / `pollIntervalMs` to change it). `project` is the project id or the name
+you passed to `register({ projectName })`.
+
+- **`mapping`** binds each template input to a span field, e.g. `{ text: "output.value" }`. Without it,
+  the template's required keys `text`, `output`, `response`, `answer` and `actual_output` read
+  `output.value`, and `input`, `query`, `question` and `prompt` read `input.value`; any other required key
+  needs a `mapping`. `config` and `model` go to the eval config when it is created.
+- **Statuses**: `completed` (the result row exists: `result` as the Evals tab shows it, `score` when
+  numeric, `passed` for pass/fail results), `failed` (the evaluation errored or was skipped, or the task
+  failed; `error` holds the server's text), and `pending` (no result before the timeout; no error is thrown).
+- **`wait: false`** returns the task handle (`taskId`, `configId`, `spanIds`, ...) as soon as the task
+  exists; read it later with `await task.results()` (one read) or `await task.wait()`.
+- **Idempotent config**: the config is named `configName` (default: the template name). A later call with
+  the same template, project and mapping reuses it; a config of that name with another mapping (or another
+  `model`, or other `config` values, when you pass them) is a `ScoreTracesError`, so pass a different
+  `configName`. Each call starts a new task, and its results come from the rows that task adds, not from an
+  earlier run's rows on the same spans. Bad arguments, an unknown template or project, and a
+  trace the project does not have yet (traces can take a few seconds to appear after export) are
+  `ScoreTracesError`s raised before the task is created.
 
 ## Keys over plain http
 

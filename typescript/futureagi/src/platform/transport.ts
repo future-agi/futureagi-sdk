@@ -5,6 +5,7 @@ import { headerRecord, normalizeHeaders } from "../_core/key-headers";
 import { isProxyAuthorization } from "../_core/proxy-authorization";
 import { checkHttpSecurity, customFetchRefusal, plainHttpRouting, writtenUrl } from "../_core/http-security";
 import { loopbackInit } from "../_core/loopback";
+import { maskedPlainText } from "../_core/mask";
 import { isRuntimeFetch, setRuntimeFetch } from "../_core/runtime-fetch";
 import { APIConnectionError, APIError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
@@ -41,6 +42,26 @@ export type Auth =
   | { type: "context"; credential: string; apiKey?: never; secretKey?: never };
 
 const AUTH_HEADERS = new Set(["authorization", "x-api-key", "x-secret-key", "proxy-authorization", "cookie"]);
+
+/** The headers whose values `sentCredentials` reads. */
+const SENT_KEY_HEADERS = new Set(["authorization", "x-api-key", "x-secret-key"]);
+/** A sent value shorter than this is not looked for in server text: a short value would match ordinary words. */
+const MIN_SENT_CREDENTIAL = 8;
+
+/**
+ * The credential values a request's headers carried, which may differ from the configured ones: each `X-Api-Key`,
+ * `X-Secret-Key` and `Authorization` value (the token after a scheme word such as `Bearer`), when it is at least
+ * `MIN_SENT_CREDENTIAL` characters long.
+ */
+function sentCredentials(headers: Record<string, string>): string[] {
+  return Object.entries(headers)
+    .filter(([name]) => SENT_KEY_HEADERS.has(name.toLowerCase()))
+    .map(([, value]) => {
+      const text = String(value).trim();
+      return /^[A-Za-z][A-Za-z0-9-]*\s+(\S.*)$/u.exec(text)?.[1] ?? text;
+    })
+    .filter((value) => value.length >= MIN_SENT_CREDENTIAL);
+}
 const OPERATION_HEADERS = new Set(["idempotency-key", "x-context-resolution"]);
 
 function headerToken(value: unknown, name: string): asserts value is string {
@@ -329,7 +350,8 @@ async function buildBody(op: Operation, args: RequestArgs, options?: RequestOpti
   return { body: form, headers: {} }; // fetch sets the multipart boundary itself
 }
 
-function decode(op: Operation, status: number, headers: Headers, text: string): unknown {
+/** The decoded result of a response; `keys` are the call's credential values, masked in any error it builds. */
+function decode(op: Operation, status: number, headers: Headers, text: string, keys: readonly (string | undefined)[] = []): unknown {
   if (status === 204 || text.length === 0) {
     return null;
   }
@@ -341,7 +363,7 @@ function decode(op: Operation, status: number, headers: Headers, text: string): 
   try {
     data = JSON.parse(text);
   } catch {
-    throw new APIError(`${status} non-JSON response (${contentType || "unknown"})`, status, text, headers.get("x-request-id"));
+    throw new APIError(`${status} non-JSON response (${maskedPlainText(contentType, keys) || "unknown"})`, status, text, headers.get("x-request-id"), undefined, keys);
   }
   if (op.unwrap && isRecord(data) && op.unwrap in data) {
     return data[op.unwrap];
@@ -511,11 +533,14 @@ export class Transport {
         }
         throw new APIConnectionError(error instanceof Error ? error.message : String(error));
       }
+      const pair = this.config.auth?.type === "context" ? undefined : this.config.auth ?? this.config;
+      const configured = this.config.auth?.type === "context" ? [this.config.auth.credential] : [pair?.apiKey, pair?.secretKey];
+      const callKeys = [...configured, ...sentCredentials(sendHeaders)];
       if (response.status >= 300) {
         // a redirect without a target is not a result
-        throw errorFromResponse(response.status, text, response.headers.get("x-request-id"), this.config.auth?.type !== "context");
+        throw errorFromResponse(response.status, text, response.headers.get("x-request-id"), pair !== undefined, callKeys);
       }
-      const result = decode(op, response.status, response.headers, text);
+      const result = decode(op, response.status, response.headers, text, callKeys);
       if (strictResponse && op.wireModel) {
         const { validateResponse } = await import("./wire-validation");
         validateResponse(op.id, op.wireModel, result);

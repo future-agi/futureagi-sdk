@@ -7,6 +7,7 @@
 //   - Per call: `client.datasets.get(id, { timeout: 5000, headers: { ... } })`.
 
 import { API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url } from "../utils/constants";
+import { missingKeysRefusal } from "../_core/auth-refusals";
 import { MissingAuthError } from "../utils/errors";
 import { createResources, ResourceClasses, Resources } from "./resources";
 import { Auth, FetchLike, Operation, RequestArgs, RequestOptions, ResolvedConfig, Transport } from "./transport";
@@ -54,12 +55,7 @@ function resolveConfig(config: ClientConfig): ResolvedConfig {
   const apiKey = config.auth !== undefined ? undefined : config.apiKey ?? env[API_KEY_ENVVAR_NAME];
   const secretKey = config.auth !== undefined ? undefined : config.secretKey ?? env[SECRET_KEY_ENVVAR_NAME];
   if (config.auth === undefined && (!apiKey || !secretKey)) {
-    const missing = [
-      ...(apiKey ? [] : [`${API_KEY_ENVVAR_NAME} (apiKey)`]),
-      ...(secretKey ? [] : [`${SECRET_KEY_ENVVAR_NAME} (secretKey)`]),
-    ];
-    throw new MissingAuthError(apiKey, secretKey, undefined,
-      `pass apiKey and secretKey, or set ${API_KEY_ENVVAR_NAME} and ${SECRET_KEY_ENVVAR_NAME}. Missing: ${missing.join(" and ")}.`);
+    throw new MissingAuthError(apiKey, secretKey, undefined, undefined, missingKeysRefusal(apiKey, secretKey));
   }
   if (config.maxRetries !== undefined && config.maxRetries < 0) {
     throw new Error("maxRetries must be >= 0");

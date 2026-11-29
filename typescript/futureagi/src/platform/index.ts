@@ -10,6 +10,7 @@
 // The runtime's undici classes are read before any other module of the SDK can load the runtime's undici.
 import "../_core/dispatcher-provenance";
 export { Client, type ClientConfig } from "./client";
+export { type Refusal } from "../_core/refusal";
 export {
   APIConnectionError,
   APIError,
@@ -33,6 +34,8 @@ export { type Auth, type FileInput, type JsonValue, type Operation, type Request
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
 export { UsageOverviewUnavailableError } from "./resources/usage";
+// client.evals.scoreTraces: its params, results, task handle and error.
+export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
 // client.simulation's wait helpers: their options, timeout error and the open-question reader.
 export { CONVERSATION_BUSY, EXECUTION_TERMINAL, INSIGHTS_TERMINAL, JOB_TERMINAL, type WaitOptions, WaitTimeoutError, conversationBusy, openQuestion } from "./resources/simulation";
 // Response models, also importable on their own from "@future-agi/sdk/platform/models".

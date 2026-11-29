@@ -10,7 +10,7 @@
 //     }
 //   }
 
-import { NotFoundError } from "../errors";
+import { NotFoundError, rewrapError } from "../errors";
 import type { UsageOverviewResult } from "../models";
 import type { RequestOptions } from "../transport";
 import { UsageResource, type UsageOverviewParams } from "./base";
@@ -25,10 +25,8 @@ export class Usage extends UsageResource {
       return await super.overview(params, options);
     } catch (error) {
       if (!(error instanceof NotFoundError)) throw error;
-      throw new UsageOverviewUnavailableError(
-        "This deployment does not provide the usage overview endpoint (GET /usage/v2/usage-overview/).",
-        error.status, error.body, error.requestId,
-      );
+      throw rewrapError(UsageOverviewUnavailableError,
+        "This deployment does not provide the usage overview endpoint (GET /usage/v2/usage-overview/).", error);
     }
   }
 }
