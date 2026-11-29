@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -43,8 +44,6 @@ def client():
 # the running stack's effective consumption setting. The live route probe is
 # intentionally not used to decide whether a case runs.
 # --------------------------------------------------------------------------- #
-
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
 from _skills_routes import SkillsConfigurationError, load_skills_decision  # noqa: E402

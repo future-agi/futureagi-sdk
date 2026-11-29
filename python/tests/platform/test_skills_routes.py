@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from _skills_routes import SkillsConfigurationError, load_skills_decision
 
 

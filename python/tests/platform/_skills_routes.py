@@ -7,7 +7,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-
 # The catalog uses ``contexts`` for both workspace-authenticated context catalog
 # reads and isolated context consumption. Keep those operation IDs separate so a
 # base-only stack does not inherit coverage that only the consumption fixture can call.
