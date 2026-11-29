@@ -159,7 +159,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     entries = yaml.safe_load(pc.CATALOG.read_text())["operations"]
     coverage, problems = pc.live_coverage(entries)
     assert problems == []
-    assert coverage["tracking"] == "TH-10732"
+    assert coverage["tracking"] == "pending-live-seeding"
     assert sum(coverage["counts"].values()) == 19
     rows = coverage["operations"]
     # Reading Debug failures, listing Epochs and an evidence import's list, create, get and discard
@@ -174,7 +174,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
         "simulation.epochs.candidates.open_pull_request"}
-    assert all(row["status"] == "refusal-only until PR2 TH-10732" for row in rows.values() if row["bucket"] == "b")
+    assert all(row["status"] == "refusal-only" for row in rows.values() if row["bucket"] == "b")
 
 
 def test_the_record_carries_the_live_coverage_table(tmp_path, product):
@@ -188,6 +188,7 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     (lambda t: t["operations"].pop("simulation.epochs.list"), "differs from the epoch-group catalog"),
     (lambda t: t["operations"].__setitem__("simulation.extra", {"bucket": "a"}), "differs from the epoch-group catalog"),
     (lambda t: t["operations"]["simulation.epochs.get"].pop("status"), "without the status"),
+    (lambda t: t.pop("tracking"), "need the table's `tracking`"),
     (lambda t: t["operations"]["simulation.epochs.list"].__setitem__("bucket", "covered"), "not a, b or c"),
     (lambda t: t["operations"]["simulation.epochs.candidates.open_pull_request"].pop("reason"), "without a reason"),
 ])
