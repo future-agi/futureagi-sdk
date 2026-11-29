@@ -89,8 +89,18 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Build the typed error for a non-2xx response whose body has already been read. */
-export function errorFromResponse(status: number, text: string, requestId: string | null): APIError {
+/** What to check after a 401 or 403 to a call signed with an API key pair. Names only, not values. */
+const KEY_AUTH_HINT = "Check FI_API_KEY and FI_SECRET_KEY, or the apiKey and secretKey options of the platform Client.";
+
+function withKeyAuthHint(message: string): string {
+  if (message.includes(KEY_AUTH_HINT)) return message;
+  const line = message.trimEnd();
+  return /[.!?]$/.test(line) ? `${line} ${KEY_AUTH_HINT}` : `${line}. ${KEY_AUTH_HINT}`;
+}
+
+/** Build the typed error for a non-2xx response whose body has already been read. `keyAuth` is false for a
+ * call signed with a context credential: the API key hint does not apply to it. */
+export function errorFromResponse(status: number, text: string, requestId: string | null, keyAuth = true): APIError {
   let body: unknown = text;
   try {
     body = JSON.parse(text);
@@ -108,5 +118,6 @@ export function errorFromResponse(status: number, text: string, requestId: strin
     }
   }
   const cls = BY_STATUS[status] ?? (status >= 500 ? InternalServerError : APIError);
-  return new cls(`${status} ${message ?? `HTTP ${status}`}`, status, body, requestId);
+  const line = `${status} ${message ?? `HTTP ${status}`}`;
+  return new cls(keyAuth && (status === 401 || status === 403) ? withKeyAuthHint(line) : line, status, body, requestId);
 }

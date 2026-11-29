@@ -104,7 +104,9 @@ await client.request('GET', '/some/new/endpoint/', { query: { page: 1 } });     
 ```
 
 Errors are typed (`platform.NotFoundError`, `platform.BadRequestError`, ...) and carry the backend's `type`,
-`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Extend the client by
+`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Without both keys,
+`new Client()` throws `MissingAuthError` naming the missing variables; the message of a 401 or 403 to a call
+signed with keys ends with the settings to check. Extend the client by
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
 

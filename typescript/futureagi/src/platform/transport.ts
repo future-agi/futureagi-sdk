@@ -513,7 +513,7 @@ export class Transport {
       }
       if (response.status >= 300) {
         // a redirect without a target is not a result
-        throw errorFromResponse(response.status, text, response.headers.get("x-request-id"));
+        throw errorFromResponse(response.status, text, response.headers.get("x-request-id"), this.config.auth?.type !== "context");
       }
       const result = decode(op, response.status, response.headers, text);
       if (strictResponse && op.wireModel) {

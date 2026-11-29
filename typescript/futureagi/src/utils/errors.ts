@@ -132,13 +132,16 @@ class MissingAuthError extends SDKException {
     public readonly missingApiKey: boolean;
     public readonly missingSecretKey: boolean;
 
-    constructor(fiApiKey?: string, fiSecretKey?: string, cause?: Error) {
-        super(undefined, cause);
+    constructor(fiApiKey?: string, fiSecretKey?: string, cause?: Error, message?: string) {
+        super(message, cause);
         this.missingApiKey = !fiApiKey;
         this.missingSecretKey = !fiSecretKey;
     }
 
     public getMessage(): string {
+        if (this.customMessage) {
+            return this.customMessage;
+        }
         const missing: string[] = [];
         if (this.missingApiKey) {
             missing.push("'fi_api_key'");
