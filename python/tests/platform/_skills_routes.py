@@ -1,31 +1,107 @@
-"""Whether the product under test serves the Skills routes (shared by conftest and the live suite)."""
+"""Contract-derived Skills coverage decisions for the live suites."""
 
 from __future__ import annotations
 
-SKILLS_OPERATION_PREFIXES = ("contexts.", "skill_consumption.", "context_credentials.", "skills.")
-SKILLS_PROBE = "/model-hub/skills/"
-_SKILLS_SERVED: list[bool] = []
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
 
 
-def skills_served_by(client) -> bool:
-    """Whether the product serves the Skills routes. False only when GET /model-hub/skills/ answers
-    404 with Django's own HTML page, which a missing route gets. A JSON error body means a
-    Skills view answered, so the routes exist; any other failure propagates and fails the run."""
-    from fi.platform import APIError
+# The catalog uses ``contexts`` for both workspace-authenticated context catalog
+# reads and isolated context consumption. Keep those operation IDs separate so a
+# base-only stack does not inherit coverage that only the consumption fixture can call.
+BASE_SKILLS_OPERATION_PREFIXES = ("skills.",)
+BASE_SKILLS_OPERATION_IDS = (
+    "contexts.get",
+    "contexts.inspect_snapshot",
+    "contexts.list",
+    "contexts.list_versions",
+)
+CONSUMPTION_SKILLS_OPERATION_PREFIXES = ("context_credentials.", "skill_consumption.")
+CONSUMPTION_SKILLS_OPERATION_IDS = (
+    "contexts.check_access",
+    "contexts.manifest",
+    "contexts.read_file",
+    "contexts.resolve",
+)
+SKILLS_PATH_PREFIX = "/model-hub/skills/"
 
+
+class SkillsConfigurationError(ValueError):
+    """The live suite cannot safely derive Skills coverage from its paired product."""
+
+
+@dataclass(frozen=True)
+class SkillsDecision:
+    """Whether the paired product contract and running stack require each Skills slice."""
+
+    configured: bool
+    base_required: bool
+    consumption_required: bool
+    base_reason: str
+    consumption_reason: str
+
+
+def _configuration_error(message: str) -> SkillsConfigurationError:
+    return SkillsConfigurationError(message)
+
+
+def load_skills_decision() -> SkillsDecision:
+    """Read the paired contract and stack flag without probing the running API.
+
+    A developer run with no pairing exports gets an explicit skip decision. Once either
+    export is supplied, an incomplete or invalid configuration is an error, including
+    outside CI, because silently omitting a paired slice would hide a missing route.
+    """
+    contract_name = os.environ.get("FI_PAIRED_PRODUCT_CONTRACT", "")
+    enabled = os.environ.get("FI_PAIRED_SKILLS_ENABLED")
+    ci = bool(os.environ.get("FI_E2E_REQUIRED"))
+
+    if not contract_name and enabled is None:
+        if ci:
+            raise _configuration_error(
+                "FI_E2E_REQUIRED is set but FI_PAIRED_PRODUCT_CONTRACT and "
+                "FI_PAIRED_SKILLS_ENABLED are not exported"
+            )
+        reason = (
+            "SKILLS DECISION UNAVAILABLE: developer run has no paired contract exports; "
+            "set FI_PAIRED_PRODUCT_CONTRACT and FI_PAIRED_SKILLS_ENABLED to exercise Skills"
+        )
+        return SkillsDecision(False, False, False, reason, reason)
+
+    if not contract_name or enabled is None:
+        raise _configuration_error(
+            "Skills pairing requires both FI_PAIRED_PRODUCT_CONTRACT and "
+            "FI_PAIRED_SKILLS_ENABLED"
+        )
+    if enabled not in {"true", "false"}:
+        raise _configuration_error(
+            "FI_PAIRED_SKILLS_ENABLED must be exactly 'true' or 'false'"
+        )
+
+    contract = Path(contract_name)
     try:
-        client.request("GET", SKILLS_PROBE)
-    except APIError as exc:
-        html = "text/html" in exc.response.headers.get("content-type", "")
-        if exc.status_code == 404 and html and not isinstance(exc.body, (dict, list)):
-            return False
-        if exc.status_code == 404:
-            raise AssertionError(f"GET {SKILLS_PROBE} answered a 404 that is not Django's page: {exc.body!r}") from exc
-        return True  # e.g. a JSON 403 for a workspace without the feature: the Skills tests then fail
-    return True
+        document = json.loads(contract.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise _configuration_error(
+            f"cannot read FI_PAIRED_PRODUCT_CONTRACT ({contract}): {exc}"
+        ) from exc
+    paths = document.get("paths") if isinstance(document, dict) else None
+    if not isinstance(paths, dict):
+        raise _configuration_error(
+            f"FI_PAIRED_PRODUCT_CONTRACT ({contract}) has no valid paths object"
+        )
 
-
-def skills_served(client) -> bool:
-    if not _SKILLS_SERVED:
-        _SKILLS_SERVED.append(skills_served_by(client))
-    return _SKILLS_SERVED[0]
+    base_required = any(
+        isinstance(path, str) and path.startswith(SKILLS_PATH_PREFIX) for path in paths
+    )
+    consumption_required = base_required and enabled == "true"
+    base_reason = "SKILLS REQUIRED FROM PAIRED CONTRACT" if base_required else "SKILLS NOT IN PAIRED CONTRACT"
+    if not base_required:
+        consumption_reason = base_reason
+    elif consumption_required:
+        consumption_reason = "SKILLS CONSUMPTION ENABLED ON THIS STACK"
+    else:
+        consumption_reason = "SKILLS CONSUMPTION NOT ENABLED ON THIS STACK"
+    return SkillsDecision(True, base_required, consumption_required, base_reason, consumption_reason)

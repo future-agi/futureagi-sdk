@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 import pytest
@@ -40,18 +39,40 @@ def client():
 
 
 # --------------------------------------------------------------------------- #
-# Skills routes: a product release from before Skills serves none of them.
+# Skills routes: derive required coverage from the paired product contract and
+# the running stack's effective consumption setting. The live route probe is
+# intentionally not used to decide whether a case runs.
 # --------------------------------------------------------------------------- #
 
+import sys
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
-from _skills_routes import SKILLS_PROBE, skills_served  # noqa: E402
+from _skills_routes import SkillsConfigurationError, load_skills_decision  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def skills_config():
+    try:
+        decision = load_skills_decision()
+    except SkillsConfigurationError as exc:
+        pytest.fail(str(exc), pytrace=False)
+    if not decision.configured:
+        pytest.skip(decision.base_reason, allow_module_level=False)
+    return decision
 
 
 @pytest.fixture
-def requires_skills(client):
-    if not skills_served(client):
-        pytest.skip(f"SKILLS NOT SERVED: GET {SKILLS_PROBE} answered Django's 404 page; this product "
-                    "release has no Skills routes, so the Skills operations are not exercised")
+def requires_skills(client, skills_config):
+    if not skills_config.base_required:
+        pytest.skip(skills_config.base_reason)
+    return skills_config
+
+
+@pytest.fixture
+def requires_skills_consumption(client, skills_config):
+    if not skills_config.consumption_required:
+        pytest.skip(skills_config.consumption_reason)
+    return skills_config
 
 
 # --------------------------------------------------------------------------- #

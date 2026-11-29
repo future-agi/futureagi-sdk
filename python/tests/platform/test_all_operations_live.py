@@ -32,7 +32,12 @@ import yaml
 CATALOG = Path(__file__).resolve().parents[3] / "sdkgen" / "catalog" / "operations.yaml"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
-from _skills_routes import SKILLS_OPERATION_PREFIXES, skills_served  # noqa: E402
+from _skills_routes import (  # noqa: E402
+    BASE_SKILLS_OPERATION_IDS,
+    BASE_SKILLS_OPERATION_PREFIXES,
+    CONSUMPTION_SKILLS_OPERATION_IDS,
+    CONSUMPTION_SKILLS_OPERATION_PREFIXES,
+)
 
 SQL_TOTAL_TIMEOUT = 150.0
 SQL_CLEANUP_TIMEOUT = 10.0
@@ -1216,6 +1221,7 @@ def test_skills_catalog_lifecycle(client, requires_skills):
     resolved = client.skills.resolve(name=name, label="sdk-live")
     assert (resolved.skill_id, resolved.version_id, resolved.digest) == (skill_id, version["id"], version["digest"])
     assert client.skills.read_file(skill_id, resolved.version, path="SKILL.md").text == text
+    _assert_workspace_reads(client, "skill", skill_id, name, version)
 
 
 def _assert_workspace_reads(client, kind, resource_id, name, version):
@@ -1237,8 +1243,16 @@ def _assert_workspace_reads(client, kind, resource_id, name, version):
         assert snapshot.descriptor.name == name and len(snapshot.manifest.files) == 1
 
 
+def test_context_catalog_lifecycle(client, requires_skills):
+    """Exercise workspace-authenticated context catalog reads without a lease."""
+    name = _name("context")
+    files = [{"path": "AGENTS.md", "content": "Follow the approved policy.\n"}]
+    resource_id, version = _publish_context_fixture(client, name, files)
+    _assert_workspace_reads(client, "agent_context", resource_id, name, version)
+
+
 @pytest.mark.parametrize("kind", ["skill", "agent_context"])
-def test_scoped_consumption_lifecycle(client, kind, requires_skills):
+def test_scoped_consumption_lifecycle(client, kind, requires_skills_consumption):
     """Real issuance, paged immutable reads, label movement, and revocation.
 
     No mocked transport or blanket error allowance: a missing facade fails this
@@ -1373,11 +1387,20 @@ def test_scoped_consumption_lifecycle(client, kind, requires_skills):
             client.context_credentials.revoke(issued.id)
 
 
-def test_context_catalog_operations_succeeded(client, record_calls, requires_skills):
-    """The new lifecycle slice requires success, not just recorded HTTP errors."""
-    prefixes = SKILLS_OPERATION_PREFIXES
+def _operation_in_group(operation_id, prefixes, ids):
+    return operation_id.startswith(prefixes) or operation_id in ids
+
+
+def test_context_catalog_operations_succeeded(client, record_calls, skills_config):
+    """The required lifecycle slices need success, not just recorded HTTP errors."""
+    groups = []
+    if skills_config.base_required:
+        groups.append((BASE_SKILLS_OPERATION_PREFIXES, BASE_SKILLS_OPERATION_IDS))
+    if skills_config.consumption_required:
+        groups.append((CONSUMPTION_SKILLS_OPERATION_PREFIXES, CONSUMPTION_SKILLS_OPERATION_IDS))
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
-                  if entry["id"].startswith(prefixes) and entry["surfaces"].get("sdk") is not False]
+                  if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
+                  and entry["surfaces"].get("sdk") is not False]
     missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
     assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
 
@@ -1385,15 +1408,20 @@ def test_context_catalog_operations_succeeded(client, record_calls, requires_ski
 # --------------------------------------------------------------------------- #
 
 
-def test_every_operation_was_called(client, record_calls):
-    """Runs last: every SDK operation in the catalog was exercised by a test above."""
+def test_every_operation_was_called(client, record_calls, skills_config):
+    """Runs last: every required SDK operation in the catalog was exercised by a test above."""
     if not record_calls:
         pytest.skip("run the whole module to check coverage")
     ops = [e["id"] for e in yaml.safe_load(CATALOG.read_text())["operations"] if e["surfaces"].get("sdk") is not False]
-    if not skills_served(client):
-        skipped = [op for op in ops if op.startswith(SKILLS_OPERATION_PREFIXES)]
-        print(f"SKILLS NOT SERVED: {len(skipped)} Skills operations are not required on this product release")
-        ops = [op for op in ops if op not in skipped]
+    for prefixes, ids, required, reason in (
+        (BASE_SKILLS_OPERATION_PREFIXES, BASE_SKILLS_OPERATION_IDS, skills_config.base_required, skills_config.base_reason),
+        (CONSUMPTION_SKILLS_OPERATION_PREFIXES, CONSUMPTION_SKILLS_OPERATION_IDS,
+         skills_config.consumption_required, skills_config.consumption_reason),
+    ):
+        if not required:
+            skipped = [op for op in ops if _operation_in_group(op, prefixes, ids)]
+            print(f"{reason}: dropped {len(skipped)} Skills operations from coverage")
+            ops = [op for op in ops if op not in skipped]
     for op_id in ops:
         outcomes = record_calls.get(op_id, [])
         print(f"{op_id:44} {'ok' if 'ok' in outcomes else ','.join(sorted(set(outcomes))) or 'NOT CALLED'}")
