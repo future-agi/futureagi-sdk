@@ -1097,7 +1097,12 @@ _PRIVATE_HOST = re.compile(r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0
 
 def _job_host_headers() -> dict:
     host = urlsplit(os.environ.get("FI_BASE_URL", "")).hostname or ""
-    return {"Host": "platform.e2e.invalid"} if _PRIVATE_HOST.match(host) or host == "::1" else {}
+    try:
+        address = ip_address(host)  # literal only; never resolve a configured hostname
+        private = address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified or address.is_reserved
+    except ValueError:
+        private = False
+    return {"Host": "platform.e2e.invalid"} if private or _PRIVATE_HOST.match(host) else {}
 
 
 def test_evidence_imports_live(client):
