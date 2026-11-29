@@ -1046,35 +1046,15 @@ def test_evidence_imports_and_epochs(client):
       fix_my_agent requires a licence but is not oss_locked (tfc/capabilities/registry.py:195-201),
       and self-hosted allows every such feature (tfc/capabilities/service.py:156-161), unlike
       instant_eval and insights, which are oss_locked;
-    - a coding agent's brief and attempt verdict (product 2aa9ca3): the same 404 body, but from
-      AgentFixRunViewSet.initial before the entitlement check, because the stack leaves
-      AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED off (simulate/views/agent_fix.py:143-148,
-      tfc/settings/settings.py:1166-1170). Their 404 says nothing about the entitlement.
+    The operations that succeed on seeded state (launch_options, launch, get, stop, retry, the
+    candidate's patch and make_default, a coding agent's brief and attempt verdict, and the
+    evidence draft and add) are called in test_epochs_live instead, which asserts these same
+    refusals in pinned and latest mode, where nothing is seeded.
 
     Request bodies are valid, so the serializer passes and the view itself refuses."""
-    env, import_id, run, candidate = (str(uuid.uuid4()) for _ in range(4))
-    imports = client.simulation.environments.evidence_imports
-    expected_drafts = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
-    for call in (
-        lambda: imports.draft(env, import_id, case_ids=[candidate]),
-        lambda: imports.add_cases(env, import_id, case_ids=[candidate], expected_drafts=expected_drafts, idempotency_key=_name("add")),
-    ):
-        refused_with(call, 404, detail="Environment not found")
-
+    run, candidate = (str(uuid.uuid4()) for _ in range(2))
     epochs = client.simulation.epochs
-    for call in (
-        lambda: epochs.launch_options(source_run_id=run),
-        lambda: epochs.coding_agent_brief(source_run_id=run),
-        lambda: epochs.attempt_verdict(run),
-        lambda: epochs.launch(source_run_id=run, target_scenario_keys=["scenario-1"], surfaces=["prompt"], budget_credits=1),
-        lambda: epochs.get(run),
-        lambda: epochs.stop(run),
-        lambda: epochs.retry(run),
-        lambda: epochs.candidates.patch(run, candidate),
-        lambda: epochs.candidates.make_default(run, candidate),
-        lambda: epochs.candidates.open_pull_request(run, candidate),
-    ):
-        refused_with(call, 404, error="not_found", message="Not found")
+    refused_with(lambda: epochs.candidates.open_pull_request(run, candidate), 404, error="not_found", message="Not found")
     # Shipping a candidate its checks refused is a person's decision, made in Future AGI: an
     # override_reason sent with an API key is refused before the candidate is looked up
     # (AgentFixRunViewSet._override_reason, simulate/views/agent_fix.py:403-414 at 2aa9ca3).
@@ -1156,6 +1136,141 @@ def test_evidence_imports_live(client):
         assert (page.raw["count"], page.raw["results"]) == (0, [])
     finally:
         jobs.cancel(env, reason="user_canceled")  # the queued job's gateway workflow; no worker ever picked it up
+
+
+def _epoch_refusals(client):
+    """Pinned and latest mode: nothing is seeded (seeding reads product internals, so it runs
+    only against the paired commit), and the operations test_epochs_live makes succeed stay
+    refusal-only on unknown ids, with the bodies documented in test_evidence_imports_and_epochs."""
+    env, import_id, run, candidate = (str(uuid.uuid4()) for _ in range(4))
+    imports = client.simulation.environments.evidence_imports
+    expected_drafts = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
+    for call in (
+        lambda: imports.draft(env, import_id, case_ids=[candidate]),
+        lambda: imports.add_cases(env, import_id, case_ids=[candidate], expected_drafts=expected_drafts, idempotency_key=_name("add")),
+    ):
+        refused_with(call, 404, detail="Environment not found")
+    epochs = client.simulation.epochs
+    for call in (
+        lambda: epochs.launch_options(source_run_id=run),
+        lambda: epochs.coding_agent_brief(source_run_id=run),
+        lambda: epochs.attempt_verdict(run),
+        lambda: epochs.launch(source_run_id=run, target_scenario_keys=["scenario-1"], surfaces=["prompt"], budget_credits=1),
+        lambda: epochs.get(run),
+        lambda: epochs.stop(run),
+        lambda: epochs.retry(run),
+        lambda: epochs.candidates.patch(run, candidate),
+        lambda: epochs.candidates.make_default(run, candidate),
+    ):
+        refused_with(call, 404, error="not_found", message="Not found")
+    # insights.start is refused or accepted on a real run in test_simulation (no seed needed).
+
+
+def _epoch_seed(section: str) -> dict:
+    """One section of the state e2e.yml seeded through .github/scripts/seed_epochs.py (the product's
+    harness_environment_seed.py from the stack's commit); its path is FI_E2E_EPOCH_SEED. A missing
+    file or a section that failed to seed fails the test: these operations must succeed live."""
+    path = os.environ.get("FI_E2E_EPOCH_SEED")
+    if not path or not Path(path).is_file():
+        pytest.fail("FI_E2E_EPOCH_SEED names no seed file: run .github/scripts/seed_epochs.py in the app container (e2e.yml)")
+    seeded = json.loads(Path(path).read_text())[section]
+    assert "error" not in seeded, f"epoch seed {section} failed: {seeded['error']}"
+    return seeded
+
+
+def test_epochs_live(client):
+    """Epoch, candidate, evidence and Debug failures operations that succeed on seeded state.
+
+    A standalone stack runs no simulation runner, sandbox, improvement engine or GitHub App, so no
+    public call can finish a run, fail an Epoch, add a candidate, submit an outside attempt or draft
+    an evidence case. e2e.yml seeds those with the product's own seeder and services (see
+    .github/scripts/seed_epochs.py, one environment per section). Each call below then goes
+    through the product's real view and asserts its success body. Temporal runs in the app
+    container but nothing polls the agent-fix queue, so a launched Epoch stays queued; if the
+    workflow cannot even start, the product closes it failed with fix_dispatch_failed (still 201)."""
+    if os.environ.get("FI_E2E_PRODUCT_MODE") != "paired" and not os.environ.get("FI_E2E_EPOCH_SEED"):
+        _epoch_refusals(client)
+        return
+    epochs = client.simulation.epochs
+
+    # A finished run with 12 failing cases (AGENT_FIX_MIN_FAILING_CASES) and one passing.
+    seed = _epoch_seed("launch")
+    options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    assert options.source_run.id == seed["sourceRunId"] and options.environment.id == seed["environmentId"]
+    assert options.blocked is None, options.blocked
+    # An API key is not shown the held-back third of the failing cases (run_held_back), so the
+    # suggestion holds 8 of the 12. Launching on all 12 keeps the Epoch at the
+    # AGENT_FIX_MIN_FAILING_CASES floor (a smaller target set would launch a variations Epoch).
+    targets = options.suggested.target_scenario_keys
+    failing = seed["failingKeys"]
+    assert set(targets) < set(failing) and len(targets) == len(failing) - len(failing) // 3, targets
+    assert options.suggested.protected_scenario_keys == seed["passingKeys"]
+    launched = epochs.launch(source_run_id=seed["sourceRunId"], target_scenario_keys=failing,
+                             protected_scenario_keys=options.suggested.protected_scenario_keys,
+                             surfaces=["prompt"], budget_credits=100)
+    assert (launched.environment_id, launched.source_run_id) == (seed["environmentId"], seed["sourceRunId"])
+    assert launched.base_agent_version_id == seed["agentVersionId"]
+    assert launched.retried_from_id is None and launched.number == 1
+    assert launched.state in ("queued", "failed"), launched.state
+    fetched = epochs.get(launched.id)
+    assert (fetched.id, fetched.environment_id, fetched.state) == (launched.id, seed["environmentId"], launched.state)
+    stopped = epochs.stop(launched.id)
+    assert stopped.id == launched.id
+    assert stopped.state in (("stopping", "stopped") if launched.state == "queued" else (launched.state,)), stopped.state
+
+    # A failed Epoch on its own environment: retry starts a new one from the same request.
+    seed = _epoch_seed("retry")
+    retried = epochs.retry(seed["epochId"])
+    assert retried.id != seed["epochId"] and retried.retried_from_id == seed["epochId"]
+    assert (retried.environment_id, retried.source_run_id) == (seed["environmentId"], seed["sourceRunId"])
+    assert retried.state in ("queued", "failed"), retried.state
+
+    # A coding agent's brief on a run with one failing case, and the verdict on its attempt.
+    seed = _epoch_seed("outside")
+    brief = epochs.coding_agent_brief(source_run_id=seed["sourceRunId"])
+    assert brief.source_run.id == seed["sourceRunId"] and brief.environment.id == seed["environmentId"]
+    assert brief.blocked is None, brief.blocked
+    assert [target.key for target in brief.targets] == seed["failingKeys"]
+    assert brief.protected_scenario_keys == seed["passingKeys"]
+    assert brief.files == seed["files"]
+    assert brief.attempts.used == 1
+    verdict = epochs.attempt_verdict(seed["attemptId"])
+    assert (verdict.id, verdict.number, verdict.state) == (seed["attemptId"], 1, "no_improvement")
+    assert verdict.summary == seed["attemptSummary"] and verdict.counted is True
+    assert verdict.patch_available is False
+
+    # An ended Epoch with a winning candidate.
+    seed = _epoch_seed("candidate")
+    assert epochs.candidates.patch(seed["epochId"], seed["candidateId"]) == seed["patch"]
+    # The default moves only after the new pairing validates, which needs a runner: until then
+    # the answer is validating (activated only if the pairing were already certified).
+    moved = epochs.candidates.make_default(seed["epochId"], seed["candidateId"])
+    assert moved.outcome in ("validating", "activated"), moved.outcome
+
+    # An evidence import with one pending and one drafted case.
+    seed = _epoch_seed("evidence")
+    imports = client.simulation.environments.evidence_imports
+    # Drafting needs an https HARNESS_PUBLIC_BASE_URL for the builder's callbacks, which the
+    # standalone stack leaves unset; the view refuses after finding the environment and import.
+    refused_with(lambda: imports.draft(seed["environmentId"], seed["importId"], case_ids=[seed["pendingCaseId"]]),
+                 500, error="public_base_url_missing")
+    no_draft = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
+    added = imports.add_cases(seed["environmentId"], seed["importId"], case_ids=[seed["draftedCaseId"]],
+                              expected_drafts=no_draft, idempotency_key=_name("add"))
+    assert isinstance(added.saved, bool)
+    assert added.evidence_import.id == seed["importId"]
+    cases = {case.id: case for case in added.evidence_import.cases}
+    assert (cases[seed["draftedCaseId"]].status, cases[seed["draftedCaseId"]].scenario_key) == (
+        "added", seed["draftedScenarioKey"])
+    assert cases[seed["pendingCaseId"]].status == "pending"
+
+    # A finished run with 14 completed and 1 failed voice call (the product's eligible shape).
+    seed = _epoch_seed("debug_failures")
+    insights = client.simulation.executions.insights
+    assert insights.get(seed["testExecutionId"]).status == "not_requested"
+    started = insights.start(seed["testExecutionId"])
+    assert (started.test_execution_id, started.status) == (seed["testExecutionId"], "pending")
+    assert insights.get(seed["testExecutionId"]).status == "pending"
 
 
 def test_gateway_management(client):

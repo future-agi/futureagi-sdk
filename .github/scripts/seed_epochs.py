@@ -1,6 +1,6 @@
 """Seed the state the SDK live suite's test_epochs_live needs, inside the Standalone app container.
 
-e2e.yml runs this after signup and before the Python live suite:
+e2e.yml runs this in paired mode only, after signup and before the Python live suite:
 
     docker compose cp <product>/e2e/lib/harness_environment_seed.py app:/tmp/harness_environment_seed.py
     docker compose exec -T -w /app/backend -e SEED_WORKSPACE_ID=... -e SEED_SUFFIX=... app python - < seed_epochs.py
@@ -30,7 +30,7 @@ import os
 import sys
 import traceback
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")  # the container sets tfc.settings.e2e
 import django  # noqa: E402
 
 django.setup()

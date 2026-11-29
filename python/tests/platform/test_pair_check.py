@@ -162,18 +162,29 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     assert coverage["tracking"] == "pending-live-seeding"
     assert sum(coverage["counts"].values()) == 19
     rows = coverage["operations"]
-    # Reading Debug failures, listing Epochs and an evidence import's list, create, get and discard
-    # succeed live today; the rest wait for PR2 or cannot succeed.
+    # Every epoch-group operation succeeds live (the Epoch, candidate, evidence and Debug failures
+    # ones on state e2e.yml seeds in paired mode) except the two that cannot on an isolated stack.
     assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
         "simulation.executions.insights.get",
+        "simulation.executions.insights.start",
         "simulation.environments.evidence_imports.list",
         "simulation.environments.evidence_imports.create",
         "simulation.environments.evidence_imports.get",
+        "simulation.environments.evidence_imports.add_cases",
         "simulation.environments.evidence_imports.discard",
         "simulation.epochs.list",
+        "simulation.epochs.launch_options",
+        "simulation.epochs.coding_agent_brief",
+        "simulation.epochs.attempt_verdict",
+        "simulation.epochs.get",
+        "simulation.epochs.launch",
+        "simulation.epochs.stop",
+        "simulation.epochs.retry",
+        "simulation.epochs.candidates.patch",
+        "simulation.epochs.candidates.make_default",
     }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
-        "simulation.epochs.candidates.open_pull_request"}
+        "simulation.environments.evidence_imports.draft", "simulation.epochs.candidates.open_pull_request"}
     assert all(row["status"] == "refusal-only" for row in rows.values() if row["bucket"] == "b")
 
 
@@ -181,14 +192,14 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 6, "b": 12, "c": 1}
+    assert record["live_coverage"]["counts"] == {"a": 17, "b": 0, "c": 2}
 
 
 @pytest.mark.parametrize("edit, message", [
     (lambda t: t["operations"].pop("simulation.epochs.list"), "differs from the epoch-group catalog"),
     (lambda t: t["operations"].__setitem__("simulation.extra", {"bucket": "a"}), "differs from the epoch-group catalog"),
-    (lambda t: t["operations"]["simulation.epochs.get"].pop("status"), "without the status"),
-    (lambda t: t.pop("tracking"), "need the table's `tracking`"),
+    (lambda t: t["operations"]["simulation.epochs.get"].__setitem__("bucket", "b"), "without the status"),
+    (lambda t: (t["operations"]["simulation.epochs.get"].update(bucket="b", status="refusal-only"), t.pop("tracking")), "need the table's `tracking`"),
     (lambda t: t["operations"]["simulation.epochs.list"].__setitem__("bucket", "covered"), "not a, b or c"),
     (lambda t: t["operations"]["simulation.epochs.candidates.open_pull_request"].pop("reason"), "without a reason"),
 ])
