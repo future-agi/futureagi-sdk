@@ -91,6 +91,45 @@ if (skillsDecision) {
 
 const name = (prefix: string) => `sdk-ts-${prefix}-${randomUUID().slice(0, 8)}`;
 
+type CatalogVersion = { id: string; number: number; digest: string };
+
+/** Author a context through the catalog's untyped write path; reads use client.contexts below. */
+async function publishContextFixture(
+  client: Client,
+  contextName: string,
+  files: Array<{ path: string; content: string }>,
+): Promise<{ resourceId: string; version: CatalogVersion }> {
+  const base = "/model-hub/skills/contexts/";
+  const created = await client.request("POST", base, {
+    body: { name: contextName, description: "SDK live lifecycle fixture", tags: [], files },
+  }, { headers: { "Idempotency-Key": randomUUID() } }) as { context_id: string };
+  const root = `${base}${created.context_id}/draft/`;
+  const draft = await client.request("GET", root) as { revision: number; digest: string; base_version: number | null };
+  const review = await client.request("POST", `${root}head-review/`, {
+    body: { revision: draft.revision },
+  }) as { expected_head_version: number | null; review_fingerprint: string };
+  const acknowledgment = {
+    revision: draft.revision,
+    expected_digest: draft.digest,
+    expected_head_version: review.expected_head_version,
+    review_fingerprint: review.review_fingerprint,
+  };
+  const accepted = await client.request("POST", `${root}acknowledge-head/`, {
+    body: acknowledgment,
+  }) as { revision: number; review_fingerprint: string };
+  const published = await client.request("POST", `${root}publish/`, {
+    body: {
+      ...acknowledgment,
+      revision: accepted.revision,
+      base_version: draft.base_version,
+      review_fingerprint: accepted.review_fingerprint,
+      note: "SDK live lifecycle",
+      acknowledge_warnings: true,
+    },
+  }, { headers: { "Idempotency-Key": randomUUID() } }) as { version: CatalogVersion };
+  return { resourceId: created.context_id, version: published.version };
+}
+
 /** Call fn; resolve to null instead of throwing for the listed HTTP statuses. */
 async function allow<T>(fn: () => Promise<T>, ...statuses: number[]): Promise<T | null> {
   try {
@@ -745,6 +784,63 @@ live("platform client against a live backend", () => {
     } finally {
       if (!revoked && issued.id) await client.contextCredentials.revoke(issued.id);
     }
+  });
+
+  const baseCase = skillsDecision?.baseRequired ? test : test.skip;
+  baseCase("skills: catalog lifecycle", async () => {
+    const resourceName = name("skill");
+    const text = `---\nname: ${resourceName}\ndescription: Use for SDK lifecycle validation.\n---\nRead the approved policy.\n`;
+    const published = await client.skills.publish({
+      files: [{ path: "SKILL.md", content: text }],
+      labels: [],
+      tags: ["sdk-live"],
+      acknowledge_warnings: true,
+    });
+    const skillId = published.skill!.id!;
+    const version = published.version as CatalogVersion;
+
+    expect((await client.skills.list({ search: resourceName }).toArray()).some((item) => item?.id === skillId)).toBe(true);
+    expect((await client.skills.updateTags(skillId, { tags: ["sdk-updated"] })).tags).toEqual(["sdk-updated"]);
+    const label = await client.skills.setLabel(skillId, "sdk-live", {
+      version: version.number,
+      expected_release_revision: published.release_revision!,
+    });
+    expect(label.version_id).toBe(version.id);
+    const resolved = await client.skills.resolve({ name: resourceName, label: "sdk-live" });
+    expect([resolved.skill_id, resolved.version_id, resolved.digest]).toEqual([skillId, version.id, version.digest]);
+    expect((await client.skills.readFile(skillId, resolved.version!, { path: "SKILL.md" })).text).toBe(text);
+
+    const versions = await client.skills.listVersions(skillId, { page_size: 1 }).toArray();
+    expect(versions.some((row) => row["id"] === version.id)).toBe(true);
+    const end = new Date(Date.now() - 1_000);
+    const start = new Date(end.getTime() - 10 * 60_000).toISOString();
+    const usage = await client.skills.usage({
+      from: start,
+      to: end.toISOString(),
+      resource_id: skillId,
+      group_by: "skill",
+    });
+    const usageRows = (usage.rows ?? []) as Array<{ skill_id?: string } | null>;
+    expect(usageRows.some((row) => row?.skill_id === skillId)).toBe(true);
+    const latest = await client.skills.latestLoad({ resource_id: skillId, kind: "skill", since: start }) as { load: unknown | null };
+    expect(latest.load).toBeNull();
+  });
+
+  baseCase("context: catalog lifecycle", async () => {
+    const contextName = name("context");
+    const files = [{ path: "AGENTS.md", content: "Follow the approved policy.\n" }];
+    const { resourceId, version } = await publishContextFixture(client, contextName, files);
+
+    const contexts = await client.contexts.list({ search: contextName, page_size: 1 }).toArray();
+    expect(contexts.some((item) => item?.id === resourceId)).toBe(true);
+    const detail = await client.contexts.get(resourceId) as { context?: { id?: string | null } | null };
+    expect(detail.context?.id).toBe(resourceId);
+    const versions = await client.contexts.listVersions(resourceId, { page_size: 1 }).toArray();
+    expect(versions.some((row) => row["id"] === version.id)).toBe(true);
+    const snapshot = await client.contexts.inspectSnapshot(resourceId, version.number, { file_limit: 1 });
+    expect([snapshot.manifest?.version_id, snapshot.manifest?.digest]).toEqual([version.id, version.digest]);
+    expect(snapshot.descriptor?.name).toBe(contextName);
+    expect(snapshot.manifest?.files).toHaveLength(1);
   });
 
   test("typed errors from the backend", async () => {
