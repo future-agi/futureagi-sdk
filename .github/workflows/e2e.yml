@@ -391,6 +391,13 @@ jobs:
             echo "::error::could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED from the running app"
             exit 1
           fi
+          # This workflow's stack always enables consumption (.github/sdk-context.yml),
+          # so a contract that serves it with the flag reading false is a broken stack.
+          serves=$(python3 -c 'import json, sys; paths = json.load(open(sys.argv[1]))["paths"]; print("true" if any(p.startswith("/model-hub/skills/consumption/") for p in paths) else "false")' "$contract")
+          if [[ "$serves" == true && "$enabled" != true ]]; then
+            echo "::error::the product contract serves Skills consumption but the running app reads SKILLS_CONTEXT_CONSUMPTION_ENABLED=$enabled; .github/sdk-context.yml sets it to true, so this stack is misconfigured"
+            exit 1
+          fi
           echo "FI_PAIRED_PRODUCT_CONTRACT=$contract" >> "$GITHUB_ENV"
           echo "FI_PAIRED_SKILLS_ENABLED=$enabled" >> "$GITHUB_ENV"
           echo "SDK Skills inputs: contract=$contract, consumption=$enabled"
