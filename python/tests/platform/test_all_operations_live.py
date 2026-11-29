@@ -1398,6 +1398,8 @@ def test_context_catalog_operations_succeeded(client, record_calls, skills_confi
         groups.append((BASE_SKILLS_OPERATION_PREFIXES, BASE_SKILLS_OPERATION_IDS))
     if skills_config.consumption_required:
         groups.append((CONSUMPTION_SKILLS_OPERATION_PREFIXES, CONSUMPTION_SKILLS_OPERATION_IDS))
+    if not groups:
+        pytest.skip(skills_config.base_reason)
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
                   if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
                   and entry["surfaces"].get("sdk") is not False]

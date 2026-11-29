@@ -43,7 +43,7 @@ type SkillsDecision = {
 };
 
 function loadSkillsDecision(): SkillsDecision {
-  const contractPath = process.env.FI_PAIRED_PRODUCT_CONTRACT;
+  const contractPath = process.env.FI_PAIRED_PRODUCT_CONTRACT || undefined; // empty = unset, as in Python
   const enabled = process.env.FI_PAIRED_SKILLS_ENABLED;
   const ci = Boolean(process.env.FI_E2E_REQUIRED);
   if (contractPath === undefined && enabled === undefined) {

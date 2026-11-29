@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -40,6 +41,17 @@ class SkillsDecision:
     consumption_required: bool
     base_reason: str
     consumption_reason: str
+    contract_sha256: str = ""
+
+    def summary(self) -> str:
+        """One line for the run log: what was decided and from which contract."""
+        if not self.configured:
+            return f"Skills E2E decision: {self.base_reason}"
+        return (
+            f"Skills E2E decision: base={'required' if self.base_required else 'not required'} "
+            f"({self.base_reason}); consumption={'required' if self.consumption_required else 'not required'} "
+            f"({self.consumption_reason}); contract sha256={self.contract_sha256}"
+        )
 
 
 def _configuration_error(message: str) -> SkillsConfigurationError:
@@ -81,7 +93,8 @@ def load_skills_decision() -> SkillsDecision:
 
     contract = Path(contract_name)
     try:
-        document = json.loads(contract.read_text(encoding="utf-8"))
+        raw = contract.read_bytes()
+        document = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise _configuration_error(
             f"cannot read FI_PAIRED_PRODUCT_CONTRACT ({contract}): {exc}"
@@ -103,4 +116,7 @@ def load_skills_decision() -> SkillsDecision:
         consumption_reason = "SKILLS CONSUMPTION ENABLED ON THIS STACK"
     else:
         consumption_reason = "SKILLS CONSUMPTION NOT ENABLED ON THIS STACK"
-    return SkillsDecision(True, base_required, consumption_required, base_reason, consumption_reason)
+    return SkillsDecision(
+        True, base_required, consumption_required, base_reason, consumption_reason,
+        hashlib.sha256(raw).hexdigest(),
+    )

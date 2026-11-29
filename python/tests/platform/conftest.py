@@ -48,16 +48,24 @@ def client():
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
 from _skills_routes import SkillsConfigurationError, load_skills_decision  # noqa: E402
 
+_SKILLS_DECISION: list[str] = []
+
 
 @pytest.fixture(scope="session")
 def skills_config():
+    """The Skills decision. A developer run without inputs gets a not-required decision
+    (the Skills cases skip with the reason; the rest of the coverage check still runs)."""
     try:
         decision = load_skills_decision()
     except SkillsConfigurationError as exc:
         pytest.fail(str(exc), pytrace=False)
-    if not decision.configured:
-        pytest.skip(decision.base_reason, allow_module_level=False)
+    _SKILLS_DECISION.append(decision.summary())
     return decision
+
+
+def pytest_terminal_summary(terminalreporter):
+    for line in _SKILLS_DECISION[:1]:
+        terminalreporter.write_line(line)
 
 
 @pytest.fixture

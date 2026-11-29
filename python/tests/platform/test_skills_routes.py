@@ -84,3 +84,23 @@ def test_no_exports_outside_ci_is_a_loud_developer_skip(monkeypatch):
     assert not decision.base_required
     assert not decision.consumption_required
     assert "developer run" in decision.base_reason
+
+
+def test_ci_with_neither_input_fails(monkeypatch):
+    monkeypatch.setenv("FI_E2E_REQUIRED", "1")
+
+    with pytest.raises(SkillsConfigurationError, match="are not exported"):
+        load_skills_decision()
+
+
+def test_decision_records_the_contract_digest(tmp_path, monkeypatch):
+    import hashlib
+
+    contract = write_contract(tmp_path, ["/model-hub/skills/"])
+    configure(monkeypatch, contract, "false")
+
+    decision = load_skills_decision()
+
+    assert decision.contract_sha256 == hashlib.sha256(contract.read_bytes()).hexdigest()
+    assert f"contract sha256={decision.contract_sha256}" in decision.summary()
+    assert "consumption=not required" in decision.summary()
