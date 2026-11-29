@@ -162,8 +162,16 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     assert coverage["tracking"] == "TH-10732"
     assert sum(coverage["counts"].values()) == 19
     rows = coverage["operations"]
-    # Only reading Debug failures succeeds live today; the rest wait for PR2 or cannot succeed.
-    assert {op for op, row in rows.items() if row["bucket"] == "a"} == {"simulation.executions.insights.get"}
+    # Reading Debug failures, listing Epochs and an evidence import's list, create, get and discard
+    # succeed live today; the rest wait for PR2 or cannot succeed.
+    assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
+        "simulation.executions.insights.get",
+        "simulation.environments.evidence_imports.list",
+        "simulation.environments.evidence_imports.create",
+        "simulation.environments.evidence_imports.get",
+        "simulation.environments.evidence_imports.discard",
+        "simulation.epochs.list",
+    }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
         "simulation.epochs.candidates.open_pull_request"}
     assert all(row["status"] == "refusal-only until PR2 TH-10732" for row in rows.values() if row["bucket"] == "b")
@@ -173,13 +181,13 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 1, "b": 17, "c": 1}
+    assert record["live_coverage"]["counts"] == {"a": 6, "b": 12, "c": 1}
 
 
 @pytest.mark.parametrize("edit, message", [
     (lambda t: t["operations"].pop("simulation.epochs.list"), "differs from the epoch-group catalog"),
     (lambda t: t["operations"].__setitem__("simulation.extra", {"bucket": "a"}), "differs from the epoch-group catalog"),
-    (lambda t: t["operations"]["simulation.epochs.list"].pop("status"), "without the status"),
+    (lambda t: t["operations"]["simulation.epochs.get"].pop("status"), "without the status"),
     (lambda t: t["operations"]["simulation.epochs.list"].__setitem__("bucket", "covered"), "not a, b or c"),
     (lambda t: t["operations"]["simulation.epochs.candidates.open_pull_request"].pop("reason"), "without a reason"),
 ])

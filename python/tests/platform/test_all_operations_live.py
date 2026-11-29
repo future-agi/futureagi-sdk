@@ -1024,11 +1024,13 @@ def test_simulation_environments_and_jobs(client):
 
 def test_evidence_imports_and_epochs(client):
     """Evidence imports and Epoch (the product's MCP group `epoch`), against the views of product
-    2dcb8dc. A fresh standalone stack has no environment: the product makes one only through a
+    2dcb8dc. A fresh standalone stack has no built environment: the product builds one only through a
     builder build, which needs the simulation runner and a sandbox that the stack does not start
     (product e2e/lib/environment-seed.ts seeds one through internal services instead). So it has no
     environment run to launch an Epoch from, and no Epoch or candidate either. Every call names
-    ids that do not exist and asserts the refusal body of the view that answers it:
+    ids that do not exist and asserts the refusal body of the view that answers it. (Listing,
+    creating, reading and discarding an evidence import, and listing Epochs, succeed on a real
+    environment in test_evidence_imports_live below.)
 
     - evidence imports: HarnessEnvironmentViewSet._not_found, 404 {"detail": "Environment not
       found"} (simulate/views/harness_environment.py:329-333; create 921, list 985, get 1005,
@@ -1052,21 +1054,15 @@ def test_evidence_imports_and_epochs(client):
     Request bodies are valid, so the serializer passes and the view itself refuses."""
     env, import_id, run, candidate = (str(uuid.uuid4()) for _ in range(4))
     imports = client.simulation.environments.evidence_imports
-    transcript = [{"name": "refund.txt", "format": "text", "text": "User: I want a refund.\nAgent: Done."}]
     expected_drafts = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
     for call in (
-        lambda: imports.list(env),
-        lambda: imports.create(env, source_kind="transcript", transcripts=transcript),
-        lambda: imports.get(env, import_id),
         lambda: imports.draft(env, import_id, case_ids=[candidate]),
         lambda: imports.add_cases(env, import_id, case_ids=[candidate], expected_drafts=expected_drafts, idempotency_key=_name("add")),
-        lambda: imports.discard(env, import_id),
     ):
         refused_with(call, 404, detail="Environment not found")
 
     epochs = client.simulation.epochs
     for call in (
-        lambda: epochs.list(environment_id=env, limit=1).first_page(),
         lambda: epochs.launch_options(source_run_id=run),
         lambda: epochs.coding_agent_brief(source_run_id=run),
         lambda: epochs.attempt_verdict(run),
@@ -1087,6 +1083,74 @@ def test_evidence_imports_and_epochs(client):
         lambda: epochs.candidates.open_pull_request(run, candidate, override_reason="sdk live test"),
     ):
         refused_with(call, 403, error="fix_override_needs_person")
+
+
+# The product checks the job's callback host against private hosts before it writes a job
+# (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
+# _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With
+# HARNESS_PUBLIC_BASE_URL unset, as on the standalone stack, that host is the request's Host
+# (harness_provider.py:1752-1755), so a loopback FI_BASE_URL is refused with 400
+# egress_domain_private. A reserved .invalid name stands in for it; nothing resolves it and
+# ALLOWED_HOSTS is "*" there.
+_PRIVATE_HOST = re.compile(r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0\.|169\.254\.|localhost$|.*\.localhost$|host\.docker\.internal$|host\.containers\.internal$)")
+
+
+def _job_host_headers() -> dict:
+    host = urlsplit(os.environ.get("FI_BASE_URL", "")).hostname or ""
+    return {"Host": "platform.e2e.invalid"} if _PRIVATE_HOST.match(host) or host == "::1" else {}
+
+
+def test_evidence_imports_live(client):
+    """Evidence imports and the Epoch list succeed on a real environment. An environment is a
+    top-level HostedHarnessJob row, which POST harness-jobs writes synchronously before it starts
+    the builder workflow (create_hosted_job, simulate/services/hosted_harness.py:261-339 at
+    product 788e1101). The standalone stack runs no simulation_runner worker, so the job stays
+    queued and nothing is built or billed; the lookups need only the row (organization,
+    environment null, not deleted: HarnessEnvironmentViewSet._scoped_jobs,
+    simulate/views/harness_environment.py:347-375, and AgentFixRunViewSet.list,
+    simulate/views/agent_fix.py:207-238). A transcript import is read and stored synchronously,
+    one case per transcript, with no model call (simulate/services/evidence_import.py:184-225)."""
+    jobs = client.simulation.jobs
+    staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n")], paths=["agent/main.py"], name=_name("evidence-source"))
+    job = jobs.create(
+        agent={"connector": "auto"},
+        artifacts={"level": "metadata-only"},
+        source={"kind": "archive", "archive_artifact_id": staged.source_id},
+        scenario_count=1,
+        options=fi.RequestOptions(idempotency_key=str(uuid.uuid4()), headers=_job_host_headers()),
+    )
+    env = job["job"]["job_id"]
+    assert env and job["status"]["state"] == "queued", job.get("status")
+    try:
+        imports = client.simulation.environments.evidence_imports
+        assert imports.list(env) == []
+        transcript = [{"name": "refund", "format": "text", "text": "User: I want a refund.\nAgent: Done."}]
+        created = imports.create(env, source_kind="transcript", transcripts=transcript)
+        assert (created.environment_id, created.source_kind, created.project_id, created.dataset_id) == (env, "transcript", None, None)
+        assert created.drafting is False and created.simulated is False
+        [case] = created.cases
+        assert (case.source_id, case.status, case.source_available) == ("transcript-1", "pending", True)
+        assert case.transcript.status == "present"
+        assert [(turn.role, turn.text) for turn in case.transcript.turns] == [("user", "I want a refund."), ("agent", "Done.")]
+
+        fetched = imports.get(env, created.id)
+        assert fetched.id == created.id and [c.id for c in fetched.cases] == [case.id]
+        assert fetched.cases[0].status == "pending"
+
+        [listed] = imports.list(env)
+        assert (listed.id, listed.source_kind, listed.case_count, listed.added_count) == (created.id, "transcript", 1, 0)
+        assert listed.status == "waiting" and listed.can_discard is True
+
+        assert imports.discard(env, created.id) is None  # 204
+        assert imports.list(env) == []
+        refused_with(lambda: imports.get(env, created.id), 404, message="Evidence import not found")
+
+        # A real environment with no Epoch: an empty first page, not the unknown-environment 404.
+        page = client.simulation.epochs.list(environment_id=env, limit=1).first_page()
+        assert page.items == [] and page.number == 1
+        assert (page.raw["count"], page.raw["results"]) == (0, [])
+    finally:
+        jobs.cancel(env, reason="user_canceled")  # the queued job's gateway workflow; no worker ever picked it up
 
 
 def test_gateway_management(client):
