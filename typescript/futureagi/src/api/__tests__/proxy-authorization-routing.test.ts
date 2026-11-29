@@ -207,6 +207,29 @@ it("withholds Proxy-Authorization from a redirect hop to an https URL through th
   expect(markerCount(atOrigin, marker)).toBe(0);
 });
 
+it("does not send an extraHeaders Proxy-Authorization to the Axios proxy on a redirect hop from an http URL off the base URL into an https base URL", async () => {
+  proxyAnswer = (url) => (url.endsWith("/off") ? { status: 302, location: `https://127.0.0.1:${originPort}/landing` } : { status: 200 });
+  const marker = randomUUID();
+  const iapMarker = randomUUID();
+  const client = new AxiosClient({
+    baseUrl: `https://127.0.0.1:${originPort}`,
+    timeout: 3000,
+    extraHeaders: { "Proxy-Authorization": `Bearer ${marker}`, "X-Iap-Token": iapMarker },
+  });
+  await client.fromAxios({
+    url: `http://127.0.0.1:${originPort}/off`,
+    proxy: proxyOption(),
+    headers: { "Proxy-Authorization": "Basic caller-value" },
+  }).catch(() => undefined);
+  expect(atProxy.map(({ line }) => line)).toEqual([
+    `GET http://127.0.0.1:${originPort}/off`,
+    `GET https://127.0.0.1:${originPort}/landing`,
+  ]);
+  expect(named(atProxy.slice(0, 1), "Proxy-Authorization")).toEqual(["Basic caller-value"]);
+  expect(markerCount(atProxy, marker)).toBe(0);
+  expect(markerCount(atProxy, iapMarker)).toBe(0);
+});
+
 it("withholds Proxy-Authorization from each hop of a direct redirect", async () => {
   proxyAnswer = () => ({ status: 302, location: `${baseUrl()}/landing` });
   const marker = randomUUID();

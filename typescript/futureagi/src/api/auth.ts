@@ -134,6 +134,7 @@ function mergeFetchHeaders(config: InternalAxiosRequestConfig, adapter?: 'http' 
 }
 
 const PROXY_AUTHORIZATION = 'proxy-authorization';
+const ABSOLUTE_FORM = /^[a-z][a-z0-9+.-]*:\/\//iu;
 
 /** Remove every `Proxy-Authorization` field of a header record or `AxiosHeaders`, in any letter case. */
 function dropProxyAuthorization(headers: unknown): void {
@@ -453,6 +454,15 @@ export class HttpClient {
             const through = /^http:\/\//iu.test(path) ? proxyAddress(options.protocol, options.hostname ?? options.host, options.port) : undefined;
             if (through !== proxy) {
                 dropProxyAuthorization(options.headers);
+                if (ABSOLUTE_FORM.test(path)) {
+                    // the hop is written to a proxy in absolute form: extra headers are for the base URL's host alone
+                    const names = new Set(this._extraHeaders.names().map((n) => n.toLowerCase()));
+                    const hopHeaders = (options.headers ?? {}) as Record<string, unknown>;
+                    for (const key of Object.keys(hopHeaders)) {
+                        if (names.has(key.toLowerCase())) delete hopHeaders[key];
+                    }
+                    return;
+                }
                 const href = typeof options.href === 'string' ? options.href : '';
                 const scoped = href === '' ? undefined : Object.entries(this._extraHeadersFor(href)).find(([name]) => name.toLowerCase() === PROXY_AUTHORIZATION);
                 if (scoped !== undefined && through === undefined) (options.headers as Record<string, unknown>)[scoped[0]] = scoped[1];
