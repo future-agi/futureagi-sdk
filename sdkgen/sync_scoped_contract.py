@@ -260,9 +260,12 @@ def check_scopes(source: dict, source_raw: bytes, manifest: dict, yaml_raw: byte
                 if by_id != path.startswith(spec["path_prefix"]) or by_id != (scope == name):
                     raise ValueError(f"{name} scope mismatch: {entry['id']}")
             # A catalog entry in a scope's MCP group must name one of that group's product tools.
+            # A pinned scope's tool names come from the SDK baseline's record, not the product.
             if "product_group" in spec and group == spec["product_group"] and scope != name:
+                source_of_names = ("the product" if name in scopes
+                                   else f"the pinned x-contract-sources.{name} record in the SDK baseline")
                 raise ValueError(f"{name} scope mismatch: {entry['id']} is in MCP group {group}, "
-                                 f"but the product has no {group} tool of that name")
+                                 f"but {source_of_names} has no {group} tool of that name")
         if scope in scopes and method.lower() not in source["paths"].get(path, {}):
             raise ValueError(f"selected operation missing on product: {method} {path}")
         (in_scope[scope] if scope else existing).append(entry)

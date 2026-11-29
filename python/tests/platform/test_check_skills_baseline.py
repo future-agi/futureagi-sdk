@@ -120,7 +120,7 @@ def test_paired_mode_rejects_a_changed_unscoped_route(baseline):
         baseline.run("--paired", PAIRED, "--product-commit", PRODUCT)
 
 
-def test_paired_mode_requires_skills_synced_from_this_product_in_this_run(baseline):
+def test_paired_mode_requires_the_skills_record_to_name_the_product_commit(baseline):
     baseline.edit(_skills_synced_from("d" * 40))
     with pytest.raises(SystemExit, match="not synced from this product commit"):
         baseline.run("--paired", PAIRED, "--product-commit", PRODUCT)
@@ -130,6 +130,20 @@ def test_paired_mode_requires_skills_synced_from_this_product_in_this_run(baseli
 def test_paired_and_product_commit_go_together(baseline, argv):
     with pytest.raises(SystemExit, match="go together"):
         baseline.run(*argv)
+
+
+@pytest.mark.parametrize("paired, product, message", [
+    ("", "", "invalid SDK baseline commit"),
+    ("", PRODUCT, "invalid SDK baseline commit"),
+    (PAIRED, "", "invalid product commit"),
+    ("a" * 7, "b" * 7, "invalid SDK baseline commit"),
+    (PAIRED, "b" * 7, "invalid product commit"),
+])
+def test_paired_mode_needs_two_full_commits(baseline, paired, product, message):
+    # Checked before anything is read: an empty value must not fall back to the default mode.
+    baseline.edit(_skills_synced_from(PRODUCT))
+    with pytest.raises(SystemExit, match=message):
+        baseline.run("--paired", paired, "--product-commit", product)
 
 
 def test_the_committed_slice_records_every_scope_from_one_product_commit(baseline):
