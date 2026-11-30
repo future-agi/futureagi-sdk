@@ -1065,6 +1065,33 @@ def test_evidence_imports_and_epochs(client):
         refused_with(call, 403, error="fix_override_needs_person")
 
 
+def test_issue_epochs(client):
+    """Run Epoch from an Error Feed issue (product AgentFixIssueJobViewSet, the routes under
+    /simulate/api/agent-fix-issues/ that the epoch-group tools get_issue_epoch_plan,
+    list_issue_epochs, start_issue_epoch, get_issue_epoch, run_issue_epoch and stop_issue_epoch
+    call). A fresh standalone stack has no Error Feed issue: the product groups traces into one
+    only in its error analysis worker, which no public call reaches. So the list is the one call
+    that succeeds, empty, for an issue ID no project holds; every other call names ids that do not
+    exist and asserts the view's own refusal, agent_fix._not_found's 404 {"error": "not_found",
+    "message": "Not found"} (simulate/views/agent_fix.py). The view checks the fix_my_agent
+    entitlement first (AgentFixIssueJobViewSet.initial), so this body also shows it allowed, as
+    for the Epoch views above. Request bodies and queries are valid, so the serializer passes and
+    the view itself refuses."""
+    issue_epochs = client.simulation.issue_epochs
+    project, environment, job, case = (str(uuid.uuid4()) for _ in range(4))
+    cluster = _name("issue")
+    assert issue_epochs.list(cluster_ids=cluster).results == []
+    assert issue_epochs.list(cluster_ids=cluster, project_id=project).results == []
+    for call in (
+        lambda: issue_epochs.plan(cluster_id=cluster, project_id=project),
+        lambda: issue_epochs.start(cluster_id=cluster, project_id=project, environment_id=environment, member_ids=["trace-1"]),
+        lambda: issue_epochs.get(job),
+        lambda: issue_epochs.run(job, case_ids=[case], surfaces=["prompt"], budget_credits=1),
+        lambda: issue_epochs.stop(job),
+    ):
+        refused_with(call, 404, error="not_found", message="Not found")
+
+
 # The product checks the job's callback host against private hosts before it writes a job
 # (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
 # _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With

@@ -160,10 +160,11 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     coverage, problems = pc.live_coverage(entries)
     assert problems == []
     assert coverage["tracking"] == "pending-live-seeding"
-    assert sum(coverage["counts"].values()) == 19
+    assert sum(coverage["counts"].values()) == 25
     rows = coverage["operations"]
     # Every epoch-group operation succeeds live (the Epoch, candidate, evidence and Debug failures
-    # ones on state e2e.yml seeds in paired mode) except the two that cannot on an isolated stack.
+    # ones on state e2e.yml seeds in paired mode) except the two that cannot on an isolated stack,
+    # and the Epoch-from-issue operations other than list, which are refusal-only until seeded.
     assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
         "simulation.executions.insights.get",
         "simulation.executions.insights.start",
@@ -182,6 +183,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
         "simulation.epochs.retry",
         "simulation.epochs.candidates.patch",
         "simulation.epochs.candidates.make_default",
+        "simulation.issue_epochs.list",
     }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
         "simulation.environments.evidence_imports.draft", "simulation.epochs.candidates.open_pull_request"}
@@ -192,7 +194,7 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 17, "b": 0, "c": 2}
+    assert record["live_coverage"]["counts"] == {"a": 18, "b": 5, "c": 2}
 
 
 @pytest.mark.parametrize("edit, message", [
