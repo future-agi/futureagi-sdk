@@ -37,8 +37,10 @@ def test_legacy_dataset_adds_rows_and_an_evaluation(client):
             eval_template=EQUALS,
             required_keys_to_column_names={"text": "text", "expected_text": "expected_text"},
             model="turing_flash",
-            run=False,
+            run=True,
         )
+        # The server creates the evaluation's column in the same request when it runs (run=False only stores
+        # an inactive configuration, with no column to look up). equals is model-free.
         assert dataset.get_column_id("equals-check")
     finally:
         dataset.delete()
