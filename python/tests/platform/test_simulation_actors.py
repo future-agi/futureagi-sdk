@@ -13,9 +13,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from tests.platform.test_generator import CONTRACT, _with  # noqa: E402
-
 from sdkgen import generator as generate  # noqa: E402
+from tests.platform.test_generator import CONTRACT, _with  # noqa: E402
 
 BASE = "http://backend.test"
 ENV = "11111111-1111-4111-8111-11111111111a"

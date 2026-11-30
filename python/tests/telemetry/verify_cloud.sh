@@ -53,20 +53,18 @@ sdk_python() {
     # The SDK qualifies this optional adapter on Python 3.11 only.
     args+=(--ignore=tests/r3_l10/test_deepagents.py)
   fi
-  if [[ "$v" != 3.9 ]]; then
-    # traceAI declares Python >=3.10. Test the actual local wheel on 3.11/3.13.
-    uv pip install --python "$env/bin/python" "$ARTIFACTS"/fi_instrumentation_otel-*.whl || return
-  fi
+  # The SDK and traceAI declare Python >=3.10. Test the actual local wheel on every leg.
+  uv pip install --python "$env/bin/python" "$ARTIFACTS"/fi_instrumentation_otel-*.whl || return
   (cd "$SDK_ROOT/python" && "$env/bin/python" -m pytest tests -q "${args[@]}")
 }
-for v in 3.9 3.11 3.13; do
+for v in 3.10 3.11 3.13; do
   run "sdk-python-$v" sdk_python "$v"
   run "processor-budget-$v" "$ENVS/sdk-$v/bin/python" "$SDK_ROOT/python/tests/telemetry/bench_processor.py"
 done
 sdk_lint() {
   cd "$SDK_ROOT"
-  # Match the repository CI rule set and working directory; use Python 3.9 syntax.
-  "$ENVS/sdk-3.11/bin/ruff" check --isolated --target-version py39 \
+  # Match the repository CI rule set and working directory; use Python 3.10 syntax.
+  "$ENVS/sdk-3.11/bin/ruff" check --isolated --target-version py310 \
     --select E,F,W,I --ignore E501 python/fi/telemetry python/tests/telemetry \
     python/fi/__init__.py python/fi/context/client.py python/fi/context/source.py \
     python/fi/context/sessions.py python/fi/context/adapters/deepagents.py \

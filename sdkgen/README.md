@@ -408,7 +408,7 @@ By default, a Python response that still doesn't match gives you the raw JSON an
 
 ## Test coverage
 
-`python/tests/platform/test_all_operations_live.py` calls **every** catalog operation against a live backend. Its last test fails if any operation was never called, and prints what each one returned.
+`python/tests/platform/test_all_operations_live.py` and `test_all_operations_extended_live.py` together call **every** catalog operation against a live backend. Run them together (or the whole `python/tests/platform` directory): one coverage ledger is checked when the pytest session ends, after fixture teardown; it fails if an operation was not called, and prints what each one returned.
 
 Against a local `bin/install` backend:
 - Most operations succeed, and their responses validate strictly.
