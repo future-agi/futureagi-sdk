@@ -184,6 +184,7 @@ def seed_candidate():
         AgentVersion,
         HarnessAgentVersionRuntime,
     )
+    from simulate.services import agent_fix_engine
     from simulate.services.agent_fix_agents import VersionedSourceAgent
     from simulate.services.agent_fix_engine import _put, fix_object_key
     from simulate.services.agent_fix_runs import close_fix_run
@@ -204,7 +205,11 @@ def seed_candidate():
     if check != "passed":
         report = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version_id=version.id).preflight_report
         raise RuntimeError(f"candidate preflight {check}: {json.dumps(report, default=str)[:2000]}")
-    key = fix_object_key(ORGANIZATION.id, fix_run.id, "candidate-1.patch")
+    # The key add_candidate writes. A product that verifies candidate patches binds the key to the
+    # patch digest (_patch_key) and reads a bare "candidate-1.patch" as a legacy key it rebuilds from
+    # stored source archives, which this seed has none of. An older product names no digest.
+    patch_key = getattr(agent_fix_engine, "_patch_key", None)
+    key = patch_key(fix_run, 1, PATCH) if patch_key else fix_object_key(ORGANIZATION.id, fix_run.id, "candidate-1.patch")
     _put(key, PATCH, "text/x-diff")
     candidate = AgentFixCandidate.no_workspace_objects.create(
         fix_run=fix_run, attempt=1, agent_version=version, patch_object_key=key,
