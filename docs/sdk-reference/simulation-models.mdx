@@ -1,6 +1,6 @@
 ---
 title: "Simulation response models"
-description: "The 269 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 282 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.agents`, `client.simulation`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
@@ -34,6 +34,19 @@ The models returned by `client.agents`, `client.simulation`, importable from `fi
 | <span id="agentfixevalwarning">`AgentFixEvalWarning`</span> | `name: string`, `pass_rate: number`, `base_pass_rate: number`, `trials: integer`, `base_trials: integer` |
 | <span id="agentfixfailure">`AgentFixFailure`</span> | `code: string`, `message: string` |
 | <span id="agentfixflakyprotected">`AgentFixFlakyProtected`</span> | `key: string`, `name: string`, `sub_goal: string`, `passed: integer`, `runs: integer` |
+| <span id="agentfixissue">`AgentFixIssue`</span> | `cluster_id: string`, `project_id: string`, `title: string` |
+| <span id="agentfixissuebaseline">`AgentFixIssueBaseline`</span> | `run_id: string`, `state: string`, `scenarios: integer`, `completed_count: integer`, `failed_count: integer` |
+| <span id="agentfixissuedefaults">`AgentFixIssueDefaults`</span> | `surfaces:` [`AgentFixLaunchSurface`](#agentfixlaunchsurface)[], `budget_credits: integer`, `budget_credits_max: integer`, `max_minutes_max: integer`, `reply_latency_margin_pct: integer`, `cost_margin_pct: integer` |
+| <span id="agentfixissueenvironment">`AgentFixIssueEnvironment`</span> | `id: string`, `name: string` |
+| <span id="agentfixissueepoch">`AgentFixIssueEpoch`</span> | `id: string`, `number: integer`, `environment_id: string`, `state: string`, `step: string`, `failure_code: string`, `retryable: boolean`, `limited_validation: boolean`, `pull_request_url: string` |
+| <span id="agentfixissuejob">`AgentFixIssueJob`</span> | `id: string`, `phase: string`, `issue:` [`AgentFixIssue`](#agentfixissue), `environment:` [`AgentFixIssueEnvironment`](#agentfixissueenvironment), `sample:` [`AgentFixIssueSamplePick`](#agentfixissuesamplepick)[], `ending:` [`AgentFixFailure`](#agentfixfailure), `baseline:` [`AgentFixIssueBaseline`](#agentfixissuebaseline), `epoch:` [`AgentFixIssueEpoch`](#agentfixissueepoch), `created_at: string` |
+| <span id="agentfixissuejobdetail">`AgentFixIssueJobDetail`</span> | `id: string`, `phase: string`, `issue:` [`AgentFixIssue`](#agentfixissue), `environment:` [`AgentFixIssueEnvironment`](#agentfixissueenvironment), `sample:` [`AgentFixIssueSamplePick`](#agentfixissuesamplepick)[], `ending:` [`AgentFixFailure`](#agentfixfailure), `baseline:` [`AgentFixIssueBaseline`](#agentfixissuebaseline), `epoch:` [`AgentFixIssueEpoch`](#agentfixissueepoch), `created_at: string`, `evidence_import:` [`EvidenceImport`](#evidenceimport), `defaults:` [`AgentFixIssueDefaults`](#agentfixissuedefaults) |
+| <span id="agentfixissueplan">`AgentFixIssuePlan`</span> | `issue:` [`AgentFixIssue`](#agentfixissue), `environment:` [`AgentFixIssueEnvironment`](#agentfixissueenvironment), `blocked:` [`AgentFixFailure`](#agentfixfailure), `sample:` [`AgentFixIssueSample`](#agentfixissuesample), `open_job_id: string`, `issue_scenarios:` [`AgentFixIssueScenarios`](#agentfixissuescenarios), `defaults:` [`AgentFixIssueDefaults`](#agentfixissuedefaults), `ship:` [`AgentFixShipReadiness`](#agentfixshipreadiness) |
+| <span id="agentfixissuesample">`AgentFixIssueSample`</span> | `unit: string`, `picks:` [`AgentFixIssueSamplePick`](#agentfixissuesamplepick)[], `alternates:` [`AgentFixIssueSamplePick`](#agentfixissuesamplepick)[] |
+| <span id="agentfixissuesamplepick">`AgentFixIssueSamplePick`</span> | `member_id: string`, `unit: string`, `source_id: string`, `reason: string`, `started_at: string` |
+| <span id="agentfixissuescenarios">`AgentFixIssueScenarios`</span> | `held: integer`, `limit: integer` |
+| <span id="agentfixissuestatus">`AgentFixIssueStatus`</span> | `cluster_id: string`, `project_id: string`, `job:` [`AgentFixIssueJob`](#agentfixissuejob) |
+| <span id="agentfixissuestatuslist">`AgentFixIssueStatusList`</span> | `results:` [`AgentFixIssueStatus`](#agentfixissuestatus)[] |
 | <span id="agentfixlaunchblocked">`AgentFixLaunchBlocked`</span> | `code: string`, `message: string`, `cluster_id: string` |
 | <span id="agentfixlaunchdefaults">`AgentFixLaunchDefaults`</span> | `surfaces: string[]`, `budget_credits: integer`, `max_minutes: integer`, `allowed_models: string[]`, `agent_cost_metered: boolean`, `agent_calls_unmeasured: boolean`, `reply_latency_margin_pct: integer`, `cost_margin_pct: integer` |
 | <span id="agentfixlaunchenvironment">`AgentFixLaunchEnvironment`</span> | `id: string`, `name: string`, `version: integer` |

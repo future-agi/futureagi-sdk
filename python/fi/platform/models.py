@@ -310,6 +310,124 @@ class AgentFixFlakyProtected(_Model):
     runs: Optional[int] = Field(default=None)
 
 
+class AgentFixIssue(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['cluster_id', 'project_id'])
+    cluster_id: Optional[str] = Field(default=None)
+    project_id: Optional[str] = Field(default=None)
+    title: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueBaseline(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['completed_count', 'failed_count', 'run_id', 'scenarios', 'state'])
+    run_id: Optional[str] = Field(default=None)
+    state: Optional[str] = Field(default=None)
+    scenarios: Optional[int] = Field(default=None)
+    completed_count: Optional[int] = Field(default=None)
+    failed_count: Optional[int] = Field(default=None)
+
+
+class AgentFixIssueDefaults(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['budget_credits', 'budget_credits_max', 'cost_margin_pct', 'max_minutes_max', 'reply_latency_margin_pct', 'surfaces'])
+    surfaces: Optional[List[Optional[AgentFixLaunchSurface]]] = Field(default=None)
+    budget_credits: Optional[int] = Field(default=None)
+    budget_credits_max: Optional[int] = Field(default=None)
+    max_minutes_max: Optional[int] = Field(default=None)
+    reply_latency_margin_pct: Optional[int] = Field(default=None)
+    cost_margin_pct: Optional[int] = Field(default=None)
+
+
+class AgentFixIssueEnvironment(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueEpoch(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['environment_id', 'id', 'limited_validation', 'retryable', 'state'])
+    id: Optional[str] = Field(default=None)
+    number: Optional[int] = Field(default=None)
+    environment_id: Optional[str] = Field(default=None)
+    state: Optional[str] = Field(default=None)
+    step: Optional[str] = Field(default=None)  # one of: variations, reproduce, search, verify, done
+    failure_code: Optional[str] = Field(default=None)
+    retryable: Optional[bool] = Field(default=None)
+    limited_validation: Optional[bool] = Field(default=None)
+    pull_request_url: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueJob(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'id', 'phase', 'sample'])
+    id: Optional[str] = Field(default=None)
+    phase: Optional[str] = Field(default=None)  # one of: drafting, review, blocked, measuring, launched, ended
+    issue: Optional[AgentFixIssue] = Field(default=None)
+    environment: Optional[AgentFixIssueEnvironment] = Field(default=None)
+    sample: Optional[List[Optional[AgentFixIssueSamplePick]]] = Field(default=None)
+    ending: Optional[AgentFixFailure] = Field(default=None)
+    baseline: Optional[AgentFixIssueBaseline] = Field(default=None)
+    epoch: Optional[AgentFixIssueEpoch] = Field(default=None)
+    created_at: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueJobDetail(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'id', 'phase', 'sample'])
+    id: Optional[str] = Field(default=None)
+    phase: Optional[str] = Field(default=None)  # one of: drafting, review, blocked, measuring, launched, ended
+    issue: Optional[AgentFixIssue] = Field(default=None)
+    environment: Optional[AgentFixIssueEnvironment] = Field(default=None)
+    sample: Optional[List[Optional[AgentFixIssueSamplePick]]] = Field(default=None)
+    ending: Optional[AgentFixFailure] = Field(default=None)
+    baseline: Optional[AgentFixIssueBaseline] = Field(default=None)
+    epoch: Optional[AgentFixIssueEpoch] = Field(default=None)
+    created_at: Optional[str] = Field(default=None)
+    evidence_import: Optional[EvidenceImport] = Field(default=None)
+    defaults: Optional[AgentFixIssueDefaults] = Field(default=None)
+
+
+class AgentFixIssuePlan(_Model):
+    issue: Optional[AgentFixIssue] = Field(default=None)
+    environment: Optional[AgentFixIssueEnvironment] = Field(default=None)
+    blocked: Optional[AgentFixFailure] = Field(default=None)
+    sample: Optional[AgentFixIssueSample] = Field(default=None)
+    open_job_id: Optional[str] = Field(default=None)
+    issue_scenarios: Optional[AgentFixIssueScenarios] = Field(default=None)
+    defaults: Optional[AgentFixIssueDefaults] = Field(default=None)
+    ship: Optional[AgentFixShipReadiness] = Field(default=None)
+
+
+class AgentFixIssueSample(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['alternates', 'picks'])
+    unit: Optional[str] = Field(default=None)  # one of: call, session, trace
+    picks: Optional[List[Optional[AgentFixIssueSamplePick]]] = Field(default=None)
+    alternates: Optional[List[Optional[AgentFixIssueSamplePick]]] = Field(default=None)
+
+
+class AgentFixIssueSamplePick(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['member_id', 'reason', 'source_id', 'unit'])
+    member_id: Optional[str] = Field(default=None)
+    unit: Optional[str] = Field(default=None)  # one of: call, session, trace
+    source_id: Optional[str] = Field(default=None)
+    reason: Optional[str] = Field(default=None)  # one of: example, cited, recent
+    started_at: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueScenarios(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['held', 'limit'])
+    held: Optional[int] = Field(default=None)
+    limit: Optional[int] = Field(default=None)
+
+
+class AgentFixIssueStatus(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['cluster_id', 'project_id'])
+    cluster_id: Optional[str] = Field(default=None)
+    project_id: Optional[str] = Field(default=None)
+    job: Optional[AgentFixIssueJob] = Field(default=None)
+
+
+class AgentFixIssueStatusList(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['results'])
+    results: Optional[List[Optional[AgentFixIssueStatus]]] = Field(default=None)
+
+
 class AgentFixLaunchBlocked(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
     code: Optional[str] = Field(default=None)
@@ -5350,6 +5468,19 @@ AgentFixEpochIssue.model_rebuild()
 AgentFixEvalWarning.model_rebuild()
 AgentFixFailure.model_rebuild()
 AgentFixFlakyProtected.model_rebuild()
+AgentFixIssue.model_rebuild()
+AgentFixIssueBaseline.model_rebuild()
+AgentFixIssueDefaults.model_rebuild()
+AgentFixIssueEnvironment.model_rebuild()
+AgentFixIssueEpoch.model_rebuild()
+AgentFixIssueJob.model_rebuild()
+AgentFixIssueJobDetail.model_rebuild()
+AgentFixIssuePlan.model_rebuild()
+AgentFixIssueSample.model_rebuild()
+AgentFixIssueSamplePick.model_rebuild()
+AgentFixIssueScenarios.model_rebuild()
+AgentFixIssueStatus.model_rebuild()
+AgentFixIssueStatusList.model_rebuild()
 AgentFixLaunchBlocked.model_rebuild()
 AgentFixLaunchDefaults.model_rebuild()
 AgentFixLaunchEnvironment.model_rebuild()
@@ -5828,6 +5959,19 @@ __all__ = [
     'AgentFixEvalWarning',
     'AgentFixFailure',
     'AgentFixFlakyProtected',
+    'AgentFixIssue',
+    'AgentFixIssueBaseline',
+    'AgentFixIssueDefaults',
+    'AgentFixIssueEnvironment',
+    'AgentFixIssueEpoch',
+    'AgentFixIssueJob',
+    'AgentFixIssueJobDetail',
+    'AgentFixIssuePlan',
+    'AgentFixIssueSample',
+    'AgentFixIssueSamplePick',
+    'AgentFixIssueScenarios',
+    'AgentFixIssueStatus',
+    'AgentFixIssueStatusList',
     'AgentFixLaunchBlocked',
     'AgentFixLaunchDefaults',
     'AgentFixLaunchEnvironment',
