@@ -205,11 +205,24 @@ def seed_candidate():
     if check != "passed":
         report = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version_id=version.id).preflight_report
         raise RuntimeError(f"candidate preflight {check}: {json.dumps(report, default=str)[:2000]}")
-    # The key add_candidate writes. A product that verifies candidate patches binds the key to the
-    # patch digest (_patch_key) and reads a bare "candidate-1.patch" as a legacy key it rebuilds from
-    # stored source archives, which this seed has none of. An older product names no digest.
+    # The key add_candidate writes. A product that verifies candidate patches (verified_candidate_patch)
+    # binds the key to the patch digest with agent_fix_engine._patch_key, and reads a bare
+    # "candidate-1.patch" as a legacy key it rebuilds from stored source archives, which this seed has
+    # none of (409). The private helper is called on purpose, so the seed writes exactly the key the
+    # product reads. If a product verifies patches but the helper has gone (renamed), stop here rather
+    # than fall back to the bare key and fail later with a confusing 409. Only a product with neither
+    # (no verifier, so it reads the named key as stored) gets the bare key.
     patch_key = getattr(agent_fix_engine, "_patch_key", None)
-    key = patch_key(fix_run, 1, PATCH) if patch_key else fix_object_key(ORGANIZATION.id, fix_run.id, "candidate-1.patch")
+    verifies = hasattr(agent_fix_engine, "verified_candidate_patch")
+    if patch_key is not None:
+        key = patch_key(fix_run, 1, PATCH)
+    elif verifies:
+        raise RuntimeError(
+            "agent_fix_engine verifies candidate patches but has no _patch_key: update seed_epochs.py "
+            "to the product's digest-bound patch key"
+        )
+    else:
+        key = fix_object_key(ORGANIZATION.id, fix_run.id, "candidate-1.patch")
     _put(key, PATCH, "text/x-diff")
     candidate = AgentFixCandidate.no_workspace_objects.create(
         fix_run=fix_run, attempt=1, agent_version=version, patch_object_key=key,
