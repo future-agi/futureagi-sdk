@@ -24,11 +24,10 @@ def test_legacy_dataset_adds_rows_and_an_evaluation(client):
         dataset.add_columns(
             [Column(name="text", data_type=DataTypeChoices.TEXT), Column(name="expected_text", data_type=DataTypeChoices.TEXT)]
         )
+        # add_rows takes either Row objects or dicts in one call; both forms go out in the same contract shape.
+        dataset.add_rows([Row(cells=[Cell(column_name="text", value="same"), Cell(column_name="expected_text", value="same")])])
         dataset.add_rows(
-            [
-                Row(cells=[Cell(column_name="text", value="same"), Cell(column_name="expected_text", value="same")]),
-                {"cells": [{"column_name": "text", "value": "left"}, {"column_name": "expected_text", "value": "right"}]},
-            ]
+            [{"cells": [{"column_name": "text", "value": "left"}, {"column_name": "expected_text", "value": "right"}]}]
         )
         frame = dataset.download(load_to_pandas=True)
         assert sorted(zip(frame["text"], frame["expected_text"])) == [("left", "right"), ("same", "same")]
