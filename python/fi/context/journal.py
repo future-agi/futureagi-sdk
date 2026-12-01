@@ -147,7 +147,8 @@ class SafeProject:
                             "A local file exceeds its safe read limit.",
                             6,
                         )
-                    content = io.BufferedReader(raw).read(limit + 1)
+                    with io.BufferedReader(raw) as stream:
+                        content = stream.read(limit + 1)
                     if len(content) > limit:
                         raise InstallationError(
                             "file_too_large",
