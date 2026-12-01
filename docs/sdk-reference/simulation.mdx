@@ -3527,12 +3527,12 @@ List the Epochs of one environment, newest first, with each Epoch's state and li
 <CodeGroup>
 
 ```python Python
-for item in client.simulation.epochs.list(environment_id="your-environment-id"):
+for item in client.simulation.epochs.list():
     print(item)
 ```
 
 ```typescript TypeScript
-for await (const item of client.simulation.epochs.list({ environment_id: "your-environment-id" })) {
+for await (const item of client.simulation.epochs.list()) {
   console.log(item);
 }
 ```
@@ -3544,7 +3544,8 @@ for await (const item of client.simulation.epochs.list({ environment_id: "your-e
 ```python Python
 client.simulation.epochs.list(
     *,
-    environment_id: str,
+    environment_id: str | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     state: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -3553,10 +3554,13 @@ client.simulation.epochs.list(
 ```
 
 ```typescript TypeScript
-client.simulation.epochs.list(params: SimulationEpochsListParams, options?: RequestOptions): Pager<models.AgentFixRun>
+client.simulation.epochs.list(params: SimulationEpochsListParams = {}, options?: RequestOptions): Pager<models.AgentFixRun>
 
 export interface SimulationEpochsListParams {
-  environment_id: string;
+  /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
+  environment_id?: string | null;
+  /** Only the epochs whose environment's name or agent's name holds it. */
+  search?: string | null;
   limit?: number | null;
   /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
   state?: string | null;
@@ -3567,7 +3571,12 @@ export interface SimulationEpochsListParams {
 
 #### Parameters
 
-<ParamField query="environment_id" type="string" required />
+<ParamField query="environment_id" type="string" optional>
+  The environment whose epochs to list; left out, the epochs of every environment in the workspace.
+</ParamField>
+<ParamField query="search" type="string" optional>
+  Only the epochs whose environment's name or agent's name holds it.
+</ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="state" type="string" optional>
   Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
