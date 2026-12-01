@@ -130,6 +130,8 @@ Return one call (trial) of a run with its input, transcript, tool calls, checks 
 
 <ApiEndpoint method="GET" path="/simulate/v3/call-executions/{call_execution_id}/" />
 
+**MCP tool**: `get_call_execution`
+
 <CodeGroup>
 
 ```python Python
@@ -174,6 +176,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 For one trial (call) of a multi-agent app, return which of the app's participants (workers) did what, read from the traces the app sent. While the traces are still being collected it returns only pending and next_read_at (read again then); it returns None when the trial handed nothing to another agent.
 
 <ApiEndpoint method="GET" path="/simulate/v3/call-executions/{call_execution_id}/workers/" />
+
+**MCP tool**: `get_call_workers`
 
 <CodeGroup>
 
@@ -233,6 +237,8 @@ Return a simulation environment with its contract, world, scenarios and evaluati
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/" />
 
+**MCP tool**: `get_harness_environment`
+
 <CodeGroup>
 
 ```python Python
@@ -278,7 +284,7 @@ List simulation environments in the current workspace, optionally for one agent 
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_harness_environments`
 
 <CodeGroup>
 
@@ -387,6 +393,8 @@ Start one run of an environment for the chosen scenario keys (scenario_ids) and 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/run/" />
 
+**MCP tool**: `run_environment`
+
 <CodeGroup>
 
 ```python Python
@@ -457,6 +465,8 @@ Resolve the agent, environment and suite versions a run would pin, with warnings
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/run-plan/" />
 
+**MCP tool**: `get_environment_run_plan`
+
 <CodeGroup>
 
 ```python Python
@@ -524,6 +534,8 @@ Accept the cast as written for one policy point the builder could not model (pol
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actor-unresolved/accept/" />
 
+**MCP tool**: `accept_environment_actor_unresolved`
+
 <CodeGroup>
 
 ```python Python
@@ -578,6 +590,8 @@ export interface SimulationEnvironmentsActorsAcceptUnresolvedParams {
 Add one actor to the environment's draft; runs keep the saved version until simulation.environments.drafts.save saves the draft; new_id asks for the actor's id. Returns every actor.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actors/" />
+
+**MCP tool**: `create_environment_actor`
 
 <CodeGroup>
 
@@ -643,6 +657,8 @@ Take one actor out of the environment's draft; refused while a scenario includes
 
 <ApiEndpoint method="DELETE" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
 
+**MCP tool**: `delete_environment_actor`
+
 <CodeGroup>
 
 ```python Python
@@ -699,6 +715,8 @@ Return what one actor sees and may do, optionally in one scenario (scenario_key)
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
 
+**MCP tool**: `get_environment_actor`
+
 <CodeGroup>
 
 ```python Python
@@ -754,6 +772,8 @@ List an environment's actors (the people, systems and tools the agent works with
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/actors/" />
 
+**MCP tool**: `list_environment_actors`
+
 <CodeGroup>
 
 ```python Python
@@ -798,6 +818,8 @@ client.simulation.environments.actors.list(id: string, options?: RequestOptions)
 Replace the environment's actor limits in its draft (each a positive number, or None for no limit) and its actors' model; a limit left out takes the channel's default. Returns every actor.
 
 <ApiEndpoint method="PUT" path="/simulate/api/harness-environments/{id}/actor-limits/" />
+
+**MCP tool**: `set_environment_actor_limits`
 
 <CodeGroup>
 
@@ -853,6 +875,8 @@ export interface SimulationEnvironmentsActorsSetLimitsParams {
 Replace one actor in the environment's draft, as a whole record (actor) or as changes to it (changes); its id never changes. Returns every actor.
 
 <ApiEndpoint method="PUT" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
+
+**MCP tool**: `update_environment_actor`
 
 <CodeGroup>
 
@@ -922,6 +946,8 @@ Check a create, replace or removal (op) of one actor without writing anything; r
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actor-validation/" />
 
+**MCP tool**: `validate_environment_actor`
+
 <CodeGroup>
 
 ```python Python
@@ -990,6 +1016,8 @@ Return an environment's unsaved environment and suite drafts (with parent_id and
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/drafts/" />
 
+**MCP tool**: `list_environment_drafts`
+
 <CodeGroup>
 
 ```python Python
@@ -1035,6 +1063,8 @@ Return every change the open drafts make, with the decision on each, and the rev
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/drafts/review/" />
 
+**MCP tool**: `review_environment_drafts`
+
 <CodeGroup>
 
 ```python Python
@@ -1079,6 +1109,8 @@ client.simulation.environments.drafts.review(id: string, options?: RequestOption
 Save the named drafts together as new default versions (each needs expected_parent_id), or the candidates drafts.validate built once its validation is ready; where drafts.list says validation_required, a plain save is refused. The body's idempotency_key replays an earlier save.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/drafts/save/" />
+
+**MCP tool**: `save_environment_drafts`
 
 <CodeGroup>
 
@@ -1143,6 +1175,8 @@ export interface SimulationEnvironmentsDraftsSaveParams {
 Build candidate versions from the reviewed drafts and validate them; send expected_revisions (per piece, the draft revision from drafts.list) and the review_digest from drafts.review. It runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. Follow validation in drafts.list. While it is validating, read it again; on ready or check_unavailable, save the candidates with drafts.save; on retry, outdated or superseded, validate again; failed means the agent failed the check; unavailable means this environment cannot validate, so save the drafts themselves.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/drafts/validate/" />
+
+**MCP tool**: `validate_environment_drafts`
 
 <CodeGroup>
 
@@ -1963,6 +1997,8 @@ List one page, by scenario number, of the selected scenarios in one readiness bu
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/cases/" />
 
+**MCP tool**: `list_environment_readiness_cases`
+
 <CodeGroup>
 
 ```python Python
@@ -2041,6 +2077,8 @@ Return the run readiness of a pairing of agent, environment and suite versions (
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/" />
 
+**MCP tool**: `get_environment_readiness`
+
 <CodeGroup>
 
 ```python Python
@@ -2107,6 +2145,8 @@ Return the same run readiness report as readiness.get for a selection of scenari
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/capabilities/" />
 
+**MCP tool**: `get_environment_readiness_for_scenarios`
+
 <CodeGroup>
 
 ```python Python
@@ -2171,6 +2211,8 @@ List the version pairings certified on an environment, newest first, with the ex
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/history/" />
 
+**MCP tool**: `list_certified_pairings`
+
 <CodeGroup>
 
 ```python Python
@@ -2224,6 +2266,8 @@ export interface SimulationEnvironmentsReadinessHistoryParams {
 Validate a pairing of versions again (absent ones are the defaults) without a run; moves no default. A pairing not yet certified runs its check in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/capabilities/recheck/" />
+
+**MCP tool**: `recheck_environment_readiness`
 
 <CodeGroup>
 
@@ -2414,6 +2458,8 @@ Take one scenario (key) out of future runs, with an optional reason; its identit
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/{key}/archive/" />
 
+**MCP tool**: `archive_environment_scenario`
+
 <CodeGroup>
 
 ```python Python
@@ -2469,6 +2515,8 @@ export interface SimulationEnvironmentsScenariosArchiveParams {
 Return the seeded rows of one table of the world, to pick a real record for a scenario (key) whose starting record is missing. Writes nothing.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/{key}/records/" />
+
+**MCP tool**: `get_scenario_records`
 
 <CodeGroup>
 
@@ -2529,6 +2577,8 @@ Bring an archived scenario (key) back, at once when the saved suite still holds 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/{key}/restore/" />
 
+**MCP tool**: `restore_environment_scenario`
+
 <CodeGroup>
 
 ```python Python
@@ -2579,6 +2629,8 @@ List each distinct content of one scenario (key) across the environment's saved 
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/{key}/revisions/" />
 
+**MCP tool**: `list_scenario_revisions`
+
 <CodeGroup>
 
 ```python Python
@@ -2628,6 +2680,8 @@ Return the validation still running for the environment's default versions, if a
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/validate/running/" />
 
+**MCP tool**: `get_running_scenario_validation`
+
 <CodeGroup>
 
 ```python Python
@@ -2672,6 +2726,8 @@ client.simulation.environments.scenarios.runningValidation(id: string, options?:
 Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. Returns a job_id to follow with validation_status.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/validate/" />
+
+**MCP tool**: `validate_environment_scenarios`
 
 <CodeGroup>
 
@@ -2739,6 +2795,8 @@ export interface SimulationEnvironmentsScenariosValidateParams {
 Return where one scenario validation (job_id) got to, and whether it recorded its proofs.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/validate/" />
+
+**MCP tool**: `get_scenario_validation`
 
 <CodeGroup>
 
@@ -2916,6 +2974,8 @@ List an environment's saved agent, environment and suite versions, and which of 
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/" />
 
+**MCP tool**: `list_environment_versions`
+
 <CodeGroup>
 
 ```python Python
@@ -3075,6 +3135,8 @@ export interface SimulationEnvironmentsVersionsSetDefaultParams {
 Return the rules and files an environment version changed that scenarios cite, with the scenarios citing each.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/" />
+
+**MCP tool**: `get_environment_source_changes`
 
 <CodeGroup>
 
@@ -5279,6 +5341,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-jobs/{id}/scenarios/" />
+
+**MCP tool**: `list_harness_scenarios`
 
 <CodeGroup>
 
