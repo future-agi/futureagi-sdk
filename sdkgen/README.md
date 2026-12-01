@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers the paired product's 149 MCP tools (same names), the
+It covers the paired product's 182 MCP tools (same names), the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -454,14 +454,15 @@ SDK-only consumption and credential operations) share one immutable product comm
 Each record fingerprints the product OpenAPI, generated MCP manifest and `tools.yaml`.
 `other` identifies the SDK baseline slice, its byte hash, and the OpenAPI digest
 from which its unscoped operations originated. It may be a release slice, or a
-previous scoped slice whose scopes are all refreshed. The baseline here already
-contains SQL and Epoch; adding Skills does not change any non-Skills operation.
+previous scoped slice whose scopes are all refreshed. The baseline here is the SDK
+commit that maps the 33 simulation environment operations to their MCP tools; the
+sync refreshes SQL, Epoch and Skills and changes no other operation.
 
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=736a40097cd9edcc62a242ae20a58a9ffa17fefc
-sdk_baseline=c3515f6113eb0aaec9fbb28b7ffee198e373e2f9
+product_commit=1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b
+sdk_baseline=ea068e2a18e59aa7f37ea636a792ef876d66635e
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
 python sdkgen/generate.py
@@ -475,11 +476,11 @@ python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
-and auth schemes. Exact MCP name parity covers **all 149 tools** in both directions;
+and auth schemes. Exact MCP name parity covers **all 182 tools** in both directions;
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 149 tool names.
+unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 182 tool names.
 Before promotion to `main`, sync the full slice with `sync_contract.py` from a
 published backend release with exact MCP parity, update the pin to that release,
 and pass the pinned-image E2E job. A passing paired build is not a substitute.
