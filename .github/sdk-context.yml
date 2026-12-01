@@ -3,3 +3,7 @@ services:
   app:
     environment:
       SKILLS_CONTEXT_CONSUMPTION_ENABLED: "true"
+      # A coding agent's brief and attempt verdict (epochs.coding_agent_brief, .attempt_verdict)
+      # are off unless this is set (product tfc/settings/settings.py AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED);
+      # the live suite's test_epochs_live needs them on.
+      AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED: "true"

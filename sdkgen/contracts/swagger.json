@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "018da02e7ccd733437d63522f29a480d1827172e",
-      "openapi_sha256": "2d4855ac9485aed47615a67c9dfe6b2c24e29628f07ef261a544180c1db6b9db",
-      "mcp_sha256": "d094d5ec7a789fec53cf5b963707f56d379d03fa06bfa898c53d4f6138d4d958",
-      "tools_yaml_sha256": "9c92b12b1e639de641021ab3d9cdd71a5801d1913eb6da6bc3c2335164ae8c9f",
+      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
+      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
+      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
+      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "018da02e7ccd733437d63522f29a480d1827172e",
-      "openapi_sha256": "2d4855ac9485aed47615a67c9dfe6b2c24e29628f07ef261a544180c1db6b9db",
-      "mcp_sha256": "d094d5ec7a789fec53cf5b963707f56d379d03fa06bfa898c53d4f6138d4d958",
-      "tools_yaml_sha256": "9c92b12b1e639de641021ab3d9cdd71a5801d1913eb6da6bc3c2335164ae8c9f",
+      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
+      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
+      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
+      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -69,21 +69,27 @@
         "get_epoch_coding_agent_brief",
         "get_epoch_launch_options",
         "get_evidence_import",
+        "get_issue_epoch",
+        "get_issue_epoch_plan",
         "launch_epoch",
         "list_epochs",
         "list_evidence_imports",
+        "list_issue_epochs",
         "make_epoch_candidate_default",
         "open_epoch_candidate_pull_request",
         "retry_epoch",
         "run_debug_failures",
-        "stop_epoch"
+        "run_issue_epoch",
+        "start_issue_epoch",
+        "stop_epoch",
+        "stop_issue_epoch"
       ]
     },
     "skills": {
-      "backend_commit": "018da02e7ccd733437d63522f29a480d1827172e",
-      "openapi_sha256": "2d4855ac9485aed47615a67c9dfe6b2c24e29628f07ef261a544180c1db6b9db",
-      "mcp_sha256": "d094d5ec7a789fec53cf5b963707f56d379d03fa06bfa898c53d4f6138d4d958",
-      "tools_yaml_sha256": "9c92b12b1e639de641021ab3d9cdd71a5801d1913eb6da6bc3c2335164ae8c9f",
+      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
+      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
+      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
+      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -11057,6 +11063,251 @@
         ]
       }
     },
+    "/simulate/api/agent-fix-issues/": {
+      "parameters": [],
+      "get": {
+        "operationId": "simulate_api_agent-fix-issues_list",
+        "description": "Each named issue's newest job, for the issue list's epoch icon: one call per\npage of issues. Without ``project_id`` the ids are read in every project the\ncaller may read, so a page across projects is one call too; each result names\nits project.",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "cluster_ids",
+            "in": "query",
+            "description": "The issues' ids, comma-separated: one page of the issue list.",
+            "required": true,
+            "type": "string",
+            "minLength": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueStatusList"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      },
+      "post": {
+        "operationId": "simulate_api_agent-fix-issues_create",
+        "description": "Start Run Epoch from an issue: import the picked traces as evidence for the\nenvironment and ask its builder to draft them. One builder turn, billed as\nauthoring credits.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueCreate"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueJobDetail"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/simulate/api/agent-fix-issues/plan/": {
+      "parameters": [],
+      "get": {
+        "operationId": "simulate_api_agent-fix-issues_plan",
+        "description": "What Run Epoch on an issue shows before anything is drafted: the environment,\na sample of the issue's traces with why each was picked, and the launch form's\ndefaults. It reads the picked traces' roots once, and calls no model.",
+        "parameters": [
+          {
+            "name": "cluster_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "maxLength": 20,
+            "minLength": 1
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "environment_id",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "format": "uuid"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssuePlan"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/simulate/api/agent-fix-issues/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "get": {
+        "operationId": "simulate_api_agent-fix-issues_read",
+        "description": "Run Epoch from an Error Feed issue: plan it, start it from the picked traces,\nfollow it, run it after the review, and stop it before its epoch starts.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueJobDetail"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-response-validation": true
+      }
+    },
+    "/simulate/api/agent-fix-issues/{id}/run/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "post": {
+        "operationId": "simulate_api_agent-fix-issues_run",
+        "description": "Run Epoch after the review: the kept drafts join the environment's suite, and\nthe current version runs on the kept scenarios. The epoch starts from that run\nonce it finishes.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueRun"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueJobDetail"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/simulate/api/agent-fix-issues/{id}/stop/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "post": {
+        "operationId": "simulate_api_agent-fix-issues_stop",
+        "description": "Stop before the epoch starts: drafting is dropped, or the baseline canceled.\nA started epoch stops on its own route.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/EmptyRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixIssueJobDetail"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
     "/simulate/api/agent-fix-runs/": {
       "parameters": [],
       "get": {
@@ -20753,6 +21004,614 @@
           "title": "Runs",
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "AgentFixIssue": {
+      "required": [
+        "cluster_id",
+        "project_id",
+        "title"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixIssueBaseline": {
+      "required": [
+        "run_id",
+        "state",
+        "scenarios",
+        "completed_count",
+        "failed_count"
+      ],
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "title": "State",
+          "type": "string",
+          "minLength": 1
+        },
+        "scenarios": {
+          "title": "Scenarios",
+          "type": "integer"
+        },
+        "completed_count": {
+          "title": "Completed count",
+          "type": "integer"
+        },
+        "failed_count": {
+          "title": "Failed count",
+          "type": "integer"
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixIssueCreate": {
+      "required": [
+        "cluster_id",
+        "project_id",
+        "environment_id",
+        "member_ids"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "maxLength": 20,
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "environment_id": {
+          "title": "Environment id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "member_ids": {
+          "description": "The plan's picks after any swap: each pick's member_id.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "maxItems": 20,
+          "minItems": 1
+        }
+      }
+    },
+    "AgentFixIssueDefaults": {
+      "required": [
+        "surfaces",
+        "budget_credits",
+        "budget_credits_max",
+        "max_minutes_max",
+        "reply_latency_margin_pct",
+        "cost_margin_pct"
+      ],
+      "type": "object",
+      "properties": {
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixLaunchSurface"
+          }
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "type": "integer"
+        },
+        "budget_credits_max": {
+          "title": "Budget credits max",
+          "type": "integer"
+        },
+        "max_minutes_max": {
+          "title": "Max minutes max",
+          "type": "integer"
+        },
+        "reply_latency_margin_pct": {
+          "title": "Reply latency margin pct",
+          "type": "integer"
+        },
+        "cost_margin_pct": {
+          "title": "Cost margin pct",
+          "type": "integer"
+        }
+      }
+    },
+    "AgentFixIssueEnvironment": {
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "AgentFixIssueEpoch": {
+      "required": [
+        "id",
+        "number",
+        "environment_id",
+        "state",
+        "step",
+        "failure_code",
+        "retryable",
+        "limited_validation",
+        "pull_request_url"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "number": {
+          "title": "Number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "environment_id": {
+          "title": "Environment id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "state": {
+          "title": "State",
+          "type": "string",
+          "minLength": 1
+        },
+        "step": {
+          "title": "Step",
+          "type": "string",
+          "enum": [
+            "variations",
+            "reproduce",
+            "search",
+            "verify",
+            "done"
+          ],
+          "x-nullable": true
+        },
+        "failure_code": {
+          "title": "Failure code",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "retryable": {
+          "title": "Retryable",
+          "type": "boolean"
+        },
+        "limited_validation": {
+          "title": "Limited validation",
+          "type": "boolean"
+        },
+        "pull_request_url": {
+          "title": "Pull request url",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixIssueJob": {
+      "required": [
+        "id",
+        "phase",
+        "issue",
+        "environment",
+        "sample",
+        "ending",
+        "baseline",
+        "epoch",
+        "created_at"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string",
+          "enum": [
+            "drafting",
+            "review",
+            "blocked",
+            "measuring",
+            "launched",
+            "ended"
+          ]
+        },
+        "issue": {
+          "$ref": "#/definitions/AgentFixIssue"
+        },
+        "environment": {
+          "$ref": "#/definitions/AgentFixIssueEnvironment"
+        },
+        "sample": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueSamplePick"
+          }
+        },
+        "ending": {
+          "$ref": "#/definitions/AgentFixFailure"
+        },
+        "baseline": {
+          "$ref": "#/definitions/AgentFixIssueBaseline"
+        },
+        "epoch": {
+          "$ref": "#/definitions/AgentFixIssueEpoch"
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "AgentFixIssueJobDetail": {
+      "required": [
+        "id",
+        "phase",
+        "issue",
+        "environment",
+        "sample",
+        "ending",
+        "baseline",
+        "epoch",
+        "created_at",
+        "evidence_import",
+        "defaults"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string",
+          "enum": [
+            "drafting",
+            "review",
+            "blocked",
+            "measuring",
+            "launched",
+            "ended"
+          ]
+        },
+        "issue": {
+          "$ref": "#/definitions/AgentFixIssue"
+        },
+        "environment": {
+          "$ref": "#/definitions/AgentFixIssueEnvironment"
+        },
+        "sample": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueSamplePick"
+          }
+        },
+        "ending": {
+          "$ref": "#/definitions/AgentFixFailure"
+        },
+        "baseline": {
+          "$ref": "#/definitions/AgentFixIssueBaseline"
+        },
+        "epoch": {
+          "$ref": "#/definitions/AgentFixIssueEpoch"
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        },
+        "evidence_import": {
+          "$ref": "#/definitions/EvidenceImport"
+        },
+        "defaults": {
+          "$ref": "#/definitions/AgentFixIssueDefaults"
+        }
+      }
+    },
+    "AgentFixIssuePlan": {
+      "required": [
+        "issue",
+        "environment",
+        "blocked",
+        "sample",
+        "open_job_id",
+        "issue_scenarios",
+        "defaults",
+        "ship"
+      ],
+      "type": "object",
+      "properties": {
+        "issue": {
+          "$ref": "#/definitions/AgentFixIssue"
+        },
+        "environment": {
+          "$ref": "#/definitions/AgentFixIssueEnvironment"
+        },
+        "blocked": {
+          "$ref": "#/definitions/AgentFixFailure"
+        },
+        "sample": {
+          "$ref": "#/definitions/AgentFixIssueSample"
+        },
+        "open_job_id": {
+          "title": "Open job id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "issue_scenarios": {
+          "$ref": "#/definitions/AgentFixIssueScenarios"
+        },
+        "defaults": {
+          "$ref": "#/definitions/AgentFixIssueDefaults"
+        },
+        "ship": {
+          "$ref": "#/definitions/AgentFixShipReadiness"
+        }
+      }
+    },
+    "AgentFixIssueRun": {
+      "required": [
+        "surfaces",
+        "budget_credits",
+        "case_ids"
+      ],
+      "type": "object",
+      "properties": {
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "tools",
+              "settings",
+              "code"
+            ]
+          },
+          "minItems": 1
+        },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "default": []
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "type": "integer",
+          "maximum": 50000,
+          "minimum": 1
+        },
+        "max_minutes": {
+          "title": "Max minutes",
+          "type": "integer",
+          "maximum": 1440,
+          "minimum": 1
+        },
+        "allowed_models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 50
+        },
+        "reply_latency_margin_pct": {
+          "title": "Reply latency margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "cost_margin_pct": {
+          "title": "Cost margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "cost_limit_usd": {
+          "title": "Cost limit usd",
+          "type": "number",
+          "x-nullable": true
+        },
+        "case_ids": {
+          "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 20,
+          "minItems": 1
+        }
+      }
+    },
+    "AgentFixIssueSample": {
+      "required": [
+        "unit",
+        "picks",
+        "alternates"
+      ],
+      "type": "object",
+      "properties": {
+        "unit": {
+          "title": "Unit",
+          "type": "string",
+          "enum": [
+            "call",
+            "session",
+            "trace"
+          ],
+          "x-nullable": true
+        },
+        "picks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueSamplePick"
+          }
+        },
+        "alternates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueSamplePick"
+          }
+        }
+      }
+    },
+    "AgentFixIssueSamplePick": {
+      "required": [
+        "member_id",
+        "unit",
+        "source_id",
+        "reason",
+        "started_at"
+      ],
+      "type": "object",
+      "properties": {
+        "member_id": {
+          "title": "Member id",
+          "type": "string",
+          "minLength": 1
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string",
+          "enum": [
+            "call",
+            "session",
+            "trace"
+          ]
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "enum": [
+            "example",
+            "cited",
+            "recent"
+          ]
+        },
+        "started_at": {
+          "title": "Started at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "AgentFixIssueScenarios": {
+      "required": [
+        "held",
+        "limit"
+      ],
+      "type": "object",
+      "properties": {
+        "held": {
+          "title": "Held",
+          "type": "integer"
+        },
+        "limit": {
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixIssueStatus": {
+      "required": [
+        "cluster_id",
+        "project_id",
+        "job"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "job": {
+          "$ref": "#/definitions/AgentFixIssueJob"
+        }
+      }
+    },
+    "AgentFixIssueStatusList": {
+      "required": [
+        "results"
+      ],
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueStatus"
+          }
         }
       }
     },

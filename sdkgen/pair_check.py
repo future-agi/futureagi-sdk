@@ -150,7 +150,8 @@ BUCKETS = {"a", "b", "c"}
 def live_coverage(entries: list) -> tuple[dict | None, list[str]]:
     """The committed live coverage table, and what is wrong with it: it must name exactly
     the catalog's epoch-group operations, each in bucket a, b or c; a b entry carries the
-    "refusal-only until PR2 <tracking>" status and a c entry its reason."""
+    "refusal-only" status, the table names what the b entries wait for (`tracking`), and a c
+    entry carries its reason."""
     try:
         table = yaml.safe_load(COVERAGE.read_text())
     except (OSError, yaml.YAMLError) as exc:
@@ -172,10 +173,12 @@ def live_coverage(entries: list) -> tuple[dict | None, list[str]]:
         bucket = (row or {}).get("bucket")
         if bucket not in BUCKETS:
             problems.append(f"live coverage: {op} has bucket {bucket!r}, not a, b or c")
-        elif bucket == "b" and row.get("status") != f"refusal-only until PR2 {tracking}":
-            problems.append(f"live coverage: {op} is in bucket b without the status 'refusal-only until PR2 {tracking}'")
+        elif bucket == "b" and row.get("status") != "refusal-only":
+            problems.append(f"live coverage: {op} is in bucket b without the status 'refusal-only'")
         elif bucket == "c" and not row.get("reason"):
             problems.append(f"live coverage: {op} is in bucket c without a reason")
+    if any((row or {}).get("bucket") == "b" for row in operations.values()) and not tracking:
+        problems.append("live coverage: bucket b entries need the table's `tracking` to say what they wait for")
     counts = {bucket: sum(1 for row in operations.values() if (row or {}).get("bucket") == bucket) for bucket in sorted(BUCKETS)}
     return {"tracking": tracking, "counts": counts, "operations": operations}, problems
 

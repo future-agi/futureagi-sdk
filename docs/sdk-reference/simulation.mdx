@@ -1,9 +1,9 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 92 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 98 more."
 ---
 
-`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
 
 ## Methods
 
@@ -82,6 +82,12 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.executions.rerun_calls`](#simulationexecutionsrerun_calls) | Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only). |
 | [`simulation.executions.insights.get`](#simulationexecutionsinsightsget) | Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. |
 | [`simulation.executions.insights.start`](#simulationexecutionsinsightsstart) | Start Debug failures on a finished run (test execution), one analysis job per call. |
+| [`simulation.issue_epochs.get`](#simulationissue_epochsget) | Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started. |
+| [`simulation.issue_epochs.list`](#simulationissue_epochslist) | Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. |
+| [`simulation.issue_epochs.plan`](#simulationissue_epochsplan) | Return what an Epoch from an Error Feed issue starts with, before anything is drafted. |
+| [`simulation.issue_epochs.run`](#simulationissue_epochsrun) | Run an Epoch from an issue after the review. |
+| [`simulation.issue_epochs.start`](#simulationissue_epochsstart) | Start an Epoch from an Error Feed issue. |
+| [`simulation.issue_epochs.stop`](#simulationissue_epochsstop) | Stop an Epoch from an issue before its Epoch starts. |
 | [`simulation.jobs.adjust`](#simulationjobsadjust) | Send a correction to a builder job that is still authoring, applied at its next stage boundary (409 once authoring has finished); client_request_id deduplicates a resend. |
 | [`simulation.jobs.cancel`](#simulationjobscancel) | Request cancellation of a harness job (a build or a run). |
 | [`simulation.jobs.create`](#simulationjobscreate) | Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. |
@@ -4191,6 +4197,374 @@ client.simulation.executions.insights.start(testExecutionId: string, options?: R
 #### Returns
 
 [`TestExecutionDebugAnalysisResponse`](/docs/sdk/reference/simulation-models#testexecutiondebuganalysisresponse).
+
+## client.simulation.issue_epochs
+
+TypeScript: `client.simulation.issueEpochs`.
+
+### simulation.issue_epochs.get
+
+Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started.
+
+<ApiEndpoint method="GET" path="/simulate/api/agent-fix-issues/{id}/" />
+
+**MCP tool**: `get_issue_epoch`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.get("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.get("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.get(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssueJobDetail
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.get(id: string, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`AgentFixIssueJobDetail`](/docs/sdk/reference/simulation-models#agentfixissuejobdetail).
+
+### simulation.issue_epochs.list
+
+Return the newest Epoch from an issue of each named Error Feed issue, with its phase, baseline run and Epoch. Supply cluster_ids, the issues' IDs separated by commas; project_id keeps them to one project.
+
+<ApiEndpoint method="GET" path="/simulate/api/agent-fix-issues/" />
+
+**MCP tool**: `list_issue_epochs`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.list(cluster_ids="your-cluster-ids")
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.list({ cluster_ids: "your-cluster-ids" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.list(
+    *,
+    cluster_ids: str,
+    project_id: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssueStatusList
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.list(params: SimulationIssueEpochsListParams, options?: RequestOptions): Promise<models.AgentFixIssueStatusList>
+
+export interface SimulationIssueEpochsListParams {
+  /** The issues' ids, comma-separated: one page of the issue list. */
+  cluster_ids: string;
+  project_id?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField query="cluster_ids" type="string" required>
+  The issues' ids, comma-separated: one page of the issue list.
+</ParamField>
+<ParamField query="project_id" type="string" optional />
+
+#### Returns
+
+[`AgentFixIssueStatusList`](/docs/sdk/reference/simulation-models#agentfixissuestatuslist).
+
+### simulation.issue_epochs.plan
+
+Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch.
+
+<ApiEndpoint method="GET" path="/simulate/api/agent-fix-issues/plan/" />
+
+**MCP tool**: `get_issue_epoch_plan`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.plan(cluster_id="your-cluster-id", project_id="your-project-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.plan({
+  cluster_id: "your-cluster-id",
+  project_id: "your-project-id",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.plan(
+    *,
+    cluster_id: str,
+    project_id: str,
+    environment_id: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssuePlan
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.plan(params: SimulationIssueEpochsPlanParams, options?: RequestOptions): Promise<models.AgentFixIssuePlan>
+
+export interface SimulationIssueEpochsPlanParams {
+  cluster_id: string;
+  project_id: string;
+  environment_id?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField query="cluster_id" type="string" required />
+<ParamField query="project_id" type="string" required />
+<ParamField query="environment_id" type="string" optional />
+
+#### Returns
+
+[`AgentFixIssuePlan`](/docs/sdk/reference/simulation-models#agentfixissueplan).
+
+### simulation.issue_epochs.run
+
+Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
+
+<ApiEndpoint method="POST" path="/simulate/api/agent-fix-issues/{id}/run/" />
+
+**MCP tool**: `run_issue_epoch`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.run(
+    "your-id",
+    surfaces=[],
+    budget_credits=1,
+    case_ids=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.run("your-id", {
+  surfaces: [],
+  budget_credits: 1,
+  case_ids: [],
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.run(
+    id: str,
+    *,
+    surfaces: list[Literal['prompt', 'tools', 'settings', 'code']],
+    budget_credits: int,
+    case_ids: list[str],
+    locked_paths: list[str] | None | NotGiven = NOT_GIVEN,
+    max_minutes: int | None | NotGiven = NOT_GIVEN,
+    allowed_models: list[str] | None | NotGiven = NOT_GIVEN,
+    reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
+    cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
+    cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssueJobDetail
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail>
+
+export interface SimulationIssueEpochsRunParams {
+  surfaces: Array<"prompt" | "tools" | "settings" | "code">;
+  budget_credits: number;
+  case_ids: Array<string>;
+  locked_paths?: Array<string> | null;
+  max_minutes?: number | null;
+  allowed_models?: Array<string> | null;
+  reply_latency_margin_pct?: number | null;
+  cost_margin_pct?: number | null;
+  cost_limit_usd?: number | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="surfaces" type="string[]" required />
+<ParamField body="budget_credits" type="integer" required />
+<ParamField body="case_ids" type="string[]" required />
+<ParamField body="locked_paths" type="string[]" optional />
+<ParamField body="max_minutes" type="integer" optional />
+<ParamField body="allowed_models" type="string[]" optional />
+<ParamField body="reply_latency_margin_pct" type="integer" optional />
+<ParamField body="cost_margin_pct" type="integer" optional />
+<ParamField body="cost_limit_usd" type="number" optional />
+
+#### Returns
+
+[`AgentFixIssueJobDetail`](/docs/sdk/reference/simulation-models#agentfixissuejobdetail).
+
+### simulation.issue_epochs.start
+
+Start an Epoch from an Error Feed issue. It imports the picked traces, member_ids from get_issue_epoch_plan, as evidence for the environment, and its builder drafts a scenario for each. The builder calls models, so it may incur usage charges. Poll get_issue_epoch to review the drafts, then run_issue_epoch.
+
+<ApiEndpoint method="POST" path="/simulate/api/agent-fix-issues/" />
+
+**MCP tool**: `start_issue_epoch`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.start(
+    cluster_id="your-cluster-id",
+    project_id="your-project-id",
+    environment_id="your-environment-id",
+    member_ids=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.start({
+  cluster_id: "your-cluster-id",
+  project_id: "your-project-id",
+  environment_id: "your-environment-id",
+  member_ids: [],
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.start(
+    *,
+    cluster_id: str,
+    project_id: str,
+    environment_id: str,
+    member_ids: list[str],
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssueJobDetail
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.start(params: SimulationIssueEpochsStartParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail>
+
+export interface SimulationIssueEpochsStartParams {
+  cluster_id: string;
+  project_id: string;
+  environment_id: string;
+  member_ids: Array<string>;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="cluster_id" type="string" required />
+<ParamField body="project_id" type="string" required />
+<ParamField body="environment_id" type="string" required />
+<ParamField body="member_ids" type="string[]" required />
+
+#### Returns
+
+[`AgentFixIssueJobDetail`](/docs/sdk/reference/simulation-models#agentfixissuejobdetail).
+
+### simulation.issue_epochs.stop
+
+Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch.
+
+<ApiEndpoint method="POST" path="/simulate/api/agent-fix-issues/{id}/stop/" />
+
+**MCP tool**: `stop_issue_epoch`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.issue_epochs.stop("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.issueEpochs.stop("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.issue_epochs.stop(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixIssueJobDetail
+```
+
+```typescript TypeScript
+client.simulation.issueEpochs.stop(id: string, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`AgentFixIssueJobDetail`](/docs/sdk/reference/simulation-models#agentfixissuejobdetail).
 
 ## client.simulation.jobs
 

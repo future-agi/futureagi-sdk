@@ -20,12 +20,6 @@ from fi.datasets.types import (
     HuggingfaceDatasetConfig,
     Row,
 )
-try :
-    from fi.evals.evaluator import EvalInfoResponseHandler
-    from fi.evals.templates import EvalTemplate
-except ImportError:
-    logging.warning(f"ai-evaluation is not installed. Please install it to add evaluations to your dataset.")
-
 from fi.utils.constants import (
     DATASET_TEMP_FILE_PREFIX,
     DATASET_TEMP_FILE_SUFFIX,
@@ -234,6 +228,27 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
             message = response.text or f"HTTP error {response.status_code} with no descriptive message."
 
         raise error_cls(message)
+
+
+class EvalInfoResponseHandler(ResponseHandler[dict, None]):
+    """The ``result`` of an eval-template lookup (``get-evals``, ``eval/<id>``).
+
+    ``add_evaluation`` used to take this handler from the retired ai-evaluation package, so a
+    futureagi-only install could not add an evaluation at all.
+    """
+
+    @classmethod
+    def _parse_success(cls, response: Response) -> dict:
+        data = response.json()
+        if isinstance(data, dict) and "result" in data:
+            return data["result"]
+        raise DatasetError(f"Unexpected evaluation info response: {data}")
+
+    @classmethod
+    def _handle_error(cls, response: Response) -> None:
+        if response.status_code in (401, 403):
+            raise InvalidAuthError()
+        raise DatasetError(f"Failed to get evaluation info: {response.status_code}")
 
 
 class Dataset(APIKeyAuth):
@@ -550,12 +565,6 @@ class Dataset(APIKeyAuth):
         error_localizer: bool = False,
         kb_id: Optional[str] = None
         ) -> "Dataset":
-        try :
-            from fi.evals.evaluator import EvalInfoResponseHandler
-            from fi.evals.templates import EvalTemplate
-        except ImportError:
-            raise DatasetError("ai-evaluation is not installed. Please install it to add evaluations to your dataset.")
-
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset must be configured with an ID to add an evaluation.")
         if not name:
@@ -954,6 +963,21 @@ class Dataset(APIKeyAuth):
             response_handler=DatasetResponseHandler,
         )
 
+    @staticmethod
+    def _row_for_request(row: Row) -> Dict[str, Any]:
+        """A row as the add-rows contract takes it: an id and cells of ``column_name`` and ``value`` only.
+
+        The server refuses any other field (``Row.to_dict`` also carries a cell's ``column_id``,
+        ``row_id``, ``value_infos``, ``metadata``, ``status`` and ``failure_reason``, which describe a
+        stored cell, not a new one).
+        """
+        cells = []
+        for cell in row.cells:
+            if not cell.column_name:
+                raise DatasetValidationError("Each cell needs a column_name to be added to a dataset.")
+            cells.append({"column_name": cell.column_name, "value": cell.value})
+        return {"id": str(row.id), "cells": cells}
+
     def _add_rows(self, rows: List[Row], **kwargs) -> None:
         """Add rows to the dataset"""
         if not self.dataset_config or not self.dataset_config.id:
@@ -964,7 +988,7 @@ class Dataset(APIKeyAuth):
         if not all(isinstance(row, Row) for row in rows):
             raise DatasetValidationError("Each item in rows list must be a Row object for _add_rows.")
 
-        serialized_rows = [row.to_dict() for row in rows]
+        serialized_rows = [self._row_for_request(row) for row in rows]
 
         url = f"{self._base_url}/{Routes.dataset_add_rows.value.format(dataset_id=str(self.dataset_config.id))}"
         payload = {"rows": serialized_rows}
