@@ -50,7 +50,7 @@ def _authorization_holds_key(value: str) -> bool:
     parts = value.split(None, 1)
     scheme = parts[0].lower() if parts else ""
     rest = parts[1].strip() if len(parts) > 1 else ""
-    if scheme == "bearer":
+    if scheme in ("bearer", "context"):  # "Context <credential>" is ContextAuth's credential
         return bool(rest)
     if scheme == "basic":
         try:
