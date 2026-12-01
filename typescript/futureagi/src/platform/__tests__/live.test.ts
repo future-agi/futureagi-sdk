@@ -34,6 +34,61 @@ if (!configured && process.env.FI_E2E_REQUIRED) {
 }
 const live = configured ? describe : describe.skip;
 
+type SkillsDecision = {
+  configured: boolean;
+  baseRequired: boolean;
+  consumptionRequired: boolean;
+  baseReason: string;
+  consumptionReason: string;
+};
+
+function loadSkillsDecision(): SkillsDecision {
+  const contractPath = process.env.FI_PAIRED_PRODUCT_CONTRACT || undefined; // empty = unset, as in Python
+  const enabled = process.env.FI_PAIRED_SKILLS_ENABLED;
+  const ci = Boolean(process.env.FI_E2E_REQUIRED);
+  if (contractPath === undefined && enabled === undefined) {
+    if (ci) {
+      throw new Error("FI_E2E_REQUIRED is set but FI_PAIRED_PRODUCT_CONTRACT and FI_PAIRED_SKILLS_ENABLED are not exported");
+    }
+    const reason = "SKILLS DECISION UNAVAILABLE: developer run has no paired contract exports; set FI_PAIRED_PRODUCT_CONTRACT and FI_PAIRED_SKILLS_ENABLED to exercise Skills";
+    return { configured: false, baseRequired: false, consumptionRequired: false, baseReason: reason, consumptionReason: reason };
+  }
+  if (contractPath === undefined || enabled === undefined) {
+    throw new Error("Skills pairing requires both FI_PAIRED_PRODUCT_CONTRACT and FI_PAIRED_SKILLS_ENABLED");
+  }
+  if (enabled !== "true" && enabled !== "false") {
+    throw new Error("FI_PAIRED_SKILLS_ENABLED must be exactly 'true' or 'false'");
+  }
+
+  let contract: unknown;
+  try {
+    contract = JSON.parse(readFileSync(contractPath, "utf8")) as unknown;
+  } catch {
+    throw new Error(`cannot read FI_PAIRED_PRODUCT_CONTRACT (${contractPath})`);
+  }
+  const paths = contract && typeof contract === "object" && !Array.isArray(contract)
+    ? (contract as { paths?: unknown }).paths
+    : undefined;
+  if (paths === undefined || typeof paths !== "object" || paths === null || Array.isArray(paths)) {
+    throw new Error(`FI_PAIRED_PRODUCT_CONTRACT (${contractPath}) has no valid paths object`);
+  }
+  const baseRequired = Object.keys(paths).some((path) => path.startsWith("/model-hub/skills/"));
+  const consumptionRequired = baseRequired && enabled === "true";
+  const baseReason = baseRequired ? "SKILLS REQUIRED FROM PAIRED CONTRACT" : "SKILLS NOT IN PAIRED CONTRACT";
+  const consumptionReason = !baseRequired
+    ? baseReason
+    : consumptionRequired
+      ? "SKILLS CONSUMPTION ENABLED ON THIS STACK"
+      : "SKILLS CONSUMPTION NOT ENABLED ON THIS STACK";
+  return { configured: true, baseRequired, consumptionRequired, baseReason, consumptionReason };
+}
+
+// Decided once at load: an invalid CI configuration throws here and fails the suite.
+const skillsDecision = configured ? loadSkillsDecision() : undefined;
+if (skillsDecision) {
+  console.log(`Skills E2E decision: base=${skillsDecision.baseRequired ? "required" : "not required"}; consumption=${skillsDecision.consumptionRequired ? "required" : "not required"}; ${skillsDecision.consumptionReason}`);
+}
+
 const name = (prefix: string) => `sdk-ts-${prefix}-${randomUUID().slice(0, 8)}`;
 
 /** Call fn; resolve to null instead of throwing for the listed HTTP statuses. */
@@ -363,17 +418,6 @@ live("platform client against a live backend", () => {
     client = new Client({ strictResponses: true, timeout: 60_000 });
   });
 
-  // A product release from before Skills serves none of its routes. Only Django's own HTML 404
-  // page for GET /model-hub/skills/ means that; any other 404 fails, and any other answer runs
-  // the Skills cases (python/tests/platform/_skills_routes.py applies the same rule).
-  let skillsServed: Promise<boolean> | undefined;
-  const skillsRoutesServed = () => (skillsServed ??= client.request("GET", "/model-hub/skills/").then(() => true, (error: unknown) => {
-    if (!(error instanceof APIError)) throw error;
-    if (error.status !== 404) return true;
-    if (typeof error.body === "string" && /<(!doctype\s+html|html)[\s>]/i.test(error.body)) return false;
-    throw new Error(`GET /model-hub/skills/ answered a 404 that is not Django's page: ${JSON.stringify(error.body)}`);
-  }));
-
   test("context", async () => {
     const me = await client.account.whoami();
     expect(me.email).toBeTruthy();
@@ -627,11 +671,9 @@ live("platform client against a live backend", () => {
     }
   });
 
-  test.each(["skill", "agent_context"] as const)("%s: verified snapshot pagination, Unicode chunks and revocation", async (kind) => {
-    if (!(await skillsRoutesServed())) {
-      console.warn("SKILLS NOT SERVED: GET /model-hub/skills/ answered Django's 404 page; this product release has no Skills routes, so this Skills case is not exercised");
-      return;
-    }
+  // Not-required cases are registered as skipped (never a silent pass); the reason is logged above.
+  const consumptionCase = skillsDecision?.consumptionRequired ? test.each : test.skip.each;
+  consumptionCase(["skill", "agent_context"] as const)("%s: verified snapshot pagination, Unicode chunks and revocation", async (kind) => {
     const resourceName = name("consume");
     const entrypoint = kind === "skill" ? "SKILL.md" : "AGENTS.md";
     const text = kind === "skill"
