@@ -73,6 +73,18 @@ to the app**, `agent_read` means **Read by the agent**, and `declared` means
 kind explicitly; it never proves a file read. Fetches and connected-app delivery
 receipts are different evidence. No loads recorded does not mean unused.
 
+For a skill installed with `python -m fi.skills`, declare the installed copy:
+`declare_skill(installed=fi.skills.installed(project, "refund-policy"))`, or
+`declare_skill(installed=(project, "refund-policy"))`. Each call checks the
+project's ownership receipt against its lock file, then hashes every installed
+file of that skill and recomputes the bundle digest. When everything matches, it
+records a `declared` load with the installed identity (`fi.skill.load.via=lock`).
+When a file was changed, removed or added under the skill's directory, it records a
+failed load with `error.type=local_modification` and no skill identity. A project
+without an ownership receipt, a lock that does not match it, or a skill the project
+does not own records nothing. Unsupported input is logged once at debug level and is
+never raised into the application.
+
 The two primary controls are `FI_SKILLS_TRACING=off` and
 `configure(skills_tracing="off")`; programmatic configuration wins. `on` is the
 default. `load_only` records load spans without current-span enrichment, a trace
