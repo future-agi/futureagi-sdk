@@ -162,6 +162,7 @@ jobs:
             deploy/clickhouse
             deploy/standalone/clickhouse
             futureagi/.ci
+            api_contracts/openapi
           fetch-depth: 1
 
       - name: Boot the Standalone stack
@@ -366,6 +367,40 @@ jobs:
             sleep 5
           done
           echo "backend healthy after ${SECONDS}s"
+
+      - name: Export the Skills inputs for the SDK live suites
+        # Every mode: the contract of the checked-out product (paired commit,
+        # or the release stack for pinned/latest) and the running app's
+        # effective SKILLS_CONTEXT_CONSUMPTION_ENABLED decide which Skills
+        # cases are required (python/tests/platform/_skills_routes.py).
+        working-directory: future-agi
+        run: |
+          set -euo pipefail
+          contract="$GITHUB_WORKSPACE/future-agi/api_contracts/openapi/swagger.json"
+          if [[ ! -r "$contract" ]]; then
+            echo "::error::product contract is missing or unreadable: $contract"
+            exit 1
+          fi
+          # exec targets the already booted project; it does not recreate app.
+          compose=(docker compose --env-file e2e/stack/standalone-e2e.env -f docker-compose.yml -f e2e/stack/docker-compose.standalone-e2e.yml -p futureagi-e2e-standalone)
+          # getattr: a release from before Skills has no such setting (= off).
+          out=$("${compose[@]}" exec -T -w /app/backend app python -c \
+            "import django; django.setup(); from django.conf import settings; print('skills-consumption=' + ('true' if getattr(settings, 'SKILLS_CONTEXT_CONSUMPTION_ENABLED', False) else 'false'))")
+          enabled=$(printf '%s\n' "$out" | tr -d '\r' | sed -n 's/^skills-consumption=\(true\|false\)$/\1/p' | tail -n 1)
+          if [[ -z "$enabled" ]]; then
+            echo "::error::could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED from the running app"
+            exit 1
+          fi
+          # This workflow's stack always enables consumption (.github/sdk-context.yml),
+          # so a contract that serves it with the flag reading false is a broken stack.
+          serves=$(python3 -c 'import json, sys; paths = json.load(open(sys.argv[1]))["paths"]; print("true" if any(p.startswith("/model-hub/skills/consumption/") for p in paths) else "false")' "$contract")
+          if [[ "$serves" == true && "$enabled" != true ]]; then
+            echo "::error::the product contract serves Skills consumption but the running app reads SKILLS_CONTEXT_CONSUMPTION_ENABLED=$enabled; .github/sdk-context.yml sets it to true, so this stack is misconfigured"
+            exit 1
+          fi
+          echo "FI_PAIRED_PRODUCT_CONTRACT=$contract" >> "$GITHUB_ENV"
+          echo "FI_PAIRED_SKILLS_ENABLED=$enabled" >> "$GITHUB_ENV"
+          echo "SDK Skills inputs: contract=$contract, consumption=$enabled"
 
       - name: Provision the standalone SQL fixture
         working-directory: future-agi
