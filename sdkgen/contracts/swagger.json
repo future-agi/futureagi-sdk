@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
-      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
-      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
-      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
+      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
+      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
+      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
+      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
-      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
-      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
-      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
+      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
+      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
+      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
+      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -86,10 +86,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "736a40097cd9edcc62a242ae20a58a9ffa17fefc",
-      "openapi_sha256": "2835fe5394533eba8cec129af527626994841acefcfbd8ccaa63e595b1793d89",
-      "mcp_sha256": "d1a0a03b5bc2afcfc1bcd13a7522d68a9a0949e6fd90455615f20f94c98fc16f",
-      "tools_yaml_sha256": "bd83bc074da7d7ce11ec28dd8ee25eb34210bb4c458656991972be7e60957d7e",
+      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
+      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
+      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
+      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -107,8 +107,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "c3515f6113eb0aaec9fbb28b7ffee198e373e2f9",
-      "slice_sha256": "9bc1f42d4fe5e86799c2bcab070ec1a787740fb34a5c769b5246c9e641b76dd9",
+      "sdk_commit": "ea068e2a18e59aa7f37ea636a792ef876d66635e",
+      "slice_sha256": "d22b6d2bab29e5f1d0e470faceac61d9937e250a0ca5877e7223215d5ffd6e29",
       "openapi_sha256": "8461363f8a3edeb8eff0dd3d9fe618bed0a69a6ed7e78ec6c910159afb0bae6b"
     }
   },
@@ -11312,14 +11312,24 @@
       "parameters": [],
       "get": {
         "operationId": "simulate_api_agent-fix-runs_list",
-        "description": "A user's epochs: start one from a finished run, follow it, stop it,\nand ship its winner: the environment's default, or a GitHub pull request.",
+        "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
         "parameters": [
           {
             "name": "environment_id",
             "in": "query",
-            "required": true,
+            "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+            "required": false,
             "type": "string",
             "format": "uuid"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Only the epochs whose environment's name or agent's name holds it.",
+            "required": false,
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
           },
           {
             "name": "page",
@@ -22092,6 +22102,33 @@
         }
       }
     },
+    "AgentFixListEnvironment": {
+      "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+      "required": [
+        "id",
+        "name",
+        "agent_type"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_type": {
+          "title": "Agent type",
+          "description": "``voice`` or ``chat``.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "AgentFixMakeDefault": {
       "required": [
         "outcome"
@@ -22820,7 +22857,9 @@
         "previous",
         "total_pages",
         "current_page",
-        "results"
+        "results",
+        "environment_counts",
+        "environments"
       ],
       "type": "object",
       "properties": {
@@ -22852,6 +22891,21 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/AgentFixRun"
+          }
+        },
+        "environment_counts": {
+          "title": "Environment counts",
+          "description": "For each environment on this page, by id, how many of the listed epochs it has across every page.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "environments": {
+          "description": "Every environment in the workspace that has an epoch, newest first, whatever the page, state or search: what a filter by environment offers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixListEnvironment"
           }
         }
       }
