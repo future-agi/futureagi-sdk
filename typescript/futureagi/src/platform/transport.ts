@@ -4,7 +4,7 @@
 import { APIConnectionError, APIError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
-import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
+import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
 
 /** What generated code passes in for each call (emitted from the catalog). */
 export interface Operation {
@@ -411,7 +411,9 @@ export class Transport {
       if (config.apiKey !== undefined || config.secretKey !== undefined) throw new Error("auth cannot be combined with apiKey or secretKey");
       const url = new URL(config.baseUrl);
       if (url.username || url.password) throw new Error("explicit auth does not allow URL credentials");
-      this.config = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
+      const copy = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
+      // The copy keeps the "caller gave no fetch" mark, so a keyed plain-http request takes the direct route.
+      this.config = usesRuntimeFetch(config) ? markRuntimeFetch(copy) : copy;
     } else if (!config.apiKey || !config.secretKey) {
       throw new Error("apiKey and secretKey are required without auth");
     }
