@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import errno
+import io
 import json
 import os
 import stat
@@ -133,18 +134,20 @@ class SafeProject:
                             "destination_forbidden",
                             "A destination is not a single-link regular file.",
                         )
-                    stream = os.fdopen(fd, "rb")
+                    # FileIO adopts the descriptor only once it is built; on failure the
+                    # descriptor is still ours to close, and closed exactly once.
+                    raw = io.FileIO(fd, "rb")
                 except BaseException:
                     os.close(fd)
                     raise
-                with stream:
+                with raw:
                     if info.st_size > limit:
                         raise InstallationError(
                             "file_too_large",
                             "A local file exceeds its safe read limit.",
                             6,
                         )
-                    content = stream.read(limit + 1)
+                    content = io.BufferedReader(raw).read(limit + 1)
                     if len(content) > limit:
                         raise InstallationError(
                             "file_too_large",

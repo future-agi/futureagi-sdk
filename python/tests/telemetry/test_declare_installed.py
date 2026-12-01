@@ -172,17 +172,19 @@ def test_tracing_off_reads_nothing(tracing, tmp_path, monkeypatch):
     assert loads(exporter) == []
 
 
-def _replace_owned_file(path, kind):
+def _replace_owned_file(project, path, kind):
+    # Identical bytes outside the skill's directory, so only the link itself differs.
+    content = path.read_bytes()
     path.unlink()
     if kind == "directory":
         path.mkdir()
     elif kind == "symlink":
-        target = path.parent / "elsewhere.md"
-        target.write_bytes(b"Refunds within 30 days.\n")
-        path.symlink_to(target.name)
+        target = project / "elsewhere.md"
+        target.write_bytes(content)
+        path.symlink_to(target)
     else:
-        source = path.parent.parent / "hardlink-source.md"
-        source.write_bytes(b"Refunds within 30 days.\n")
+        source = project / "hardlink-source.md"
+        source.write_bytes(content)
         os.link(source, path)
 
 
@@ -190,7 +192,7 @@ def _replace_owned_file(path, kind):
 def test_owned_path_that_is_not_a_regular_file_is_a_local_modification(tracing, tmp_path, kind):
     tracer, exporter, _ = tracing
     project = write_project(tmp_path, next(v for v in VECTORS if v["name"] == "claude-code-match"))
-    _replace_owned_file(project / ".claude/skills/refund/reference/policy.md", kind)
+    _replace_owned_file(project, project / ".claude/skills/refund/reference/policy.md", kind)
     fds = Path("/proc/self/fd")
     before = len(list(fds.iterdir())) if fds.is_dir() else None
     with tracer.start_as_current_span("request"):
