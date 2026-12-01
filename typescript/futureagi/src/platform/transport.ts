@@ -85,7 +85,7 @@ export interface RequestOptions {
 export function withIdempotencyKey(options: RequestOptions | undefined, key: string | undefined): RequestOptions {
   const headers: Record<string, string> = {};
   let given: string | undefined;
-  for (const [name, value] of Object.entries(options?.headers ?? {})) {
+  for (const [name, value] of Object.entries(flattenHeaders([options?.headers]))) {
     if (name.toLowerCase() === "idempotency-key") given = value;
     else headers[name] = value;
   }
@@ -149,7 +149,7 @@ function mergeHeaders(...layers: Array<Record<string, string> | undefined>): Rec
 /** Merge generated allowlisted headers without replacing a caller's operation/lease identity. */
 export function operationOptions(options: RequestOptions | undefined, headers: Record<string, unknown>, required: string[] = []): RequestOptions {
   const { headers: perCall, resolutionId, idempotencyKey, ...rest } = options ?? {};
-  let merged = { ...perCall };
+  let merged: Record<string, string> = flattenHeaders([perCall]);
   for (const [name, value] of Object.entries(headers)) {
     if (!OPERATION_HEADERS.has(name.toLowerCase())) throw new Error("operation headers may only carry idempotency or resolution IDs");
     if (value === undefined || value === null) {
@@ -436,9 +436,13 @@ export class Transport {
   private attemptHeaders(options?: RequestOptions, pinnedIdentity?: Record<string, string>): Record<string, string> {
     // Materialize getters only once per attempt. On replay even the *absence* of
     // an identity header is pinned; only ordinary headers are read again.
-    const snapshot = (layer: Record<string, string> = {}) => Object.fromEntries(Object.keys(layer)
-      .filter(name => !pinnedIdentity || !OPERATION_HEADERS.has(name.toLowerCase()))
-      .map(name => [name, layer[name]]));
+    // A layer may be given as `Headers`, a `Map` or [name, value] pairs at runtime; read each as headers.
+    const snapshot = (layer: unknown = {}) => {
+      const flat = flattenHeaders([layer]);
+      return Object.fromEntries(Object.keys(flat)
+        .filter(name => !pinnedIdentity || !OPERATION_HEADERS.has(name.toLowerCase()))
+        .map(name => [name, flat[name]]));
+    };
     const defaults = snapshot(this.config.defaultHeaders);
     const perCall = snapshot(options?.headers);
     this.validateHeaders(defaults);
