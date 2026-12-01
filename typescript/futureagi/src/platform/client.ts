@@ -7,6 +7,7 @@
 //   - Per call: `client.datasets.get(id, { timeout: 5000, headers: { ... } })`.
 
 import { API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url } from "../utils/constants";
+import { markRuntimeFetch } from "../utils/plain-http";
 import { createResources, ResourceClasses, Resources } from "./resources";
 import { Auth, FetchLike, Operation, RequestArgs, RequestOptions, ResolvedConfig, Transport } from "./transport";
 
@@ -29,6 +30,8 @@ export interface ClientOptions {
   defaultHeaders?: Record<string, string>;
   /** Validate responses from generated operations with a strict wire contract. Default: false. */
   strictResponses?: boolean;
+  /** Send keyed requests over plain http to hosts that are not loopback (also FI_ALLOW_INSECURE_HTTP=1). */
+  allowInsecureHttp?: boolean;
   /** Replace the global `fetch` (tests, proxies, custom agents). */
   fetch?: FetchLike;
   /** Replace or add resource classes: `{ datasets: MyDatasets }`. */
@@ -52,7 +55,7 @@ function resolveConfig(config: ClientConfig): ResolvedConfig {
   if (!fetchImpl) {
     throw new Error("no global fetch: pass `fetch` in the client config (Node >= 18 has one)");
   }
-  return {
+  const resolved: ResolvedConfig = {
     apiKey,
     secretKey,
     auth: config.auth,
@@ -62,8 +65,11 @@ function resolveConfig(config: ClientConfig): ResolvedConfig {
     maxRetries: config.maxRetries ?? 2,
     defaultHeaders: config.defaultHeaders,
     strictResponses: config.strictResponses ?? false,
+    allowInsecureHttp: config.allowInsecureHttp,
     fetch: fetchImpl,
   };
+  // Without a fetch from the caller, keyed plain-http requests that are sent go straight to their host (see transport).
+  return config.fetch === undefined ? markRuntimeFetch(resolved) : resolved;
 }
 
 /**

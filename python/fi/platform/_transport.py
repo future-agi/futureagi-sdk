@@ -16,6 +16,8 @@ from urllib.parse import quote
 import httpx
 from pydantic import TypeAdapter, ValidationError
 
+from fi.utils import _http_guard as _guard
+
 from ._errors import (
     APIConnectionError,
     APIError,
@@ -249,6 +251,7 @@ class Config:
     strict_responses: bool = False
     default_headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
     auth: Optional[Auth] = None
+    allow_insecure_http: Optional[bool] = None
 
     def __post_init__(self) -> None:
         if self.auth is not None:
@@ -416,6 +419,20 @@ def _check_page(op: Operation, data: Any, strict: bool) -> Any:
     return data
 
 
+def _check_send(config: Config, url: str, headers: Mapping[str, str], client: Any, owned: bool) -> None:
+    """Refuse a request that carries a key over plain http unless it is to loopback or opted in; a client the caller
+    supplied must not be able to route it through a proxy. A caller's client that answers in the process (such as
+    ``httpx.MockTransport``) makes no connection and is not judged.
+
+    Each request is judged twice: as written, before httpx rewrites the host (IDNA, IPv4 forms), and as the client
+    built it, with its URL merged onto the client's ``base_url`` and its headers holding the client's defaults. The
+    proxy is the one the client picks for that URL (its environment proxies, ``NO_PROXY`` and ``trust_env``)."""
+    if not owned and _guard.in_process_transport(client, url):
+        return
+    if _guard.requires_direct(url, _guard.carries_key(headers), config.allow_insecure_http, ValueError) and not owned:
+        _guard.refuse_proxied_client(client, url, ValueError)
+
+
 def _backoff(attempt: int, response: httpx.Response | None) -> float:
     retry_after = response.headers.get("retry-after") if response is not None else None
     if retry_after:
@@ -434,7 +451,7 @@ class SyncTransport:
         self._owns_http = http_client is None
         # Redirects are followed here, not by httpx: only to the client's own origin (see _follow_redirect).
         # Every request also says so itself, because a caller's client may have follow_redirects=True.
-        self._http = http_client or httpx.Client(follow_redirects=False)
+        self._http = http_client or httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
         config.validate_http_client(self._http)
 
     def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
@@ -445,8 +462,11 @@ class SyncTransport:
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
+            _check_send(self.config, url, headers, self._http, self._owns_http)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
             try:
-                response = self._http.request(method, url, params=_clean(query), headers=headers, timeout=timeout, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}), **payload)
+                response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
                 if _can_retry(op, None, attempt, retries):
                     time.sleep(_backoff(attempt, None))
@@ -498,7 +518,7 @@ class AsyncTransport:
     def __init__(self, config: Config, http_client: httpx.AsyncClient | None = None) -> None:
         self.config = config
         self._owns_http = http_client is None
-        self._http = http_client or httpx.AsyncClient(follow_redirects=False)
+        self._http = http_client or httpx.AsyncClient(follow_redirects=False, mounts=_guard.direct_async_mounts())
         config.validate_http_client(self._http)
 
     async def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
@@ -508,8 +528,11 @@ class AsyncTransport:
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
+            _check_send(self.config, url, headers, self._http, self._owns_http)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
             try:
-                response = await self._http.request(method, url, params=_clean(query), headers=headers, timeout=timeout, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}), **payload)
+                response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
                 if _can_retry(op, None, attempt, retries):
                     await asyncio.sleep(_backoff(attempt, None))
