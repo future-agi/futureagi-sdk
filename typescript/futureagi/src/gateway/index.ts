@@ -64,6 +64,7 @@ export { createHeaders } from "./gateway-config";
 export { Stream, StreamManager, ChunkAccumulator } from "./streaming";
 export type { StreamEvent } from "./stream-events";
 export type { StreamHooks } from "./streaming";
+export type { Uploadable } from "./upload";
 
 // ---------------------------------------------------------------------------
 // Session

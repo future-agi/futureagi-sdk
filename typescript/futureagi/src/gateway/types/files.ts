@@ -1,4 +1,5 @@
 import type { AgentCCMetadata } from "./shared";
+import type { Uploadable } from "../upload";
 
 export interface FileObject {
   id: string;
@@ -19,7 +20,7 @@ export interface FileList {
 }
 
 export interface FileUploadParams {
-  file: Blob | Buffer | ArrayBuffer;
+  file: Uploadable;
   purpose: string;
   extra_headers?: Record<string, string>;
   [key: string]: unknown;

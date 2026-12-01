@@ -352,3 +352,19 @@ describe("middleware", () => {
     expect(calls[0].init.body).toBeInstanceOf(FormData);
   });
 });
+
+describe("file uploads", () => {
+  it("bytes given as a Buffer, Uint8Array or ArrayBuffer are sent as the file, not as text", async () => {
+    const { fetch, calls } = fakeFetch(() => json({ id: "file-1", object: "file", text: "hi" }));
+    const client = new AgentCC({ apiKey: "k", baseUrl: "http://gw.test", fetch });
+    const bytes = new Uint8Array([0, 255, 16, 32]);
+    await client.files.create({ file: Buffer.from(bytes), purpose: "batch" });
+    await client.files.create({ file: bytes.buffer, purpose: "batch" });
+    await client.audio.transcriptions.create({ file: bytes, model: "whisper-1" });
+    for (const call of calls) {
+      const part = (call.init.body as FormData).get("file");
+      expect(part).toBeInstanceOf(Blob);
+      expect(Array.from(new Uint8Array(await (part as Blob).arrayBuffer()))).toEqual([0, 255, 16, 32]);
+    }
+  });
+});

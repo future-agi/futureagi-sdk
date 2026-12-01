@@ -1,4 +1,5 @@
 import type { AgentCCMetadata } from "./shared";
+import type { Uploadable } from "../upload";
 
 export interface Transcription {
   text: string;
@@ -21,7 +22,7 @@ export interface Translation {
 }
 
 export interface TranscriptionCreateParams {
-  file: Blob | Buffer | ArrayBuffer;
+  file: Uploadable;
   model: string;
   language?: string;
   prompt?: string;
@@ -33,7 +34,7 @@ export interface TranscriptionCreateParams {
 }
 
 export interface TranslationCreateParams {
-  file: Blob | Buffer | ArrayBuffer;
+  file: Uploadable;
   model: string;
   prompt?: string;
   response_format?: "json" | "text" | "srt" | "verbose_json" | "vtt";

@@ -20,6 +20,9 @@ Changes from upstream:
   - error messages ignored the gateway's `{"error": {"message": ...}}` body, so every failure read
     "Request failed with status N"; `{"error": "text"}` and `{"detail"}` are read too. A non-JSON
     error body (a proxy's HTML 502) lost its text because the body was read twice;
+  - a file given as a `Buffer` or `ArrayBuffer` (files, transcriptions, translations) was written
+    into the form as text; it is sent as the file's bytes. The parameter type is
+    `Blob | Uint8Array | ArrayBuffer`, so the published types need no `@types/node`;
   - `checkValidKey` recognised a rejected key by searching the message for "401"; it checks the
     error class;
   - `client.use(middleware)` stored the middleware and never ran it; middlewares now wrap the

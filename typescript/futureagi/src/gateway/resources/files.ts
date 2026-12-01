@@ -1,4 +1,5 @@
 import type { BaseClient } from "../base-client";
+import { toBlob } from "../upload";
 import type { FileObject, FileList, FileUploadParams } from "../types/files";
 
 export class Files {
@@ -6,7 +7,7 @@ export class Files {
 
   async create(params: FileUploadParams): Promise<FileObject> {
     const form = new FormData();
-    form.append("file", params.file as Blob);
+    form.append("file", toBlob(params.file));
     form.append("purpose", params.purpose);
 
     return (this._client as any).request({

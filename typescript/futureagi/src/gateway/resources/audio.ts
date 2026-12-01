@@ -1,4 +1,5 @@
 import type { BaseClient } from "../base-client";
+import { toBlob } from "../upload";
 import type {
   Transcription,
   Translation,
@@ -13,7 +14,7 @@ class Transcriptions {
 
   async create(params: TranscriptionCreateParams): Promise<Transcription> {
     const form = new FormData();
-    form.append("file", params.file as Blob);
+    form.append("file", toBlob(params.file));
     form.append("model", params.model);
     if (params.language) form.append("language", params.language);
     if (params.prompt) form.append("prompt", params.prompt);
@@ -37,7 +38,7 @@ class Translations {
 
   async create(params: TranslationCreateParams): Promise<Translation> {
     const form = new FormData();
-    form.append("file", params.file as Blob);
+    form.append("file", toBlob(params.file));
     form.append("model", params.model);
     if (params.prompt) form.append("prompt", params.prompt);
     if (params.response_format) form.append("response_format", params.response_format);
