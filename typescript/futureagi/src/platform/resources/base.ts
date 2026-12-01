@@ -1720,7 +1720,10 @@ export interface SimulationEpochsLaunchOptionsParams {
 }
 
 export interface SimulationEpochsListParams {
-  environment_id: string;
+  /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
+  environment_id?: string | null;
+  /** Only the epochs whose environment's name or agent's name holds it. */
+  search?: string | null;
   limit?: number | null;
   /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
   state?: string | null;
@@ -3847,8 +3850,8 @@ export class SimulationEpochsResource extends Resource {
    *
    * GET /simulate/api/agent-fix-runs/
    */
-  list(params: SimulationEpochsListParams, options?: RequestOptions): Pager<models.AgentFixRun> {
-    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, limit: params.limit, state: params.state } }, options);
+  list(params: SimulationEpochsListParams = {}, options?: RequestOptions): Pager<models.AgentFixRun> {
+    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, search: params.search, limit: params.limit, state: params.state } }, options);
   }
 
   /**
