@@ -1674,6 +1674,11 @@ export interface SimulationEnvironmentsScenariosValidationStatusParams {
   job_id: string;
 }
 
+export interface SimulationEnvironmentsSecretsCompareParams {
+  /** Values */
+  values: Record<string, unknown>;
+}
+
 export interface SimulationEnvironmentsVersionsCreateAgentParams {
   /** Archive artifact id */
   archive_artifact_id?: string | null;
@@ -1898,6 +1903,11 @@ export interface SimulationJobsSetSecretValuesParams {
   /** Environment id */
   environment_id: string;
   files?: Array<Record<string, unknown>> | null;
+}
+
+export interface SimulationJobsUploadBundleParams {
+  /** Environment authoring archive. */
+  file: FileInput;
 }
 
 export interface SimulationJobsUploadSecretFileParams {
@@ -2784,6 +2794,21 @@ export class SimulationEnvironmentsScenariosResource extends Resource {
    */
   validationStatus(id: string, params: SimulationEnvironmentsScenariosValidationStatusParams, options?: RequestOptions): Promise<models.HarnessScenarioValidationStatus> {
     return this._t.call<models.HarnessScenarioValidationStatus>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, { path: { id: id }, query: { job_id: params.job_id } }, options);
+  }
+}
+
+/**
+ * `client.simulation.environments.secrets`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationEnvironmentsSecretsResource extends Resource {
+
+  /**
+   * Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+   *
+   * POST /simulate/api/harness-environments/{id}/secrets/compare/
+   */
+  compare(id: string, params: SimulationEnvironmentsSecretsCompareParams, options?: RequestOptions): Promise<models.HarnessSecretCompareResponse> {
+    return this._t.call<models.HarnessSecretCompareResponse>(ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, { path: { id: id }, query: {}, body: { values: params.values } }, options);
   }
 }
 
@@ -3725,6 +3750,7 @@ export class SimulationEnvironmentsResource extends Resource {
   readiness: SimulationEnvironmentsReadinessResource;
   runs: SimulationEnvironmentsRunsResource;
   scenarios: SimulationEnvironmentsScenariosResource;
+  secrets: SimulationEnvironmentsSecretsResource;
   versions: SimulationEnvironmentsVersionsResource;
 
   constructor(transport: Transport) {
@@ -3737,6 +3763,7 @@ export class SimulationEnvironmentsResource extends Resource {
     this.readiness = new SimulationEnvironmentsReadinessResource(transport);
     this.runs = new SimulationEnvironmentsRunsResource(transport);
     this.scenarios = new SimulationEnvironmentsScenariosResource(transport);
+    this.secrets = new SimulationEnvironmentsSecretsResource(transport);
     this.versions = new SimulationEnvironmentsVersionsResource(transport);
   }
 
@@ -4068,6 +4095,15 @@ export class SimulationJobsResource extends Resource {
    */
   setSecretValues(params: SimulationJobsSetSecretValuesParams, options?: RequestOptions): Promise<models.HarnessAgentCredentialsResponse> {
     return this._t.call<models.HarnessAgentCredentialsResponse>(ops.OP_SIMULATION_JOBS_SET_SECRET_VALUES, { path: {}, query: {}, body: { environment_values: params.environment_values, environment_id: params.environment_id, files: params.files } }, options);
+  }
+
+  /**
+   * Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+   *
+   * POST /simulate/api/harness-jobs/bundles/
+   */
+  uploadBundle(params: SimulationJobsUploadBundleParams, options?: RequestOptions): Promise<models.HarnessBundleUploadResponse> {
+    return this._t.call<models.HarnessBundleUploadResponse>(ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, { path: {}, query: {}, body: {}, files: { file: params.file } }, options);
   }
 
   /**

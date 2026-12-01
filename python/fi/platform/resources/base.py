@@ -466,6 +466,22 @@ class SimulationEnvironmentsScenariosResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, path=path, query=query, body=body, model=models.HarnessScenarioValidationStatus, options=options)
 
 
+class SimulationEnvironmentsSecretsResource(Resource):
+    """`client.simulation.environments.secrets`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def compare(self, id: str, *, values: Dict[str, Any], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretCompareResponse:
+        """Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+
+        POST /simulate/api/harness-environments/{id}/secrets/compare/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'values': values, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, path=path, query=query, body=body, model=models.HarnessSecretCompareResponse, options=options)
+
+
 class SimulationEnvironmentsVersionsResource(Resource):
     """`client.simulation.environments.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -1479,8 +1495,9 @@ class SimulationEnvironmentsResource(Resource):
     readiness: SimulationEnvironmentsReadinessResource
     runs: SimulationEnvironmentsRunsResource
     scenarios: SimulationEnvironmentsScenariosResource
+    secrets: SimulationEnvironmentsSecretsResource
     versions: SimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'versions': SimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'secrets': SimulationEnvironmentsSecretsResource, 'versions': SimulationEnvironmentsVersionsResource}
 
     def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Return a simulation environment with its contract, world, scenarios and evaluations.
@@ -1827,6 +1844,17 @@ class SimulationJobsResource(Resource):
         query = {**(extra_query or {})}
         body = {'environment_values': environment_values, 'environment_id': environment_id, 'files': files, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_JOBS_SET_SECRET_VALUES, path=path, query=query, body=body, model=models.HarnessAgentCredentialsResponse, options=options)
+
+    def upload_bundle(self, *, file: FileInput, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessBundleUploadResponse:
+        """Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+
+        POST /simulate/api/harness-jobs/bundles/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        files = {'file': file}
+        return self._t.call(_ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, path=path, query=query, body=body, files=files, model=models.HarnessBundleUploadResponse, options=options)
 
     def upload_secret_file(self, *, file: FileInput, environment_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretFileUploadResponse:
         """Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
@@ -3890,6 +3918,22 @@ class AsyncSimulationEnvironmentsScenariosResource(Resource):
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, path=path, query=query, body=body, model=models.HarnessScenarioValidationStatus, options=options)
 
 
+class AsyncSimulationEnvironmentsSecretsResource(Resource):
+    """`client.simulation.environments.secrets`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def compare(self, id: str, *, values: Dict[str, Any], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretCompareResponse:
+        """Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+
+        POST /simulate/api/harness-environments/{id}/secrets/compare/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'values': values, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, path=path, query=query, body=body, model=models.HarnessSecretCompareResponse, options=options)
+
+
 class AsyncSimulationEnvironmentsVersionsResource(Resource):
     """`client.simulation.environments.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -4903,8 +4947,9 @@ class AsyncSimulationEnvironmentsResource(Resource):
     readiness: AsyncSimulationEnvironmentsReadinessResource
     runs: AsyncSimulationEnvironmentsRunsResource
     scenarios: AsyncSimulationEnvironmentsScenariosResource
+    secrets: AsyncSimulationEnvironmentsSecretsResource
     versions: AsyncSimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'secrets': AsyncSimulationEnvironmentsSecretsResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
 
     async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Return a simulation environment with its contract, world, scenarios and evaluations.
@@ -5251,6 +5296,17 @@ class AsyncSimulationJobsResource(Resource):
         query = {**(extra_query or {})}
         body = {'environment_values': environment_values, 'environment_id': environment_id, 'files': files, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_SET_SECRET_VALUES, path=path, query=query, body=body, model=models.HarnessAgentCredentialsResponse, options=options)
+
+    async def upload_bundle(self, *, file: FileInput, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessBundleUploadResponse:
+        """Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+
+        POST /simulate/api/harness-jobs/bundles/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        files = {'file': file}
+        return await self._t.acall(_ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, path=path, query=query, body=body, files=files, model=models.HarnessBundleUploadResponse, options=options)
 
     async def upload_secret_file(self, *, file: FileInput, environment_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretFileUploadResponse:
         """Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
@@ -6933,6 +6989,7 @@ __all__ = [
     'SimulationEnvironmentsReadinessResource',
     'SimulationEnvironmentsRunsResource',
     'SimulationEnvironmentsScenariosResource',
+    'SimulationEnvironmentsSecretsResource',
     'SimulationEnvironmentsVersionsResource',
     'SimulationEpochsResource',
     'SimulationEpochsCandidatesResource',
@@ -7008,6 +7065,7 @@ __all__ = [
     'AsyncSimulationEnvironmentsReadinessResource',
     'AsyncSimulationEnvironmentsRunsResource',
     'AsyncSimulationEnvironmentsScenariosResource',
+    'AsyncSimulationEnvironmentsSecretsResource',
     'AsyncSimulationEnvironmentsVersionsResource',
     'AsyncSimulationEpochsResource',
     'AsyncSimulationEpochsCandidatesResource',

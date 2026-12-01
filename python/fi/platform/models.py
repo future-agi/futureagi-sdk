@@ -2417,6 +2417,14 @@ class HarnessBlockedTool(_Model):
     scenarios: Optional[List[Optional[HarnessBlockedScenario]]] = Field(default=None)
 
 
+class HarnessBundleUploadResponse(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['bundle_artifact_id', 'digest', 'generator_version', 'source_digest'])
+    bundle_artifact_id: Optional[str] = Field(default=None)
+    digest: Optional[str] = Field(default=None)
+    source_digest: Optional[str] = Field(default=None)
+    generator_version: Optional[str] = Field(default=None)
+
+
 class HarnessCandidates(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['environment_version_id', 'suite_version_id'])
     environment_version_id: Optional[str] = Field(default=None)
@@ -3445,6 +3453,10 @@ class HarnessScenarioValidationStatus(_Model):
     message: Optional[str] = Field(default=None)
     proved: Optional[int] = Field(default=None)
     total: Optional[int] = Field(default=None)
+
+
+class HarnessSecretCompareResponse(_Model):
+    pass
 
 
 class HarnessSecretFileUploadResponse(_Model):
@@ -5653,6 +5665,7 @@ HarnessActorView.model_rebuild()
 HarnessAgentCredentialsResponse.model_rebuild()
 HarnessBlockedScenario.model_rebuild()
 HarnessBlockedTool.model_rebuild()
+HarnessBundleUploadResponse.model_rebuild()
 HarnessCandidates.model_rebuild()
 HarnessCapabilityAffected.model_rebuild()
 HarnessCapabilityAgentTools.model_rebuild()
@@ -5754,6 +5767,7 @@ HarnessScenarioRevisions.model_rebuild()
 HarnessScenarioRunningValidation.model_rebuild()
 HarnessScenarioValidateResponse.model_rebuild()
 HarnessScenarioValidationStatus.model_rebuild()
+HarnessSecretCompareResponse.model_rebuild()
 HarnessSecretFileUploadResponse.model_rebuild()
 HarnessSourceChange.model_rebuild()
 HarnessSourceChanges.model_rebuild()
@@ -6144,6 +6158,7 @@ __all__ = [
     'HarnessAgentCredentialsResponse',
     'HarnessBlockedScenario',
     'HarnessBlockedTool',
+    'HarnessBundleUploadResponse',
     'HarnessCandidates',
     'HarnessCapabilityAffected',
     'HarnessCapabilityAgentTools',
@@ -6245,6 +6260,7 @@ __all__ = [
     'HarnessScenarioRunningValidation',
     'HarnessScenarioValidateResponse',
     'HarnessScenarioValidationStatus',
+    'HarnessSecretCompareResponse',
     'HarnessSecretFileUploadResponse',
     'HarnessSourceChange',
     'HarnessSourceChanges',

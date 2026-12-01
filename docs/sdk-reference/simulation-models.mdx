@@ -1,6 +1,6 @@
 ---
 title: "Simulation response models"
-description: "The 282 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 284 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.agents`, `client.simulation`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
@@ -150,6 +150,7 @@ The models returned by `client.agents`, `client.simulation`, importable from `fi
 | <span id="harnessagentcredentialsresponse">`HarnessAgentCredentialsResponse`</span> | `agent_version:` [`HarnessVersion`](#harnessversion) |
 | <span id="harnessblockedscenario">`HarnessBlockedScenario`</span> | `key: string`, `name: string` |
 | <span id="harnessblockedtool">`HarnessBlockedTool`</span><br/>Tools blocked in this controlled test because they reach production, each with the selected scenarios that need it; empty when none is. A run whose every selected scenario needs one is refused. | `tool: string`, `scenarios:` [`HarnessBlockedScenario`](#harnessblockedscenario)[] |
+| <span id="harnessbundleuploadresponse">`HarnessBundleUploadResponse`</span> | `bundle_artifact_id: string`, `digest: string`, `source_digest: string`, `generator_version: string` |
 | <span id="harnesscandidates">`HarnessCandidates`</span><br/>The versions Validate built; send them to Save once validation is ready. | `environment_version_id: string`, `suite_version_id: string` |
 | <span id="harnesscapabilityaffected">`HarnessCapabilityAffected`</span><br/>Selected cases that need this row while it is not Supported. A run holds back only the cases under a Blocked row (selection.held_back); cases under a Partial, Unavailable, Stale or Untested row still run. | `count: integer`, `of: integer`, `keys: string[]`, `truncated: boolean` |
 | <span id="harnesscapabilityagenttools">`HarnessCapabilityAgentTools`</span> | `read: boolean`, `count: integer` |
@@ -251,6 +252,7 @@ The models returned by `client.agents`, `client.simulation`, importable from `fi
 | <span id="harnessscenariorunningvalidation">`HarnessScenarioRunningValidation`</span> | `job_id: string`, `scenario_keys: string[]`, `to_prove: integer`, `message: string` |
 | <span id="harnessscenariovalidateresponse">`HarnessScenarioValidateResponse`</span> | `state: string`, `job_id: string`, `deadline_at: string`, `finished_at: string`, `message: string` |
 | <span id="harnessscenariovalidationstatus">`HarnessScenarioValidationStatus`</span> | `state: string`, `job_id: string`, `deadline_at: string`, `finished_at: string`, `proofs_recorded: boolean`, `message: string`, `proved: integer`, `total: integer` |
+| <span id="harnesssecretcompareresponse">`HarnessSecretCompareResponse`</span> | No fields are described in the contract. |
 | <span id="harnesssecretfileuploadresponse">`HarnessSecretFileUploadResponse`</span> | `environment_name: string`, `secret_ref:` [`SecretReference`](#secretreference), `size: integer` |
 | <span id="harnesssourcechange">`HarnessSourceChange`</span> | `kind: string`, `ref: string`, `before: string`, `after: string`, `cited_by: string[]` |
 | <span id="harnesssourcechanges">`HarnessSourceChanges`</span> | `from_version: integer`, `to_version: integer`, `changes:` [`HarnessSourceChange`](#harnesssourcechange)[], `truncated: boolean` |

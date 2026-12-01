@@ -2208,6 +2208,13 @@ export interface HarnessBlockedTool {
   scenarios?: Array<HarnessBlockedScenario | null> | null;
 }
 
+export interface HarnessBundleUploadResponse {
+  bundle_artifact_id?: string | null;
+  digest?: string | null;
+  source_digest?: string | null;
+  generator_version?: string | null;
+}
+
 export interface HarnessCandidates {
   environment_version_id?: string | null;
   suite_version_id?: string | null;
@@ -3144,6 +3151,9 @@ export interface HarnessScenarioValidationStatus {
   message?: string | null;
   proved?: number | null;
   total?: number | null;
+}
+
+export interface HarnessSecretCompareResponse {
 }
 
 export interface HarnessSecretFileUploadResponse {

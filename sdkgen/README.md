@@ -368,6 +368,24 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 `sdkgen/generator/` is one module per concern: `catalog.py` loads and validates (every emitter starts from its `Op` list), `python.py` and `typescript.py` only emit text, and `__init__.py` maps outputs to paths. Adding a surface is a new emitter plus one entry in `build()`.
 
+### TH-11282 bundle operations (branch contract)
+
+The two SDK-only operations `simulation.jobs.upload_bundle` and
+`simulation.environments.secrets.compare` use the platform contract at
+`b99027e70e5508224f445226b0ca663f30dbea37`. This is a narrow addition to the
+existing mixed slice: copy their paths and transitive definitions using
+`sync_contract.project`, plus the updated `HarnessSource` definition for bundle
+job creation. The other paths and release pin remain at their existing sources.
+Run `python sdkgen/generate.py` after updating the slice and catalog.
+
+`upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
+`scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.
+Pass its returned `bundle_artifact_id` with the uploaded source's
+`archive_artifact_id` and `kind: "bundle"` to job creation.
+`secrets.compare(environment_id, values=...)` does not mutate secrets. Python
+returns `HarnessSecretCompareResponse`; use `.model_dump()` for its per-name
+`new` / `unchanged` / `different` statuses. Never log the candidate values.
+
 ## Responses that don't match the contract
 
 Live testing showed the contract is often wrong about responses. The SDK handles this in three layers:

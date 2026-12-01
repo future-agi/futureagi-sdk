@@ -947,6 +947,7 @@ def test_simulation_environments_and_jobs(client):
     for call in (
         lambda: environments.get(env),
         lambda: environments.rename(env, name="renamed"),
+        lambda: environments.secrets.compare(env, values={}),
         lambda: environments.run_plan(env),
         lambda: environments.run(env, scenario_ids=["1"]),
         lambda: environments.versions.list(env),
@@ -971,6 +972,9 @@ def test_simulation_environments_and_jobs(client):
             call()
 
     jobs = client.simulation.jobs
+    # An invalid archive is rejected before storage or job creation.
+    refused_with(lambda: jobs.upload_bundle(file=("invalid.tgz", b"not-an-archive")),
+                 422, error="bundle_unsafe_path")
     for call in (
         lambda: jobs.get(env),
         lambda: jobs.send_message(env, content="Docker", client_request_id="sdk-live"),

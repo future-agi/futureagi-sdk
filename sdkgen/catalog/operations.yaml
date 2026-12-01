@@ -1509,6 +1509,11 @@ operations:
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/'}
   surfaces: {sdk: {}, mcp: false}
 
+- id: simulation.environments.secrets.compare
+  description: Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/secrets/compare/'}
+  surfaces: {sdk: {}, mcp: false}
+
 - id: simulation.environments.rename
   description: Rename a simulation environment (the only editable field); returns the environment.
   operation: {method: PATCH, path: '/simulate/api/harness-environments/{id}/'}
@@ -1792,6 +1797,11 @@ operations:
 - id: simulation.jobs.set_secret_values
   description: Make an environment's next agent version from credential values (environment_values) and files staged with simulation.jobs.upload_secret_file; it is checked next, then made the default.
   operation: {method: POST, path: /simulate/api/harness-jobs/secret-values/, response_status: 202}
+  surfaces: {sdk: {}, mcp: false}
+
+- id: simulation.jobs.upload_bundle
+  description: Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+  operation: {method: POST, path: /simulate/api/harness-jobs/bundles/, multipart: true}
   surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.jobs.upload_sources

@@ -1,9 +1,9 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 98 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 100 more."
 ---
 
-`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.secrets`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
 
 ## Methods
 
@@ -57,6 +57,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.scenarios.running_validation`](#simulationenvironmentsscenariosrunning_validation) | Return the validation still running for the environment's default versions, if any, and how many scenarios a validation of those not yet proved would prove. |
 | [`simulation.environments.scenarios.validate`](#simulationenvironmentsscenariosvalidate) | Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. |
 | [`simulation.environments.scenarios.validation_status`](#simulationenvironmentsscenariosvalidation_status) | Return where one scenario validation (job_id) got to, and whether it recorded its proofs. |
+| [`simulation.environments.secrets.compare`](#simulationenvironmentssecretscompare) | Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints. |
 | [`simulation.environments.versions.create_agent`](#simulationenvironmentsversionscreate_agent) | Make an environment's next agent version from an uploaded folder (archive_artifact_id from simulation.jobs.upload_sources, alone), a prompt or agent_payload settings; it is checked next, then made the default. |
 | [`simulation.environments.versions.diff`](#simulationenvironmentsversionsdiff) | Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`. |
 | [`simulation.environments.versions.list`](#simulationenvironmentsversionslist) | List an environment's saved agent, environment and suite versions, and which of each is the default. |
@@ -96,6 +97,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.jobs.preflight`](#simulationjobspreflight) | Check a builder job body without creating a job; missing credentials show as failed checks. |
 | [`simulation.jobs.send_message`](#simulationjobssend_message) | Send a message to a builder job's chat (a question's answer needs kind user_response or approval, and reply_to); client_request_id deduplicates a resend. |
 | [`simulation.jobs.set_secret_values`](#simulationjobsset_secret_values) | Make an environment's next agent version from credential values (environment_values) and files staged with simulation.jobs.upload_secret_file; it is checked next, then made the default. |
+| [`simulation.jobs.upload_bundle`](#simulationjobsupload_bundle) | Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. |
 | [`simulation.jobs.upload_secret_file`](#simulationjobsupload_secret_file) | Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files. |
 | [`simulation.jobs.upload_sources`](#simulationjobsupload_sources) | Upload an agent's source files (one `paths` entry per file, the file's path inside the folder) for simulation.jobs.create or simulation.environments.versions.create_agent; returns the source_id to pass on. |
 | [`simulation.jobs.scenarios.amend`](#simulationjobsscenariosamend) | Drop or edit an environment's authored scenarios, or set a scenario's persona (as a draft where versioning applies); one receipt per change. |
@@ -2785,6 +2787,62 @@ export interface SimulationEnvironmentsScenariosValidationStatusParams {
 
 [`HarnessScenarioValidationStatus`](/docs/sdk/reference/simulation-models#harnessscenariovalidationstatus).
 
+## client.simulation.environments.secrets
+
+TypeScript: `client.simulation.environments.secrets`.
+
+### simulation.environments.secrets.compare
+
+Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/secrets/compare/" />
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.secrets.compare("your-id", values={})
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.secrets.compare("your-id", { values: {} });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.secrets.compare(
+    id: str,
+    *,
+    values: dict[str, Any],
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessSecretCompareResponse
+```
+
+```typescript TypeScript
+client.simulation.environments.secrets.compare(id: string, params: SimulationEnvironmentsSecretsCompareParams, options?: RequestOptions): Promise<models.HarnessSecretCompareResponse>
+
+export interface SimulationEnvironmentsSecretsCompareParams {
+  values: Record<string, unknown>;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="values" type="object" required />
+
+#### Returns
+
+[`HarnessSecretCompareResponse`](/docs/sdk/reference/simulation-models#harnesssecretcompareresponse).
+
 ## client.simulation.environments.versions
 
 TypeScript: `client.simulation.environments.versions`.
@@ -5087,6 +5145,59 @@ export interface SimulationJobsSetSecretValuesParams {
 #### Returns
 
 [`HarnessAgentCredentialsResponse`](/docs/sdk/reference/simulation-models#harnessagentcredentialsresponse).
+
+### simulation.jobs.upload_bundle
+
+Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-jobs/bundles/" />
+
+**Multipart upload**: file parameters take a path, bytes or an open file
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.jobs.upload_bundle(file="path/to/file")
+```
+
+```typescript TypeScript
+const result = await client.simulation.jobs.uploadBundle({ file: "path/to/file" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.jobs.upload_bundle(
+    *,
+    file: FileInput,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessBundleUploadResponse
+```
+
+```typescript TypeScript
+client.simulation.jobs.uploadBundle(params: SimulationJobsUploadBundleParams, options?: RequestOptions): Promise<models.HarnessBundleUploadResponse>
+
+export interface SimulationJobsUploadBundleParams {
+  /** Environment authoring archive. */
+  file: FileInput;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="file" type="file" required>
+  Environment authoring archive.
+</ParamField>
+
+#### Returns
+
+[`HarnessBundleUploadResponse`](/docs/sdk/reference/simulation-models#harnessbundleuploadresponse).
 
 ### simulation.jobs.upload_secret_file
 
