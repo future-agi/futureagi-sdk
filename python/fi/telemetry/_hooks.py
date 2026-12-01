@@ -6,6 +6,7 @@ from time import time_ns
 
 from . import _agent_name, _otel, _status
 from ._identity import (
+    LocalModificationError,
     context_attrs,
     error_type,
     identity_attrs,
@@ -239,7 +240,32 @@ class Read:
         return False
 
 
-def declare_skill(snapshot_or_lock_entry):
+def _installed_snapshot(handle):
+    """A snapshot-shaped view of an installed skill, and whether its files changed on disk."""
+    from types import SimpleNamespace
+
+    from fi.context.snapshot import SnapshotIdentity
+    from fi.skills._installed import verify_installed
+    checked = verify_installed(handle)
+    if checked is None:
+        return None, False
+    owned, changed = checked
+    identity = owned.identity
+    return SimpleNamespace(
+        identity=SnapshotIdentity("skill", identity.skill_id, identity.name, identity.version,
+                                  identity.version_id, identity.digest),
+        manifest=SimpleNamespace(requested=identity.requested.wire(), files=tuple(owned.files)),
+    ), changed
+
+
+def declare_skill(snapshot_or_lock_entry=None, *, installed=None):
+    """Record a ``declared`` skill load for a snapshot, a lock entry or an installed skill.
+
+    ``installed`` is ``fi.skills.installed(project, name)`` or a ``(project, name)`` pair. The
+    installed files are checked against the ownership receipt and the full bundle digest on
+    each call. A skill whose files changed records a failed load (``local_modification``) with
+    no identity. Unsupported input is never raised into the application.
+    """
     if _otel.mode() == "off":
         return
     try:
@@ -247,7 +273,30 @@ def declare_skill(snapshot_or_lock_entry):
 
         from fi.context.materialize import LockedLink
         from fi.context.snapshot import SnapshotIdentity
+        from fi.skills import _installed
         snapshot = snapshot_or_lock_entry
+        if isinstance(snapshot, _installed.InstalledSkill):
+            if installed is not None:
+                raise TypeError("Pass the installed skill once")
+            snapshot, installed = None, snapshot
+        if installed is not None:
+            if snapshot is not None:
+                raise TypeError("Pass a snapshot, a lock entry or installed=, not both")
+            if not isinstance(installed, _installed.InstalledSkill):
+                if not isinstance(installed, tuple) or len(installed) != 2:
+                    raise TypeError("installed= takes fi.skills.installed(project, name) or (project, name)")
+                installed = _installed.installed(*installed)
+            snapshot, changed = _installed_snapshot(installed)
+            if snapshot is None:
+                return
+            try:
+                with Read(snapshot, via="lock", evidence="declared", cached=True) as read:
+                    if changed:
+                        raise LocalModificationError()
+                    read.success(snapshot)
+            except LocalModificationError:
+                pass
+            return
         via = "explicit"
         if isinstance(snapshot, LockedLink):
             link = snapshot
