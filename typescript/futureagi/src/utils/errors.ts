@@ -1,12 +1,15 @@
-/**
- * Base exception for all SDK errors.
- */
-class SDKException extends Error {
-    public readonly customMessage?: string;
-    public readonly cause?: Error;
+import { defineRefusal, Refusal, refusalMessage } from "../_core/refusal";
 
-    constructor(message?: string, cause?: Error) {
-        super(message || (cause ? `An SDK error occurred, caused by: ${cause.message}` : 'An unknown error occurred in the SDK.'));
+/**
+ * Base exception for all SDK errors. `Cause` is the type of `cause`: the underlying error, or for
+ * `MissingAuthError` the sentence that says what was refused.
+ */
+class SDKException<Cause = Error> extends Error {
+    public readonly customMessage?: string;
+    public readonly cause?: Cause;
+
+    constructor(message?: string, cause?: Cause) {
+        super(message || (cause ? `An SDK error occurred, caused by: ${causeText(cause)}` : 'An unknown error occurred in the SDK.'));
         this.name = this.constructor.name;
         this.customMessage = message;
         this.cause = cause;
@@ -20,7 +23,7 @@ class SDKException extends Error {
             return this.customMessage;
         }
         if (this.cause) {
-            return `An SDK error occurred, caused by: ${this.cause.message}`;
+            return `An SDK error occurred, caused by: ${causeText(this.cause)}`;
         }
         return 'An unknown error occurred in the SDK.';
     }
@@ -32,6 +35,10 @@ class SDKException extends Error {
     public toString(): string {
         return `${this.name}(message='${this.getMessage()}', code='${this.getErrorCode()}')`;
     }
+}
+
+function causeText(cause: unknown): string {
+    return cause instanceof Error ? cause.message : String(cause);
 }
 
 /**
@@ -128,17 +135,32 @@ class ServiceUnavailableError extends DatasetError {
 /**
  * Raised when required authentication credentials are missing.
  */
-class MissingAuthError extends SDKException {
+class MissingAuthError extends SDKException<Error | string> {
     public readonly missingApiKey: boolean;
     public readonly missingSecretKey: boolean;
+    /** `auth` when the error carries refusal fields (the platform `Client`); absent otherwise. */
+    declare public readonly kind?: "auth";
+    /** `SDK_AUTH_KEYS_MISSING` when the error carries refusal fields. */
+    declare public readonly code?: string;
+    /** With refusal fields: the sentence naming the missing keys. Otherwise the underlying error, if any. */
+    declare public readonly cause?: Error | string;
+    /** With refusal fields: the sentence naming the settings that get past the refusal. */
+    declare public readonly next?: string;
+    /** With refusal fields: `false`, the same call fails until a key is set. */
+    declare public readonly retryable?: boolean;
 
-    constructor(fiApiKey?: string, fiSecretKey?: string, cause?: Error) {
-        super(undefined, cause);
+    /** With `refusal`, the message is `refusal.cause + " Next: " + refusal.next` and the refusal fields are read-only properties. */
+    constructor(fiApiKey?: string, fiSecretKey?: string, cause?: Error, message?: string, refusal?: Refusal) {
+        super(refusal ? refusalMessage(refusal) : message, cause);
         this.missingApiKey = !fiApiKey;
         this.missingSecretKey = !fiSecretKey;
+        if (refusal) defineRefusal(this, refusal);
     }
 
     public getMessage(): string {
+        if (this.customMessage) {
+            return this.customMessage;
+        }
         const missing: string[] = [];
         if (this.missingApiKey) {
             missing.push("'fi_api_key'");
@@ -274,7 +296,7 @@ class InvalidSupportedType extends SDKException {
     }
 
     public getMessage(): string {
-        return `${this.valueName} with value ${JSON.stringify(this.value)} is not supported as of now. Supported types/values are: ${this.correctType}.`;
+        return `${this.valueName} with value ${JSON.stringify(this.value)} is not supported at this time. Supported types/values are: ${this.correctType}.`;
     }
 
     public getErrorCode(): string {
