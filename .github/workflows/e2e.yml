@@ -428,7 +428,53 @@ jobs:
       - name: Sign up an account and write .env.local
         run: python sdkgen/local_api_key.py --signup --workspace-user-key --base-url "$FI_BASE_URL" --label "gh${{ github.run_id }}"
 
+      - name: Seed Epoch, candidate, evidence and Debug failures state (paired only)
+        # State no public call can create on this stack (no simulation runner, sandbox or GitHub
+        # App): finished runs with graded receipts, a failed Epoch, a candidate, an outside
+        # attempt, a drafted evidence case, a finished run with calls. The seeding reads product
+        # internals, so it runs only against the commit the image was built from: the product's
+        # own e2e/lib/harness_environment_seed.py from that commit (sha256 recorded in pair.json
+        # like bootstrap_sql.py), driven by .github/scripts/seed_epochs.py inside the app
+        # container. The suite reads the seeded ids from FI_E2E_EPOCH_SEED. In pinned and latest
+        # mode nothing is seeded and test_epochs_live asserts the refusals instead.
+        id: seed_epochs
+        if: steps.product.outputs.mode == 'paired'
+        working-directory: future-agi
+        env:
+          PRODUCT_SHA: ${{ steps.product.outputs.sha }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          [[ "$head" == "$PRODUCT_SHA" ]]
+          seeder=e2e/lib/harness_environment_seed.py
+          copy="$RUNNER_TEMP/sdk-harness-environment-seed.py"
+          [[ "$(git ls-tree "$head" -- "$seeder" | cut -d' ' -f1)" == 100644 ]]
+          git show "$head:$seeder" > "$copy"
+          test ! -L "$seeder" && cmp "$copy" "$seeder" || exit 1
+          seeder_sha=$(sha256sum "$copy" | cut -d' ' -f1)
+          echo "seeder $seeder at future-agi@$head: sha256 $seeder_sha"
+          # Recorded in pair.json beside bootstrap_sql_sha256.
+          jq --arg seed "$seeder_sha" '. + {harness_environment_seed_sha256: $seed}' "$RUNNER_TEMP/pair/stack.json" > "$RUNNER_TEMP/pair/stack.json.new"
+          mv "$RUNNER_TEMP/pair/stack.json.new" "$RUNNER_TEMP/pair/stack.json"
+          compose=(docker compose --env-file e2e/stack/standalone-e2e.env -f docker-compose.yml -f e2e/stack/docker-compose.standalone-e2e.yml -f "$PAIRED_PIN" -f "$GITHUB_WORKSPACE/.github/sdk-context.yml" -p futureagi-e2e-standalone)
+          "${compose[@]}" cp "$copy" app:/tmp/harness_environment_seed.py
+          # The API key's workspace: every seeded row lives where the key's requests are scoped.
+          workspace=$(sed -n 's/^FI_WORKSPACE_ID=//p' "$GITHUB_WORKSPACE/.env.local")
+          [[ "$workspace" =~ ^[0-9a-f-]{36}$ ]]
+          seed="$RUNNER_TEMP/epoch-seed.json"
+          "${compose[@]}" exec -T -w /app/backend -e SEED_WORKSPACE_ID="$workspace" \
+            -e SEED_SUFFIX="gh${{ github.run_id }}-${{ github.run_attempt }}-py${{ matrix.python }}" \
+            app python - < "$GITHUB_WORKSPACE/.github/scripts/seed_epochs.py" > "$RUNNER_TEMP/epoch-seed.out"
+          tail -n 1 "$RUNNER_TEMP/epoch-seed.out" > "$seed"
+          jq -e 'type == "object" and has("launch")' "$seed" >/dev/null
+          # A section that failed is recorded under its name; the suite fails its operations.
+          jq -r 'to_entries[] | select(.value | type == "object" and has("error")) | "::error::epoch seed \(.key): \(.value.error)"' "$seed"
+          echo "FI_E2E_EPOCH_SEED=$seed" >> "$GITHUB_ENV"
+
       - name: Python live suite (every catalog operation)
+        env:
+          # paired: test_epochs_live requires the seed above; pinned/latest: it asserts refusals.
+          FI_E2E_PRODUCT_MODE: ${{ steps.product.outputs.mode }}
         run: PYTHONPATH=python pytest -q python/tests/platform
 
       - uses: pnpm/action-setup@v4

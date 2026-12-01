@@ -107,6 +107,28 @@ def test_a_pinned_scope_is_not_checked_for_missing_or_extra_tools(paired_sync):
     assert compose(("skills",))["x-contract-sources"]["epoch"] == SPEC["x-contract-sources"]["epoch"]
 
 
+def test_a_pinned_scope_ignores_an_extra_product_tool(paired_sync):
+    compose, state = paired_sync
+    # The product adds an Epoch tool the SDK catalog does not map yet.
+    tool = {**copy.deepcopy(state["tools"]["get_epoch"]), "name": "get_epoch_tomorrow"}
+    state["manifest"]["tools"].append(tool)
+    described = next(t for t in state["tools_yaml"]["tools"] if t["name"] == "get_epoch")
+    state["tools_yaml"]["tools"].append({**described, "name": "get_epoch_tomorrow"})
+    with pytest.raises(ValueError, match=r"one catalog mapping per epoch tool: missing \['get_epoch_tomorrow'\]"):
+        compose()
+    assert compose(("skills",))["x-contract-sources"]["epoch"] == SPEC["x-contract-sources"]["epoch"]
+
+
+def test_a_pinned_scope_mismatch_names_the_pinned_record_not_the_product(paired_sync):
+    compose, state = paired_sync
+    _, _, name = _epoch_route()
+    record = state["baseline"]["x-contract-sources"]["epoch"]
+    record["tools"] = [t for t in record["tools"] if t != name]
+    with pytest.raises(ValueError, match=r"is in MCP group epoch, but the pinned x-contract-sources\.epoch "
+                                         r"record in the SDK baseline has no epoch tool of that name"):
+        compose(("skills",))
+
+
 def test_a_skills_sync_cannot_change_a_definition_a_pinned_scope_shares(paired_sync):
     compose, state = paired_sync
     state["source"]["definitions"]["ManagementAPIErrorResponse"]["title"] = "drifted product shape"
@@ -246,7 +268,8 @@ def test_scoped_sync_rejects_an_unwrap_the_sdk_does_not_share(scoped_sync):
 def test_an_epoch_catalog_entry_needs_a_product_epoch_tool(scoped_sync):
     compose, state = scoped_sync
     state["tools"]["get_epoch"]["group"] = "simulation"  # the product moved the tool out of the group
-    with pytest.raises(ValueError, match=r"epoch scope mismatch: simulation\.epochs\.get is in MCP group epoch"):
+    with pytest.raises(ValueError, match=r"epoch scope mismatch: simulation\.epochs\.get is in MCP group epoch, "
+                                         r"but the product has no epoch tool of that name"):
         compose()
 
 
