@@ -9,16 +9,39 @@ exists once traces are indexed); those accept the typed error the backend sends,
 
 from __future__ import annotations
 
+import asyncio
+import decimal
+import json
+import os
+import re
+import sys
 import time
+import unicodedata
 import uuid
 import warnings
+from datetime import datetime, timedelta, timezone
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import fi.platform as fi
+import httpx
 import pytest
 import yaml
 
 CATALOG = Path(__file__).resolve().parents[3] / "sdkgen" / "catalog" / "operations.yaml"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
+from _skills_routes import (  # noqa: E402
+    BASE_SKILLS_OPERATION_IDS,
+    BASE_SKILLS_OPERATION_PREFIXES,
+    CONSUMPTION_SKILLS_OPERATION_IDS,
+    CONSUMPTION_SKILLS_OPERATION_PREFIXES,
+)
+
+SQL_TOTAL_TIMEOUT = 150.0
+SQL_CLEANUP_TIMEOUT = 10.0
+TERMINAL_SQL_STATES = {"succeeded", "failed", "cancelled"}
 
 CODE_EVAL = "def evaluate(input, **kwargs):\n    return {'result': True, 'reason': 'ok'}\n"
 
@@ -35,6 +58,30 @@ def allow(fn, *statuses: int):
         if exc.status_code in statuses:
             return None
         raise
+
+
+# run_debug_failures refuses a run it cannot diagnose with 409 and one of these eligibility codes
+# (debug_failures_refusal, product tracer/services/simulation_investigation.py:159-189).
+DEBUG_FAILURES_INELIGIBLE = {
+    "execution_not_completed",
+    "execution_calls_unfinished",
+    "investigation_too_few_calls",
+    "investigation_nothing_failed",
+}
+
+
+def refused_with(fn, http_status: int, **body) -> fi.APIError:
+    """Call fn, which must fail with exactly `http_status` and a JSON body whose listed fields equal `body`.
+
+    Unlike allow(), this proves which view answered: a route the backend lacks gets Django's own
+    404 page, never the view's error body."""
+    with pytest.raises(fi.APIError) as caught:
+        fn()
+    error = caught.value
+    assert error.status_code == http_status, (error.status_code, error.body)
+    assert isinstance(error.body, dict), error.body
+    assert {key: error.body.get(key) for key in body} == body, error.body
+    return error
 
 
 def wait_until(predicate, timeout: float = 20.0, every: float = 0.25) -> bool:
@@ -123,6 +170,439 @@ def project(client):
 
 
 # --------------------------------------------------------------------------- #
+
+
+def _poll_sql_result(get_result, job_id, project_id, *, clock=time.monotonic, sleep=time.sleep):
+    # The backend allows 90s queued, then 45s from execution start; allow 15s for transport.
+    deadline = clock() + SQL_TOTAL_TIMEOUT
+    state = "not polled"
+    while (remaining := deadline - clock()) > 0:
+        page = get_result(job_id, project_id=project_id, offset=0, limit=1,
+                          options=fi.RequestOptions(timeout=remaining, max_retries=0))
+        assert page.id == job_id and page.project_id == project_id
+        state = page.state
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        if state in TERMINAL_SQL_STATES:
+            return page
+        sleep(min(0.5, remaining))
+    raise AssertionError(f"SQL job {job_id} did not finish in 150s: {state}")
+
+
+def _sql_request_options(deadline, *, clock=time.monotonic):
+    remaining = deadline - clock()
+    if remaining <= 0:
+        raise AssertionError("SQL request deadline exceeded")
+    return fi.RequestOptions(timeout=remaining, max_retries=0)
+
+
+async def _poll_sql_result_async(
+    client,
+    job_id,
+    project_id,
+    *,
+    clock=time.monotonic,
+    sleep=asyncio.sleep,
+    deadline=None,
+):
+    deadline = clock() + SQL_TOTAL_TIMEOUT if deadline is None else deadline
+    state = "not polled"
+    while (remaining := deadline - clock()) > 0:
+        page = await client.sql.get_result(
+            job_id,
+            project_id=project_id,
+            offset=0,
+            limit=1,
+            options=fi.RequestOptions(timeout=remaining, max_retries=0),
+        )
+        assert page.id == job_id and page.project_id == project_id
+        state = page.state
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        if state in TERMINAL_SQL_STATES:
+            return page
+        await sleep(min(0.5, remaining))
+    raise AssertionError(f"SQL async job {job_id} did not finish in 150s: {state}")
+
+
+def _cancel_sql_job_bounded(client, job_id, project_id, *, timeout=SQL_CLEANUP_TIMEOUT,
+                            clock=time.monotonic, sleep=time.sleep):
+    deadline = clock() + timeout
+    state = "unknown"
+    while (remaining := deadline - clock()) > 0:
+        result = client.sql.cancel(
+            job_id,
+            project_id=project_id,
+            options=fi.RequestOptions(timeout=remaining, max_retries=0),
+        )
+        state = result.state
+        if state in TERMINAL_SQL_STATES:
+            return result
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        sleep(min(0.5, remaining))
+    raise AssertionError(f"SQL job {job_id} remained {state} after bounded cleanup")
+
+
+async def _cancel_sql_job_bounded_async(
+    client,
+    job_id,
+    project_id,
+    *,
+    timeout=SQL_CLEANUP_TIMEOUT,
+    clock=time.monotonic,
+    sleep=asyncio.sleep,
+):
+    deadline = clock() + timeout
+    state = "unknown"
+    while (remaining := deadline - clock()) > 0:
+        result = await client.sql.cancel(
+            job_id,
+            project_id=project_id,
+            options=_sql_request_options(deadline, clock=clock),
+        )
+        state = result.state
+        if state in TERMINAL_SQL_STATES:
+            return result
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        await sleep(min(0.5, remaining))
+    raise AssertionError(f"SQL async job {job_id} remained {state} after bounded cleanup")
+
+
+def _run_with_cleanup_preserving_primary(work, cleanup):
+    """Run cleanup without replacing a failure from the operation under test."""
+    primary = cleanup_error = None
+    result = None
+    try:
+        result = work()
+    except BaseException as exc:
+        primary = exc
+    try:
+        cleanup()
+    except BaseException as exc:
+        cleanup_error = exc
+    if primary is not None:
+        if cleanup_error is not None:
+            warnings.warn(
+                "SQL cleanup failed after the primary failure "
+                f"({type(cleanup_error).__name__})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        raise primary.with_traceback(primary.__traceback__)
+    if cleanup_error is not None:
+        raise cleanup_error.with_traceback(cleanup_error.__traceback__)
+    return result
+
+
+async def _async_wait_until(predicate, deadline: float, every: float = 0.25) -> bool:
+    """Poll an async backend state change without exceeding the caller's deadline."""
+    while (remaining := deadline - time.monotonic()) > 0:
+        if await predicate():
+            return True
+        await asyncio.sleep(min(every, remaining))
+    return False
+
+
+async def _run_async_with_cleanup_preserving_primary(work, cleanup):
+    """Run async cleanup without replacing a failure from the operation under test."""
+    primary = cleanup_error = None
+    result = None
+    try:
+        result = await work()
+    except BaseException as exc:
+        primary = exc
+    try:
+        await cleanup()
+    except BaseException as exc:
+        cleanup_error = exc
+    if primary is not None:
+        if cleanup_error is not None:
+            warnings.warn(
+                "SQL cleanup failed after the primary failure "
+                f"({type(cleanup_error).__name__})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        raise primary.with_traceback(primary.__traceback__)
+    if cleanup_error is not None:
+        raise cleanup_error.with_traceback(cleanup_error.__traceback__)
+    return result
+
+
+def _sql_collector_url(raw, collector_port):
+    """Only the standalone API origin may select a credentialed collector on the same loopback host."""
+    __tracebackhide__ = True  # pytest must not display a rejected URL containing userinfo
+    try:
+        base = urlsplit(raw)
+        host = base.hostname or ""
+        if host != "localhost":
+            address = ip_address(host)  # literal only; never resolve a configured hostname
+            if not address.is_loopback or "%" in host:
+                raise ValueError
+            if address.version == 6:
+                host = f"[{host}]"
+        # Compare the whole input, not just .hostname: reject userinfo, paths,
+        # malformed authorities and characters that URL parsers would discard.
+        origin = f"{base.scheme}://{host}" + (f":{base.port}" if base.port is not None else "")
+        if base.scheme not in {"http", "https"} or base.port == 0 or raw.lower() not in (origin, origin + "/"):
+            raise ValueError
+    except ValueError:
+        raise ValueError("SQL fixture requires an HTTP(S) loopback API origin") from None
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", collector_port) or int(collector_port) > 65535:
+        raise ValueError("SQL fixture requires a valid collector port")
+    return f"{base.scheme}://{host}:{collector_port}/v1/traces"
+
+
+def _clean_sql_otlp_receipt(body):
+    """The released e2e/lib/otlp.ts accepts an empty body or a receipt with no losses or warnings."""
+    def invalid_constant(_):  # Python accepts NaN/Infinity by default; JSON.parse does not.
+        raise ValueError
+
+    def unique_object(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError
+        return obj
+
+    try:
+        text = body.decode("utf-8")
+        # String.trim() treats Unicode separators and BOM as whitespace, not arbitrary controls.
+        if all(ch in "\t\n\v\f\r\ufeff" or unicodedata.category(ch).startswith("Z") for ch in text):
+            return True
+        receipt = json.loads(text, object_pairs_hook=unique_object, parse_int=decimal.Decimal,
+                             parse_float=decimal.Decimal, parse_constant=invalid_constant)
+    except (ValueError, RecursionError, decimal.InvalidOperation):
+        return False
+
+    counts = {"rejectedSpans", "rejected_spans"}
+    messages = {"errorMessage", "error_message"}
+    if not isinstance(receipt, dict) or receipt.keys() - {"partialSuccess", "partial_success"}:
+        return False
+    for partial in receipt.values():  # both aliases may be present
+        if not isinstance(partial, dict) or partial.keys() - (counts | messages):
+            return False
+        for key, value in partial.items():
+            if key in counts:
+                zero = isinstance(value, decimal.Decimal) and value.is_zero()
+                if not zero and not (isinstance(value, str) and re.fullmatch(r"0+", value)):
+                    return False
+            elif value != "":
+                return False
+    return True
+
+
+def _seed_sql_spans(url, name):
+    """Keep the collector exchange out of subsequent project-discovery tracebacks."""
+    __tracebackhide__ = True
+    trace_id, session_id = uuid.uuid4().hex, str(uuid.uuid4())
+    start = time.time_ns() - 1_000_000_000
+
+    def attr(key, value):
+        return {"key": key, "value": {"stringValue": value}}
+
+    spans = [
+        {"traceId": trace_id, "spanId": uuid.uuid4().hex[:16], "name": f"sql-{role}", "kind": 1,
+         "startTimeUnixNano": str(start), "endTimeUnixNano": str(start + 50_000_000), "status": {"code": 1},
+         "attributes": [attr("fi.span.kind", "llm"), attr("session.id", session_id)]}
+        for role in ("root", "child")
+    ]
+    spans[1]["parentSpanId"] = spans[0]["spanId"]
+    resource = {"attributes": [attr("project_name", name), attr("project_type", "observe"), attr("service.name", name)]}
+    payload = {"resourceSpans": [{"resource": resource, "scopeSpans": [{"scope": {"name": "sdk-e2e"}, "spans": spans}]}]}
+
+    with httpx.Client(trust_env=False, follow_redirects=False, timeout=30) as http:
+        headers = {"X-Api-Key": os.environ["FI_API_KEY"], "X-Secret-Key": os.environ["FI_SECRET_KEY"]}
+        try:
+            reply = http.post(url, json=payload, headers=headers)
+        except httpx.RequestError:
+            reply = None
+        if reply is None:  # Don't chain a transport exception into pytest's report.
+            pytest.fail("SQL fixture collector request failed", pytrace=False)
+        if not reply.is_success:
+            pytest.fail(f"SQL fixture collector returned HTTP {reply.status_code}", pytrace=False)
+        if not _clean_sql_otlp_receipt(reply.content):
+            pytest.fail("SQL fixture collector returned an invalid or partial OTLP receipt", pytrace=False)
+    return spans
+
+
+def _discover_sql_project(client, name):
+    def matching_projects():
+        try:
+            return [p["id"] for p in client.projects.list(name=name)["projects"] if p["name"] == name]
+        except fi.FutureAGIError:
+            pass  # The SDK error may include a response body; fail outside its exception handler.
+        pytest.fail("SQL fixture project lookup failed", pytrace=False)
+
+    assert wait_until(lambda: len(matching_projects()) == 1, timeout=60), "collector project was not created"
+    project_id, = matching_projects()
+    return project_id
+
+
+@pytest.fixture
+def sql_project(client):
+    """Seed ClickHouse via the released standalone collector, as in OBS-E2E-061."""
+    __tracebackhide__ = True  # Keep the span payload out of a discovery failure's locals, too.
+    url = _sql_collector_url(os.environ["FI_BASE_URL"], os.environ.get("FI_COLLECTOR_OTLP_HTTP_PORT", "24318"))
+    name = f"sdk-sql-{uuid.uuid4().hex}"
+    spans = _seed_sql_spans(url, name)
+    return _discover_sql_project(client, name), name, spans
+
+
+def test_sql_job_on_synthetic_spans(client, sql_project):
+    """Exercise default reuse omission, multiple result pages, and cancellation cleanup."""
+    project_id, project_name, spans = sql_project
+    assert client.projects.get(project_id).name == project_name
+    assert client.sql.get_catalog(project_id=project_id).max_window_days >= 1
+    # The ClickHouse list and the SQL scan must see the fixture after async ingestion.
+    assert wait_until(lambda: len(client.spans.list(project_id=project_id).table) == len(spans))
+    start = datetime.fromtimestamp(int(spans[0]["startTimeUnixNano"]) / 1e9, tz=timezone.utc) - timedelta(minutes=1)
+    job = client.sql.run(
+        project_id=project_id,
+        sql="SELECT name FROM spans ORDER BY name",
+        start=start.isoformat(),
+        end=datetime.now(timezone.utc).isoformat(),
+    )
+    assert job.id and job.project_id == project_id
+    final = None
+
+    def read_pages():
+        nonlocal final
+        first = _poll_sql_result(client.sql.get_result, job.id, project_id)
+        assert first.state == "succeeded", first.error
+        assert first.result.rows and len(first.result.rows) == 1
+        assert first.result.has_more is True
+        assert first.result.next_offset is not None
+        second = client.sql.get_result(
+            job.id, project_id=project_id, offset=first.result.next_offset, limit=1
+        )
+        assert second.state == "succeeded", second.error
+        assert second.result.rows and len(second.result.rows) == 1
+        assert second.result.has_more is False
+        assert {row[0] for row in first.result.rows + second.result.rows} == {f"sql-{role}" for role in ("root", "child")}
+
+    def cleanup():
+        nonlocal final
+        # Cancelling an already completed job returns its unchanged terminal snapshot.
+        final = _cancel_sql_job_bounded(client, job.id, project_id)
+        assert final.id == job.id and final.project_id == project_id
+        assert final.state == "succeeded"
+
+    _run_with_cleanup_preserving_primary(read_pages, cleanup)
+
+    # A tiny fixture often completes before the cancellation request reaches the API. Do not
+    # call that a cancellation proof; the explicit pending path keeps the gate honest.
+    active_job = None
+    active_job_id = None
+    active_state = None
+
+    def active_work():
+        nonlocal active_job, active_job_id, active_state
+        active_job = client.sql.run(
+            project_id=project_id,
+            sql="SELECT name FROM spans ORDER BY name",
+            start=start.isoformat(),
+            end=datetime.now(timezone.utc).isoformat(),
+            reuse=False,
+            options=fi.RequestOptions(timeout=SQL_TOTAL_TIMEOUT, max_retries=0),
+        )
+        active_job_id = active_job.id
+        active_state = active_job.state
+        assert active_job_id and active_job.project_id == project_id
+        if active_state in TERMINAL_SQL_STATES:
+            pytest.skip(f"pending active SQL cancellation: fixture job was already {active_state}")
+        cancelled = client.sql.cancel(
+            active_job_id,
+            project_id=project_id,
+            options=fi.RequestOptions(timeout=SQL_CLEANUP_TIMEOUT, max_retries=0),
+        )
+        active_state = cancelled.state
+        if active_state != "cancelled":
+            pytest.skip(f"pending active SQL cancellation: job reached {active_state} before cancel")
+        assert cancelled.id == active_job_id and cancelled.project_id == project_id
+
+    def active_cleanup():
+        nonlocal active_state
+        if active_state in TERMINAL_SQL_STATES:
+            return
+        if not active_job_id:
+            raise AssertionError("owned active SQL job did not return an id")
+        final = _cancel_sql_job_bounded(client, active_job_id, project_id)
+        active_state = final.state
+        assert active_state in TERMINAL_SQL_STATES
+
+    _run_with_cleanup_preserving_primary(active_work, active_cleanup)
+
+
+def test_sql_job_async_on_synthetic_spans(sql_project):
+    """Exercise the real AsyncClient against the same owned fixture used by the sync path."""
+    project_id, _, spans = sql_project
+
+    async def run():
+        deadline = time.monotonic() + SQL_TOTAL_TIMEOUT
+        async with fi.AsyncClient(
+            api_key=os.environ["FI_API_KEY"],
+            secret_key=os.environ["FI_SECRET_KEY"],
+            base_url=os.environ["FI_BASE_URL"],
+            strict_responses=True,
+        ) as client:
+            job = None
+            known_state = None
+
+            async def work():
+                nonlocal job, known_state
+                async def spans_ready():
+                    page = await client.spans.list(
+                        project_id=project_id,
+                        options=_sql_request_options(deadline),
+                    )
+                    return len(page.table) == len(spans)
+
+                assert await _async_wait_until(spans_ready, deadline), "async fixture spans were not indexed"
+                catalog = await client.sql.get_catalog(
+                    project_id=project_id,
+                    options=_sql_request_options(deadline),
+                )
+                assert catalog.max_window_days >= 1
+                start = datetime.fromtimestamp(
+                    int(spans[0]["startTimeUnixNano"]) / 1e9, tz=timezone.utc
+                ) - timedelta(minutes=1)
+                job = await client.sql.run(
+                    project_id=project_id,
+                    sql="SELECT count() AS n FROM spans",
+                    start=start.isoformat(),
+                    end=datetime.now(timezone.utc).isoformat(),
+                    options=_sql_request_options(deadline),
+                )
+                known_state = job.state
+                assert job.id and job.project_id == project_id
+                page = await _poll_sql_result_async(
+                    client, job.id, project_id, deadline=deadline
+                )
+                known_state = page.state
+                assert page.state == "succeeded", page.error
+                assert page.result.rows == [[len(spans)]]
+
+            async def cleanup():
+                if job is None:
+                    return
+                if not job.id:
+                    raise AssertionError("owned async SQL job did not return an id")
+                final = await _cancel_sql_job_bounded_async(
+                    client, job.id, project_id
+                )
+                assert final.id == job.id and final.project_id == project_id
+                if known_state == "succeeded":
+                    assert final.state == "succeeded"
+
+            await _run_async_with_cleanup_preserving_primary(work, cleanup)
+
+    asyncio.run(run())
 
 
 def test_context(client):
@@ -414,8 +894,28 @@ def test_agents_and_simulation(client, request):
     # Empty lists are refused before anything is created (no judge credits).
     allow(lambda: client.simulation.tests.add_eval_configs(test.id, evaluations_config=[]), 400)
     allow(lambda: client.simulation.executions.list_calls(execution_id).first_page(), 404)
-    allow(lambda: client.simulation.executions.insights.get(execution_id), 404)
-    allow(lambda: client.simulation.executions.insights.start(execution_id), 400, 404, 409)
+    # Debug failures (MCP get_debug_failures / run_debug_failures). Product 2aa9ca3,
+    # simulate/views/debug_analysis.py: a run never analysed reads not_requested. Start answers
+    # 202 (pending while its jobs wait for the Error Feed worker, which a standalone stack does not
+    # run) only for a finished run with at least 15 connected calls and a failing call; any other
+    # run is refused with 409 and one of the eligibility codes in
+    # tracer/services/simulation_investigation.py:159-189. An unknown run is a 404 in the product's
+    # error envelope {status: false, ...}, where a missing route would get Django's 404 page.
+    insights = client.simulation.executions.insights
+    if execution:
+        state = insights.get(execution_id)
+        assert (state.test_execution_id, state.status) == (execution_id, "not_requested")
+        try:
+            started = insights.start(execution_id)
+        except fi.ConflictError as conflict:
+            assert conflict.code in DEBUG_FAILURES_INELIGIBLE, conflict.body
+            print(f"run_debug_failures refused: {conflict.code}")
+        else:
+            assert started.status == "pending" and insights.get(execution_id).status == "pending"
+            print("run_debug_failures accepted: pending")
+    else:
+        refused_with(lambda: insights.get(execution_id), 404, status=False)
+        refused_with(lambda: insights.start(execution_id), 404, status=False)
     allow(lambda: client.simulation.executions.rerun_calls(execution_id, rerun_type="eval_only", call_execution_ids=[str(uuid.uuid4())]), 400, 404)
     allow(lambda: client.simulation.calls.get(str(uuid.uuid4())), 404)
 
@@ -489,12 +989,320 @@ def test_simulation_environments_and_jobs(client):
     ):
         with pytest.raises(fi.BadRequestError):
             call()
+    # Actors, scenario checks and lifecycle, readiness and a trial's workers, against ids that do not exist. A backend
+    # release without these routes answers 404 too, which still proves the method, path and body the SDK sends.
+    refused = (400, 404, 405, 409, 422)
+    for call in (
+        lambda: environments.actors.list(env),
+        lambda: environments.actors.get(env, "caller"),
+        lambda: environments.actors.validate(env, op="delete", actor_id="caller"),
+        lambda: environments.actors.create(env, actor={"name": "Dispatcher"}, new_id="dispatcher"),
+        lambda: environments.actors.update(env, "caller", changes={"goal": "Book a ride"}),
+        lambda: environments.actors.delete(env, "caller", expected_revision=1),
+        lambda: environments.actors.set_limits(env, limits={"per_scenario": 2}, expected_revision=1),
+        lambda: environments.actors.accept_unresolved(env, policy="keep", expected_revision=1),
+        lambda: environments.versions.source_changes(env, other),
+        lambda: environments.scenarios.validate(env, keys=["refund-flow"]),
+        lambda: environments.scenarios.validation_status(env, job_id=other),
+        lambda: environments.scenarios.running_validation(env),
+        lambda: environments.scenarios.archive(env, "refund-flow", reason="duplicate"),
+        lambda: environments.scenarios.restore(env, "refund-flow"),
+        lambda: environments.scenarios.records(env, "refund-flow", table="bookings"),
+        lambda: environments.scenarios.revisions(env, "refund-flow"),
+        lambda: environments.drafts.review(env),
+        lambda: environments.drafts.validate(env, expected_revisions={"environment": 0}, expected_review_digest="sdk-live"),
+        lambda: environments.readiness.get(env),
+        lambda: environments.readiness.get_for_scenarios(env, scenario_ids=["refund-flow"]),
+        lambda: environments.readiness.cases(env, bucket="blocked"),
+        lambda: environments.readiness.recheck(env),
+        lambda: environments.readiness.history(env),
+        lambda: client.simulation.calls.workers(other),
+    ):
+        allow(call, *refused)
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
     # Only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON is accepted today.
     with pytest.raises(fi.APIError) as refused:
         jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="NOT_A_SUPPORTED_NAME")
     assert refused.value.status_code in (400, 422)
+
+
+def test_evidence_imports_and_epochs(client):
+    """Evidence imports and Epoch (the product's MCP group `epoch`), against the views of product
+    2dcb8dc. A fresh standalone stack has no built environment: the product builds one only through a
+    builder build, which needs the simulation runner and a sandbox that the stack does not start
+    (product e2e/lib/environment-seed.ts seeds one through internal services instead). So it has no
+    environment run to launch an Epoch from, and no Epoch or candidate either. Every call names
+    ids that do not exist and asserts the refusal body of the view that answers it. (Listing,
+    creating, reading and discarding an evidence import, and listing Epochs, succeed on a real
+    environment in test_evidence_imports_live below.)
+
+    - evidence imports: HarnessEnvironmentViewSet._not_found, 404 {"detail": "Environment not
+      found"} (simulate/views/harness_environment.py:329-333; create 921, list 985, get 1005,
+      discard 1022, draft 1048 and add 1084, the last two after require_versioning, which the
+      standalone overlay enables with HARNESS_VERSIONING_ENABLED);
+    - Epochs and candidates: agent_fix._not_found, 404 {"error": "not_found", "message": "Not
+      found"} (simulate/views/agent_fix.py:96-99, HostedHarnessError.as_dict in
+      simulate/services/hosted_harness.py:115-121; list 154, launch_options 183, launch 202,
+      get 226, retry 239, stop 254, make_default 283, open_pull_request 306, patch 332). These
+      views first check the fix_my_agent entitlement (AgentFixRunViewSet.initial, 112-116; a
+      denial is a 402 entitlement_error from accounts/authentication.py custom_exception_handler),
+      so this body also shows the entitlement allowed. It is on a self-hosted stack:
+      fix_my_agent requires a licence but is not oss_locked (tfc/capabilities/registry.py:195-201),
+      and self-hosted allows every such feature (tfc/capabilities/service.py:156-161), unlike
+      instant_eval and insights, which are oss_locked;
+    The operations that succeed on seeded state (launch_options, launch, get, stop, retry, the
+    candidate's patch and make_default, a coding agent's brief and attempt verdict, and the
+    evidence draft and add) are called in test_epochs_live instead, which asserts these same
+    refusals in pinned and latest mode, where nothing is seeded.
+
+    Request bodies are valid, so the serializer passes and the view itself refuses."""
+    run, candidate = (str(uuid.uuid4()) for _ in range(2))
+    epochs = client.simulation.epochs
+    refused_with(lambda: epochs.candidates.open_pull_request(run, candidate), 404, error="not_found", message="Not found")
+    # Shipping a candidate its checks refused is a person's decision, made in Future AGI: an
+    # override_reason sent with an API key is refused before the candidate is looked up
+    # (AgentFixRunViewSet._override_reason, simulate/views/agent_fix.py:403-414 at 2aa9ca3).
+    for call in (
+        lambda: epochs.candidates.make_default(run, candidate, override_reason="sdk live test"),
+        lambda: epochs.candidates.open_pull_request(run, candidate, override_reason="sdk live test"),
+    ):
+        refused_with(call, 403, error="fix_override_needs_person")
+
+
+def test_issue_epochs(client):
+    """Run Epoch from an Error Feed issue (product AgentFixIssueJobViewSet, the routes under
+    /simulate/api/agent-fix-issues/ that the epoch-group tools get_issue_epoch_plan,
+    list_issue_epochs, start_issue_epoch, get_issue_epoch, run_issue_epoch and stop_issue_epoch
+    call). A fresh standalone stack has no Error Feed issue: the product groups traces into one
+    only in its error analysis worker, which no public call reaches. So the list is the one call
+    that succeeds, empty, for an issue ID no project holds; every other call names ids that do not
+    exist and asserts the view's own refusal, agent_fix._not_found's 404 {"error": "not_found",
+    "message": "Not found"} (simulate/views/agent_fix.py). The view checks the fix_my_agent
+    entitlement first (AgentFixIssueJobViewSet.initial), so this body also shows it allowed, as
+    for the Epoch views above. Request bodies and queries are valid, so the serializer passes and
+    the view itself refuses."""
+    issue_epochs = client.simulation.issue_epochs
+    project, environment, job, case = (str(uuid.uuid4()) for _ in range(4))
+    cluster = _name("issue")
+    assert issue_epochs.list(cluster_ids=cluster).results == []
+    assert issue_epochs.list(cluster_ids=cluster, project_id=project).results == []
+    for call in (
+        lambda: issue_epochs.plan(cluster_id=cluster, project_id=project),
+        lambda: issue_epochs.start(cluster_id=cluster, project_id=project, environment_id=environment, member_ids=["trace-1"]),
+        lambda: issue_epochs.get(job),
+        lambda: issue_epochs.run(job, case_ids=[case], surfaces=["prompt"], budget_credits=1),
+        lambda: issue_epochs.stop(job),
+    ):
+        refused_with(call, 404, error="not_found", message="Not found")
+
+
+# The product checks the job's callback host against private hosts before it writes a job
+# (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
+# _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With
+# HARNESS_PUBLIC_BASE_URL unset, as on the standalone stack, that host is the request's Host
+# (harness_provider.py:1752-1755), so a loopback FI_BASE_URL is refused with 400
+# egress_domain_private. A reserved .invalid name stands in for it; nothing resolves it and
+# ALLOWED_HOSTS is "*" there.
+_PRIVATE_HOST = re.compile(r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0\.|169\.254\.|localhost$|.*\.localhost$|host\.docker\.internal$|host\.containers\.internal$)")
+
+
+def _job_host_headers() -> dict:
+    host = urlsplit(os.environ.get("FI_BASE_URL", "")).hostname or ""
+    try:
+        address = ip_address(host)  # literal only; never resolve a configured hostname
+        private = address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified or address.is_reserved
+    except ValueError:
+        private = False
+    return {"Host": "platform.e2e.invalid"} if private or _PRIVATE_HOST.match(host) else {}
+
+
+def test_evidence_imports_live(client):
+    """Evidence imports and the Epoch list succeed on a real environment. An environment is a
+    top-level HostedHarnessJob row, which POST harness-jobs writes synchronously before it starts
+    the builder workflow (create_hosted_job, simulate/services/hosted_harness.py:261-339 at
+    product 788e1101). The standalone stack runs no simulation_runner worker, so the job stays
+    queued and nothing is built or billed; the lookups need only the row (organization,
+    environment null, not deleted: HarnessEnvironmentViewSet._scoped_jobs,
+    simulate/views/harness_environment.py:347-375, and AgentFixRunViewSet.list,
+    simulate/views/agent_fix.py:207-238). A transcript import is read and stored synchronously,
+    one case per transcript, with no model call (simulate/services/evidence_import.py:184-225)."""
+    jobs = client.simulation.jobs
+    staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n")], paths=["agent/main.py"], name=_name("evidence-source"))
+    job = jobs.create(
+        agent={"connector": "auto"},
+        artifacts={"level": "metadata-only"},
+        source={"kind": "archive", "archive_artifact_id": staged.source_id},
+        scenario_count=1,
+        options=fi.RequestOptions(idempotency_key=str(uuid.uuid4()), headers=_job_host_headers()),
+    )
+    env = job["job"]["job_id"]
+    assert env and job["status"]["state"] == "queued", job.get("status")
+    try:
+        imports = client.simulation.environments.evidence_imports
+        assert imports.list(env) == []
+        transcript = [{"name": "refund", "format": "text", "text": "User: I want a refund.\nAgent: Done."}]
+        created = imports.create(env, source_kind="transcript", transcripts=transcript)
+        assert (created.environment_id, created.source_kind, created.project_id, created.dataset_id) == (env, "transcript", None, None)
+        assert created.drafting is False and created.simulated is False
+        [case] = created.cases
+        assert (case.source_id, case.status, case.source_available) == ("transcript-1", "pending", True)
+        assert case.transcript.status == "present"
+        assert [(turn.role, turn.text) for turn in case.transcript.turns] == [("user", "I want a refund."), ("agent", "Done.")]
+
+        fetched = imports.get(env, created.id)
+        assert fetched.id == created.id and [c.id for c in fetched.cases] == [case.id]
+        assert fetched.cases[0].status == "pending"
+
+        [listed] = imports.list(env)
+        assert (listed.id, listed.source_kind, listed.case_count, listed.added_count) == (created.id, "transcript", 1, 0)
+        assert listed.status == "waiting" and listed.can_discard is True
+
+        assert imports.discard(env, created.id) is None  # 204
+        assert imports.list(env) == []
+        refused_with(lambda: imports.get(env, created.id), 404, message="Evidence import not found")
+
+        # A real environment with no Epoch: an empty first page, not the unknown-environment 404.
+        page = client.simulation.epochs.list(environment_id=env, limit=1).first_page()
+        assert page.items == [] and page.number == 1
+        assert (page.raw["count"], page.raw["results"]) == (0, [])
+    finally:
+        jobs.cancel(env, reason="user_canceled")  # the queued job's gateway workflow; no worker ever picked it up
+
+
+def _epoch_refusals(client):
+    """Pinned and latest mode: nothing is seeded (seeding reads product internals, so it runs
+    only against the paired commit), and the operations test_epochs_live makes succeed stay
+    refusal-only on unknown ids, with the bodies documented in test_evidence_imports_and_epochs."""
+    env, import_id, run, candidate = (str(uuid.uuid4()) for _ in range(4))
+    imports = client.simulation.environments.evidence_imports
+    expected_drafts = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
+    for call in (
+        lambda: imports.draft(env, import_id, case_ids=[candidate]),
+        lambda: imports.add_cases(env, import_id, case_ids=[candidate], expected_drafts=expected_drafts, idempotency_key=_name("add")),
+    ):
+        refused_with(call, 404, detail="Environment not found")
+    epochs = client.simulation.epochs
+    for call in (
+        lambda: epochs.launch_options(source_run_id=run),
+        lambda: epochs.coding_agent_brief(source_run_id=run),
+        lambda: epochs.attempt_verdict(run),
+        lambda: epochs.launch(source_run_id=run, target_scenario_keys=["scenario-1"], surfaces=["prompt"], budget_credits=1),
+        lambda: epochs.get(run),
+        lambda: epochs.stop(run),
+        lambda: epochs.retry(run),
+        lambda: epochs.candidates.patch(run, candidate),
+        lambda: epochs.candidates.make_default(run, candidate),
+    ):
+        refused_with(call, 404, error="not_found", message="Not found")
+    # insights.start is refused or accepted on a real run in test_simulation (no seed needed).
+
+
+def _epoch_seed(section: str) -> dict:
+    """One section of the state e2e.yml seeded through .github/scripts/seed_epochs.py (the product's
+    harness_environment_seed.py from the stack's commit); its path is FI_E2E_EPOCH_SEED. A missing
+    file or a section that failed to seed fails the test: these operations must succeed live."""
+    path = os.environ.get("FI_E2E_EPOCH_SEED")
+    if not path or not Path(path).is_file():
+        pytest.fail("FI_E2E_EPOCH_SEED names no seed file: run .github/scripts/seed_epochs.py in the app container (e2e.yml)")
+    seeded = json.loads(Path(path).read_text())[section]
+    assert "error" not in seeded, f"epoch seed {section} failed: {seeded['error']}"
+    return seeded
+
+
+def test_epochs_live(client):
+    """Epoch, candidate, evidence and Debug failures operations that succeed on seeded state.
+
+    A standalone stack runs no simulation runner, sandbox, improvement engine or GitHub App, so no
+    public call can finish a run, fail an Epoch, add a candidate, submit an outside attempt or draft
+    an evidence case. e2e.yml seeds those with the product's own seeder and services (see
+    .github/scripts/seed_epochs.py, one environment per section). Each call below then goes
+    through the product's real view and asserts its success body. Temporal runs in the app
+    container but nothing polls the agent-fix queue, so a launched Epoch stays queued; if the
+    workflow cannot even start, the product closes it failed with fix_dispatch_failed (still 201)."""
+    if os.environ.get("FI_E2E_PRODUCT_MODE") != "paired" and not os.environ.get("FI_E2E_EPOCH_SEED"):
+        _epoch_refusals(client)
+        return
+    epochs = client.simulation.epochs
+
+    # A finished run with 12 failing cases (AGENT_FIX_MIN_FAILING_CASES) and one passing.
+    seed = _epoch_seed("launch")
+    options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    assert options.source_run.id == seed["sourceRunId"] and options.environment.id == seed["environmentId"]
+    assert options.blocked is None, options.blocked
+    # An API key is not shown the held-back third of the failing cases (run_held_back), so the
+    # suggestion holds 8 of the 12. Launching on all 12 keeps the Epoch at the
+    # AGENT_FIX_MIN_FAILING_CASES floor (a smaller target set would launch a variations Epoch).
+    targets = options.suggested.target_scenario_keys
+    failing = seed["failingKeys"]
+    assert set(targets) < set(failing) and len(targets) == len(failing) - len(failing) // 3, targets
+    assert options.suggested.protected_scenario_keys == seed["passingKeys"]
+    launched = epochs.launch(source_run_id=seed["sourceRunId"], target_scenario_keys=failing,
+                             protected_scenario_keys=options.suggested.protected_scenario_keys,
+                             surfaces=["prompt"], budget_credits=100)
+    assert (launched.environment_id, launched.source_run_id) == (seed["environmentId"], seed["sourceRunId"])
+    assert launched.base_agent_version_id == seed["agentVersionId"]
+    assert launched.retried_from_id is None and launched.number == 1
+    assert launched.state in ("queued", "failed"), launched.state
+    fetched = epochs.get(launched.id)
+    assert (fetched.id, fetched.environment_id, fetched.state) == (launched.id, seed["environmentId"], launched.state)
+    stopped = epochs.stop(launched.id)
+    assert stopped.id == launched.id
+    assert stopped.state in (("stopping", "stopped") if launched.state == "queued" else (launched.state,)), stopped.state
+
+    # A failed Epoch on its own environment: retry starts a new one from the same request.
+    seed = _epoch_seed("retry")
+    retried = epochs.retry(seed["epochId"])
+    assert retried.id != seed["epochId"] and retried.retried_from_id == seed["epochId"]
+    assert (retried.environment_id, retried.source_run_id) == (seed["environmentId"], seed["sourceRunId"])
+    assert retried.state in ("queued", "failed"), retried.state
+
+    # A coding agent's brief on a run with one failing case, and the verdict on its attempt.
+    seed = _epoch_seed("outside")
+    brief = epochs.coding_agent_brief(source_run_id=seed["sourceRunId"])
+    assert brief.source_run.id == seed["sourceRunId"] and brief.environment.id == seed["environmentId"]
+    assert brief.blocked is None, brief.blocked
+    assert [target.key for target in brief.targets] == seed["failingKeys"]
+    assert brief.protected_scenario_keys == seed["passingKeys"]
+    assert brief.files == seed["files"]
+    assert brief.attempts.used == 1
+    verdict = epochs.attempt_verdict(seed["attemptId"])
+    assert (verdict.id, verdict.number, verdict.state) == (seed["attemptId"], 1, "no_improvement")
+    assert verdict.summary == seed["attemptSummary"] and verdict.counted is True
+    assert verdict.patch_available is False
+
+    # An ended Epoch with a winning candidate.
+    seed = _epoch_seed("candidate")
+    assert epochs.candidates.patch(seed["epochId"], seed["candidateId"]) == seed["patch"]
+    # The default moves only after the new pairing validates, which needs a runner: until then
+    # the answer is validating (activated only if the pairing were already certified).
+    moved = epochs.candidates.make_default(seed["epochId"], seed["candidateId"])
+    assert moved.outcome in ("validating", "activated"), moved.outcome
+
+    # An evidence import with one pending and one drafted case.
+    seed = _epoch_seed("evidence")
+    imports = client.simulation.environments.evidence_imports
+    # Drafting needs an https HARNESS_PUBLIC_BASE_URL for the builder's callbacks, which the
+    # standalone stack leaves unset; the view refuses after finding the environment and import.
+    refused_with(lambda: imports.draft(seed["environmentId"], seed["importId"], case_ids=[seed["pendingCaseId"]]),
+                 500, error="public_base_url_missing")
+    no_draft = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
+    added = imports.add_cases(seed["environmentId"], seed["importId"], case_ids=[seed["draftedCaseId"]],
+                              expected_drafts=no_draft, idempotency_key=_name("add"))
+    assert isinstance(added.saved, bool)
+    assert added.evidence_import.id == seed["importId"]
+    cases = {case.id: case for case in added.evidence_import.cases}
+    assert (cases[seed["draftedCaseId"]].status, cases[seed["draftedCaseId"]].scenario_key) == (
+        "added", seed["draftedScenarioKey"])
+    assert cases[seed["pendingCaseId"]].status == "pending"
+
+    # A finished run with 14 completed and 1 failed voice call (the product's eligible shape).
+    seed = _epoch_seed("debug_failures")
+    insights = client.simulation.executions.insights
+    assert insights.get(seed["testExecutionId"]).status == "not_requested"
+    started = insights.start(seed["testExecutionId"])
+    assert (started.test_execution_id, started.status) == (seed["testExecutionId"], "pending")
+    assert insights.get(seed["testExecutionId"]).status == "pending"
 
 
 def test_gateway_management(client):
@@ -584,14 +1392,249 @@ def test_dashboards_lifecycle(client):
         client.dashboards.get(dashboard.id)
 
 
+def _publish_context_fixture(client, name, files):
+    """Author a real context through HTTP; authoring is not yet catalogued."""
+    base = "/model-hub/skills/contexts/"
+    options = fi.RequestOptions(headers={"Idempotency-Key": str(uuid.uuid4())})
+    created = client.request("POST", base, body={
+        "name": name, "description": "SDK live consumption fixture", "tags": [], "files": files,
+    }, options=options)
+    root = base + created["context_id"] + "/draft/"
+    draft = client.request("GET", root)
+    review = client.request("POST", root + "head-review/", body={"revision": draft["revision"]})
+    acknowledgment = {
+        "revision": draft["revision"], "expected_digest": draft["digest"],
+        "expected_head_version": review["expected_head_version"],
+        "review_fingerprint": review["review_fingerprint"],
+    }
+    accepted = client.request("POST", root + "acknowledge-head/", body=acknowledgment)
+    published = client.request("POST", root + "publish/", body={
+        **acknowledgment, "revision": accepted["revision"], "base_version": draft["base_version"],
+        "review_fingerprint": accepted["review_fingerprint"],
+        "note": "SDK live lifecycle", "acknowledge_warnings": True,
+    }, options=fi.RequestOptions(headers={"Idempotency-Key": str(uuid.uuid4())}))
+    return created["context_id"], published["version"]
+
+
+def test_skills_catalog_lifecycle(client, requires_skills):
+    name = _name("skill")
+    text = f"---\nname: {name}\ndescription: Use for SDK lifecycle validation.\n---\nRead the approved policy.\n"
+    published = client.skills.publish(
+        files=[{"path": "SKILL.md", "content": text}], labels=[], tags=["sdk-live"], acknowledge_warnings=True,
+    )
+    skill_id, version = published.skill.id, published.version
+    assert skill_id in [item.id for item in client.skills.list(search=name)]
+    assert client.skills.update_tags(skill_id, tags=["sdk-updated"]).tags == ["sdk-updated"]
+    label = client.skills.set_label(
+        skill_id, "sdk-live", version=version["number"], expected_release_revision=published.release_revision,
+    )
+    assert label.version_id == version["id"]
+    resolved = client.skills.resolve(name=name, label="sdk-live")
+    assert (resolved.skill_id, resolved.version_id, resolved.digest) == (skill_id, version["id"], version["digest"])
+    assert client.skills.read_file(skill_id, resolved.version, path="SKILL.md").text == text
+    _assert_workspace_reads(client, "skill", skill_id, name, version)
+
+
+def _assert_workspace_reads(client, kind, resource_id, name, version):
+    """Read the known fixture with ordinary platform auth, before issuing a lease."""
+    if kind == "skill":
+        assert version["id"] in [row["id"] for row in client.skills.list_versions(resource_id, page_size=1)]
+        end = datetime.now(timezone.utc) - timedelta(seconds=1)
+        start = (end - timedelta(minutes=10)).isoformat()
+        usage = client.skills.usage(from_=start, to=end.isoformat(), resource_id=resource_id, group_by="skill")
+        assert any(row["skill_id"] == resource_id for row in usage.rows)
+        latest = client.skills.latest_load(resource_id=resource_id, kind="skill", since=start)
+        assert latest.load is None  # Fresh fixture: a workspace read is not a runtime load.
+    else:
+        assert resource_id in [row.id for row in client.contexts.list(search=name, page_size=1)]
+        assert client.contexts.get(resource_id).context.id == resource_id
+        assert version["id"] in [row["id"] for row in client.contexts.list_versions(resource_id, page_size=1)]
+        snapshot = client.contexts.inspect_snapshot(resource_id, version["number"], file_limit=1)
+        assert (snapshot.manifest.version_id, snapshot.manifest.digest) == (version["id"], version["digest"])
+        assert snapshot.descriptor.name == name and len(snapshot.manifest.files) == 1
+
+
+def test_context_catalog_lifecycle(client, requires_skills):
+    """Exercise workspace-authenticated context catalog reads without a lease."""
+    name = _name("context")
+    files = [{"path": "AGENTS.md", "content": "Follow the approved policy.\n"}]
+    resource_id, version = _publish_context_fixture(client, name, files)
+    _assert_workspace_reads(client, "agent_context", resource_id, name, version)
+
+
+@pytest.mark.parametrize("kind", ["skill", "agent_context"])
+def test_scoped_consumption_lifecycle(client, kind, requires_skills_consumption):
+    """Real issuance, paged immutable reads, label movement, and revocation.
+
+    No mocked transport or blanket error allowance: a missing facade fails this
+    suite, rather than letting the completeness check report false coverage.
+    """
+    import asyncio
+    import hashlib
+    import os
+
+    from fi.context import AsyncContextClient, ContextClient
+    from fi.skills import AsyncSkillsClient, SkillsClient
+
+    name = _name("consume")
+    entrypoint = "SKILL.md" if kind == "skill" else "AGENTS.md"
+    text = "Read the approved café policy before responding.\n"
+    if kind == "skill":
+        text = f"---\nname: {name}\ndescription: Use for SDK consumption validation.\n---\n" + text
+    files = [
+        {"path": entrypoint, "content": text},
+        {"path": "references/policy.md", "content": "Approved policy.\n"},
+        # Exceed both default page and chunk sizes: the public snapshot clients
+        # must continue the original lease, not merely read the resolve page.
+        *[{"path": f"references/part-{i:02d}.md", "content": f"Policy part {i}.\n"} for i in range(26)],
+        {"path": "references/unicode.md", "content": "雪𠜎 café\n" * 6000},
+    ]
+    if kind == "skill":
+        published = client.skills.publish(files=files, labels=["sdk-live"], acknowledge_warnings=True)
+        resource_id, version = published.skill.id, published.version
+    else:
+        resource_id, version = _publish_context_fixture(client, name, files)
+    _assert_workspace_reads(client, kind, resource_id, name, version)
+    issue_args = {
+        "purpose": "consume",
+        "grants": [{"kind": kind, "resource_id": resource_id,
+                    "labels": ["sdk-live"] if kind == "skill" else [], "version_ids": [version["id"]]}],
+        "binding_ids": [],
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    issued = client.context_credentials.issue(**issue_args)
+    revoked = False
+    try:
+        assert issued.secret_available and issued.secret
+        replay = client.context_credentials.issue(**issue_args)
+        assert replay.id == issued.id and replay.secret is None and not replay.secret_available
+        metadata = next(item for item in client.context_credentials.list(page_size=1) if item.id == issued.id)
+        assert metadata.purpose == "consume" and metadata.grants[0].resource_id == resource_id
+        assert "secret" not in metadata.model_dump()
+        with fi.Client(base_url=os.environ["FI_BASE_URL"], auth=fi.ContextAuth(issued.secret),
+                       strict_responses=True, max_retries=0) as scoped:
+            resource = scoped.skill_consumption if kind == "skill" else scoped.contexts
+            resolved = resource.resolve(name=name, **({"label": "sdk-live"} if kind == "skill" else {"version": version["number"]}))
+            assert (resolved.resource_id, resolved.version_id, resolved.digest) == (resource_id, version["id"], version["digest"])
+            assert resolved.resolution_id and resolved.resolution_expires_at
+            snapshots = SkillsClient(scoped) if kind == "skill" else ContextClient(scoped)
+            snapshot = snapshots.resolve(name, version=version["number"])
+            assert snapshot.identity.version_id == resolved.version_id
+            if kind == "skill":
+                newer = client.skills.publish(
+                    files=[{**files[0], "content": text + "New policy revision.\n"}, files[1]],
+                    labels=[], acknowledge_warnings=True,
+                )
+                client.skills.set_label(resource_id, "sdk-live", version=newer.version["number"],
+                                        expected_release_revision=newer.release_revision)
+                assert resource.resolve(name=name, label="sdk-live").version_id == newer.version["id"]
+            # Continuation uses the original lease and version, never re-resolves a label.
+            seen = []
+            offset = 0
+            while True:
+                page = resource.manifest(resource_id, resolved.version, resolution_id=resolved.resolution_id,
+                                         file_offset=offset, file_limit=1)
+                assert (page.version_id, page.digest, page.resolution_id) == (resolved.version_id, resolved.digest, resolved.resolution_id)
+                seen.extend(page.files)
+                if page.next_file_offset is None:
+                    break
+                assert offset < page.next_file_offset < page.file_count
+                offset = page.next_file_offset
+            assert len(seen) == resolved.file_count
+            assert len({file.path for file in seen}) == len(seen)
+            chunks, offset = [], 0
+            while True:
+                chunk = resource.read_file(resource_id, resolved.version, path=entrypoint,
+                                           resolution_id=resolved.resolution_id, offset=offset, max_bytes=16)
+                assert (chunk.version_id, chunk.digest) == (resolved.version_id, resolved.digest)
+                chunks.append(chunk.text)
+                if chunk.eof:
+                    break
+                assert offset < chunk.next_offset <= len(text)
+                offset = chunk.next_offset
+            assert "".join(chunks) == text
+            entry = next(file for file in seen if file.path == entrypoint)
+            assert entry.sha256 == hashlib.sha256(text.encode()).hexdigest()
+            assert entry.size_bytes == len(text.encode())
+            access = resource.check_access(resource_id, resolved.version, resolution_id=resolved.resolution_id)
+            assert access.allowed and access.version_id == resolved.version_id and access.digest == resolved.digest
+            verified = snapshot.read_all()
+            expected_files = {item["path"]: item["content"] for item in files}
+            assert {path: verified.files[path] for path in expected_files} == expected_files
+            assert len(verified.files) == resolved.file_count
+            snapshots.check_access(snapshot.identity, snapshot.manifest.lease)
+
+            async def verify_async_snapshot():
+                async with fi.AsyncClient(base_url=os.environ["FI_BASE_URL"], auth=fi.ContextAuth(issued.secret),
+                                          strict_responses=True, max_retries=0) as async_scoped:
+                    async_snapshots = AsyncSkillsClient(async_scoped) if kind == "skill" else AsyncContextClient(async_scoped)
+                    async_snapshot = await async_snapshots.resolve(name, version=version["number"])
+                    async_verified = await async_snapshot.read_all()
+                    assert async_snapshot.identity == snapshot.identity
+                    assert dict(async_verified.files) == dict(verified.files)
+                    await async_snapshots.check_access(async_snapshot.identity, async_snapshot.manifest.lease)
+
+            asyncio.run(verify_async_snapshot())
+            # Consumption credentials cannot enumerate the broader library.
+            with pytest.raises(fi.APIError) as denied:
+                scoped.skills.list().first_page()
+            assert denied.value.status_code in (401, 403)
+            client.context_credentials.revoke(issued.id)
+            revoked = True
+            for continuation in (
+                lambda: resource.resolve(name=name, version=resolved.version),
+                lambda: resource.manifest(resource_id, resolved.version, resolution_id=resolved.resolution_id),
+                lambda: resource.read_file(resource_id, resolved.version, path=entrypoint, resolution_id=resolved.resolution_id),
+                lambda: resource.check_access(resource_id, resolved.version, resolution_id=resolved.resolution_id),
+                lambda: snapshot.read_file(entrypoint),
+                lambda: snapshots.check_access(snapshot.identity, snapshot.manifest.lease),
+            ):
+                with pytest.raises(fi.APIError) as revoked_error:
+                    continuation()
+                assert revoked_error.value.status_code in (401, 403)
+    finally:
+        if not revoked:
+            client.context_credentials.revoke(issued.id)
+
+
+def _operation_in_group(operation_id, prefixes, ids):
+    return operation_id.startswith(prefixes) or operation_id in ids
+
+
+def test_context_catalog_operations_succeeded(client, record_calls, skills_config):
+    """The required lifecycle slices need success, not just recorded HTTP errors."""
+    groups = []
+    if skills_config.base_required:
+        groups.append((BASE_SKILLS_OPERATION_PREFIXES, BASE_SKILLS_OPERATION_IDS))
+    if skills_config.consumption_required:
+        groups.append((CONSUMPTION_SKILLS_OPERATION_PREFIXES, CONSUMPTION_SKILLS_OPERATION_IDS))
+    if not groups:
+        pytest.skip(skills_config.base_reason)
+    operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
+                  if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
+                  and entry["surfaces"].get("sdk") is not False]
+    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
+    assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
+
+
 # --------------------------------------------------------------------------- #
 
 
-def test_every_operation_was_called(client, record_calls):
-    """Runs last: every SDK operation in the catalog was exercised by a test above."""
+def test_every_operation_was_called(client, record_calls, skills_config):
+    """Runs last: every required SDK operation in the catalog was exercised by a test above."""
     if not record_calls:
         pytest.skip("run the whole module to check coverage")
     ops = [e["id"] for e in yaml.safe_load(CATALOG.read_text())["operations"] if e["surfaces"].get("sdk") is not False]
+    for prefixes, ids, required, reason in (
+        (BASE_SKILLS_OPERATION_PREFIXES, BASE_SKILLS_OPERATION_IDS, skills_config.base_required, skills_config.base_reason),
+        (CONSUMPTION_SKILLS_OPERATION_PREFIXES, CONSUMPTION_SKILLS_OPERATION_IDS,
+         skills_config.consumption_required, skills_config.consumption_reason),
+    ):
+        if not required:
+            skipped = [op for op in ops if _operation_in_group(op, prefixes, ids)]
+            print(f"{reason}: dropped {len(skipped)} Skills operations from coverage")
+            ops = [op for op in ops if op not in skipped]
     for op_id in ops:
         outcomes = record_calls.get(op_id, [])
         print(f"{op_id:44} {'ok' if 'ok' in outcomes else ','.join(sorted(set(outcomes))) or 'NOT CALLED'}")
