@@ -124,13 +124,20 @@ class SafeProject:
                             "destination_forbidden", "A destination is a symlink."
                         ) from exc
                     raise
-                with os.fdopen(fd, "rb") as stream:
-                    info = os.fstat(stream.fileno())
+                try:
+                    # Check the descriptor before wrapping it: fdopen refuses a
+                    # directory, and the descriptor must not leak either way.
+                    info = os.fstat(fd)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise InstallationError(
                             "destination_forbidden",
                             "A destination is not a single-link regular file.",
                         )
+                    stream = os.fdopen(fd, "rb")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with stream:
                     if info.st_size > limit:
                         raise InstallationError(
                             "file_too_large",
