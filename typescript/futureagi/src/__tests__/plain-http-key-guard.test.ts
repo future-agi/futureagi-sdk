@@ -415,6 +415,45 @@ describe("opt-in", () => {
   });
 });
 
+// --- explicit auth ----------------------------------------------------------------------------------------------
+
+describe("explicit auth on the direct route", () => {
+  const explicit = (auth: Record<string, unknown>, config: Record<string, unknown> = {}) =>
+    new Client({ auth, baseUrl: targetUrl(), maxRetries: 0, timeout: 5000, ...config } as any);
+  const auths: Array<[string, (key: string) => Record<string, unknown>]> = [
+    ["context", (key) => ({ type: "context", credential: key })],
+    ["api_key", (key) => ({ type: "api_key", apiKey: key, secretKey: marker("es") })],
+  ];
+
+  test.each(auths)("%s auth with FI_ALLOW_INSECURE_HTTP=1 sends a non-loopback plain-http request directly", async (_name, auth) => {
+    const key = marker("ea");
+    await withProxyEnv(() => probe(explicit(auth(key))), { FI_ALLOW_INSECURE_HTTP: "1" });
+    expect({ proxyBytes: proxy.count([key]), proxyConnections: proxy.connections }).toEqual({ proxyBytes: 0, proxyConnections: 0 });
+    expect(target.count([key])).toBeGreaterThan(0);
+  });
+
+  test.each(auths)("%s auth with allowInsecureHttp: true sends a non-loopback plain-http request directly", async (_name, auth) => {
+    const key = marker("eb");
+    await withProxyEnv(() => probe(explicit(auth(key), { allowInsecureHttp: true })));
+    expect({ proxyBytes: proxy.count([key]), proxyConnections: proxy.connections }).toEqual({ proxyBytes: 0, proxyConnections: 0 });
+    expect(target.count([key])).toBeGreaterThan(0);
+  });
+
+  test.each(auths)("%s auth without the opt-in is still refused before any connection", async (_name, auth) => {
+    const key = marker("ec");
+    await withProxyEnv(() => expectRefusal(() => probe(explicit(auth(key)))));
+    expectQuiet([key]);
+  });
+
+  test.each(auths)("%s auth with a fetch from the caller is still refused with the opt-in", async (_name, auth) => {
+    const key = marker("ed");
+    const fetch = jest.fn() as unknown as FetchLike;
+    await withProxyEnv(() => expectRefusal(() => probe(explicit(auth(key), { fetch }))), { FI_ALLOW_INSECURE_HTTP: "1" });
+    expect(fetch).not.toHaveBeenCalled();
+    expectQuiet([key]);
+  });
+});
+
 // --- real child processes -------------------------------------------------------------------------------------
 
 const PACKAGE_DIR = path.resolve(__dirname, "..", "..");
