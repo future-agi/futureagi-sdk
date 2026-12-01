@@ -1,8 +1,10 @@
 """declare_skill(installed=...) re-verifies an installed skill against disk on every call."""
 import base64
+import gc
 import json
 import logging
 import os
+import warnings
 from pathlib import Path
 
 import pytest
@@ -202,3 +204,17 @@ def test_owned_path_that_is_not_a_regular_file_is_a_local_modification(tracing, 
     assert load.attributes["error.type"] == "local_modification"
     if before is not None:
         assert len(list(fds.iterdir())) == before
+
+
+def test_installed_check_leaves_no_unclosed_file(tracing, tmp_path):
+    # A ResourceWarning raised by a finalizer is reported, not raised, even under an
+    # "error" filter, so record every one and assert there were none.
+    tracer, exporter, _ = tracing
+    project = write_project(tmp_path, next(v for v in VECTORS if v["name"] == "claude-code-match"))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        with tracer.start_as_current_span("request"):
+            declare_skill(installed=(project, "refund"))
+        gc.collect()
+    assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
+    assert len(loads(exporter)) == 1
