@@ -22,7 +22,6 @@ from fi.gateway._constants import (
     DEFAULT_MAX_RETRIES,
     HEADER_API_KEY,
     HEADER_CONTENT_TYPE,
-    HEADER_SDK_VERSION,
     HEADER_USER_AGENT,
     NOT_GIVEN,
     RETRYABLE_STATUS_CODES,
@@ -122,6 +121,21 @@ def _stream_result(stream: Any) -> Any:
     return SimpleNamespace(agentcc=stream.agentcc, usage=stream.usage)
 
 
+def _put_header(headers: dict[str, str], name: str, value: str) -> None:
+    """Set ``name``, first removing any key that differs from it only in case. HTTP header names are
+    case-insensitive, so ``cache-control`` from a later layer must replace ``Cache-Control`` from an
+    earlier one rather than both being sent (the gateway reads the first)."""
+    lowered = name.lower()
+    for existing in [k for k in headers if k.lower() == lowered and k != name]:
+        del headers[existing]
+    headers[name] = value
+
+
+def _put_headers(headers: dict[str, str], layer: Any) -> None:
+    for name, value in (layer or {}).items():
+        _put_header(headers, name, value)
+
+
 def _payload(options: RequestOptions) -> dict[str, Any]:
     """JSON body, or multipart form fields plus files for uploads."""
     if not options.files:
@@ -183,32 +197,38 @@ class BaseClient(ABC):
         self._retry_policy = retry_policy
 
     def _build_headers(self, options: RequestOptions, agentcc_params: dict[str, Any] | None = None) -> dict[str, str]:
-        """Build the full header dict using the 7-level priority merge."""
+        """Build the full header dict using the 7-level priority merge.
+
+        A later level replaces an earlier one whatever the case of the header name
+        (``extra_headers={"cache-control": ...}`` replaces the config's ``Cache-Control``), so
+        each header is sent once."""
         headers: dict[str, str] = {}
 
         # 1. SDK auto-headers
+        # (no x-agentcc-sdk-version: the gateway does not read it; the version is in User-Agent)
         headers[HEADER_USER_AGENT] = f"agentcc-python/{__version__}"
         if not options.files:  # httpx sets the multipart boundary itself
             headers[HEADER_CONTENT_TYPE] = "application/json"
-        headers[HEADER_SDK_VERSION] = __version__
 
         # 2. Auth
         headers[HEADER_API_KEY] = f"Bearer {self._api_key}"
 
         # 3. Client-level default_headers
-        headers.update(self._default_headers)
+        _put_headers(headers, self._default_headers)
 
         # 4. Client-level defaults (session_id, metadata)
         if self._session_id is not None:
-            headers[AGENTCC_PARAM_TO_HEADER["session_id"]] = self._session_id
+            _put_header(headers, AGENTCC_PARAM_TO_HEADER["session_id"], self._session_id)
         if self._metadata is not None:
-            headers[AGENTCC_PARAM_TO_HEADER["request_metadata"]] = serialize_agentcc_param(
-                "request_metadata", self._metadata
+            _put_header(
+                headers,
+                AGENTCC_PARAM_TO_HEADER["request_metadata"],
+                serialize_agentcc_param("request_metadata", self._metadata),
             )
 
         # 5. Config headers (GatewayConfig.to_headers() — Step 10)
         if self._config is not None and hasattr(self._config, "to_headers"):
-            headers.update(self._config.to_headers())
+            _put_headers(headers, self._config.to_headers())
 
         # 6. Per-request AgentCC params
         if agentcc_params:
@@ -217,10 +237,10 @@ class BaseClient(ABC):
                     continue
                 header_name = AGENTCC_PARAM_TO_HEADER.get(key)
                 if header_name:
-                    headers[header_name] = serialize_agentcc_param(key, value)
+                    _put_header(headers, header_name, serialize_agentcc_param(key, value))
 
         # 7. Per-request extra_headers (from options)
-        headers.update(options.headers)
+        _put_headers(headers, options.headers)
 
         return headers
 

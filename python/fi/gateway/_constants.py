@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
+
+from fi.gateway._env import openai_base_url
 
 __version__ = "0.1.0"
 
@@ -30,6 +31,8 @@ HEADER_CACHE_NAMESPACE = "x-agentcc-cache-namespace"
 HEADER_CACHE_FORCE_REFRESH = "x-agentcc-cache-force-refresh"
 HEADER_CACHE_CONTROL = "Cache-Control"
 HEADER_GUARDRAIL_POLICY = "X-Guardrail-Policy"
+# HEADER_SDK_VERSION and HEADER_CONFIG are kept for compatibility but no longer sent: the gateway
+# reads neither (see _header_contract.py).
 HEADER_CONFIG = "x-agentcc-config"
 
 # --- Response header names ---
@@ -104,5 +107,8 @@ NOT_GIVEN: Any = _NotGiven()
 
 # --- Gateway URL ---
 
-AGENTCC_GATEWAY_URL: str = os.environ.get("AGENTCC_BASE_URL", "https://gateway.futureagi.com/v1")
-"""Default AgentCC Gateway URL. Override via ``AGENTCC_BASE_URL`` env var."""
+AGENTCC_GATEWAY_URL: str = openai_base_url()
+"""The gateway URL for an OpenAI-compatible SDK (``OpenAI(base_url=AGENTCC_GATEWAY_URL)``), which does
+not add ``/v1`` itself. It ends in exactly one ``/v1``: ``FI_GATEWAY_URL``, else ``AGENTCC_BASE_URL``,
+else ``https://gateway.futureagi.com``, read when this module is imported. ``AgentCC`` and ``Gateway``
+remove a trailing ``/v1`` before adding their own, so passing this value to them works as well."""

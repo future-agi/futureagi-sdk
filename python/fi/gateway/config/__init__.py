@@ -11,9 +11,6 @@ kept for backward compatibility but new code should use the dataclass versions.
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from pydantic import BaseModel, Field, field_validator
 from typing_extensions import Literal
 
@@ -153,40 +150,52 @@ class GatewayConfig(BaseModel):
     conditional_routes: list[ConditionalRoute] | None = None
 
     def to_headers(self) -> dict[str, str]:
-        """Emit gateway configuration as HTTP headers."""
+        """Emit the per-request parts of the configuration as the headers the gateway reads.
+
+        ``cache.ttl`` -> ``x-agentcc-cache-ttl`` (a number of seconds gets an ``s``) and
+        ``cache.namespace`` -> ``x-agentcc-cache-namespace``, each only when the caller set it
+        (``CacheConfig(ttl="1h")`` is sent; a ``CacheConfig()`` that leaves the ``"1h"`` default sends
+        no TTL, and the gateway then uses the key's or organisation's TTL, or its own default);
+        ``cache.force_refresh`` -> ``x-agentcc-cache-force-refresh``;
+        ``cache.enabled=False`` -> ``Cache-Control: no-store``. Nothing else is sent (no
+        ``x-agentcc-config``): ``routing``, ``fallback``, ``retry``, ``guardrails``,
+        ``conditional_routes``, ``cache.mode`` and ``cache.semantic_threshold`` have no per-request
+        form on the gateway. Setting one logs a warning, once per field.
+        """
+        from fi.gateway._header_contract import (
+            HEADER_CACHE_CONTROL,
+            HEADER_CACHE_FORCE_REFRESH,
+            HEADER_CACHE_NAMESPACE,
+            HEADER_CACHE_TTL,
+            cache_ttl_value,
+            warn_ignored_config,
+        )
+
         headers: dict[str, str] = {}
-
-        # Simple cache headers
-        if self.cache is not None:
-            if self.cache.ttl != "1h":
-                headers["x-agentcc-cache-ttl"] = self.cache.ttl
-            if self.cache.namespace != "default":
-                headers["x-agentcc-cache-namespace"] = self.cache.namespace
-            if self.cache.force_refresh:
-                headers["x-agentcc-cache-force-refresh"] = "true"
-            if not self.cache.enabled:
-                headers["x-agentcc-cache-enabled"] = "false"
-
-        # Complex config -> single JSON header
-        complex_config: dict[str, Any] = {}
-        if self.routing is not None:
-            complex_config["routing"] = self.routing.model_dump(exclude_none=True)
-        if self.fallback is not None:
-            complex_config["fallback"] = self.fallback.model_dump(exclude_none=True)
-        if self.retry is not None:
-            complex_config["retry"] = self.retry.model_dump(exclude_none=True)
-        if self.cache is not None:
-            complex_config["cache"] = self.cache.model_dump(exclude_none=True)
-        if self.guardrails is not None:
-            complex_config["guardrails"] = self.guardrails.model_dump(exclude_none=True)
+        ignored: list[str] = [
+            name for name in ("routing", "fallback", "retry", "guardrails") if getattr(self, name) is not None
+        ]
         if self.conditional_routes:
-            complex_config["conditional_routes"] = [
-                cr.model_dump(exclude_none=True) for cr in self.conditional_routes
-            ]
+            ignored.append("conditional_routes")
 
-        if complex_config:
-            headers["x-agentcc-config"] = json.dumps(complex_config, separators=(",", ":"))
+        cache = self.cache
+        if cache is not None:
+            # What the caller set, not what differs from the model default: an explicit ttl="1h"
+            # must be sent, or the gateway applies its own TTL instead.
+            if "ttl" in cache.model_fields_set:
+                headers[HEADER_CACHE_TTL] = cache_ttl_value(cache.ttl)
+            if "namespace" in cache.model_fields_set:
+                headers[HEADER_CACHE_NAMESPACE] = cache.namespace
+            if cache.force_refresh:
+                headers[HEADER_CACHE_FORCE_REFRESH] = "true"
+            if not cache.enabled:
+                headers[HEADER_CACHE_CONTROL] = "no-store"
+            if cache.mode != "exact":
+                ignored.append("cache.mode")
+            if cache.semantic_threshold != 0.92:
+                ignored.append("cache.semantic_threshold")
 
+        warn_ignored_config("config.GatewayConfig", ignored)
         return headers
 
     def to_json(self) -> str:

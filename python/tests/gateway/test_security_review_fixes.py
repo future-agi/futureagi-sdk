@@ -93,7 +93,8 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         sessions = {}
 
         async def worker(name: str, first: bool):
-            async with gw.session(name=name) as sess:
+            # the session id is the session header the gateway reads (a session name is not sent)
+            async with gw.session(session_id=f"sess-{name}") as sess:
                 sessions[name] = sess
                 if first:
                     started.set()
@@ -106,8 +107,8 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         a, b = await asyncio.gather(worker("A", True), worker("B", False))
         assert (a, b) == (1, 1)  # each request was credited to its own session
         assert gw._active_session is None  # nothing left behind
-        sent = [c.request.headers["x-agentcc-session-name"] for c in route.calls]
-        assert sorted(sent) == ["A", "B"]  # each request carried the session of its task
+        sent = [c.request.headers["x-agentcc-session-id"] for c in route.calls]
+        assert sorted(sent) == ["sess-A", "sess-B"]  # each request carried the session of its task
 
     asyncio.run(scenario())
 

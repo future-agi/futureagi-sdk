@@ -338,6 +338,10 @@ class AgentCC:
             retry_policy=self._retry_policy,
             redact_messages=self._redact_messages,
         )
+        # The URL is already cleaned; cleaning it again in __init__ would remove a second /v1
+        # (https://h/x/v1/v1 -> https://h/x/v1 -> https://h/x). The base client is built lazily, so
+        # setting it here is enough.
+        new._base_url = self._base_url
         # Share the connection pool only: timeout, retries, headers, session and metadata
         # live on the base client, so the new client needs its own.
         if self._base_client is not None:
@@ -686,6 +690,7 @@ class AsyncAgentCC:
             retry_policy=self._retry_policy,
             redact_messages=self._redact_messages,
         )
+        new._base_url = self._base_url  # already cleaned; see AgentCC.with_options
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
         new._user_copied = True
