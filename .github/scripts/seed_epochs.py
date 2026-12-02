@@ -24,6 +24,7 @@ under its name and the others still run; the live suite then fails that section'
 with the error. The last stdout line is the JSON the suite reads (FI_E2E_EPOCH_SEED).
 """
 
+import inspect
 import io
 import json
 import os
@@ -152,8 +153,10 @@ def seed_outside():
 
     environment, seeded = _environment("outside", refunds=1, lookups=1)
     run = _finished_run(environment, seeded, "outside", failing=set(seeded["refundKeys"]), archive_source=True)
+    # Newer products take the reader whose cases the attempt may see; None reads every case.
+    extra = {"reader": None} if "reader" in inspect.signature(outside_attempt_request).parameters else {}
     request = outside_attempt_request(run, None, number=1, summary="sdk seeded attempt", locked_paths=None,
-                                      budget_credits=None)
+                                      budget_credits=None, **extra)
     now = timezone.now()
     attempt = AgentFixRun.no_workspace_objects.create(
         organization_id=environment.organization_id, workspace_id=environment.workspace_id,
