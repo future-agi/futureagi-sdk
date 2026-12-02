@@ -15,7 +15,7 @@ test("SQL snapshots, REST defaults, bounded pages and cancellation keep their wi
     { version: 1, identity_semantics: "project", datasets: [], examples: [], max_rows: 10000, max_window_days: 31, can_save: false },
   ];
   const calls: unknown[] = [];
-  const client = new Client({ apiKey: "example", secretKey: "example", baseUrl: "http://mock.invalid", fetch: async (url, init) => {
+  const client = new Client({ apiKey: "example", secretKey: "example", baseUrl: "https://mock.invalid", fetch: async (url, init) => {
     const target = new URL(url);
     calls.push([init.method, target.pathname, Object.fromEntries(target.searchParams), init.body ? JSON.parse(String(init.body)) : null]);
     return new Response(JSON.stringify(replies[calls.length - 1]), { status: calls.length === 1 ? 202 : 200 });

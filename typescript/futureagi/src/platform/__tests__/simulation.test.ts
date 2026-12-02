@@ -4,7 +4,7 @@ import { Client } from "../client";
 import { conversationBusy, openQuestion, WaitTimeoutError } from "../index";
 import type { FetchLike } from "../transport";
 
-const BASE = "http://backend.test";
+const BASE = "https://backend.test";
 const JOB = "/simulate/api/harness-jobs/j1/";
 const VERSIONS = "/simulate/api/harness-environments/e1/versions/";
 const FAST = { pollIntervalMs: 1 };

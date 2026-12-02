@@ -226,6 +226,24 @@ jobs:
         run: pnpm run build
       - name: Skills, Context, telemetry and API keys (including installed package without the optional peer)
         run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry src/__tests__/apikeys
+      - name: Node 24 for the key guard suites
+        # Their test-only TLS helper (src/__tests__/support/proxy-sinks.cjs) needs
+        # tls.getCACertificates / setDefaultCACertificates (Node 22.19+ or 24.5+).
+        # The shipped package uses neither; every step above runs on Node 20.
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: undici for the global-ProxyAgent cases
+        # plain-http-key-guard's ProxyAgent and composed-agent cases load undici from
+        # FI_TEST_UNDICI (not a package dependency); without it they are skipped.
+        run: npm install --prefix "$RUNNER_TEMP/undici" --ignore-scripts --no-audit --no-fund undici@7.16.0
+      - name: Plain-http key guard, proxy and credential-header suites
+        # Every top-level suite in src/__tests__ (plain-http-key-guard, proxy-*, tunnel-*,
+        # credential-headers, request-error-codes, redirect-body-credential, ...). The
+        # subdirectories are run by the step above.
+        env:
+          FI_TEST_UNDICI: ${{ runner.temp }}/undici/node_modules/undici
+        run: pnpm exec jest --runInBand --testPathPattern 'src/__tests__/[^/]+\.test\.ts$'
 
   packages:
     name: Packages as installed
