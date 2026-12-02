@@ -462,7 +462,7 @@ From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commi
 
 ```sh
 product_commit=9e6e5a023d9bced461055b846ed15acd15d213a4
-sdk_baseline=b43d1c73b1a2b3e695468655443a94fb8daba039
+sdk_baseline=8aa65abc549ddf2371ceaacf95f48f9045ffc007
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
 python sdkgen/generate.py
