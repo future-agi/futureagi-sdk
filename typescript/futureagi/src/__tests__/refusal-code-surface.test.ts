@@ -250,6 +250,20 @@ const REFUSED = {
   codeInChain: true,
 };
 
+/**
+ * Asserts the refused shape, exactly as `toEqual(REFUSED)` does. REFUSED matches
+ * errorText and elapsedMs with `expect.any`, so a failed match does not show
+ * them; on failure they are printed before the assertion error is rethrown.
+ */
+function expectRefused(seen: ReturnType<typeof observed>) {
+  try {
+    expect(seen).toEqual(REFUSED);
+  } catch (failure) {
+    console.error(`refused-call check failed: errorText=${JSON.stringify(seen.errorText)} elapsedMs=${String(seen.elapsedMs)}`);
+    throw failure;
+  }
+}
+
 const KB_REPLY = JSON.stringify({ status: true, result: { table_data: [{ id: "kb-1", name: "docs", status: "ok", files: [] }] } });
 const API_KEYS_REPLY = JSON.stringify({ results: [] });
 
@@ -290,14 +304,14 @@ describe("KnowledgeBase rejects a refused keyed request to a plain-http host tha
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).listKbs(), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("listKbs with a search text", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).listKbs("docs"), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("createKb with a file", async () => {
@@ -305,21 +319,21 @@ describe("KnowledgeBase rejects a refused keyed request to a plain-http host tha
     const keys = [marker("kbk"), marker("kbs")];
     const file = scratchFile("notes.txt", "some notes for the knowledge base\n");
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).createKb("docs", [file]), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("createKb with a name and no files", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).createKb("docs"), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("updateKb that looks up the knowledge base by its name", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).updateKb({ kbName: "docs", newName: "docs-2" }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("updateKb with a file on a client that holds the knowledge base", async () => {
@@ -328,14 +342,14 @@ describe("KnowledgeBase rejects a refused keyed request to a plain-http host tha
     const file = scratchFile("more.txt", "more notes\n");
     const client = knowledgeBaseWithCachedKb(keys, sinks.baseUrl, "docs");
     const outcome = await settleWithin(client.updateKb({ kbName: "docs", filePaths: [file] }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("deleteFilesFromKb that looks up the knowledge base by its name", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).deleteFilesFromKb({ kbName: "docs", fileNames: ["notes.txt"] }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("deleteFilesFromKb on a client that holds the knowledge base", async () => {
@@ -343,21 +357,21 @@ describe("KnowledgeBase rejects a refused keyed request to a plain-http host tha
     const keys = [marker("kbk"), marker("kbs")];
     const client = knowledgeBaseWithCachedKb(keys, sinks.baseUrl, "docs");
     const outcome = await settleWithin(client.deleteFilesFromKb({ kbName: "docs", fileNames: ["notes.txt"] }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("deleteKb by ids", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).deleteKb({ kbIds: ["kb-1"] }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("deleteKb by names (the refused lookup of a name is not taken as a name that was not found)", async () => {
     const sinks = await setUp(KB_REPLY);
     const keys = [marker("kbk"), marker("kbs")];
     const outcome = await settleWithin(knowledgeBase(keys, sinks.baseUrl).deleteKb({ kbNames: ["docs", "other"] }), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("deleteKb with no arguments on a client that holds the knowledge base", async () => {
@@ -365,7 +379,7 @@ describe("KnowledgeBase rejects a refused keyed request to a plain-http host tha
     const keys = [marker("kbk"), marker("kbs")];
     const client = knowledgeBaseWithCachedKb(keys, sinks.baseUrl, "docs");
     const outcome = await settleWithin(client.deleteKb(), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 });
 
@@ -399,7 +413,7 @@ describe("a KnowledgeBase made with a name whose lookup is refused", () => {
     expect(afterConstruction).toEqual({ unhandledRejections: 0, unhandledText: [], targetKeyBytes: 0, proxyKeyBytes: 0 });
 
     const outcome = await settleWithin(client.listKbs(), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
     expect(unhandled).toEqual([]);
   });
 });
@@ -414,7 +428,7 @@ describe("APIKeyManager rejects a refused keyed request to a plain-http host tha
     warnSpy();
     const manager = APIKeyManager.getInstance();
     const outcome = await settleWithin(manager.validateRequiredProviders([ModelProvider.OPENAI]), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("validateRequiredProviders with two providers, on the instance of getAPIKeyManager", async () => {
@@ -424,7 +438,7 @@ describe("APIKeyManager rejects a refused keyed request to a plain-http host tha
     warnSpy();
     const manager = getAPIKeyManager();
     const outcome = await settleWithin(manager.validateRequiredProviders([ModelProvider.OPENAI, ModelProvider.ANTHROPIC]), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 
   test("isProviderConfigured passes the refusal on to the caller", async () => {
@@ -434,6 +448,6 @@ describe("APIKeyManager rejects a refused keyed request to a plain-http host tha
     warnSpy();
     const manager = APIKeyManager.getInstance();
     const outcome = await settleWithin(manager.isProviderConfigured(ModelProvider.OPENAI), BOUND_MS);
-    expect(observed(outcome, keys, sinks)).toEqual(REFUSED);
+    expectRefused(observed(outcome, keys, sinks));
   });
 });
