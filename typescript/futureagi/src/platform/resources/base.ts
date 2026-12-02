@@ -2231,6 +2231,12 @@ export interface SkillsListParams {
   label?: string | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
+  frontmatter_key?: string | null;
+  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  frontmatter_value?: string | null;
 }
 
 export interface SkillsListVersionsParams {
@@ -5456,7 +5462,7 @@ Both resource kinds share this read and the caller's workspace scope.
    * GET /model-hub/skills/
    */
   list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillSummary> {
-    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order } }, options);
+    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order, frontmatter_key: params.frontmatter_key, frontmatter_op: params.frontmatter_op, frontmatter_value: params.frontmatter_value } }, options);
   }
 
   /**

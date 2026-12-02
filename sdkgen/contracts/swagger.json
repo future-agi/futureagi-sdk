@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "7efe746cd5d46009f33ec958f5f551d344b70fbb",
-      "openapi_sha256": "56f57f3e50a86bd271f819849374223d8ca1008be8e94422afdb1ea3ac4c9ac4",
-      "mcp_sha256": "52a1cfbf85a8fab90f668c6dafab7fa1fdab1c4583524b1e242aaae2e68f5a78",
+      "backend_commit": "d9221c4cb35745cd1309cc4493fbc3938ccacb3f",
+      "openapi_sha256": "dcbed1dbe4afaa8bb66f804a2823baea53aec34c1eb87390816410be224fa00c",
+      "mcp_sha256": "a9034c96db48446b9cd00c20c591767d3fae7f16cc4d161a718f1f76eec4b2eb",
       "tools_yaml_sha256": "0d67775049cfbcf50bc9b86ca465058dabe04a11f066603b6b266b92506114c3",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "7efe746cd5d46009f33ec958f5f551d344b70fbb",
-      "openapi_sha256": "56f57f3e50a86bd271f819849374223d8ca1008be8e94422afdb1ea3ac4c9ac4",
-      "mcp_sha256": "52a1cfbf85a8fab90f668c6dafab7fa1fdab1c4583524b1e242aaae2e68f5a78",
+      "backend_commit": "d9221c4cb35745cd1309cc4493fbc3938ccacb3f",
+      "openapi_sha256": "dcbed1dbe4afaa8bb66f804a2823baea53aec34c1eb87390816410be224fa00c",
+      "mcp_sha256": "a9034c96db48446b9cd00c20c591767d3fae7f16cc4d161a718f1f76eec4b2eb",
       "tools_yaml_sha256": "0d67775049cfbcf50bc9b86ca465058dabe04a11f066603b6b266b92506114c3",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "7efe746cd5d46009f33ec958f5f551d344b70fbb",
-      "openapi_sha256": "56f57f3e50a86bd271f819849374223d8ca1008be8e94422afdb1ea3ac4c9ac4",
-      "mcp_sha256": "52a1cfbf85a8fab90f668c6dafab7fa1fdab1c4583524b1e242aaae2e68f5a78",
+      "backend_commit": "d9221c4cb35745cd1309cc4493fbc3938ccacb3f",
+      "openapi_sha256": "dcbed1dbe4afaa8bb66f804a2823baea53aec34c1eb87390816410be224fa00c",
+      "mcp_sha256": "a9034c96db48446b9cd00c20c591767d3fae7f16cc4d161a718f1f76eec4b2eb",
       "tools_yaml_sha256": "0d67775049cfbcf50bc9b86ca465058dabe04a11f066603b6b266b92506114c3",
       "tools": [
         "get_agent_context",
@@ -7456,6 +7456,38 @@
               "desc"
             ],
             "default": "desc"
+          },
+          {
+            "name": "frontmatter_key",
+            "in": "query",
+            "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+            "required": false,
+            "type": "string",
+            "pattern": "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+            "maxLength": 128
+          },
+          {
+            "name": "frontmatter_op",
+            "in": "query",
+            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "equals",
+              "contains",
+              "is_set",
+              "not_equals",
+              "not_contains",
+              "is_not_set"
+            ]
+          },
+          {
+            "name": "frontmatter_value",
+            "in": "query",
+            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+            "required": false,
+            "type": "string",
+            "maxLength": 200
           }
         ],
         "responses": {

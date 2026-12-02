@@ -3225,13 +3225,13 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillSummary]:
         """
 
         GET /model-hub/skills/
         """
         path = None
-        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, **(extra_query or {})}
+        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, 'frontmatter_key': frontmatter_key, 'frontmatter_op': frontmatter_op, 'frontmatter_value': frontmatter_value, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SKILLS_LIST, path=path, query=query, model=models.SkillsHubSkillSummary, options=options)
 
     def list_versions(self, skill_id: str, *, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[Dict[str, Any]]:
@@ -6659,13 +6659,13 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillSummary]:
         """
 
         GET /model-hub/skills/
         """
         path = None
-        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, **(extra_query or {})}
+        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, 'frontmatter_key': frontmatter_key, 'frontmatter_op': frontmatter_op, 'frontmatter_value': frontmatter_value, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SKILLS_LIST, path=path, query=query, model=models.SkillsHubSkillSummary, options=options)
 
     def list_versions(self, skill_id: str, *, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[Dict[str, Any]]:
