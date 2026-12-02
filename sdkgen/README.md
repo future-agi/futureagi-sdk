@@ -461,7 +461,7 @@ and changes no other operation.
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=7efe746cd5d46009f33ec958f5f551d344b70fbb
+product_commit=d9221c4cb35745cd1309cc4493fbc3938ccacb3f
 sdk_baseline=5a7e10777a0e6ed0b55c3ed37f85bff619350a90
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
