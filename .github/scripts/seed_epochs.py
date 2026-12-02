@@ -14,7 +14,7 @@ sandbox or GitHub App:
 - a finished run of an environment with graded receipts (a run only a runner finishes);
 - a FAILED Epoch (only a failed engine start or the sweep fails one);
 - an Epoch candidate (only the sandboxed improvement engine adds one);
-- an outside attempt (submitted by the fagi CLI, not an SDK operation);
+- an ended outside attempt (submitting one starts a short Epoch; only the engine ends it);
 - a DRAFTED evidence case (only the builder's sandbox turn drafts one);
 - a finished run with 15 connected calls and a failing one (no API creates calls).
 

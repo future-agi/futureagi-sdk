@@ -23,7 +23,7 @@ EPOCH_TOOLS = {
     "get_evidence_import", "draft_evidence_import", "add_evidence_import_cases", "discard_evidence_import",
     "get_epoch_launch_options", "list_epochs", "get_epoch", "launch_epoch", "stop_epoch", "retry_epoch",
     "get_epoch_candidate_patch", "make_epoch_candidate_default", "open_epoch_candidate_pull_request",
-    "get_epoch_coding_agent_brief", "get_epoch_attempt_verdict",
+    "get_epoch_coding_agent_brief", "get_epoch_attempt_verdict", "submit_epoch_attempt",
     "get_issue_epoch_plan", "list_issue_epochs", "start_issue_epoch", "get_issue_epoch",
     "run_issue_epoch", "stop_issue_epoch",
 }
