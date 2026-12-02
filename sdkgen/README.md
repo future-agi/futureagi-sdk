@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers 193 of the product's MCP tools (same names), the
+It covers all 218 of the product's MCP tools (same names), the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -455,14 +455,14 @@ Each record fingerprints the product OpenAPI, generated MCP manifest and `tools.
 `other` identifies the SDK baseline slice, its byte hash, and the OpenAPI digest
 from which its unscoped operations originated. It may be a release slice, or a
 previous scoped slice whose scopes are all refreshed. The baseline here is the SDK
-dev commit recorded in `other.sdk_commit`; the sync refreshes SQL, Epoch and Skills
-and changes no other operation.
+commit recorded in `other.sdk_commit`, a full `sync_contract.py` slice of the same
+product commit; the sync refreshes SQL, Epoch and Skills and changes no other operation.
 
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=9e6e5a023d9bced461055b846ed15acd15d213a4
-sdk_baseline=8aa65abc549ddf2371ceaacf95f48f9045ffc007
+product_commit=2a48ae5756e5cee697202ea5ee36802058274be7
+sdk_baseline=6e197f791629ed3b4c10eeb11e9f3ac31abcf0d1
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
 python sdkgen/generate.py
@@ -476,15 +476,12 @@ python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
-and auth schemes. MCP name parity is not exact: the catalog names 193 MCP tools,
-each one a product tool once the product's versioned agent and environment MCP tools
-land, and 25 of those product tools have no SDK operation yet, so `check_mcp_parity.py`
-lists them as missing catalog entries. The product commit above predates those tools;
-against it the check also reports the 21 names the catalog added and the 11 it retired.
+and auth schemes. MCP name parity is exact: against the product commit above the
+catalog names all 218 product tools, with none missing and none extra.
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 100 of the 193 tool names.
+unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 100 of the 218 tool names.
 Before promotion to `main`, sync the full slice with `sync_contract.py` from a
 published backend release with exact MCP parity, update the pin to that release,
 and pass the pinned-image E2E job. A passing paired build is not a substitute.

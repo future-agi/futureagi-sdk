@@ -156,7 +156,8 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183. Product dev
     # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
     # The versioned agent and environment tools then retire 11 legacy simulation tools and
-    # name 21 operations the SDK already had: 193 in all.
+    # name 21 operations the SDK already had: 193. Product 2a48ae5756 adds the 25 remaining
+    # versioned agent and environment tools: 218 in all, the product's whole MCP catalog.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -167,7 +168,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 193
+    assert len(names) == 218
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
     # Without an override the name follows the id.
@@ -530,9 +531,9 @@ def test_a_declared_idempotency_header_stays_one_optional_argument():
     contract = copy.deepcopy(CONTRACT)
     header = {"name": "Idempotency-Key", "in": "header", "type": "string", "required": True}
     for path in ("/simulate/api/harness-environments/{id}/run/", "/simulate/api/harness-jobs/"):
-        contract["paths"][path]["post"].setdefault("parameters", []).append(dict(header))
-    catalog = _with("simulation.jobs.create", surfaces={"sdk": {"idempotency_key": True}, "mcp": False})
-    ops = {o.id: o for o in generate.load(contract, catalog)}
+        parameters = contract["paths"][path]["post"].setdefault("parameters", [])
+        parameters[:] = [p for p in parameters if p.get("in") != "header"] + [dict(header)]
+    ops = {o.id: o for o in generate.load(contract, CATALOG)}
     selected = [ops["simulation.environments.run"], ops["simulation.jobs.create"]]
     for op in selected:
         assert not op.params_in("header"), op.id
@@ -547,7 +548,8 @@ def test_a_declared_idempotency_header_stays_one_optional_argument():
     assert "idempotency_key:" not in typescript and "idempotency_key?:" not in typescript
     assert typescript.count("idempotencyKey?: string;") == 2
     assert typescript.count("withIdempotencyKey(") == 2
-    without_flag = {o.id: o for o in generate.load(contract, CATALOG)}
+    catalog = _with("simulation.jobs.create", surfaces={"sdk": {}, "mcp": False})
+    without_flag = {o.id: o for o in generate.load(contract, catalog)}
     assert [p.name for p in without_flag["simulation.jobs.create"].params_in("header")] == ["Idempotency-Key"]
 
 
