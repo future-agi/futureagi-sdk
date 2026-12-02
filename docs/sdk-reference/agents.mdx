@@ -270,11 +270,9 @@ A pager of [`AgentDefinitionListResponse`](/docs/sdk/reference/simulation-models
 
 ### agents.update
 
-Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.
+Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
 
 <ApiEndpoint method="PUT" path="/simulate/agent-definitions/{agent_id}/edit/" />
-
-**MCP tool**: `update_agent`
 
 <CodeGroup>
 
@@ -401,6 +399,8 @@ List recent simulation runs of an agent across its environments.
 
 <ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/runs/" />
 
+**MCP tool**: `list_agent_runs`
+
 <CodeGroup>
 
 ```python Python
@@ -455,8 +455,6 @@ TypeScript: `client.agents.versions`.
 Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
 
 <ApiEndpoint method="POST" path="/simulate/agent-definitions/{agent_id}/versions/create/" />
-
-**MCP tool**: `create_agent_version`
 
 <CodeGroup>
 
@@ -576,6 +574,8 @@ Return one version of an agent definition.
 
 <ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/" />
 
+**MCP tool**: `get_agent_version`
+
 <CodeGroup>
 
 ```python Python
@@ -624,6 +624,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 Return the agent document stored with an agent version (404 when the version has none).
 
 <ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/agent/" />
+
+**MCP tool**: `get_agent_reading`
 
 <CodeGroup>
 
@@ -674,7 +676,7 @@ List the versions of an agent definition, newest first, 10 per page by default.
 
 <ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_agent_versions`
 
 <CodeGroup>
 

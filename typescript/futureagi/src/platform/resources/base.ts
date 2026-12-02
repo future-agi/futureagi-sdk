@@ -4172,7 +4172,7 @@ export class SimulationPersonasResource extends Resource {
 export class SimulationScenariosResource extends Resource {
 
   /**
-   * Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
+   * Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
    *
    * POST /simulate/scenarios/create/
    */
@@ -4223,7 +4223,7 @@ export class SimulationTestsResource extends Resource {
   }
 
   /**
-   * Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.
+   * Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to simulation.tests.run.
    *
    * POST /simulate/run-tests/create/
    */
@@ -4259,7 +4259,7 @@ export class SimulationTestsResource extends Resource {
   }
 
   /**
-   * Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
+   * Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
    *
    * POST /simulate/run-tests/{run_test_id}/execute/
    */
@@ -4339,7 +4339,7 @@ export class AgentsResource extends Resource {
   }
 
   /**
-   * Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.
+   * Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
    *
    * PUT /simulate/agent-definitions/{agent_id}/edit/
    */

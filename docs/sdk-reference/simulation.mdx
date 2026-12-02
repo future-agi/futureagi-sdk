@@ -1830,6 +1830,8 @@ Answer a rebuild offer; answer yes queues a rebuild (pending or failed nudges), 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/" />
 
+**MCP tool**: `answer_environment_nudge`
+
 <CodeGroup>
 
 ```python Python
@@ -1890,6 +1892,8 @@ List an environment's rebuild offers, newest first (at most 100), optionally fil
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/nudges/" />
 
+**MCP tool**: `list_environment_nudges`
+
 <CodeGroup>
 
 ```python Python
@@ -1943,6 +1947,8 @@ A list of [`HarnessNudge`](/docs/sdk/reference/simulation-models#harnessnudge).
 Stop a queued or running rebuild; it can be answered again later. Returns the nudge.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/" />
+
+**MCP tool**: `stop_environment_nudge`
 
 <CodeGroup>
 
@@ -2332,6 +2338,8 @@ Add an eval by name from inside a finished run and grade that run's finished cal
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/" />
 
+**MCP tool**: `add_run_evaluation`
+
 <CodeGroup>
 
 ```python Python
@@ -2391,6 +2399,8 @@ export interface SimulationEnvironmentsRunsAddEvaluationParams {
 Grade a completed run's calls again with the environment's evals (eval_config_ids), replacing their previous scores; the calls are not rerun. Spends judge credits.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/" />
+
+**MCP tool**: `rerun_run_evaluations`
 
 <CodeGroup>
 
@@ -2854,6 +2864,8 @@ Make an environment's next agent version from an uploaded folder (archive_artifa
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/agent/" />
 
+**MCP tool**: `create_environment_agent_version`
+
 <CodeGroup>
 
 ```python Python
@@ -2911,6 +2923,8 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
 Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/" />
+
+**MCP tool**: `get_environment_version_diff`
 
 <CodeGroup>
 
@@ -3022,6 +3036,8 @@ Check again an environment's agent version whose check failed or is stuck pendin
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/agent/{version_id}/retry/" />
 
+**MCP tool**: `retry_environment_agent_version`
+
 <CodeGroup>
 
 ```python Python
@@ -3071,6 +3087,8 @@ client.simulation.environments.versions.retryAgent(id: string, versionId: string
 Make an agent, environment or suite version (piece) the environment's default; expected_default_id is the default you saw (null for none), and a newer one returns 409. Returns every version.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/" />
+
+**MCP tool**: `set_environment_default_version`
 
 <CodeGroup>
 
@@ -3187,6 +3205,8 @@ client.simulation.environments.versions.sourceChanges(id: string, versionId: str
 List the scenarios in a saved suite version.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/" />
+
+**MCP tool**: `list_suite_version_members`
 
 <CodeGroup>
 
@@ -3934,8 +3954,6 @@ Return aggregated analytics for a simulation test execution.
 
 <ApiEndpoint method="GET" path="/simulate/test-executions/{test_execution_id}/analytics/" />
 
-**MCP tool**: `get_test_execution_analytics`
-
 <CodeGroup>
 
 ```python Python
@@ -3981,7 +3999,7 @@ Return a simulation test execution by its identifier.
 
 <ApiEndpoint method="GET" path="/simulate/test-executions/{test_execution_id}/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `get_test_execution`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -4111,7 +4129,7 @@ List a run's calls (a test execution's results) with the run's pinned versions a
 
 <ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/calls/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_run_calls`
 
 <CodeGroup>
 
@@ -4777,6 +4795,8 @@ Request cancellation of a harness job (a build or a run). Completed work is kept
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/{id}/cancel/" />
 
+**MCP tool**: `cancel_environment_build`
+
 <CodeGroup>
 
 ```python Python
@@ -4828,6 +4848,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. Send the same Idempotency-Key header (options headers) with the same body to get the same job back.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/" />
+
+**MCP tool**: `create_environment_build`
 
 <CodeGroup>
 
@@ -4974,6 +4996,8 @@ Return a harness job's state, stage, events, scenarios and consumption (a builde
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-jobs/{id}/" />
 
+**MCP tool**: `get_environment_build`
+
 <CodeGroup>
 
 ```python Python
@@ -5018,6 +5042,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 Check a builder job body without creating a job; missing credentials show as failed checks.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/preflight/" />
+
+**MCP tool**: `preflight_environment_build`
 
 <CodeGroup>
 
@@ -5364,6 +5390,8 @@ TypeScript: `client.simulation.jobs.scenarios`.
 Drop or edit an environment's authored scenarios, or set a scenario's persona (as a draft where versioning applies); one receipt per change.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/{id}/scenarios/amend/" />
+
+**MCP tool**: `amend_environment_scenarios`
 
 <CodeGroup>
 
@@ -5914,11 +5942,9 @@ TypeScript: `client.simulation.scenarios`.
 
 ### simulation.scenarios.create
 
-Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
+Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
 
 <ApiEndpoint method="POST" path="/simulate/scenarios/create/" />
-
-**MCP tool**: `create_scenario`
 
 <CodeGroup>
 
@@ -6052,8 +6078,6 @@ Return a simulation scenario by its identifier.
 
 <ApiEndpoint method="GET" path="/simulate/scenarios/{scenario_id}/" />
 
-**MCP tool**: `get_scenario`
-
 <CodeGroup>
 
 ```python Python
@@ -6099,7 +6123,7 @@ List simulation scenarios in the current workspace.
 
 <ApiEndpoint method="GET" path="/simulate/scenarios/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_scenarios`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -6161,8 +6185,6 @@ A pager of [`ScenarioResponse`](/docs/sdk/reference/simulation-models#scenariore
 Edit supported scenario fields such as name, description, graph or prompt. This is not a dataset-row editor or a simulation execution.
 
 <ApiEndpoint method="PUT" path="/simulate/scenarios/{scenario_id}/edit/" />
-
-**MCP tool**: `update_scenario`
 
 <CodeGroup>
 
@@ -6277,11 +6299,9 @@ export interface SimulationTestsAddEvalConfigsParams {
 
 ### simulation.tests.create
 
-Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.
+Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to simulation.tests.run.
 
 <ApiEndpoint method="POST" path="/simulate/run-tests/create/" />
-
-**MCP tool**: `create_simulation_test`
 
 <CodeGroup>
 
@@ -6366,8 +6386,6 @@ Read a saved simulation test configuration, its agent/version and scenarios.
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/{run_test_id}/" />
 
-**MCP tool**: `get_simulation_test`
-
 <CodeGroup>
 
 ```python Python
@@ -6413,7 +6431,7 @@ List saved simulation test configurations. A test configuration is distinct from
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_simulation_tests`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -6482,7 +6500,7 @@ List the runs (test executions) of a run test, such as an environment run's run_
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/{run_test_id}/executions/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_environment_runs`
 
 <CodeGroup>
 
@@ -6542,11 +6560,9 @@ A pager of [`TestExecutionItemResponse`](/docs/sdk/reference/simulation-models#t
 
 ### simulation.tests.run
 
-Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
+Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
 
 <ApiEndpoint method="POST" path="/simulate/run-tests/{run_test_id}/execute/" />
-
-**MCP tool**: `run_simulation`
 
 <CodeGroup>
 
