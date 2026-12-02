@@ -13,9 +13,10 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 183 tools of the
-# product commit recorded in contracts/swagger.json x-contract-sources.skills and .epoch. Check with
-# `sdkgen/check_mcp_parity.py --ref <that commit>` (its default is BACKEND_VERSION).
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: 193 tools, each one a product
+# tool once the product's versioned agent and environment MCP tools land; 25 of those product tools
+# have no entry yet. Check with `sdkgen/check_mcp_parity.py --ref <product ref>` (its default is
+# BACKEND_VERSION).
 
 version: 1
 operations:
@@ -803,7 +804,9 @@ operations:
   description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off.
     To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
   operation: {method: PUT, path: '/simulate/agent-definitions/{agent_id}/edit/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces:
+    sdk: {}
+    mcp: {name: update_agent, group: simulation, access: write}
 
 - id: agents.versions.create
   description: Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version

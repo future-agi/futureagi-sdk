@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers the paired product's 183 MCP tools (same names), the
+It covers 193 of the product's MCP tools (same names), the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -476,11 +476,15 @@ python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
-and auth schemes. Exact MCP name parity covers **all 183 tools** in both directions;
+and auth schemes. MCP name parity is not exact: the catalog names 193 MCP tools,
+each one a product tool once the product's versioned agent and environment MCP tools
+land, and 25 of those product tools have no SDK operation yet, so `check_mcp_parity.py`
+lists them as missing catalog entries. The product commit above predates those tools;
+against it the check also reports the 21 names the catalog added and the 11 it retired.
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 183 tool names.
+unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 100 of the 193 tool names.
 Before promotion to `main`, sync the full slice with `sync_contract.py` from a
 published backend release with exact MCP parity, update the pin to that release,
 and pass the pinned-image E2E job. A passing paired build is not a substitute.
