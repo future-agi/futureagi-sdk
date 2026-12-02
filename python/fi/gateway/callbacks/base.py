@@ -112,12 +112,15 @@ def _redact_message(message: Any) -> Any:
 def redact_body(body: Any) -> Any:
     """A copy of a request body with every message text replaced by ``[REDACTED]``: chat
     message content and tool-call arguments, and the `prompt` / `input` / `instructions`
-    of the other endpoints. Anything else (model, parameters, tool schemas) is kept."""
+    of the other endpoints. Each entry of a batch `requests` list is redacted the same
+    way. Anything else (model, parameters, tool schemas) is kept."""
     if not isinstance(body, dict):
         return body
     out = dict(body)
     if isinstance(out.get("messages"), list):
         out["messages"] = [_redact_message(m) for m in out["messages"]]
+    if isinstance(out.get("requests"), list):
+        out["requests"] = [redact_body(r) for r in out["requests"]]
     for key in _TEXT_KEYS:
         if out.get(key) is not None:
             out[key] = REDACTED

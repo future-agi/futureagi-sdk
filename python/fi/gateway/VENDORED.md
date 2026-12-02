@@ -72,7 +72,9 @@ Changes from upstream:
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
   - redaction left `messages[].tool_calls[].function.arguments` (and `function_call.arguments`)
-    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`).
+    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`);
+  - redaction skipped the `requests` list of `batches.create`, so callbacks and `RequestRecorder`
+    files kept every batch prompt; each entry is redacted like a single request body now.
 
 Tests are in `tests/gateway/` (upstream `sdk/python/tests`, same rewrite). `test_gateway_live.py` runs
 against a real gateway when `FI_GATEWAY_URL` / `FI_GATEWAY_API_KEY` are set (see its docstring).
