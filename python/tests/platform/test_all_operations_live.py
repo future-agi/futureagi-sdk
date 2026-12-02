@@ -865,6 +865,20 @@ def test_agents_and_simulation(client, request):
     # A version made from settings has no stored agent document.
     allow(lambda: client.agents.versions.get_definition(agent_id, versions[0]["id"]), 404)
     assert client.agents.runs.list(agent_id).results == []
+    # The version engine's reads and writes. A settings-made agent has no reading or check, and an
+    # unknown upload is refused before any sandbox starts, so the writes end in a typed refusal.
+    refused = (400, 403, 404, 409, 422, 501, 503)
+    version_id, unknown = versions[0]["id"], str(uuid.uuid4())
+    allow(lambda: client.agents.build_preflight(agent_id), *refused)
+    allow(lambda: client.agents.versions.values(agent_id, version_id), *refused)
+    allow(lambda: client.agents.confirm_found_check(agent_id), *refused)
+    allow(lambda: client.agents.versions.retry(agent_id, version_id), *refused)
+    allow(lambda: client.agents.versions.set_production(agent_id, unknown), *refused)
+    allow(lambda: client.agents.versions.discard(agent_id, unknown), *refused)
+    allow(lambda: client.agents.versions.change(unknown, kind="manual", prompt="You are a support agent."), *refused)
+    allow(lambda: client.agents.scans.get(unknown), *refused)
+    allow(lambda: client.agents.scans.create(kind="archive", archive_artifact_id=unknown), *refused)
+    allow(lambda: client.agents.connect(kind="archive", name=_name("connect"), archive_artifact_id=unknown), *refused)
 
     ds = client.datasets.create(new_dataset_name=_name("scenario-src"))
     request.addfinalizer(lambda: allow(lambda: client.datasets.delete(dataset_ids=[ds.dataset_id]), 400, 404))
@@ -1017,8 +1031,23 @@ def test_simulation_environments_and_jobs(client):
         lambda: environments.readiness.recheck(env),
         lambda: environments.readiness.history(env),
         lambda: client.simulation.calls.workers(other),
+        lambda: environments.set_agent_policy(env, policy="pinned", version_id=other),
+        lambda: environments.compare_runs(env, runs=f"{other},{env}"),
+        lambda: environments.drafts.decide(env, expected_revisions={"suite": 0}, decisions=[{"remaining": True, "decision": "rejected"}]),
+        lambda: environments.drafts.discard(env, "suite"),
+        lambda: environments.versions.discard_agent(env, other),
+        lambda: environments.versions.lock_preview(env),
+        lambda: environments.versions.lock(env, environment_version_id=other, suite_version_id=other),
+        lambda: environments.versions.unlock(env, locked_version_id=other),
+        lambda: environments.scenarios.starting_records(env, "refund-flow"),
+        lambda: environments.scenarios.rework_starting_record(env, "refund-flow", path=["customer"], table="customers", key="c-1"),
+        lambda: jobs.scenarios.coverage(env),
+        lambda: client.simulation.executions.run_analytics(other),
+        lambda: client.simulation.executions.reliability(other),
+        lambda: client.simulation.executions.trial_routes(other, scenario_key="refund-flow"),
     ):
         allow(call, *refused)
+    allow(lambda: client.simulation.executions.call_traces(other, call_execution_id=env), 404, 503)
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
     # Only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON is accepted today.
