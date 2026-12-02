@@ -476,7 +476,7 @@ python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
-and auth schemes. Exact MCP name parity covers **all 183 tools** in both directions;
+and auth schemes. Exact MCP name parity covers **all 184 tools** in both directions;
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
