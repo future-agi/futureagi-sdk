@@ -1551,7 +1551,7 @@ class SimulationEpochsResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_ATTEMPT_VERDICT, path=path, query=query, body=body, model=models.AgentFixAttemptVerdict, options=options)
 
     def coding_agent_brief(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixCodingAgentBrief:
-        """Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+        """Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
 
         GET /simulate/api/agent-fix-runs/coding-agent-brief/
         """
@@ -1618,6 +1618,16 @@ class SimulationEpochsResource(Resource):
         query = {**(extra_query or {})}
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_STOP, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
+
+    def submit_attempt(self, *, source_run_id: str, summary: str | None | NotGiven = NOT_GIVEN, base_commit: str | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, budget_credits: int | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, deleted_paths: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+        """Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+
+        POST /simulate/api/agent-fix-runs/coding-agent-attempts/changes/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'source_run_id': source_run_id, 'summary': summary, 'base_commit': base_commit, 'locked_paths': locked_paths, 'budget_credits': budget_credits, 'files': files, 'deleted_paths': deleted_paths, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_EPOCHS_SUBMIT_ATTEMPT, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
 
 class SimulationExecutionsResource(Resource):
@@ -4975,7 +4985,7 @@ class AsyncSimulationEpochsResource(Resource):
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_ATTEMPT_VERDICT, path=path, query=query, body=body, model=models.AgentFixAttemptVerdict, options=options)
 
     async def coding_agent_brief(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixCodingAgentBrief:
-        """Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+        """Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
 
         GET /simulate/api/agent-fix-runs/coding-agent-brief/
         """
@@ -5042,6 +5052,16 @@ class AsyncSimulationEpochsResource(Resource):
         query = {**(extra_query or {})}
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_STOP, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
+
+    async def submit_attempt(self, *, source_run_id: str, summary: str | None | NotGiven = NOT_GIVEN, base_commit: str | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, budget_credits: int | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, deleted_paths: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+        """Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+
+        POST /simulate/api/agent-fix-runs/coding-agent-attempts/changes/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'source_run_id': source_run_id, 'summary': summary, 'base_commit': base_commit, 'locked_paths': locked_paths, 'budget_credits': budget_credits, 'files': files, 'deleted_paths': deleted_paths, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_SUBMIT_ATTEMPT, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
 
 class AsyncSimulationExecutionsResource(Resource):

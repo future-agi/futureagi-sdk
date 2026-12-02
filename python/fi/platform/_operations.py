@@ -274,6 +274,7 @@ OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DISCARD = Operation(**{'id': 'simula
 OP_SIMULATION_EPOCHS_LAUNCH_OPTIONS = Operation(**{'id': 'simulation.epochs.launch_options', 'method': 'GET', 'path': '/simulate/api/agent-fix-runs/launch-options/', 'unwrap': None, 'pagination': None})
 OP_SIMULATION_EPOCHS_CODING_AGENT_BRIEF = Operation(**{'id': 'simulation.epochs.coding_agent_brief', 'method': 'GET', 'path': '/simulate/api/agent-fix-runs/coding-agent-brief/', 'unwrap': None, 'pagination': None})
 OP_SIMULATION_EPOCHS_ATTEMPT_VERDICT = Operation(**{'id': 'simulation.epochs.attempt_verdict', 'method': 'GET', 'path': '/simulate/api/agent-fix-runs/{id}/verdict/', 'unwrap': None, 'pagination': None})
+OP_SIMULATION_EPOCHS_SUBMIT_ATTEMPT = Operation(**{'id': 'simulation.epochs.submit_attempt', 'method': 'POST', 'path': '/simulate/api/agent-fix-runs/coding-agent-attempts/changes/', 'unwrap': None, 'pagination': None})
 OP_SIMULATION_EPOCHS_LIST = Operation(**{'id': 'simulation.epochs.list', 'method': 'GET', 'path': '/simulate/api/agent-fix-runs/', 'unwrap': None, 'pagination': {'page_param': 'page', 'size_param': 'limit', 'first_page': 1, 'items': 'results', 'total_pages': 'total_pages'}})
 OP_SIMULATION_EPOCHS_GET = Operation(**{'id': 'simulation.epochs.get', 'method': 'GET', 'path': '/simulate/api/agent-fix-runs/{id}/', 'unwrap': None, 'pagination': None})
 OP_SIMULATION_EPOCHS_LAUNCH = Operation(**{'id': 'simulation.epochs.launch', 'method': 'POST', 'path': '/simulate/api/agent-fix-runs/', 'unwrap': None, 'pagination': None})

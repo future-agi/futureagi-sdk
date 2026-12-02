@@ -1729,6 +1729,20 @@ export interface SimulationEpochsListParams {
   state?: string | null;
 }
 
+export interface SimulationEpochsSubmitAttemptParams {
+  /** Source run id */
+  source_run_id: string;
+  /** Summary */
+  summary?: string | null;
+  /** Base commit */
+  base_commit?: string | null;
+  locked_paths?: Array<string> | null;
+  /** Budget credits */
+  budget_credits?: number | null;
+  files?: Array<Record<string, unknown>> | null;
+  deleted_paths?: Array<string> | null;
+}
+
 export interface SimulationEpochsCandidatesMakeDefaultParams {
   /** Override reason */
   override_reason?: string | null;
@@ -3810,7 +3824,7 @@ export class SimulationEpochsResource extends Resource {
   }
 
   /**
-   * Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+   * Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
    *
    * GET /simulate/api/agent-fix-runs/coding-agent-brief/
    */
@@ -3870,6 +3884,15 @@ export class SimulationEpochsResource extends Resource {
    */
   stop(id: string, options?: RequestOptions): Promise<models.AgentFixRun> {
     return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_STOP, { path: { id: id }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+   *
+   * POST /simulate/api/agent-fix-runs/coding-agent-attempts/changes/
+   */
+  submitAttempt(params: SimulationEpochsSubmitAttemptParams, options?: RequestOptions): Promise<models.AgentFixRun> {
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_SUBMIT_ATTEMPT, { path: {}, query: {}, body: { source_run_id: params.source_run_id, summary: params.summary, base_commit: params.base_commit, locked_paths: params.locked_paths, budget_credits: params.budget_credits, files: params.files, deleted_paths: params.deleted_paths } }, options);
   }
 }
 
