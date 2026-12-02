@@ -57,8 +57,13 @@ operations:
   simulation.epochs.attempt_verdict:
     bucket: a
     asserts: '200 for the seeded outside attempt: no_improvement, counted, its summary, no patch'
-    seeded: "seed_epochs.py outside: an attempt that ended no_improvement (submitting one is the fagi CLI, not an SDK operation)"
+    seeded: "seed_epochs.py outside: an attempt that ended no_improvement, as submit_outside_attempt records it once the engine's static check refuses the tree (a submitted attempt is never ended without the engine)"
     unpaired: "pinned/latest mode seeds nothing (seeding reads product internals at the resolved commit), so test_epochs_live asserts the unknown-id refusal instead (_epoch_refusals)"
+  simulation.epochs.submit_attempt:
+    bucket: b
+    status: refusal-only
+    asserts: '404 {"error": "not_found", "message": "Not found"} on an unknown source run, sent one changed text file so no empty-change check answers first'
+    needs: "a seeded finished run whose outside attempts are not used up (seed_epochs.py outside), and a reading of the product's submit_changes view (coding-agent-attempts/changes/, new in 9e6e5a02) to pin its 201 body; its multipart sibling (coding-agent-attempts/, submit_outside_attempt) refuses only before any sandbox and ends in create_fix_run, as launch does"
   simulation.epochs.list:
     bucket: a
     asserts: "200 an empty first page (count 0, results []) on a top-level environment from simulation.jobs.create"

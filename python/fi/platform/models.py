@@ -165,7 +165,7 @@ class AgentFixAttemptTier(_Model):
 
 
 class AgentFixAttemptVerdict(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['counted', 'id', 'must_pass_regressions', 'number', 'patch_available', 'pull_request_url', 'state', 'summary', 'tiers'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['changed_files', 'counted', 'id', 'must_pass_regressions', 'number', 'patch_available', 'pull_request_url', 'state', 'summary', 'tiers'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
     state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
@@ -178,6 +178,7 @@ class AgentFixAttemptVerdict(_Model):
     must_pass_regressions: Optional[List[Optional[str]]] = Field(default=None)
     patch_available: Optional[bool] = Field(default=None)
     pull_request_url: Optional[str] = Field(default=None)
+    changed_files: Optional[List[Optional[AgentFixChangedFile]]] = Field(default=None)
 
 
 class AgentFixCandidate(_Model):
@@ -225,6 +226,13 @@ class AgentFixCeilingNumbers(_Model):
     candidate: Optional[float] = Field(default=None)
     allowed: Optional[float] = Field(default=None)
     limit: Optional[float] = Field(default=None)
+
+
+class AgentFixChangedFile(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'path', 'removed'])
+    path: Optional[str] = Field(default=None)
+    added: Optional[int] = Field(default=None)
+    removed: Optional[int] = Field(default=None)
 
 
 class AgentFixCheckRun(_Model):
@@ -530,6 +538,7 @@ class AgentFixOutsideCandidate(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['number', 'summary'])
     summary: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
+    changed_files: Optional[List[Optional[AgentFixChangedFile]]] = Field(default=None)
 
 
 class AgentFixOverride(_Model):
@@ -5458,6 +5467,7 @@ AgentFixCandidate.model_rebuild()
 AgentFixCandidateDetail.model_rebuild()
 AgentFixCandidateWording.model_rebuild()
 AgentFixCeilingNumbers.model_rebuild()
+AgentFixChangedFile.model_rebuild()
 AgentFixCheckRun.model_rebuild()
 AgentFixCodingAgentBrief.model_rebuild()
 AgentFixCodingAgentFailure.model_rebuild()
@@ -5949,6 +5959,7 @@ __all__ = [
     'AgentFixCandidateDetail',
     'AgentFixCandidateWording',
     'AgentFixCeilingNumbers',
+    'AgentFixChangedFile',
     'AgentFixCheckRun',
     'AgentFixCodingAgentBrief',
     'AgentFixCodingAgentFailure',
