@@ -1564,16 +1564,28 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   /** Project id */
   project_id?: string | null;
   ids?: Array<string> | null;
+  selection?: Record<string, unknown> | null;
   /** Dataset id */
   dataset_id?: string | null;
+  /** Selected all rows */
+  selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   /** Production */
   production?: boolean | null;
+  /** Goal */
+  goal?: "reproduce" | "preserve" | "variants" | null;
+  /** Starting data */
+  starting_data?: "synthetic" | "conversation" | "blocked" | null;
+  /** Suite */
+  suite?: string | null;
+  tags?: Array<string> | null;
 }
 
 export interface SimulationEnvironmentsEvidenceImportsDraftParams {
-  case_ids: Array<string>;
+  case_ids?: Array<string> | null;
+  /** All pending */
+  all_pending?: boolean | null;
   /** Shows */
   shows?: Record<string, unknown> | null;
 }
@@ -2587,7 +2599,7 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evidence-imports/
    */
   create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, dataset_id: params.dataset_id, columns: params.columns, transcripts: params.transcripts, production: params.production } }, options);
+    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
   }
 
   /**
@@ -2604,8 +2616,8 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/
    */
-  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, shows: params.shows } }, options);
+  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams = {}, options?: RequestOptions): Promise<models.EvidenceImportReview> {
+    return this._t.call<models.EvidenceImportReview>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, all_pending: params.all_pending, shows: params.shows } }, options);
   }
 
   /**

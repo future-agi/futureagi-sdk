@@ -1562,10 +1562,16 @@ client.simulation.environments.evidence_imports.create(
     source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'],
     project_id: str | None | NotGiven = NOT_GIVEN,
     ids: list[str] | None | NotGiven = NOT_GIVEN,
+    selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     dataset_id: str | None | NotGiven = NOT_GIVEN,
+    selected_all_rows: bool | None | NotGiven = NOT_GIVEN,
     columns: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     transcripts: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     production: bool | None | NotGiven = NOT_GIVEN,
+    goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN,
+    starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN,
+    suite: str | None | NotGiven = NOT_GIVEN,
+    tags: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1579,10 +1585,16 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   source_kind: "session" | "call" | "trace" | "transcript" | "dataset";
   project_id?: string | null;
   ids?: Array<string> | null;
+  selection?: Record<string, unknown> | null;
   dataset_id?: string | null;
+  selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   production?: boolean | null;
+  goal?: "reproduce" | "preserve" | "variants" | null;
+  starting_data?: "synthetic" | "conversation" | "blocked" | null;
+  suite?: string | null;
+  tags?: Array<string> | null;
 }
 ```
 
@@ -1596,10 +1608,16 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
 <ParamField body="source_kind" type="string" required enum={["session", "call", "trace", "transcript", "dataset"]} />
 <ParamField body="project_id" type="string" optional />
 <ParamField body="ids" type="string[]" optional />
+<ParamField body="selection" type="object" optional />
 <ParamField body="dataset_id" type="string" optional />
+<ParamField body="selected_all_rows" type="boolean" optional />
 <ParamField body="columns" type="object" optional />
 <ParamField body="transcripts" type="object[]" optional />
 <ParamField body="production" type="boolean" optional />
+<ParamField body="goal" type="string" optional enum={["reproduce", "preserve", "variants"]} />
+<ParamField body="starting_data" type="string" optional enum={["synthetic", "conversation", "blocked"]} />
+<ParamField body="suite" type="string" optional />
+<ParamField body="tags" type="string[]" optional />
 
 #### Returns
 
@@ -1668,15 +1686,11 @@ Ask the environment's builder to draft a scenario for each waiting case of an ev
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.evidence_imports.draft(
-    "your-id",
-    "your-import-id",
-    case_ids=[],
-)
+result = client.simulation.environments.evidence_imports.draft("your-id", "your-import-id")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.evidenceImports.draft("your-id", "your-import-id", { case_ids: [] });
+const result = await client.simulation.environments.evidenceImports.draft("your-id", "your-import-id");
 ```
 
 </CodeGroup>
@@ -1688,19 +1702,21 @@ client.simulation.environments.evidence_imports.draft(
     id: str,
     import_id: str,
     *,
-    case_ids: list[str],
+    case_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    all_pending: bool | None | NotGiven = NOT_GIVEN,
     shows: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.EvidenceImport
+) -> models.EvidenceImportReview
 ```
 
 ```typescript TypeScript
-client.simulation.environments.evidenceImports.draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams, options?: RequestOptions): Promise<models.EvidenceImport>
+client.simulation.environments.evidenceImports.draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams = {}, options?: RequestOptions): Promise<models.EvidenceImportReview>
 
 export interface SimulationEnvironmentsEvidenceImportsDraftParams {
-  case_ids: Array<string>;
+  case_ids?: Array<string> | null;
+  all_pending?: boolean | null;
   shows?: Record<string, unknown> | null;
 }
 ```
@@ -1715,12 +1731,13 @@ export interface SimulationEnvironmentsEvidenceImportsDraftParams {
 <ParamField path="import_id" type="string" required>
   Positional argument `import_id`.
 </ParamField>
-<ParamField body="case_ids" type="string[]" required />
+<ParamField body="case_ids" type="string[]" optional />
+<ParamField body="all_pending" type="boolean" optional />
 <ParamField body="shows" type="object" optional />
 
 #### Returns
 
-[`EvidenceImport`](/docs/sdk/reference/simulation-models#evidenceimport).
+[`EvidenceImportReview`](/docs/sdk/reference/simulation-models#evidenceimportreview).
 
 ### simulation.environments.evidence_imports.get
 
