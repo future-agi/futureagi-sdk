@@ -526,6 +526,31 @@ def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     assert ops["simulation.scenarios.create"].returns is None
 
 
+def test_a_declared_idempotency_header_stays_one_optional_argument():
+    contract = copy.deepcopy(CONTRACT)
+    header = {"name": "Idempotency-Key", "in": "header", "type": "string", "required": True}
+    for path in ("/simulate/api/harness-environments/{id}/run/", "/simulate/api/harness-jobs/"):
+        contract["paths"][path]["post"].setdefault("parameters", []).append(dict(header))
+    catalog = _with("simulation.jobs.create", surfaces={"sdk": {"idempotency_key": True}, "mcp": False})
+    ops = {o.id: o for o in generate.load(contract, catalog)}
+    selected = [ops["simulation.environments.run"], ops["simulation.jobs.create"]]
+    for op in selected:
+        assert not op.params_in("header"), op.id
+    python = pygen.emit_resources(selected)
+    typescript = tsgen.emit_resources(selected)
+    for name in ("run", "create"):
+        signature = re.search(rf"    def {name}\(self, [^\n]*", python).group(0)
+        assert signature.count("idempotency_key") == 1
+        assert "idempotency_key: str | None = None" in signature
+    assert "required=('Idempotency-Key',)" not in python
+    assert python.count("options = with_idempotency_key(options, idempotency_key)") == 4
+    assert "idempotency_key:" not in typescript and "idempotency_key?:" not in typescript
+    assert typescript.count("idempotencyKey?: string;") == 2
+    assert typescript.count("withIdempotencyKey(") == 2
+    without_flag = {o.id: o for o in generate.load(contract, CATALOG)}
+    assert [p.name for p in without_flag["simulation.jobs.create"].params_in("header")] == ["Idempotency-Key"]
+
+
 def test_persona_update_takes_lists_like_persona_create():
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     update = {p.name: p.schema for p in ops["simulation.personas.update"].params if p.location == "body"}
