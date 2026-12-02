@@ -40,21 +40,35 @@ const result = await client.models.list();
 ```python Python
 client.models.list(
     *,
+    name: str | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
+    model_type: str | None | NotGiven = NOT_GIVEN,
+    exclude_providers: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.ModelHubPaginatedResponse
+) -> models.ModelListResponse
 ```
 
 ```typescript TypeScript
-client.models.list(options?: RequestOptions): Promise<models.ModelHubPaginatedResponse>
+client.models.list(params: ModelsListParams = {}, options?: RequestOptions): Promise<models.ModelListResponse>
+
+export interface ModelsListParams {
+  name?: string | null;
+  search?: string | null;
+  model_type?: string | null;
+  exclude_providers?: Array<string> | null;
+}
 ```
 
 </Expandable>
 
 #### Parameters
 
-This method takes no parameters beyond the per-call `options`.
+<ParamField query="name" type="string" optional />
+<ParamField query="search" type="string" optional />
+<ParamField query="model_type" type="string" optional />
+<ParamField query="exclude_providers" type="string[]" optional />
 
 #### Returns
 
-[`ModelHubPaginatedResponse`](/docs/sdk/reference/gateway-models#modelhubpaginatedresponse).
+[`ModelListResponse`](/docs/sdk/reference/gateway-models#modellistresponse).

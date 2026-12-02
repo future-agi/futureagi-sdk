@@ -122,6 +122,9 @@ client.skills.list(
     label: str | None | NotGiven = NOT_GIVEN,
     sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN,
     order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
+    frontmatter_key: str | None | NotGiven = NOT_GIVEN,
+    frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN,
+    frontmatter_value: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.SkillsHubSkillSummary]
@@ -137,6 +140,12 @@ export interface SkillsListParams {
   label?: string | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
+  frontmatter_key?: string | null;
+  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  frontmatter_value?: string | null;
 }
 ```
 
@@ -150,6 +159,15 @@ export interface SkillsListParams {
 <ParamField query="label" type="string" optional />
 <ParamField query="sort" type="string" optional enum={["updated", "name", "created"]} />
 <ParamField query="order" type="string" optional enum={["asc", "desc"]} />
+<ParamField query="frontmatter_key" type="string" optional>
+  SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+</ParamField>
+<ParamField query="frontmatter_op" type="string" optional enum={["equals", "contains", "is_set", "not_equals", "not_contains", "is_not_set"]}>
+  How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+</ParamField>
+<ParamField query="frontmatter_value" type="string" optional>
+  Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+</ParamField>
 
 The pager sends `page` itself; pass `page_size` to change the page size.
 
