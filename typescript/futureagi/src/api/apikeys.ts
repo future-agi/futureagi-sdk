@@ -346,7 +346,9 @@ class APIKeyManager extends APIKeyAuth {
             const apiKey = await this.getProviderApiKey(provider);
             return !!apiKey;
         } catch (error: any) {
-            if (error.message && error.message.includes('404')) {
+            // Only the API's own 404 answer means "not configured". Any other error, including one whose
+            // text merely contains "404" (a host, a port or a refusal message), reaches the caller.
+            if (typeof error?.message === 'string' && error.message.startsWith('API Key Error [404]')) {
                 return false;
             }
             throw error;

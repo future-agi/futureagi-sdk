@@ -144,6 +144,7 @@ export interface AgentFixAttemptVerdict {
   must_pass_regressions?: Array<string | null> | null;
   patch_available?: boolean | null;
   pull_request_url?: string | null;
+  changed_files?: Array<AgentFixChangedFile | null> | null;
 }
 
 export interface AgentFixCandidate {
@@ -188,6 +189,12 @@ export interface AgentFixCeilingNumbers {
   candidate?: number | null;
   allowed?: number | null;
   limit?: number | null;
+}
+
+export interface AgentFixChangedFile {
+  path?: string | null;
+  added?: number | null;
+  removed?: number | null;
 }
 
 export interface AgentFixCheckRun {
@@ -460,6 +467,7 @@ export interface AgentFixOutsideAttempts {
 export interface AgentFixOutsideCandidate {
   summary?: string | null;
   number?: number | null;
+  changed_files?: Array<AgentFixChangedFile | null> | null;
 }
 
 export interface AgentFixOverride {

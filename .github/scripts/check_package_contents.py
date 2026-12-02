@@ -1,0 +1,64 @@
+"""Check the Skills, Context and telemetry entry points in release archives."""
+import argparse
+import json
+import tarfile
+import zipfile
+from pathlib import Path
+
+MODULES = ("skills", "context", "telemetry")
+
+
+def check_wheel(path):
+    with zipfile.ZipFile(path) as wheel:
+        files = set(wheel.namelist())
+        for module in MODULES:
+            name = f"fi/{module}/__init__.py"
+            if name not in files:
+                raise ValueError(f"{path}: missing {name}")
+
+
+def check_tarball(path):
+    with tarfile.open(path, "r:gz") as archive:
+        files = {member.name for member in archive if member.isfile()}
+        with archive.extractfile("package/package.json") as manifest:
+            package = json.load(manifest)
+
+    for module in MODULES:
+        export = package.get("exports", {}).get(f"./{module}", {})
+        for condition in ("import", "require", "types"):
+            target = export.get(condition) if isinstance(export, dict) else None
+            if not isinstance(target, str) or not target.startswith("./") or "package/" + target[2:] not in files:
+                raise ValueError(f"{path}: missing ./{module} {condition} export or packed target")
+
+    binary = package.get("bin", {}).get("futureagi-telemetry")
+    if not isinstance(binary, str) or "package/" + binary.removeprefix("./") not in files:
+        raise ValueError(f"{path}: missing futureagi-telemetry bin or packed target")
+
+    peer = "@opentelemetry/api"
+    if (
+        not package.get("peerDependencies", {}).get(peer)
+        or package.get("peerDependenciesMeta", {}).get(peer, {}).get("optional") is not True
+        or peer in package.get("dependencies", {})
+        or peer in package.get("optionalDependencies", {})
+    ):
+        raise ValueError(f"{path}: {peer} must be an optional peer")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wheel", type=Path)
+    parser.add_argument("--npm-tarball", type=Path)
+    args = parser.parse_args()
+    if not (args.wheel or args.npm_tarball):
+        parser.error("provide --wheel and/or --npm-tarball")
+    try:
+        if args.wheel:
+            check_wheel(args.wheel)
+        if args.npm_tarball:
+            check_tarball(args.npm_tarball)
+    except (OSError, ValueError, KeyError, tarfile.TarError, zipfile.BadZipFile) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -160,11 +160,12 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     coverage, problems = pc.live_coverage(entries)
     assert problems == []
     assert coverage["tracking"] == "pending-live-seeding"
-    assert sum(coverage["counts"].values()) == 25
+    assert sum(coverage["counts"].values()) == 26
     rows = coverage["operations"]
     # Every epoch-group operation succeeds live (the Epoch, candidate, evidence and Debug failures
     # ones on state e2e.yml seeds in paired mode) except the two that cannot on an isolated stack,
-    # and the Epoch-from-issue operations other than list, which are refusal-only until seeded.
+    # the Epoch-from-issue operations other than list, which are refusal-only until seeded, and
+    # submitting a coding agent's attempt, refusal-only until its success body is pinned.
     assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
         "simulation.executions.insights.get",
         "simulation.executions.insights.start",
@@ -187,6 +188,14 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     }
     assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
         "simulation.environments.evidence_imports.draft", "simulation.epochs.candidates.open_pull_request"}
+    assert {op for op, row in rows.items() if row["bucket"] == "b"} == {
+        "simulation.epochs.submit_attempt",
+        "simulation.issue_epochs.plan",
+        "simulation.issue_epochs.start",
+        "simulation.issue_epochs.get",
+        "simulation.issue_epochs.run",
+        "simulation.issue_epochs.stop",
+    }
     assert all(row["status"] == "refusal-only" for row in rows.values() if row["bucket"] == "b")
 
 
@@ -194,7 +203,7 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 18, "b": 5, "c": 2}
+    assert record["live_coverage"]["counts"] == {"a": 18, "b": 6, "c": 2}
 
 
 @pytest.mark.parametrize("edit, message", [

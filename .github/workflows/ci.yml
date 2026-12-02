@@ -224,8 +224,8 @@ jobs:
         run: pnpm test -- src/platform
       - name: Build (CJS, ESM, ESNext)
         run: pnpm run build
-      - name: Skills, Context and telemetry (including installed package without the optional peer)
-        run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry
+      - name: Skills, Context, telemetry and API keys (including installed package without the optional peer)
+        run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry src/__tests__/apikeys
       - name: Node 24 for the key guard suites
         # Their test-only TLS helper (src/__tests__/support/proxy-sinks.cjs) needs
         # tls.getCACertificates / setDefaultCACertificates (Node 22.19+ or 24.5+).
@@ -284,6 +284,17 @@ jobs:
           ./bin/python python/tests/r3_l11/integration_snapshot_probe.py
           ./bin/python python/tests/r3_l11/package_action_probe.py "$ACTION_PATH"
           ./bin/python docs_examples.py "$GITHUB_WORKSPACE/docs/sdk-reference"
+      - name: Run telemetry vectors and provider compatibility against the installed wheel
+        run: |
+          cp -R python/tests/telemetry "$RUNNER_TEMP/consumer/python/tests/"
+          cd "$RUNNER_TEMP/consumer"
+          unset PYTHONPATH
+          ./bin/python -m pip install --quiet fi-instrumentation-otel==1.5.2
+          ./bin/python -I -c 'import fi.telemetry, opentelemetry.sdk.trace'
+          flock /tmp/ctxhub-pytest.lock ./bin/python -I -m pytest -q \
+            python/tests/telemetry/test_processor_vectors.py \
+            python/tests/telemetry/test_declare_installed.py \
+            test_traceai_provider.py
       - uses: pnpm/action-setup@v4
         with:
           version: 8.15.0

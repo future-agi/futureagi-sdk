@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
-      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
-      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
-      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
+      "backend_commit": "9e6e5a023d9bced461055b846ed15acd15d213a4",
+      "openapi_sha256": "3e6adaf0474200ecc9e07ffa19b977fb93e4b8215ba4d45f7b7d9de672a1c65f",
+      "mcp_sha256": "4ce693810b40ad3b618c6853a3e0a26838ea1e83da19a928afbc2d543ae0af73",
+      "tools_yaml_sha256": "00e52cab56d9feefa29ae0df20d5d25341cd44cc69bc89683d018a07b4726606",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
-      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
-      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
-      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
+      "backend_commit": "9e6e5a023d9bced461055b846ed15acd15d213a4",
+      "openapi_sha256": "3e6adaf0474200ecc9e07ffa19b977fb93e4b8215ba4d45f7b7d9de672a1c65f",
+      "mcp_sha256": "4ce693810b40ad3b618c6853a3e0a26838ea1e83da19a928afbc2d543ae0af73",
+      "tools_yaml_sha256": "00e52cab56d9feefa29ae0df20d5d25341cd44cc69bc89683d018a07b4726606",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -82,14 +82,15 @@
         "run_issue_epoch",
         "start_issue_epoch",
         "stop_epoch",
-        "stop_issue_epoch"
+        "stop_issue_epoch",
+        "submit_epoch_attempt"
       ]
     },
     "skills": {
-      "backend_commit": "1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b",
-      "openapi_sha256": "0dfa4ca2ea78c4747dae4879bd7581afbdf8b3ba8e742c408e4569b7ba11de8f",
-      "mcp_sha256": "741a3be7639f9a6fb7f8e8933cb0272d85655212ee5243f76ef60defb57b2124",
-      "tools_yaml_sha256": "3c229b0bab0bc39d49d2b893d5755d00cbd5c739908fe65ece455d36dc6fc2f3",
+      "backend_commit": "9e6e5a023d9bced461055b846ed15acd15d213a4",
+      "openapi_sha256": "3e6adaf0474200ecc9e07ffa19b977fb93e4b8215ba4d45f7b7d9de672a1c65f",
+      "mcp_sha256": "4ce693810b40ad3b618c6853a3e0a26838ea1e83da19a928afbc2d543ae0af73",
+      "tools_yaml_sha256": "00e52cab56d9feefa29ae0df20d5d25341cd44cc69bc89683d018a07b4726606",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -107,8 +108,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "ea068e2a18e59aa7f37ea636a792ef876d66635e",
-      "slice_sha256": "d22b6d2bab29e5f1d0e470faceac61d9937e250a0ca5877e7223215d5ffd6e29",
+      "sdk_commit": "b43d1c73b1a2b3e695468655443a94fb8daba039",
+      "slice_sha256": "906b8f73f42b530892861071d45577f65a5aca10fba3eb39027f26b32210eb27",
       "openapi_sha256": "8461363f8a3edeb8eff0dd3d9fe618bed0a69a6ed7e78ec6c910159afb0bae6b"
     }
   },
@@ -11409,6 +11410,42 @@
         "x-runtime-response-validation": true
       }
     },
+    "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+      "parameters": [],
+      "post": {
+        "operationId": "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+        "description": "Submit a coding agent's fix for a finished run as its changes on the run's",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AgentFixCodingAgentChanges"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentFixRun"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
     "/simulate/api/agent-fix-runs/coding-agent-brief/": {
       "parameters": [],
       "get": {
@@ -20382,7 +20419,8 @@
         "counted",
         "must_pass_regressions",
         "patch_available",
-        "pull_request_url"
+        "pull_request_url",
+        "changed_files"
       ],
       "type": "object",
       "properties": {
@@ -20466,6 +20504,12 @@
         "pull_request_url": {
           "title": "Pull request url",
           "type": "string"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixChangedFile"
+          }
         }
       }
     },
@@ -20676,6 +20720,31 @@
       },
       "x-nullable": true
     },
+    "AgentFixChangedFile": {
+      "required": [
+        "path",
+        "added",
+        "removed"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1
+        },
+        "added": {
+          "title": "Added",
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "title": "Removed",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "AgentFixCheckRun": {
       "required": [
         "run_id",
@@ -20786,6 +20855,65 @@
           "description": "The prompt the coding agent follows, in markdown.",
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "AgentFixCodingAgentChanges": {
+      "required": [
+        "source_run_id"
+      ],
+      "type": "object",
+      "properties": {
+        "source_run_id": {
+          "title": "Source run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string",
+          "default": "",
+          "maxLength": 2000
+        },
+        "base_commit": {
+          "title": "Base commit",
+          "description": "A GitHub agent's change is refused unless this is the brief's base_commit.",
+          "type": "string",
+          "default": "",
+          "maxLength": 64
+        },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          }
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+          "type": "integer",
+          "maximum": 50000,
+          "minimum": 1
+        },
+        "files": {
+          "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixSentFile"
+          },
+          "default": []
+        },
+        "deleted_paths": {
+          "description": "Each file of the brief the change deletes.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1
+          },
+          "default": []
         }
       }
     },
@@ -22175,6 +22303,12 @@
           "type": "integer",
           "maximum": 4,
           "minimum": 1
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixChangedFile"
+          }
         }
       },
       "x-nullable": true
@@ -22907,6 +23041,26 @@
           "items": {
             "$ref": "#/definitions/AgentFixListEnvironment"
           }
+        }
+      }
+    },
+    "AgentFixSentFile": {
+      "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "maxLength": 1024,
+          "minLength": 1
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
         }
       }
     },
