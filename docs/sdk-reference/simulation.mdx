@@ -1,6 +1,6 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 98 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 99 more."
 ---
 
 `client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -72,6 +72,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.epochs.list`](#simulationepochslist) | List the Epochs of one environment, newest first, with each Epoch's state and limits. |
 | [`simulation.epochs.retry`](#simulationepochsretry) | Start a failed Epoch again as a new Epoch with the same request. |
 | [`simulation.epochs.stop`](#simulationepochsstop) | Stop a running Epoch. |
+| [`simulation.epochs.submit_attempt`](#simulationepochssubmit_attempt) | Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. |
 | [`simulation.epochs.candidates.make_default`](#simulationepochscandidatesmake_default) | Make an Epoch's winning candidate the environment's default agent version, so later runs use it. |
 | [`simulation.epochs.candidates.open_pull_request`](#simulationepochscandidatesopen_pull_request) | Open a pull request with an Epoch's winning candidate on a GitHub agent's repository. |
 | [`simulation.epochs.candidates.patch`](#simulationepochscandidatespatch) | Return an Epoch candidate's change as a git patch on the base agent version, to apply by hand. |
@@ -3283,7 +3284,7 @@ client.simulation.epochs.attemptVerdict(id: string, options?: RequestOptions): P
 
 ### simulation.epochs.coding_agent_brief
 
-Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
 
 <ApiEndpoint method="GET" path="/simulate/api/agent-fix-runs/coding-agent-brief/" />
 
@@ -3679,6 +3680,74 @@ client.simulation.epochs.stop(id: string, options?: RequestOptions): Promise<mod
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
+
+#### Returns
+
+[`AgentFixRun`](/docs/sdk/reference/simulation-models#agentfixrun).
+
+### simulation.epochs.submit_attempt
+
+Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+
+<ApiEndpoint method="POST" path="/simulate/api/agent-fix-runs/coding-agent-attempts/changes/" />
+
+**MCP tool**: `submit_epoch_attempt`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.epochs.submit_attempt(source_run_id="your-source-run-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.epochs.submitAttempt({ source_run_id: "your-source-run-id" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.epochs.submit_attempt(
+    *,
+    source_run_id: str,
+    summary: str | None | NotGiven = NOT_GIVEN,
+    base_commit: str | None | NotGiven = NOT_GIVEN,
+    locked_paths: list[str] | None | NotGiven = NOT_GIVEN,
+    budget_credits: int | None | NotGiven = NOT_GIVEN,
+    files: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    deleted_paths: list[str] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixRun
+```
+
+```typescript TypeScript
+client.simulation.epochs.submitAttempt(params: SimulationEpochsSubmitAttemptParams, options?: RequestOptions): Promise<models.AgentFixRun>
+
+export interface SimulationEpochsSubmitAttemptParams {
+  source_run_id: string;
+  summary?: string | null;
+  base_commit?: string | null;
+  locked_paths?: Array<string> | null;
+  budget_credits?: number | null;
+  files?: Array<Record<string, unknown>> | null;
+  deleted_paths?: Array<string> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="source_run_id" type="string" required />
+<ParamField body="summary" type="string" optional />
+<ParamField body="base_commit" type="string" optional />
+<ParamField body="locked_paths" type="string[]" optional />
+<ParamField body="budget_credits" type="integer" optional />
+<ParamField body="files" type="object[]" optional />
+<ParamField body="deleted_paths" type="string[]" optional />
 
 #### Returns
 

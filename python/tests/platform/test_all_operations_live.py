@@ -1068,6 +1068,17 @@ def test_evidence_imports_and_epochs(client):
         lambda: epochs.candidates.open_pull_request(run, candidate, override_reason="sdk live test"),
     ):
         refused_with(call, 403, error="fix_override_needs_person")
+    # A coding agent's attempt as its changes (submit_changes, POST coding-agent-attempts/changes/,
+    # new in product 9e6e5a02), refusal-only in every mode (epoch-live-coverage.yaml, bucket b).
+    # Its multipart sibling submit_attempt (simulate/views/agent_fix.py:282-319, read at product dev
+    # 1f6d3c3c with one local commit on top) looks the source run up first and answers an unknown
+    # one with _not_found; if submit_changes is gated like its siblings, with the outside attempts
+    # off AgentFixRunViewSet.initial (145-153) raises the same 404 not_found before that. One
+    # changed text file is sent, so no empty-change check can answer before the lookup.
+    refused_with(
+        lambda: epochs.submit_attempt(source_run_id=run, summary="sdk live test",
+                                      files=[{"path": "agent.py", "content": "PROMPT = 'refund first'\n"}]),
+        404, error="not_found", message="Not found")
 
 
 def test_issue_epochs(client):
@@ -1214,8 +1225,8 @@ def test_epochs_live(client):
     """Epoch, candidate, evidence and Debug failures operations that succeed on seeded state.
 
     A standalone stack runs no simulation runner, sandbox, improvement engine or GitHub App, so no
-    public call can finish a run, fail an Epoch, add a candidate, submit an outside attempt or draft
-    an evidence case. e2e.yml seeds those with the product's own seeder and services (see
+    public call can finish a run, fail an Epoch, add a candidate, end an outside attempt with a
+    verdict or draft an evidence case. e2e.yml seeds those with the product's own seeder and services (see
     .github/scripts/seed_epochs.py, one environment per section). Each call below then goes
     through the product's real view and asserts its success body. Temporal runs in the app
     container but nothing polls the agent-fix queue, so a launched Epoch stays queued; if the

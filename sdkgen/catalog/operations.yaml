@@ -13,7 +13,7 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 182 tools of the
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 183 tools of the
 # product commit recorded in contracts/swagger.json x-contract-sources.skills and .epoch. Check with
 # `sdkgen/check_mcp_parity.py --ref <that commit>` (its default is BACKEND_VERSION).
 
@@ -1988,7 +1988,7 @@ operations:
     mcp: {name: get_epoch_launch_options, group: epoch, access: read}
 
 - id: simulation.epochs.coding_agent_brief
-  description: "Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict."
+  description: "Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict."
   operation: {method: GET, path: /simulate/api/agent-fix-runs/coding-agent-brief/}
   surfaces:
     sdk: {}
@@ -2000,6 +2000,13 @@ operations:
   surfaces:
     sdk: {}
     mcp: {name: get_epoch_attempt_verdict, group: epoch, access: read}
+
+- id: simulation.epochs.submit_attempt
+  description: "Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`."
+  operation: {method: POST, path: /simulate/api/agent-fix-runs/coding-agent-attempts/changes/}
+  surfaces:
+    sdk: {}
+    mcp: {name: submit_epoch_attempt, group: epoch, access: write, open_world: true}
 
 - id: simulation.epochs.list
   description: List the Epochs of one environment, newest first, with each Epoch's state and limits. Supply environment_id.
