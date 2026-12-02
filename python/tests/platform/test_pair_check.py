@@ -163,7 +163,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
     assert sum(coverage["counts"].values()) == 26
     rows = coverage["operations"]
     # Every epoch-group operation succeeds live (the Epoch, candidate, evidence and Debug failures
-    # ones on state e2e.yml seeds in paired mode) except the two that cannot on an isolated stack,
+    # ones on state e2e.yml seeds in paired mode) except the one that cannot on an isolated stack,
     # the Epoch-from-issue operations other than list, which are refusal-only until seeded, and
     # submitting a coding agent's attempt, refusal-only until its success body is pinned.
     assert {op for op, row in rows.items() if row["bucket"] == "a"} == {
@@ -172,6 +172,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
         "simulation.environments.evidence_imports.list",
         "simulation.environments.evidence_imports.create",
         "simulation.environments.evidence_imports.get",
+        "simulation.environments.evidence_imports.draft",
         "simulation.environments.evidence_imports.add_cases",
         "simulation.environments.evidence_imports.discard",
         "simulation.epochs.list",
@@ -186,8 +187,7 @@ def test_the_live_coverage_table_names_every_epoch_operation_once():
         "simulation.epochs.candidates.make_default",
         "simulation.issue_epochs.list",
     }
-    assert {op for op, row in rows.items() if row["bucket"] == "c"} == {
-        "simulation.environments.evidence_imports.draft", "simulation.epochs.candidates.open_pull_request"}
+    assert {op for op, row in rows.items() if row["bucket"] == "c"} == {"simulation.epochs.candidates.open_pull_request"}
     assert {op for op, row in rows.items() if row["bucket"] == "b"} == {
         "simulation.epochs.submit_attempt",
         "simulation.issue_epochs.plan",
@@ -203,7 +203,7 @@ def test_the_record_carries_the_live_coverage_table(tmp_path, product):
     path, built = product
     code, record = _run(tmp_path, path, _commit(path, built))
     assert code == 0, record["problems"]
-    assert record["live_coverage"]["counts"] == {"a": 18, "b": 6, "c": 2}
+    assert record["live_coverage"]["counts"] == {"a": 19, "b": 6, "c": 1}
 
 
 @pytest.mark.parametrize("edit, message", [
