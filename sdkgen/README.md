@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers the paired product's 183 MCP tools (same names), the
+It covers the paired product's 184 MCP tools (same names), the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -480,7 +480,7 @@ and auth schemes. Exact MCP name parity covers **all 184 tools** in both directi
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 183 tool names.
+unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 184 tool names.
 Before promotion to `main`, sync the full slice with `sync_contract.py` from a
 published backend release with exact MCP parity, update the pin to that release,
 and pass the pinned-image E2E job. A passing paired build is not a substitute.

@@ -13,7 +13,7 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 183 tools of the
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 184 tools of the
 # product commit recorded in contracts/swagger.json x-contract-sources.skills and .epoch. Check with
 # `sdkgen/check_mcp_parity.py --ref <that commit>` (its default is BACKEND_VERSION).
 
