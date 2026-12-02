@@ -224,8 +224,8 @@ jobs:
         run: pnpm test -- src/platform
       - name: Build (CJS, ESM, ESNext)
         run: pnpm run build
-      - name: Skills, Context and telemetry (including installed package without the optional peer)
-        run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry
+      - name: Skills, Context, telemetry and API keys (including installed package without the optional peer)
+        run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry src/__tests__/apikeys
 
   packages:
     name: Packages as installed
