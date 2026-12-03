@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,49 @@ def client():
     # strict: a response that does not match the contract fails the test instead of warning
     with Client(strict_responses=True) as client:
         yield client
+
+
+# --------------------------------------------------------------------------- #
+# Skills routes: derive required coverage from the paired product contract and
+# the running stack's effective consumption setting. The live route probe is
+# intentionally not used to decide whether a case runs.
+# --------------------------------------------------------------------------- #
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the shared helper, under any import mode
+from _skills_routes import SkillsConfigurationError, load_skills_decision  # noqa: E402
+
+_SKILLS_DECISION: list[str] = []
+
+
+@pytest.fixture(scope="session")
+def skills_config():
+    """The Skills decision. A developer run without inputs gets a not-required decision
+    (the Skills cases skip with the reason; the rest of the coverage check still runs)."""
+    try:
+        decision = load_skills_decision()
+    except SkillsConfigurationError as exc:
+        pytest.fail(str(exc), pytrace=False)
+    _SKILLS_DECISION.append(decision.summary())
+    return decision
+
+
+def pytest_terminal_summary(terminalreporter):
+    for line in _SKILLS_DECISION[:1]:
+        terminalreporter.write_line(line)
+
+
+@pytest.fixture
+def requires_skills(client, skills_config):
+    if not skills_config.base_required:
+        pytest.skip(skills_config.base_reason)
+    return skills_config
+
+
+@pytest.fixture
+def requires_skills_consumption(client, skills_config):
+    if not skills_config.consumption_required:
+        pytest.skip(skills_config.consumption_reason)
+    return skills_config
 
 
 # --------------------------------------------------------------------------- #

@@ -82,16 +82,18 @@ class TestAgentCCParamsModule:
         assert result == {}
 
     def test_build_extra_headers_with_properties(self) -> None:
+        """properties has no gateway reader: accepted, not sent."""
         from fi.gateway._agentcc_params import build_extra_headers
 
         result = build_extra_headers(properties={"env": "prod", "team": "ml"})
-        assert result == {"x-agentcc-property-env": "prod", "x-agentcc-property-team": "ml"}
+        assert result == {}
 
     def test_build_extra_headers_with_user_and_request_id(self) -> None:
+        """user_id and request_id have no gateway reader: accepted, not sent."""
         from fi.gateway._agentcc_params import build_extra_headers
 
         result = build_extra_headers(user_id="user-1", request_id="req-1")
-        assert result == {"x-agentcc-user-id": "user-1", "x-agentcc-request-id": "req-1"}
+        assert result == {}
 
     def test_build_extra_headers_merges_extra_headers(self) -> None:
         from fi.gateway._agentcc_params import build_extra_headers
@@ -100,8 +102,7 @@ class TestAgentCCParamsModule:
             extra_headers={"X-Custom": "value"},
             user_id="u1",
         )
-        assert result["X-Custom"] == "value"
-        assert result["x-agentcc-user-id"] == "u1"
+        assert result == {"X-Custom": "value"}
 
     def test_merge_session_headers_no_session(self) -> None:
         from fi.gateway._agentcc_params import merge_session_headers
@@ -147,9 +148,12 @@ class TestCompletionsAgentCCParams:
         req = route.calls[0].request
         assert req.headers.get("x-agentcc-session-id") == "sess-1"
         assert req.headers.get("x-agentcc-trace-id") == "trace-1"
-        assert req.headers.get("x-agentcc-user-id") == "user-42"
-        assert req.headers.get("x-agentcc-request-id") == "req-99"
-        assert req.headers.get("x-agentcc-property-env") == "prod"
+        assert req.headers.get("x-agentcc-cache-ttl") == "120s"
+        assert req.headers.get("X-Guardrail-Policy") == "strict"
+        # user_id, request_id and properties have no gateway reader: not sent
+        assert "x-agentcc-user-id" not in req.headers
+        assert "x-agentcc-request-id" not in req.headers
+        assert "x-agentcc-property-env" not in req.headers
 
     @respx.mock
     def test_completions_body_does_not_contain_agentcc_params(self) -> None:
@@ -194,7 +198,7 @@ class TestResponsesAgentCCParams:
             session_id="s",
             trace_id="t",
             cache_ttl=60,
-            guardrail_policy="warn",
+            guardrail_policy="log-only",
             user_id="u1",
             request_id="r1",
             properties={"team": "backend"},
@@ -202,9 +206,11 @@ class TestResponsesAgentCCParams:
         req = route.calls[0].request
         assert req.headers.get("x-agentcc-session-id") == "s"
         assert req.headers.get("x-agentcc-trace-id") == "t"
-        assert req.headers.get("x-agentcc-user-id") == "u1"
-        assert req.headers.get("x-agentcc-request-id") == "r1"
-        assert req.headers.get("x-agentcc-property-team") == "backend"
+        assert req.headers.get("x-agentcc-cache-ttl") == "60s"
+        assert req.headers.get("X-Guardrail-Policy") == "log-only"
+        assert "x-agentcc-user-id" not in req.headers
+        assert "x-agentcc-request-id" not in req.headers
+        assert "x-agentcc-property-team" not in req.headers
 
     @respx.mock
     def test_responses_body_does_not_contain_agentcc_params(self) -> None:
@@ -254,7 +260,7 @@ class TestAudioAgentCCParams:
         )
         req = route.calls[0].request
         assert req.headers.get("x-agentcc-session-id") == "sess-trans"
-        assert req.headers.get("x-agentcc-user-id") == "user-lang"
+        assert "x-agentcc-user-id" not in req.headers
 
     @respx.mock
     def test_speech_with_agentcc_params(self) -> None:
@@ -291,7 +297,7 @@ class TestFilesAgentCCParams:
         req = route.calls[0].request
         assert req.headers.get("x-agentcc-session-id") == "sess-file"
         assert req.headers.get("x-agentcc-trace-id") == "trace-file"
-        assert req.headers.get("x-agentcc-user-id") == "user-file"
+        assert "x-agentcc-user-id" not in req.headers
 
 
 # --- Async variants ---

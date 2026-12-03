@@ -16,13 +16,13 @@ from __future__ import annotations
 from typing import Any
 
 from fi.gateway._client import AgentCC, AsyncAgentCC
-from fi.gateway._env import clean_base_url, env_api_key, env_base_url
-
-DEFAULT_GATEWAY_URL = "https://gateway.futureagi.com"
+from fi.gateway._env import DEFAULT_GATEWAY_URL, env_api_key, env_base_url
 
 
 def _resolve(api_key: str | None, base_url: str | None) -> tuple[str | None, str]:
-    return api_key or env_api_key() or None, clean_base_url(base_url or env_base_url() or DEFAULT_GATEWAY_URL)
+    # The URL is not cleaned here: AgentCC.__init__ removes the trailing /v1, and doing it twice
+    # would remove two (https://h/v1/v1 -> https://h).
+    return api_key or env_api_key() or None, base_url or env_base_url() or DEFAULT_GATEWAY_URL
 
 
 class Gateway(AgentCC):

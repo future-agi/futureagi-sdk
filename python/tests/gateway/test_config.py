@@ -203,28 +203,28 @@ class TestGatewayConfigToHeaders:
         assert "x-agentcc-cache-ttl" not in headers
         assert "x-agentcc-cache-namespace" not in headers
         assert "x-agentcc-cache-force-refresh" not in headers
-        # But the full cache object is in x-agentcc-config JSON
-        assert "x-agentcc-config" in headers
+        # The gateway reads no x-agentcc-config, so nothing else is sent either
+        assert headers == {}
 
-    def test_routing_emits_x_agentcc_config_json(self) -> None:
+    def test_routing_is_not_sent(self) -> None:
+        """Routing is key/org configuration on the gateway: no header; to_json() keeps it."""
         cfg = GatewayConfig(
             routing=LoadBalanceStrategy(
                 mode="round-robin",
                 targets=[Target(provider="openai"), Target(provider="anthropic")],
             )
         )
-        headers = cfg.to_headers()
-        assert "x-agentcc-config" in headers
-        parsed = json.loads(headers["x-agentcc-config"])
+        assert cfg.to_headers() == {}
+        parsed = json.loads(cfg.to_json())
         assert parsed["routing"]["mode"] == "round-robin"
         assert len(parsed["routing"]["targets"]) == 2
 
-    def test_cache_disabled_emits_header(self) -> None:
+    def test_cache_disabled_sends_cache_control_no_store(self) -> None:
         cfg = GatewayConfig(cache=CacheConfig(enabled=False))
         headers = cfg.to_headers()
-        assert headers["x-agentcc-cache-enabled"] == "false"
+        assert headers == {"Cache-Control": "no-store"}
 
-    def test_full_config_emits_all(self) -> None:
+    def test_full_config_sends_only_what_the_gateway_reads(self) -> None:
         cfg = GatewayConfig(
             routing=LoadBalanceStrategy(
                 mode="round-robin",
@@ -235,8 +235,8 @@ class TestGatewayConfigToHeaders:
             cache=CacheConfig(ttl="5m"),
             guardrails=GuardrailConfig(pre=[GuardrailRule(name="pii")]),
         )
-        headers = cfg.to_headers()
-        parsed = json.loads(headers["x-agentcc-config"])
+        assert cfg.to_headers() == {"x-agentcc-cache-ttl": "5m"}
+        parsed = json.loads(cfg.to_json())
         assert "routing" in parsed
         assert "fallback" in parsed
         assert "retry" in parsed

@@ -384,7 +384,6 @@ class KnowledgeBase(APIKeyAuth):
         try:
             data = {"name": final_kb_name}
                 
-            method = HttpMethod.POST
             url = self._base_url + "/" + Routes.knowledge_base.value
             
             files = []
@@ -414,7 +413,10 @@ class KnowledgeBase(APIKeyAuth):
                     'X-Secret-Key': self._fi_secret_key,
                 }
                 
-                response = self._upload("POST", url, headers, data, files)
+                if files:
+                    response = self._upload("POST", url, headers, data, files)
+                else:  # no files: a JSON body (an empty knowledge base), still sent through the key guard
+                    response = self._upload("POST", url, headers, None, [], json=data)
                 KBResponseHandler._handle_error(response)
                 parsed_result_data = KBResponseHandler._parse_success(response)
 
@@ -443,7 +445,7 @@ class KnowledgeBase(APIKeyAuth):
                 raise
             raise SDKException("Failed to create the Knowledge Base due to an unexpected error.", cause=e)
 
-    def _upload(self, method: str, url: str, headers: Dict[str, str], data: Dict, files: List) -> "requests.Response":
+    def _upload(self, method: str, url: str, headers: Dict[str, str], data: Optional[Dict], files: List, json: Optional[Dict] = None) -> "requests.Response":
         """Send a multipart upload as ``requests.request`` does, through a fresh session: the client's session
         settings do not apply, and the request is judged on its own headers (see ``fi.api.auth._send_prepared``)."""
         import requests
@@ -451,7 +453,7 @@ class KnowledgeBase(APIKeyAuth):
         from fi.api.auth import _prepare, _send_prepared
 
         with requests.Session() as session:
-            prepared = _prepare(session, requests.Request(method=method, url=url, headers=headers, data=data, files=files), self._allow_insecure_http)
+            prepared = _prepare(session, requests.Request(method=method, url=url, headers=headers, data=data, files=files, json=json), self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
     def _check_file_paths(self, file_paths: Union[str, List[str]]) -> bool:

@@ -64,22 +64,16 @@ def build_extra_headers(
     user_id: str | None = None,
     request_id: str | None = None,
 ) -> dict[str, str]:
-    """Build extra headers from AgentCC-specific request params."""
+    """Build extra headers from AgentCC-specific request params.
+
+    ``properties``, ``user_id`` and ``request_id`` are accepted but not sent: the gateway reads no
+    ``x-agentcc-property-*``, ``x-agentcc-user-id`` or request ``x-agentcc-request-id`` header. Each
+    one logs a warning the first time it is used. ``extra_headers`` are sent as given.
+    """
+    from fi.gateway._header_contract import warn_unsent_request_params
+
     hdrs: dict[str, str] = dict(extra_headers) if extra_headers else {}
-
-    # Custom properties -> x-agentcc-property-{key}
-    if properties:
-        for key, val in properties.items():
-            hdrs[f"x-agentcc-property-{key}"] = val
-
-    # User ID -> x-agentcc-user-id
-    if user_id is not None:
-        hdrs["x-agentcc-user-id"] = user_id
-
-    # Request ID -> x-agentcc-request-id
-    if request_id is not None:
-        hdrs["x-agentcc-request-id"] = request_id
-
+    warn_unsent_request_params(properties=properties, user_id=user_id, request_id=request_id)
     return hdrs
 
 
