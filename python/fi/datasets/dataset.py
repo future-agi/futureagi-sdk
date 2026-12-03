@@ -1,6 +1,8 @@
 import hashlib as _hashlib
+import json
 import os
 import re
+import shutil
 from typing import Any, Dict, List, Optional, Union
 import time
 import logging
@@ -931,31 +933,81 @@ class Dataset(APIKeyAuth):
     def _write_dataset_pages(self, file_path: str) -> None:
         """Write every page of the dataset to ``file_path``.
 
-        The first page replaces any existing file; later pages are appended.
+        The pages are staged in a private temporary file (mode 0600, removed on
+        every path), and ``file_path`` is opened only after the last page has
+        arrived and been written there: a download that fails part way, or
+        fails to serialise, leaves an existing file exactly as it was. The
+        staged bytes are then copied into ``file_path`` in place, so its mode,
+        owner, links and symlinks stay as a direct write would leave them. That
+        final local copy is not atomic: a crash during it can leave the target
+        partly written.
+
+        CSV pages are written in the first page's column order; a page with a
+        different set of columns raises ``DatasetError``. JSON and Excel pages
+        are collected and written once.
         """
+        # The same dispatch as DatasetTable.to_file: by the end of the path.
+        extension = next(
+            (suffix for suffix in (".json", ".csv", ".xlsx", ".xls") if file_path.endswith(suffix)),
+            None,
+        )
+        if extension is None:
+            raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
-
-        with tqdm(desc="Downloading dataset") as pbar:
-            while True:
-                pbar.set_postfix({"page": params["current_page_index"] + 1})
-                dataset_table = self.request_with_retry(
-                    config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
-                    response_handler=DatasetResponseHandler,
-                )
-                dataset_table.to_file(
-                    file_path, append=params["current_page_index"] > 0
-                )
-                params["current_page_index"] += 1
-                total_pages = (
-                    dataset_table.metadata.get("total_pages")
-                    or dataset_table.metadata.get("totalPages")
-                )
-                if (
-                    total_pages == params["current_page_index"]
-                ):
-                    pbar.update(1)
-                    break
+        # Only the extension of the caller's path is used, never its directory.
+        staged = get_tempfile_path(DATASET_TEMP_FILE_PREFIX, extension)
+        columns: Optional[List[str]] = None
+        records: List[Dict[str, Any]] = []
+        frames: List[pd.DataFrame] = []
+        try:
+            with tqdm(desc="Downloading dataset") as pbar:
+                while True:
+                    pbar.set_postfix({"page": params["current_page_index"] + 1})
+                    dataset_table = self.request_with_retry(
+                        config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
+                        response_handler=DatasetResponseHandler,
+                    )
+                    page = dataset_table.to_df()
+                    if extension == ".csv":
+                        # CSV rows are matched to the header by position, so
+                        # later pages take page 1's column order.
+                        if columns is None:
+                            columns = list(page.columns)
+                        elif set(page.columns) != set(columns):
+                            raise DatasetError(
+                                f"Page {params['current_page_index'] + 1} of the dataset has "
+                                "different columns from page 1; the download was stopped and "
+                                f"'{file_path}' was not changed."
+                            )
+                        else:
+                            page = page[columns]
+                        first = params["current_page_index"] == 0
+                        page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
+                    elif extension == ".json":
+                        records.extend(page.to_dict(orient="records"))
+                    else:
+                        frames.append(page)
+                    params["current_page_index"] += 1
+                    total_pages = (
+                        dataset_table.metadata.get("total_pages")
+                        or dataset_table.metadata.get("totalPages")
+                    )
+                    if (
+                        total_pages == params["current_page_index"]
+                    ):
+                        pbar.update(1)
+                        break
+            if extension == ".json":
+                with open(staged, "w") as f:
+                    json.dump(records, f)
+            elif extension in (".xlsx", ".xls"):
+                pd.concat(frames, ignore_index=True).to_excel(staged, index=False)
+            with open(staged, "rb") as source, open(file_path, "wb") as target:
+                shutil.copyfileobj(source, target)
+        finally:
+            if os.path.exists(staged):
+                os.remove(staged)
 
     def _read_downloaded_file(self, file_path: str) -> pd.DataFrame:
         """Load a downloaded dataset file into a DataFrame."""
