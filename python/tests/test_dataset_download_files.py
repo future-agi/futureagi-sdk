@@ -2,11 +2,13 @@
 rows left in the working directory by an earlier download.
 """
 
+import os
 import tempfile
 import uuid
 
 import pandas as pd
 import pytest
+import fi.datasets.dataset as dataset_module
 from fi.datasets.dataset import Dataset
 from fi.datasets.types import (
     Cell,
@@ -16,6 +18,7 @@ from fi.datasets.types import (
     DataTypeChoices,
     Row,
 )
+from fi.utils.errors import DatasetError
 from fi.utils.types import ModelTypes
 
 ID_A = uuid.UUID("aaaaaaaa-1111-1111-1111-111111111111")
@@ -156,27 +159,32 @@ def _two_pages(dataset_id):
 
 
 def test_excel_download_of_two_pages_keeps_every_row(monkeypatch, workdir):
-    """DataFrame.to_excel cannot append; the second page is written after the first page's rows.
-    The Excel engine is replaced by an in-memory one, so the test needs no openpyxl."""
+    """DataFrame.to_excel cannot append: the pages are collected and the workbook is written once,
+    never read back. The Excel engine is replaced by an in-memory one, so the test needs no openpyxl."""
     work, _ = workdir
     target = work / "out.xlsx"
     target.write_text("an older file")
-    sheets = {}
+    written = []
 
     def to_excel(frame, path, index=True, **kwargs):
         assert index is False and kwargs == {}
-        sheets[str(path)] = frame.reset_index(drop=True).copy()
+        written.append(frame.reset_index(drop=True).copy())
         with open(path, "w") as handle:
             handle.write("xlsx")
 
+    def read_excel(path, **kwargs):
+        raise AssertionError("a download must not read the workbook back")
+
     monkeypatch.setattr(pd.DataFrame, "to_excel", to_excel)
-    monkeypatch.setattr(pd, "read_excel", lambda path, **kwargs: sheets[str(path)].copy())
+    monkeypatch.setattr(pd, "read_excel", read_excel)
     dataset = _dataset(ID_A, "a")
     _serve(monkeypatch, dataset, _two_pages(ID_A))
 
     dataset.download(file_path=str(target))
 
-    assert sheets[str(target)]["marker"].tolist() == ["row-1", "row-2", "row-3"]
+    assert len(written) == 1
+    assert written[0]["marker"].tolist() == ["row-1", "row-2", "row-3"]
+    assert target.read_text() == "xlsx"
 
 
 def test_excel_download_of_two_pages_with_openpyxl(monkeypatch, workdir):
@@ -201,3 +209,170 @@ def test_json_download_of_two_pages_loads_one_row_per_record(monkeypatch, workdi
 
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
     assert frame.shape == (3, 1)
+
+
+# ----------------------------------------------------------------- staged writes (TH-12032)
+
+
+def _table(dataset_id, columns, rows, total_pages=1):
+    """A page whose columns come in the order given; ``rows`` are tuples in that order."""
+    defined = [Column(name=name, data_type=DataTypeChoices.TEXT) for name in columns]
+    return DatasetTable(
+        id=dataset_id,
+        columns=defined,
+        rows=[
+            Row(cells=[Cell(column_id=c.id, column_name=c.name, value=v) for c, v in zip(defined, row)])
+            for row in rows
+        ],
+        metadata={"total_pages": total_pages},
+    )
+
+
+def _serve_then_fail(monkeypatch, dataset, pages, error):
+    """Serve ``pages``, then raise ``error`` on the next request."""
+    queue = list(pages)
+
+    def request_with_retry(config, response_handler, max_retries=3):
+        if not queue:
+            raise error
+        return queue.pop(0)
+
+    monkeypatch.setattr(dataset, "request_with_retry", request_with_retry)
+
+
+@pytest.mark.parametrize("name", ["out.csv", "out.json", "out.xlsx"])
+@pytest.mark.parametrize("error", [ConnectionError("connection dropped"), KeyboardInterrupt()], ids=["network", "interrupt"])
+def test_a_failed_download_leaves_the_old_file_byte_identical(monkeypatch, workdir, name, error):
+    """(a) A failure after page 1 never opens the target, and (c) the staged file is gone."""
+    work, scratch = workdir
+    target = work / name
+    old = b"the previous download\n\x00\xff"
+    target.write_bytes(old)
+    dataset = _dataset(ID_A, "a")
+    _serve_then_fail(monkeypatch, dataset, [_page(ID_A, ["row-1"], total_pages=3)], error)
+
+    with pytest.raises(type(error)):
+        dataset.download(file_path=str(target))
+
+    assert target.read_bytes() == old
+    assert sorted(path.name for path in work.iterdir()) == [name]
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_failed_first_download_creates_no_file(monkeypatch, workdir):
+    work, scratch = workdir
+    dataset = _dataset(ID_A, "a")
+    _serve_then_fail(monkeypatch, dataset, [_page(ID_A, ["row-1"], total_pages=2)], ConnectionError("dropped"))
+
+    with pytest.raises(ConnectionError):
+        dataset.download(file_path=str(work / "out.csv"))
+
+    assert list(work.iterdir()) == []
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_serialisation_failure_leaves_the_old_file_byte_identical(monkeypatch, workdir):
+    """(b) The JSON is written to the staged file; a failure there never opens the target."""
+    work, scratch = workdir
+    target = work / "out.json"
+    old = b'[{"marker": "old-row"}]'
+    target.write_bytes(old)
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    def dump(*args, **kwargs):
+        raise TypeError("Object of type Timestamp is not JSON serializable")
+
+    monkeypatch.setattr(dataset_module.json, "dump", dump)
+
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        dataset.download(file_path=str(target))
+
+    monkeypatch.undo()
+    assert target.read_bytes() == old
+    assert list(scratch.iterdir()) == []
+
+
+def test_the_staged_file_is_private_and_removed_after_success(monkeypatch, workdir):
+    """(c) The staged file is a 0600 temporary file in the temp directory, gone once the download returns."""
+    work, scratch = workdir
+    target = work / "out.csv"
+    seen = []
+    real_copy = dataset_module.shutil.copyfileobj
+
+    def copyfileobj(source, destination, *args, **kwargs):
+        seen.append((os.path.dirname(source.name), os.stat(source.name).st_mode & 0o777))
+        return real_copy(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(dataset_module.shutil, "copyfileobj", copyfileobj)
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    dataset.download(file_path=str(target))
+
+    assert pd.read_csv(target)["marker"].tolist() == ["row-1", "row-2", "row-3"]
+    assert [directory for directory, _ in seen] == [str(scratch)]
+    if os.name != "nt":
+        assert [mode for _, mode in seen] == [0o600]
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
+def test_a_symlinked_target_is_written_through_and_the_link_survives(monkeypatch, workdir):
+    """(d) The bytes go into the file the link points to, in place: same inode, link kept."""
+    work, _ = workdir
+    real = work / "export.csv"
+    real.write_text("marker\nold-row\n")
+    inode = real.stat().st_ino
+    link = work / "latest.csv"
+    link.symlink_to(real.name)
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    dataset.download(file_path=str(link))
+
+    assert link.is_symlink()
+    assert real.stat().st_ino == inode
+    assert pd.read_csv(real)["marker"].tolist() == ["row-1", "row-2", "row-3"]
+
+
+def test_csv_pages_with_columns_in_another_order_stay_aligned(monkeypatch, workdir):
+    work, _ = workdir
+    target = work / "out.csv"
+    dataset = _dataset(ID_A, "a")
+    _serve(
+        monkeypatch,
+        dataset,
+        [
+            _table(ID_A, ["question", "answer"], [("q1", "a1")], total_pages=2),
+            _table(ID_A, ["answer", "question"], [("a2", "q2")], total_pages=2),
+        ],
+    )
+
+    dataset.download(file_path=str(target))
+
+    frame = pd.read_csv(target)
+    assert list(frame.columns) == ["question", "answer"]
+    assert frame.values.tolist() == [["q1", "a1"], ["q2", "a2"]]
+
+
+def test_a_page_with_other_columns_raises_and_keeps_the_old_file(monkeypatch, workdir):
+    """(e) A different column set stops the download with a DatasetError naming the page."""
+    work, scratch = workdir
+    target = work / "out.csv"
+    target.write_text("marker\nold-row\n")
+    dataset = _dataset(ID_A, "a")
+    _serve(
+        monkeypatch,
+        dataset,
+        [
+            _table(ID_A, ["question"], [("q1",)], total_pages=2),
+            _table(ID_A, ["answer"], [("a2",)], total_pages=2),
+        ],
+    )
+
+    with pytest.raises(DatasetError, match="Page 2 of the dataset has different columns"):
+        dataset.download(file_path=str(target))
+
+    assert target.read_text() == "marker\nold-row\n"
+    assert list(scratch.iterdir()) == []
