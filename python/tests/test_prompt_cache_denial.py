@@ -5,6 +5,8 @@ lost) or 404 (template deleted) is an answer: it removes the cached copy and the
 every later call too. Only a connection error, timeout, 429 or 5xx falls back to the stale copy.
 """
 
+import uuid
+
 import pytest
 import requests
 
@@ -17,6 +19,7 @@ from fi.utils.errors import InvalidAuthError, SDKException, TemplateNotFound
 from fi.utils.routes import Routes
 
 KEYS = dict(fi_api_key="key-a", fi_secret_key="secret-a", fi_base_url="https://api.example.test")
+TEMPLATE_ID = uuid.UUID("12077000-0000-0000-0000-000000000001")
 
 
 def http_error(status):
@@ -55,7 +58,8 @@ class Server:
         self.calls.append((config.url.rsplit("/", 2)[-2], dict(config.params or {})))
         if self.failure is not None:
             raise self.failure()
-        return PromptTemplate(name="support", version="v2")
+        # With an id, Prompt(template=...) uses the template as given and fetches nothing more.
+        return PromptTemplate(id=TEMPLATE_ID, name="support", version="v2")
 
 
 @pytest.fixture
@@ -135,11 +139,12 @@ def test_a_missing_production_label_still_falls_back_to_the_default_version(serv
         answer = next(answers)
         if answer is not None:
             raise answer
-        return PromptTemplate(name="support", version="v1")
+        return PromptTemplate(id=TEMPLATE_ID, name="support", version="v1")
 
     server.request = request
 
     assert fetch("default").template.version == "v1"
+    assert len(server.calls) == 2
     assert server.calls[0][0].endswith(Routes.prompt_label_get_by_name.value)
     assert server.calls[1][0].endswith(Routes.get_template_by_name.value)
     assert "label" not in server.calls[1][1]
