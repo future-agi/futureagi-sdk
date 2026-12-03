@@ -461,8 +461,8 @@ and changes no other operation.
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=d9221c4cb35745cd1309cc4493fbc3938ccacb3f
-sdk_baseline=5a7e10777a0e6ed0b55c3ed37f85bff619350a90
+product_commit=ef0666103482449359795d7eedfe842ace7bed48
+sdk_baseline=4713361d6b88c7873aceb47afd7464f74442e663
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
 python sdkgen/generate.py
@@ -480,10 +480,10 @@ and auth schemes. Exact MCP name parity covers **all 184 tools** in both directi
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 111 of the 184 tool names.
-Before promotion to `main`, sync the full slice with `sync_contract.py` from a
-published backend release with exact MCP parity, update the pin to that release,
-and pass the pinned-image E2E job. A passing paired build is not a substitute.
+`BACKEND_VERSION` pin (`v1.62.0`) serves all 184 tool names; its MCP manifest is
+byte-identical to the product commit above. Promotion to `main` pins a published
+backend release whose MCP manifest matches the catalog (`check_mcp_parity.py --ref`)
+and passes the pinned-image E2E job; a passing paired build is not a substitute.
 
 The four SQL calls opt in to `surfaces.sdk.declared_optional_nullability`. An
 optional request field may be omitted; it accepts null only if its Swagger
