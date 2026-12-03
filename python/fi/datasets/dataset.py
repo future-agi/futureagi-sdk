@@ -908,10 +908,31 @@ class Dataset(APIKeyAuth):
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset ID must be available in configuration to download.")
 
-        if not file_path:
+        temp_path = None
+        if not file_path and load_to_pandas:
+            # A private file for this call only, removed once it has been read.
+            temp_path = get_tempfile_path(
+                DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
+            )
+            file_path = temp_path
+        elif not file_path:
             file_path = f"{name}.csv"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
+        try:
+            self._write_dataset_pages(file_path)
+            if load_to_pandas:
+                return self._read_downloaded_file(file_path)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+        return file_path
+
+    def _write_dataset_pages(self, file_path: str) -> None:
+        """Write every page of the dataset to ``file_path``.
+
+        The first page replaces any existing file; later pages are appended.
+        """
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
 
@@ -922,7 +943,9 @@ class Dataset(APIKeyAuth):
                     config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
                     response_handler=DatasetResponseHandler,
                 )
-                dataset_table.to_file(file_path)
+                dataset_table.to_file(
+                    file_path, append=params["current_page_index"] > 0
+                )
                 params["current_page_index"] += 1
                 total_pages = (
                     dataset_table.metadata.get("total_pages")
@@ -934,29 +957,33 @@ class Dataset(APIKeyAuth):
                     pbar.update(1)
                     break
 
-        if load_to_pandas:
-            if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
-                 return pd.DataFrame() 
+    def _read_downloaded_file(self, file_path: str) -> pd.DataFrame:
+        """Load a downloaded dataset file into a DataFrame."""
+        if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
+            return pd.DataFrame()
 
-            if file_path.endswith(".csv"):
-                try:
-                    return pd.read_csv(file_path)
-                except pd.errors.EmptyDataError:
-                    return pd.DataFrame()
-                except Exception as e:
-                    raise DatasetError(f"Error reading CSV file '{file_path}' with pandas: {e}")
-            elif file_path.endswith(".json"):
-                try:
-                    return pd.read_json(file_path, lines=True)
-                except pd.errors.EmptyDataError:
-                    return pd.DataFrame()
-                except ValueError as e: 
-                    raise DatasetError(f"Error reading JSON file '{file_path}' with pandas: {e}")
-                except Exception as e:
-                    raise DatasetError(f"Error reading JSON file '{file_path}' with pandas: {e}")
-            else:
-                raise DatasetValidationError(f"Unsupported file format for pandas loading: {file_path}")
-        return file_path
+        if file_path.endswith(".csv"):
+            try:
+                return pd.read_csv(file_path)
+            except pd.errors.EmptyDataError:
+                return pd.DataFrame()
+            except Exception as e:
+                raise DatasetError(
+                    f"Error reading CSV file '{file_path}' with pandas: {e}"
+                )
+        elif file_path.endswith(".json"):
+            try:
+                # to_json writes one JSON array of row objects, not JSON Lines.
+                return pd.read_json(file_path)
+            except pd.errors.EmptyDataError:
+                return pd.DataFrame()
+            except Exception as e:
+                raise DatasetError(
+                    f"Error reading JSON file '{file_path}' with pandas: {e}"
+                )
+        raise DatasetValidationError(
+            f"Unsupported file format for pandas loading: {file_path}"
+        )
 
     def _delete(self) -> None:
         """Internal method to delete dataset"""
