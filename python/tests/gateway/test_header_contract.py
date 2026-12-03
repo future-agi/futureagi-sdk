@@ -310,6 +310,7 @@ def test_cache_control_param_is_sent() -> None:
         {"extra_headers": {"cache-control": "no-cache"}},
         {"extra_headers": {"CACHE-CONTROL": "no-cache"}},
         {"extra_headers": {"Cache-Control": "no-cache"}},
+        {"extra_headers": [("cache-control", "no-cache")]},
     ],
 )
 def test_per_request_cache_control_replaces_the_configs_no_store(create_kwargs: dict[str, Any]) -> None:
@@ -330,6 +331,32 @@ def test_extra_headers_replace_sdk_headers_in_any_case() -> None:
     request = _send(extra_headers={"user-agent": "caller/1", "X-AgentCC-Trace-Id": "b"}, trace_id="a")
     assert request.headers.get_list("user-agent") == ["caller/1"]
     assert request.headers.get_list("x-agentcc-trace-id") == ["b"]
+
+
+@pytest.mark.parametrize(
+    "extra_headers",
+    [[("X-Caller", "pairs"), ("cache-control", "no-cache")], (("X-Caller", "pairs"), ("cache-control", "no-cache"))],
+    ids=["list", "tuple"],
+)
+def test_extra_headers_as_pairs_are_sent(extra_headers: Any) -> None:
+    """(name, value) pairs work like a mapping, as dict.update accepts them, on the chat and embeddings routes."""
+    request = _send({"config": GatewayConfig(cache=CacheConfig(enabled=False))}, extra_headers=extra_headers)
+    assert request.headers.get_list("x-caller") == ["pairs"]
+    assert request.headers.get_list("cache-control") == ["no-cache"]
+    with respx.mock:
+        route = respx.post(f"{BASE}/v1/embeddings").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}],
+                    "model": "m",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1},
+                },
+            )
+        )
+        AgentCC(api_key=KEY, base_url=BASE).embeddings.create(model="m", input="hi", extra_headers=extra_headers)
+        assert route.calls.last.request.headers.get_list("x-caller") == ["pairs"]
 
 
 # ----------------------------------------------------------------------------- headers the gateway does not read

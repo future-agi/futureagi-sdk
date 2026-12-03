@@ -132,7 +132,11 @@ def _put_header(headers: dict[str, str], name: str, value: str) -> None:
 
 
 def _put_headers(headers: dict[str, str], layer: Any) -> None:
-    for name, value in (layer or {}).items():
+    """Apply one header layer: a mapping, or (name, value) pairs, as ``dict.update`` accepts."""
+    if not layer:
+        return
+    pairs = ((name, layer[name]) for name in layer.keys()) if hasattr(layer, "keys") else layer
+    for name, value in pairs:
         _put_header(headers, name, value)
 
 
