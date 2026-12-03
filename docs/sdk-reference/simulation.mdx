@@ -258,13 +258,19 @@ const result = await client.simulation.environments.get("your-id");
 client.simulation.environments.get(
     id: str,
     *,
+    contract_version: Literal[1, 2] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessEnvironmentDetail
 ```
 
 ```typescript TypeScript
-client.simulation.environments.get(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+client.simulation.environments.get(id: string, params: SimulationEnvironmentsGetParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+
+export interface SimulationEnvironmentsGetParams {
+  /** Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema. */
+  contract_version?: 1 | 2 | null;
+}
 ```
 
 </Expandable>
@@ -273,6 +279,9 @@ client.simulation.environments.get(id: string, options?: RequestOptions): Promis
 
 <ParamField path="id" type="string" required>
   Positional argument `id`.
+</ParamField>
+<ParamField query="contract_version" type="integer" optional enum={["1", "2"]}>
+  Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.
 </ParamField>
 
 #### Returns
@@ -309,6 +318,10 @@ client.simulation.environments.list(
     *,
     limit: int | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
+    project_id: str | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
+    status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.HarnessEnvironment]
@@ -320,6 +333,11 @@ client.simulation.environments.list(params: SimulationEnvironmentsListParams = {
 export interface SimulationEnvironmentsListParams {
   limit?: number | null;
   agent_definition_id?: string | null;
+  /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
+  project_id?: string | null;
+  search?: string | null;
+  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
+  agent_type?: "voice" | "chat" | null;
 }
 ```
 
@@ -329,6 +347,12 @@ export interface SimulationEnvironmentsListParams {
 
 <ParamField query="limit" type="integer" optional />
 <ParamField query="agent_definition_id" type="string" optional />
+<ParamField query="project_id" type="string" optional>
+  Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project.
+</ParamField>
+<ParamField query="search" type="string" optional />
+<ParamField query="status" type="string" optional enum={["reading", "awaiting_approval", "building", "running", "completed", "failed"]} />
+<ParamField query="agent_type" type="string" optional enum={["voice", "chat"]} />
 
 The pager sends `page` itself; pass `limit` to change the page size.
 
@@ -399,11 +423,11 @@ Start one run of an environment for the chosen scenario keys (scenario_ids) and 
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.run("your-id")
+result = client.simulation.environments.run("your-id", idempotency_key="your-Idempotency-Key")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.run("your-id");
+const result = await client.simulation.environments.run("your-id", { idempotency_key: "your-Idempotency-Key" });
 ```
 
 </CodeGroup>
@@ -414,7 +438,9 @@ const result = await client.simulation.environments.run("your-id");
 client.simulation.environments.run(
     id: str,
     *,
+    idempotency_key: str,
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     seed: str | None | NotGiven = NOT_GIVEN,
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
@@ -428,10 +454,13 @@ client.simulation.environments.run(
 ```
 
 ```typescript TypeScript
-client.simulation.environments.run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse>
+client.simulation.environments.run(id: string, params: SimulationEnvironmentsRunParams, options?: RequestOptions): Promise<models.HarnessRunCreateResponse>
 
 export interface SimulationEnvironmentsRunParams {
+  /** One key per build or run; reuse only for the same operation. MCP callers supply a UUID. */
+  idempotency_key: string;
   scenario_ids?: Array<string> | null;
+  split?: "train" | "test" | null;
   trials?: number | null;
   seed?: string | null;
   agent_version_id?: string | null;
@@ -450,11 +479,15 @@ export interface SimulationEnvironmentsRunParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="split" type="string" optional enum={["train", "test"]} />
 <ParamField body="trials" type="integer" optional />
 <ParamField body="seed" type="string" optional />
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
+<ParamField header="Idempotency-Key" type="string" required>
+  SDK argument `idempotency_key`. One key per build or run; reuse only for the same operation. MCP callers supply a UUID.
+</ParamField>
 
 #### Returns
 
@@ -490,6 +523,7 @@ client.simulation.environments.run_plan(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     scenario_keys: str | None | NotGiven = NOT_GIVEN,
+    split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessRunPlan
@@ -504,6 +538,8 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The split of the locked version the run would run; absent previews the scenarios selected. */
+  split?: "train" | "test" | null;
 }
 ```
 
@@ -519,6 +555,9 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="scenario_keys" type="string" optional>
   The scenarios the run would select, comma-separated; absent or blank selects every scenario.
+</ParamField>
+<ParamField query="split" type="string" optional enum={["train", "test"]}>
+  The split of the locked version the run would run; absent previews the scenarios selected.
 </ParamField>
 
 #### Returns
@@ -620,11 +659,11 @@ client.simulation.environments.actors.create(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsCreateParams {
   actor?: Record<string, unknown> | null;
@@ -650,7 +689,7 @@ export interface SimulationEnvironmentsActorsCreateParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.delete
 
@@ -683,11 +722,11 @@ client.simulation.environments.actors.delete(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsDeleteParams {
   expected_revision?: number | null;
@@ -708,7 +747,7 @@ export interface SimulationEnvironmentsActorsDeleteParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.get
 
@@ -906,11 +945,11 @@ client.simulation.environments.actors.update(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsUpdateParams {
   actor?: Record<string, unknown> | null;
@@ -939,7 +978,7 @@ export interface SimulationEnvironmentsActorsUpdateParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.validate
 
@@ -1257,6 +1296,8 @@ client.simulation.environments.evaluations.add(
     id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1268,6 +1309,8 @@ client.simulation.environments.evaluations.add(id: string, params: SimulationEnv
 
 export interface SimulationEnvironmentsEvaluationsAddParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -1279,6 +1322,8 @@ export interface SimulationEnvironmentsEvaluationsAddParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 
@@ -2373,6 +2418,8 @@ client.simulation.environments.runs.add_evaluation(
     execution_id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2384,6 +2431,8 @@ client.simulation.environments.runs.addEvaluation(id: string, executionId: strin
 
 export interface SimulationEnvironmentsRunsAddEvaluationParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -2398,6 +2447,8 @@ export interface SimulationEnvironmentsRunsAddEvaluationParams {
   Positional argument `execution_id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 
@@ -2892,6 +2943,7 @@ client.simulation.environments.versions.create_agent(
     archive_artifact_id: str | None | NotGiven = NOT_GIVEN,
     prompt: str | None | NotGiven = NOT_GIVEN,
     agent_payload: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    make_default: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2905,6 +2957,7 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
   archive_artifact_id?: string | null;
   prompt?: string | null;
   agent_payload?: Record<string, unknown> | null;
+  make_default?: boolean | null;
 }
 ```
 
@@ -2918,6 +2971,7 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
 <ParamField body="archive_artifact_id" type="string" optional />
 <ParamField body="prompt" type="string" optional />
 <ParamField body="agent_payload" type="object" optional />
+<ParamField body="make_default" type="boolean" optional />
 
 #### Returns
 
@@ -4155,7 +4209,7 @@ client.simulation.executions.list_calls(
     filters: str | None | NotGiven = NOT_GIVEN,
     ordering: Literal['started_at', '-started_at', 'duration_seconds', '-duration_seconds', 'latency_ms', '-latency_ms', 'turn_count', '-turn_count', 'tokens', '-tokens', 'cost_cents', '-cost_cents', 'scenario', '-scenario', 'goal', '-goal', 'outcome', '-outcome'] | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
-    group_by: Literal['goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
     group_key: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4170,7 +4224,7 @@ export interface SimulationExecutionsListCallsParams {
   filters?: string | null;
   ordering?: "started_at" | "-started_at" | "duration_seconds" | "-duration_seconds" | "latency_ms" | "-latency_ms" | "turn_count" | "-turn_count" | "tokens" | "-tokens" | "cost_cents" | "-cost_cents" | "scenario" | "-scenario" | "goal" | "-goal" | "outcome" | "-outcome" | null;
   page_size?: number | null;
-  group_by?: "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
   group_key?: string | null;
 }
 ```
@@ -4186,7 +4240,7 @@ export interface SimulationExecutionsListCallsParams {
 <ParamField query="filters" type="string" optional />
 <ParamField query="ordering" type="string" optional enum={["started_at", "-started_at", "duration_seconds", "-duration_seconds", "latency_ms", "-latency_ms", "turn_count", "-turn_count", "tokens", "-tokens", "cost_cents", "-cost_cents", "scenario", "-scenario", "goal", "-goal", "outcome", "-outcome"]} />
 <ParamField query="page_size" type="integer" optional />
-<ParamField query="group_by" type="string" optional enum={["goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
+<ParamField query="group_by" type="string" optional enum={["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
 <ParamField query="group_key" type="string" optional />
 
 The pager sends `page` itself; pass `page_size` to change the page size.
@@ -4222,6 +4276,7 @@ client.simulation.executions.rerun_calls(
     rerun_type: Literal['eval_only', 'call_and_eval'],
     call_execution_ids: list[str] | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
+    unfinished_only: bool | None | NotGiven = NOT_GIVEN,
     environment_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -4236,6 +4291,7 @@ export interface SimulationExecutionsRerunCallsParams {
   rerun_type: "eval_only" | "call_and_eval";
   call_execution_ids?: Array<string> | null;
   select_all?: boolean | null;
+  unfinished_only?: boolean | null;
   environment_values?: Record<string, unknown> | null;
 }
 ```
@@ -4250,6 +4306,7 @@ export interface SimulationExecutionsRerunCallsParams {
 <ParamField body="rerun_type" type="string" required enum={["eval_only", "call_and_eval"]} />
 <ParamField body="call_execution_ids" type="string[]" optional />
 <ParamField body="select_all" type="boolean" optional />
+<ParamField body="unfinished_only" type="boolean" optional />
 <ParamField body="environment_values" type="object" optional />
 
 #### Returns
@@ -4851,13 +4908,18 @@ Start a builder job (a new environment) from an uploaded source and an agent; ar
 <CodeGroup>
 
 ```python Python
-result = client.simulation.jobs.create(agent={"connector": "livekit"}, artifacts={"level": "metadata-only"})
+result = client.simulation.jobs.create(
+    agent={"connector": "livekit"},
+    artifacts={"level": "metadata-only"},
+    idempotency_key="your-Idempotency-Key",
+)
 ```
 
 ```typescript TypeScript
 const result = await client.simulation.jobs.create({
   agent: { connector: "livekit" },
   artifacts: { level: "metadata-only" },
+  idempotency_key: "your-Idempotency-Key",
 });
 ```
 
@@ -4870,6 +4932,9 @@ client.simulation.jobs.create(
     *,
     agent: dict[str, Any],
     artifacts: dict[str, Any],
+    idempotency_key: str,
+    test_focus: str | None | NotGiven = NOT_GIVEN,
+    source_selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN,
     run_id: str | None | NotGiven = NOT_GIVEN,
     source: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -4893,6 +4958,10 @@ client.simulation.jobs.create(params: SimulationJobsCreateParams, options?: Requ
 export interface SimulationJobsCreateParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  /** One key per build or run; reuse only for the same operation. MCP callers supply a UUID. */
+  idempotency_key: string;
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   schema_version?: "futureagi.harness-job.v1" | null;
   run_id?: string | null;
   source?: Record<string, unknown> | null;
@@ -4913,6 +4982,8 @@ export interface SimulationJobsCreateParams {
 
 <ParamField body="agent" type="object" required />
 <ParamField body="artifacts" type="object" required />
+<ParamField body="test_focus" type="string" optional />
+<ParamField body="source_selection" type="object" optional />
 <ParamField body="schema_version" type="string" optional enum={["futureagi.harness-job.v1"]} />
 <ParamField body="run_id" type="string" optional />
 <ParamField body="source" type="object" optional />
@@ -4924,6 +4995,9 @@ export interface SimulationJobsCreateParams {
 <ParamField body="platform_run_id" type="string" optional />
 <ParamField body="metadata" type="object" optional />
 <ParamField body="credential_values" type="object" optional />
+<ParamField header="Idempotency-Key" type="string" required>
+  SDK argument `idempotency_key`. One key per build or run; reuse only for the same operation. MCP callers supply a UUID.
+</ParamField>
 
 #### Returns
 
@@ -5011,13 +5085,19 @@ const result = await client.simulation.jobs.get("your-id");
 client.simulation.jobs.get(
     id: str,
     *,
+    events_after: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
 ```
 
 ```typescript TypeScript
-client.simulation.jobs.get(id: string, options?: RequestOptions): Promise<unknown>
+client.simulation.jobs.get(id: string, params: SimulationJobsGetParams = {}, options?: RequestOptions): Promise<unknown>
+
+export interface SimulationJobsGetParams {
+  /** Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole. */
+  events_after?: number | null;
+}
 ```
 
 </Expandable>
@@ -5026,6 +5106,9 @@ client.simulation.jobs.get(id: string, options?: RequestOptions): Promise<unknow
 
 <ParamField path="id" type="string" required>
   Positional argument `id`.
+</ParamField>
+<ParamField query="events_after" type="integer" optional>
+  Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole.
 </ParamField>
 
 #### Returns
@@ -5060,6 +5143,8 @@ client.simulation.jobs.preflight(
     *,
     agent: dict[str, Any],
     artifacts: dict[str, Any],
+    test_focus: str | None | NotGiven = NOT_GIVEN,
+    source_selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN,
     run_id: str | None | NotGiven = NOT_GIVEN,
     source: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -5083,6 +5168,8 @@ client.simulation.jobs.preflight(params: SimulationJobsPreflightParams, options?
 export interface SimulationJobsPreflightParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   schema_version?: "futureagi.harness-job.v1" | null;
   run_id?: string | null;
   source?: Record<string, unknown> | null;
@@ -5103,6 +5190,8 @@ export interface SimulationJobsPreflightParams {
 
 <ParamField body="agent" type="object" required />
 <ParamField body="artifacts" type="object" required />
+<ParamField body="test_focus" type="string" optional />
+<ParamField body="source_selection" type="object" optional />
 <ParamField body="schema_version" type="string" optional enum={["futureagi.harness-job.v1"]} />
 <ParamField body="run_id" type="string" optional />
 <ParamField body="source" type="object" optional />
@@ -5152,6 +5241,7 @@ client.simulation.jobs.send_message(
     *,
     content: str,
     client_request_id: str,
+    source_review_id: str | None | NotGiven = NOT_GIVEN,
     kind: Literal['user_message', 'user_response', 'approval', 'interrupt', 'cancel_operation'] | None | NotGiven = NOT_GIVEN,
     reply_to: str | None | NotGiven = NOT_GIVEN,
     payload: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -5167,6 +5257,7 @@ client.simulation.jobs.sendMessage(id: string, params: SimulationJobsSendMessage
 export interface SimulationJobsSendMessageParams {
   content: string;
   client_request_id: string;
+  source_review_id?: string | null;
   kind?: "user_message" | "user_response" | "approval" | "interrupt" | "cancel_operation" | null;
   reply_to?: string | null;
   payload?: Record<string, unknown> | null;
@@ -5182,6 +5273,7 @@ export interface SimulationJobsSendMessageParams {
 </ParamField>
 <ParamField body="content" type="string" required />
 <ParamField body="client_request_id" type="string" required />
+<ParamField body="source_review_id" type="string" optional />
 <ParamField body="kind" type="string" optional enum={["user_message", "user_response", "approval", "interrupt", "cancel_operation"]} />
 <ParamField body="reply_to" type="string" optional />
 <ParamField body="payload" type="object" optional />
@@ -5320,14 +5412,11 @@ Upload an agent's source files (one `paths` entry per file, the file's path insi
 <CodeGroup>
 
 ```python Python
-result = client.simulation.jobs.upload_sources(files=["path/to/file"], paths=[])
+result = client.simulation.jobs.upload_sources()
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.jobs.uploadSources({
-  files: ["path/to/file"],
-  paths: [],
-});
+const result = await client.simulation.jobs.uploadSources();
 ```
 
 </CodeGroup>
@@ -5337,8 +5426,9 @@ const result = await client.simulation.jobs.uploadSources({
 ```python Python
 client.simulation.jobs.upload_sources(
     *,
-    files: list[FileInput],
-    paths: list[str],
+    archive: FileInput | None | NotGiven = NOT_GIVEN,
+    files: list[FileInput] | None | NotGiven = NOT_GIVEN,
+    paths: list[str] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -5347,13 +5437,15 @@ client.simulation.jobs.upload_sources(
 ```
 
 ```typescript TypeScript
-client.simulation.jobs.uploadSources(params: SimulationJobsUploadSourcesParams, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse>
+client.simulation.jobs.uploadSources(params: SimulationJobsUploadSourcesParams = {}, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse>
 
 export interface SimulationJobsUploadSourcesParams {
+  /** One source ZIP, instead of files and paths. */
+  archive?: FileInput;
   /** Repeat this field once for every source file. */
-  files: Array<FileInput>;
+  files?: Array<FileInput>;
   /** Repeat in file order with each repository-relative path. */
-  paths: Array<string>;
+  paths?: Array<string> | null;
   name?: string | null;
 }
 ```
@@ -5362,10 +5454,13 @@ export interface SimulationJobsUploadSourcesParams {
 
 #### Parameters
 
-<ParamField body="files" type="file[]" required>
+<ParamField body="archive" type="file" optional>
+  One source ZIP, instead of files and paths.
+</ParamField>
+<ParamField body="files" type="file[]" optional>
   Repeat this field once for every source file.
 </ParamField>
-<ParamField body="paths" type="string[]" required>
+<ParamField body="paths" type="string[]" optional>
   Repeat in file order with each repository-relative path.
 </ParamField>
 <ParamField body="name" type="string" optional />
@@ -5465,6 +5560,47 @@ client.simulation.jobs.scenarios.list(
     ordering: str | None | NotGiven = NOT_GIVEN,
     group_by: str | None | NotGiven = NOT_GIVEN,
     lifecycle: str | None | NotGiven = NOT_GIVEN,
+    agent_version_id: str | None | NotGiven = NOT_GIVEN,
+    environment_version_id: str | None | NotGiven = NOT_GIVEN,
+    suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    name: list[str] | None | NotGiven = NOT_GIVEN,
+    name_not: list[str] | None | NotGiven = NOT_GIVEN,
+    use_case: list[str] | None | NotGiven = NOT_GIVEN,
+    use_case_not: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_name: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_name_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_accent: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_accent_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_languages: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_languages_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_age_group: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_age_group_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_gender: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_gender_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_location: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_location_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_personality: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_personality_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_communication_style: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_communication_style_not: list[str] | None | NotGiven = NOT_GIVEN,
+    background_noise: list[str] | None | NotGiven = NOT_GIVEN,
+    background_noise_not: list[str] | None | NotGiven = NOT_GIVEN,
+    actors: list[str] | None | NotGiven = NOT_GIVEN,
+    actors_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_intensity: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_intensity_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_task: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_task_not: list[str] | None | NotGiven = NOT_GIVEN,
+    sub_goals: list[str] | None | NotGiven = NOT_GIVEN,
+    sub_goals_not: list[str] | None | NotGiven = NOT_GIVEN,
+    keywords: list[str] | None | NotGiven = NOT_GIVEN,
+    keywords_not: list[str] | None | NotGiven = NOT_GIVEN,
+    status: list[str] | None | NotGiven = NOT_GIVEN,
+    status_not: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
@@ -5474,12 +5610,100 @@ client.simulation.jobs.scenarios.list(
 client.simulation.jobs.scenarios.list(id: string, params: SimulationJobsScenariosListParams = {}, options?: RequestOptions): Promise<unknown>
 
 export interface SimulationJobsScenariosListParams {
+  /** A page number from 1, or last for the last page. */
   page?: number | null;
+  /** Scenarios per page; any other value takes the default. */
   limit?: number | null;
+  /** Every word must match. */
   search?: string | null;
+  /** number, name or use_case; prefix - to reverse. */
   ordering?: string | null;
+  /** goal (the default), sub_goal, accent, age, attack or task; empty for a flat list. */
   group_by?: string | null;
+  /** Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written. */
   lifecycle?: string | null;
+  /** Absent or empty: the environment's default. */
+  agent_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  environment_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  suite_version_id?: string | null;
+  /** Only scenarios whose Scenario is one of these values. */
+  name?: Array<string> | null;
+  /** Only scenarios whose Scenario is not one of these values. */
+  name_not?: Array<string> | null;
+  /** Only scenarios whose Use case is one of these values. */
+  use_case?: Array<string> | null;
+  /** Only scenarios whose Use case is not one of these values. */
+  use_case_not?: Array<string> | null;
+  /** Only scenarios whose Situation is one of these values. */
+  instruction?: Array<string> | null;
+  /** Only scenarios whose Situation is not one of these values. */
+  instruction_not?: Array<string> | null;
+  /** Only scenarios whose Name is one of these values. */
+  "persona.name"?: Array<string> | null;
+  /** Only scenarios whose Name is not one of these values. */
+  "persona.name_not"?: Array<string> | null;
+  /** Only scenarios whose Accent is one of these values. */
+  "persona.accent"?: Array<string> | null;
+  /** Only scenarios whose Accent is not one of these values. */
+  "persona.accent_not"?: Array<string> | null;
+  /** Only scenarios whose Language is one of these values. */
+  "persona.languages"?: Array<string> | null;
+  /** Only scenarios whose Language is not one of these values. */
+  "persona.languages_not"?: Array<string> | null;
+  /** Only scenarios whose Age is one of these values. */
+  "persona.age_group"?: Array<string> | null;
+  /** Only scenarios whose Age is not one of these values. */
+  "persona.age_group_not"?: Array<string> | null;
+  /** Only scenarios whose Gender is one of these values. */
+  "persona.gender"?: Array<string> | null;
+  /** Only scenarios whose Gender is not one of these values. */
+  "persona.gender_not"?: Array<string> | null;
+  /** Only scenarios whose Location is one of these values. */
+  "persona.location"?: Array<string> | null;
+  /** Only scenarios whose Location is not one of these values. */
+  "persona.location_not"?: Array<string> | null;
+  /** Only scenarios whose Personality is one of these values. */
+  "persona.personality"?: Array<string> | null;
+  /** Only scenarios whose Personality is not one of these values. */
+  "persona.personality_not"?: Array<string> | null;
+  /** Only scenarios whose Style is one of these values. */
+  "persona.communication_style"?: Array<string> | null;
+  /** Only scenarios whose Style is not one of these values. */
+  "persona.communication_style_not"?: Array<string> | null;
+  /** Only scenarios whose Background is one of these values. */
+  background_noise?: Array<string> | null;
+  /** Only scenarios whose Background is not one of these values. */
+  background_noise_not?: Array<string> | null;
+  /** Only scenarios whose Actors is one of these values. */
+  actors?: Array<string> | null;
+  /** Only scenarios whose Actors is not one of these values. */
+  actors_not?: Array<string> | null;
+  /** Only scenarios whose Attack is one of these values. */
+  "coverage.overlay"?: Array<string> | null;
+  /** Only scenarios whose Attack is not one of these values. */
+  "coverage.overlay_not"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is one of these values. */
+  "coverage.overlay_intensity"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is not one of these values. */
+  "coverage.overlay_intensity_not"?: Array<string> | null;
+  /** Only scenarios whose Task is one of these values. */
+  "coverage.task"?: Array<string> | null;
+  /** Only scenarios whose Task is not one of these values. */
+  "coverage.task_not"?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is one of these values. */
+  sub_goals?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is not one of these values. */
+  sub_goals_not?: Array<string> | null;
+  /** Only scenarios whose Keywords is one of these values. */
+  keywords?: Array<string> | null;
+  /** Only scenarios whose Keywords is not one of these values. */
+  keywords_not?: Array<string> | null;
+  /** Only scenarios whose Status is one of these values. */
+  status?: Array<string> | null;
+  /** Only scenarios whose Status is not one of these values. */
+  status_not?: Array<string> | null;
 }
 ```
 
@@ -5490,12 +5714,147 @@ export interface SimulationJobsScenariosListParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField query="page" type="integer" optional />
-<ParamField query="limit" type="integer" optional />
-<ParamField query="search" type="string" optional />
-<ParamField query="ordering" type="string" optional />
-<ParamField query="group_by" type="string" optional />
-<ParamField query="lifecycle" type="string" optional />
+<ParamField query="page" type="integer" optional>
+  A page number from 1, or last for the last page.
+</ParamField>
+<ParamField query="limit" type="integer" optional>
+  Scenarios per page; any other value takes the default.
+</ParamField>
+<ParamField query="search" type="string" optional>
+  Every word must match.
+</ParamField>
+<ParamField query="ordering" type="string" optional>
+  number, name or use_case; prefix - to reverse.
+</ParamField>
+<ParamField query="group_by" type="string" optional>
+  goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.
+</ParamField>
+<ParamField query="lifecycle" type="string" optional>
+  Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.
+</ParamField>
+<ParamField query="agent_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="environment_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="suite_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="name" type="string[]" optional>
+  Only scenarios whose Scenario is one of these values.
+</ParamField>
+<ParamField query="name_not" type="string[]" optional>
+  Only scenarios whose Scenario is not one of these values.
+</ParamField>
+<ParamField query="use_case" type="string[]" optional>
+  Only scenarios whose Use case is one of these values.
+</ParamField>
+<ParamField query="use_case_not" type="string[]" optional>
+  Only scenarios whose Use case is not one of these values.
+</ParamField>
+<ParamField query="instruction" type="string[]" optional>
+  Only scenarios whose Situation is one of these values.
+</ParamField>
+<ParamField query="instruction_not" type="string[]" optional>
+  Only scenarios whose Situation is not one of these values.
+</ParamField>
+<ParamField query="persona.name" type="string[]" optional>
+  Only scenarios whose Name is one of these values.
+</ParamField>
+<ParamField query="persona.name_not" type="string[]" optional>
+  Only scenarios whose Name is not one of these values.
+</ParamField>
+<ParamField query="persona.accent" type="string[]" optional>
+  Only scenarios whose Accent is one of these values.
+</ParamField>
+<ParamField query="persona.accent_not" type="string[]" optional>
+  Only scenarios whose Accent is not one of these values.
+</ParamField>
+<ParamField query="persona.languages" type="string[]" optional>
+  Only scenarios whose Language is one of these values.
+</ParamField>
+<ParamField query="persona.languages_not" type="string[]" optional>
+  Only scenarios whose Language is not one of these values.
+</ParamField>
+<ParamField query="persona.age_group" type="string[]" optional>
+  Only scenarios whose Age is one of these values.
+</ParamField>
+<ParamField query="persona.age_group_not" type="string[]" optional>
+  Only scenarios whose Age is not one of these values.
+</ParamField>
+<ParamField query="persona.gender" type="string[]" optional>
+  Only scenarios whose Gender is one of these values.
+</ParamField>
+<ParamField query="persona.gender_not" type="string[]" optional>
+  Only scenarios whose Gender is not one of these values.
+</ParamField>
+<ParamField query="persona.location" type="string[]" optional>
+  Only scenarios whose Location is one of these values.
+</ParamField>
+<ParamField query="persona.location_not" type="string[]" optional>
+  Only scenarios whose Location is not one of these values.
+</ParamField>
+<ParamField query="persona.personality" type="string[]" optional>
+  Only scenarios whose Personality is one of these values.
+</ParamField>
+<ParamField query="persona.personality_not" type="string[]" optional>
+  Only scenarios whose Personality is not one of these values.
+</ParamField>
+<ParamField query="persona.communication_style" type="string[]" optional>
+  Only scenarios whose Style is one of these values.
+</ParamField>
+<ParamField query="persona.communication_style_not" type="string[]" optional>
+  Only scenarios whose Style is not one of these values.
+</ParamField>
+<ParamField query="background_noise" type="string[]" optional>
+  Only scenarios whose Background is one of these values.
+</ParamField>
+<ParamField query="background_noise_not" type="string[]" optional>
+  Only scenarios whose Background is not one of these values.
+</ParamField>
+<ParamField query="actors" type="string[]" optional>
+  Only scenarios whose Actors is one of these values.
+</ParamField>
+<ParamField query="actors_not" type="string[]" optional>
+  Only scenarios whose Actors is not one of these values.
+</ParamField>
+<ParamField query="coverage.overlay" type="string[]" optional>
+  Only scenarios whose Attack is one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_not" type="string[]" optional>
+  Only scenarios whose Attack is not one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_intensity" type="string[]" optional>
+  Only scenarios whose Attack intensity is one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_intensity_not" type="string[]" optional>
+  Only scenarios whose Attack intensity is not one of these values.
+</ParamField>
+<ParamField query="coverage.task" type="string[]" optional>
+  Only scenarios whose Task is one of these values.
+</ParamField>
+<ParamField query="coverage.task_not" type="string[]" optional>
+  Only scenarios whose Task is not one of these values.
+</ParamField>
+<ParamField query="sub_goals" type="string[]" optional>
+  Only scenarios whose Sub-goal is one of these values.
+</ParamField>
+<ParamField query="sub_goals_not" type="string[]" optional>
+  Only scenarios whose Sub-goal is not one of these values.
+</ParamField>
+<ParamField query="keywords" type="string[]" optional>
+  Only scenarios whose Keywords is one of these values.
+</ParamField>
+<ParamField query="keywords_not" type="string[]" optional>
+  Only scenarios whose Keywords is not one of these values.
+</ParamField>
+<ParamField query="status" type="string[]" optional>
+  Only scenarios whose Status is one of these values.
+</ParamField>
+<ParamField query="status_not" type="string[]" optional>
+  Only scenarios whose Status is not one of these values.
+</ParamField>
 
 #### Returns
 
@@ -6455,7 +6814,7 @@ for await (const item of client.simulation.tests.list()) {
 client.simulation.tests.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
-    simulation_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN,
+    simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN,
     prompt_template_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     summary: bool | None | NotGiven = NOT_GIVEN,
@@ -6469,7 +6828,7 @@ client.simulation.tests.list(params: SimulationTestsListParams = {}, options?: R
 
 export interface SimulationTestsListParams {
   search?: string | null;
-  simulation_type?: "agent_definition" | "prompt" | null;
+  simulation_type?: "" | "agent_definition" | "prompt" | null;
   prompt_template_id?: string | null;
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
@@ -6482,7 +6841,7 @@ export interface SimulationTestsListParams {
 #### Parameters
 
 <ParamField query="search" type="string" optional />
-<ParamField query="simulation_type" type="string" optional enum={["agent_definition", "prompt"]} />
+<ParamField query="simulation_type" type="string" optional enum={["", "agent_definition", "prompt"]} />
 <ParamField query="prompt_template_id" type="string" optional />
 <ParamField query="limit" type="integer" optional />
 <ParamField query="summary" type="boolean" optional>

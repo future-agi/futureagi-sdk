@@ -42,6 +42,7 @@ class AddEvalConfigsResponse(_Model):
 class AgentDefinitionCreateResponse(_Model):
     message: Optional[str] = Field(default=None)
     agent: Optional[AgentDefinitionResponse] = Field(default=None)
+    exists: Optional[bool] = Field(default=None)
 
 
 class AgentDefinitionDetailResponse(_Model):
@@ -79,7 +80,15 @@ class AgentDefinitionDetailResponse(_Model):
     agent_kind: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)
     environment_count: Optional[int] = Field(default=None)
+    tested_by_environment: Optional[bool] = Field(default=None)
     observability_enabled: Optional[bool] = Field(default=None)
+    observe_project: Optional[ObserveProjectRef] = Field(default=None)
+    connected: Optional[bool] = Field(default=None)
+    managed_by: Optional[RunEnvironmentRef] = Field(default=None)
+    managed_by_environment: Optional[bool] = Field(default=None)
+    found_check: Optional[AgentFoundCheck] = Field(default=None)
+    source_checked_at: Optional[str] = Field(default=None)
+    source_check_interval_seconds: Optional[int] = Field(default=None)
 
 
 class AgentDefinitionEditResponse(_Model):
@@ -106,15 +115,17 @@ class AgentDefinitionListResponse(_Model):
     organization: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     updated_at: Optional[str] = Field(default=None)
-    latest_version: Optional[Any] = Field(default=None)
-    latest_version_id: Optional[Any] = Field(default=None)
+    latest_version: Optional[int] = Field(default=None)
+    latest_version_id: Optional[str] = Field(default=None)
     model_details: Optional[Any] = Field(default=None)
     model: Optional[str] = Field(default=None)
     agent_kind: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)
     version_count: Optional[int] = Field(default=None)
     environment_count: Optional[int] = Field(default=None)
+    tested_by_environment: Optional[bool] = Field(default=None)
     environments: Optional[List[Optional[RunEnvironmentRef]]] = Field(default=None)
+    observe_project: Optional[ObserveProjectRef] = Field(default=None)
 
 
 class AgentDefinitionResponse(_Model):
@@ -710,8 +721,22 @@ class AgentFlowGraph(_Model):
     edges: Optional[List[Optional[Any]]] = Field(default=None)
 
 
+class AgentFoundCheck(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['required'])
+    required: Optional[bool] = Field(default=None)
+    done_at: Optional[str] = Field(default=None)
+
+
 class AgentRunsResponse(_Model):
     results: Optional[List[Optional[HarnessRunSummary]]] = Field(default=None)
+
+
+class AgentVersionCheckFailure(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message', 'retryable'])
+    code: Optional[str] = Field(default=None)
+    message: Optional[str] = Field(default=None)
+    retryable: Optional[bool] = Field(default=None)
+    missing: Optional[List[Optional[str]]] = Field(default=None)
 
 
 class AgentVersionCreateResponse(_Model):
@@ -745,8 +770,25 @@ class AgentVersionResponse(_Model):
     is_latest: Optional[Any] = Field(default=None)
     agent_kind: Optional[str] = Field(default=None)
     api_key: Optional[str] = Field(default=None)
+    source: Optional[AgentVersionSource] = Field(default=None)
+    origin: Optional[str] = Field(default=None)
+    preflight_status: Optional[str] = Field(default=None)
+    check_step: Optional[str] = Field(default=None)  # one of: snapshot, reading, check
+    check_failure: Optional[AgentVersionCheckFailure] = Field(default=None)
+    check_started_at: Optional[str] = Field(default=None)
+    environments_count: Optional[int] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     updated_at: Optional[str] = Field(default=None)
+
+
+class AgentVersionSource(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind'])
+    kind: Optional[str] = Field(default=None)
+    repository: Optional[str] = Field(default=None)
+    ref: Optional[str] = Field(default=None)
+    commit_sha: Optional[str] = Field(default=None)
+    subfolder: Optional[str] = Field(default=None)
+    archive_artifact_id: Optional[str] = Field(default=None)
 
 
 class AgentccRequestLog(_Model):
@@ -1081,6 +1123,14 @@ class CallWorkersResponse(_Model):
     state: Optional[str] = Field(default=None)  # one of: recorded, not_kept, unreadable
 
 
+class CaptureCoverage(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['coverage_unknown', 'request_count', 'scope', 'source_summary_present'])
+    scope: Optional[str] = Field(default=None)  # one of: observed_requests
+    source_summary_present: Optional[bool] = Field(default=None)
+    request_count: Optional[int] = Field(default=None)
+    coverage_unknown: Optional[bool] = Field(default=None)
+
+
 class Cleanup(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['status'])
     status: Optional[str] = Field(default=None)  # one of: stopped, stopped_with_sandbox, still_running, unknown
@@ -1095,6 +1145,14 @@ class Column(_Model):
     dataset: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: evaluation, evaluation_tags, evaluation_reason, run_prompt, experiment, optimisation, experiment_evaluation, experiment_evaluation_tags, optimisation_evaluation, annotation_label, optimisation_evaluation_tags, extracted_json, classification, extracted_entities, api_call, python_code, vector_db, conditional, eval_playground, OTHERS
     source_id: Optional[str] = Field(default=None)
+
+
+class CostCoverage(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['known_fact_count', 'known_subtotal', 'status', 'unknown_fact_count'])
+    status: Optional[str] = Field(default=None)  # one of: complete, partial, unknown
+    known_subtotal: Optional[float] = Field(default=None)
+    known_fact_count: Optional[int] = Field(default=None)
+    unknown_fact_count: Optional[int] = Field(default=None)
 
 
 class CustomEvalConfig(_Model):
@@ -1175,7 +1233,7 @@ class DashboardMetricCatalogItem(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'property_id', 'property_kind'])
     name: Optional[str] = Field(default=None)
     property_id: Optional[str] = Field(default=None)
-    property_kind: Optional[str] = Field(default=None)  # one of: system_attribute, custom_attribute, eval_config, eval_template, annotation, dataset_column
+    property_kind: Optional[str] = Field(default=None)  # one of: system_attribute, custom_attribute, eval_config, eval_template, annotation, dataset_column, metric_field
     display_name: Optional[str] = Field(default=None)
     category: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)
@@ -1191,6 +1249,21 @@ class DashboardMetricCatalogItem(_Model):
     data_type: Optional[str] = Field(default=None)
     attribute_types: Optional[List[Optional[str]]] = Field(default=None)
     attribute_types_exact: Optional[bool] = Field(default=None)
+    column_id: Optional[str] = Field(default=None)
+    metric_id: Optional[str] = Field(default=None)
+    project_id: Optional[str] = Field(default=None)
+    version_id: Optional[str] = Field(default=None)
+    version: Optional[int] = Field(default=None)
+    kind: Optional[str] = Field(default=None)  # one of: share, average, total, count, unique_count, percentile, custom
+    level: Optional[str] = Field(default=None)  # one of: span, trace, conversation, user
+    source_level: Optional[str] = Field(default=None)  # one of: span, trace, conversation, user
+    projection: Optional[str] = Field(default=None)  # one of: , per_user, user_metric
+    value_format: Optional[str] = Field(default=None)
+    value_labels: Optional[Any] = Field(default=None)
+    definition_hash: Optional[str] = Field(default=None)
+    group_dims: Optional[List[Optional[str]]] = Field(default=None)
+    operators: Optional[List[Optional[str]]] = Field(default=None)
+    filterable: Optional[bool] = Field(default=None)
 
 
 class DashboardMetricsCatalogResult(_Model):
@@ -1220,6 +1293,7 @@ class DashboardQueryMetricResult(_Model):
     aggregation: Optional[str] = Field(default=None)  # one of: avg, median, max, min, p25, p50, p75, p90, p95, p99, count, count_distinct, sum, pass_rate, fail_rate, pass_count, fail_count, true_rate
     unit: Optional[str] = Field(default=None)
     series: Optional[List[Optional[DashboardQuerySeries]]] = Field(default=None)
+    derived_context: Optional[DerivedMetricDashboardContext] = Field(default=None)
     series_total: Optional[int] = Field(default=None)
     series_truncated: Optional[bool] = Field(default=None)
     query_complete: Optional[bool] = Field(default=None)
@@ -1268,6 +1342,9 @@ class DashboardQuerySeriesPoint(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['timestamp'])
     timestamp: Optional[str] = Field(default=None)
     value: Optional[float] = Field(default=None)
+    ci_low: Optional[float] = Field(default=None)
+    ci_high: Optional[float] = Field(default=None)
+    ci_reason: Optional[str] = Field(default=None)
 
 
 class DashboardQueryTimeRangeResult(_Model):
@@ -1331,7 +1408,7 @@ class DatasetEvalStatsMetric(_Model):
 
 
 class DatasetListItem(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'dataset_type', 'derived_datasets', 'id', 'name', 'number_of_datapoints', 'number_of_experiments', 'number_of_optimisations'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'dataset_type', 'derived_datasets', 'id', 'name', 'number_of_datapoints', 'number_of_experiments', 'number_of_optimisations', 'source', 'updated_at'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     number_of_datapoints: Optional[int] = Field(default=None)
@@ -1340,6 +1417,8 @@ class DatasetListItem(_Model):
     derived_datasets: Optional[int] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     dataset_type: Optional[str] = Field(default=None)
+    source: Optional[str] = Field(default=None)
+    updated_at: Optional[str] = Field(default=None)
 
 
 class DatasetNameItem(_Model):
@@ -1563,6 +1642,98 @@ class DebugAnalysisWay(_Model):
     call_ids: Optional[List[Optional[str]]] = Field(default=None)
 
 
+class DecisionConnection(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['is_available', 'label', 'model_name', 'provider'])
+    model_name: Optional[str] = Field(default=None)
+    provider: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    is_available: Optional[bool] = Field(default=None)
+
+
+class DerivedMetricDashboardContext(_Model):
+    run: Optional[DerivedMetricSavedRunContext] = Field(default=None)
+    result: Optional[DerivedMetricResult] = Field(default=None)
+
+
+class DerivedMetricFilter(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['field', 'value'])
+    field: Optional[str] = Field(default=None)  # one of: model, provider, status, name, service_name
+    value: Optional[str] = Field(default=None)
+
+
+class DerivedMetricFrozenRecipe(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['definition_hash', 'filters', 'formula', 'inputs', 'selection_unit', 'version', 'weighting'])
+    version: Optional[int] = Field(default=None)
+    formula: Optional[str] = Field(default=None)
+    inputs: Optional[List[Optional[DerivedMetricInput]]] = Field(default=None)
+    selection_unit: Optional[str] = Field(default=None)
+    weighting: Optional[str] = Field(default=None)
+    cohort_key: Optional[str] = Field(default=None)
+    filters: Optional[List[Optional[DerivedMetricFilter]]] = Field(default=None)
+    definition_hash: Optional[str] = Field(default=None)
+    created_at: Optional[str] = Field(default=None)
+
+
+class DerivedMetricInput(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['alias', 'source'])
+    alias: Optional[str] = Field(default=None)
+    source: Optional[str] = Field(default=None)  # one of: eval, span
+    config_id: Optional[str] = Field(default=None)
+    config_hash: Optional[str] = Field(default=None)
+    field: Optional[str] = Field(default=None)  # one of: latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, attribute_number, attribute_bool, attribute_text
+    attribute_key: Optional[str] = Field(default=None)
+    value_type: Optional[str] = Field(default=None)  # one of: number, boolean, text
+    reducer: Optional[str] = Field(default=None)  # one of: first, latest, mean, min, max, sum, count, any, all
+    ordering: Optional[str] = Field(default=None)  # one of: sentence, legacy
+    condition_stage: Optional[str] = Field(default=None)  # one of: after_reduction, observation
+    condition: Optional[MetricObservationCondition] = Field(default=None)
+
+
+class DerivedMetricResult(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['group_key', 'invalid_probability_count', 'missing_count', 'status', 'unit_count', 'valid_count'])
+    group_key: Optional[str] = Field(default=None)
+    value: Optional[float] = Field(default=None)
+    numerator: Optional[float] = Field(default=None)
+    denominator: Optional[float] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: ok, no_data, missing_inputs, invalid_probability, zero_denominator, non_finite
+    unit_count: Optional[int] = Field(default=None)
+    valid_count: Optional[int] = Field(default=None)
+    missing_count: Optional[int] = Field(default=None)
+    invalid_probability_count: Optional[int] = Field(default=None)
+    uncertainty: Optional[DerivedMetricUncertainty] = Field(default=None)
+
+
+class DerivedMetricSavedRunContext(_Model):
+    id: Optional[str] = Field(default=None)
+    metric_version: Optional[int] = Field(default=None)
+    definition: Optional[DerivedMetricFrozenRecipe] = Field(default=None)
+    window_start: Optional[str] = Field(default=None)
+    window_end: Optional[str] = Field(default=None)
+    filters: Optional[List[Optional[DerivedMetricFilter]]] = Field(default=None)
+    result_id: Optional[str] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: queued, running, complete, failed
+
+
+class DerivedMetricUncertainty(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['confidence_level', 'interval', 'method', 'reason', 'status'])
+    confidence_level: Optional[float] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: ok, not_estimable
+    reason: Optional[str] = Field(default=None)  # one of: , no_value, design_not_captured, mixed_design, unweighted_total, fewer_than_two_units, population_size_missing, inconsistent_stratum_design, single_unit_stratum, no_degrees_of_freedom, non_finite, unstable_variance, not_computed
+    method: Optional[str] = Field(default=None)  # one of: , stratified_wor_fpc, poisson, iid_units
+    interval: Optional[str] = Field(default=None)  # one of: , wilson, wald_t
+    std_error: Optional[float] = Field(default=None)
+    ci_low: Optional[float] = Field(default=None)
+    ci_high: Optional[float] = Field(default=None)
+    effective_n: Optional[float] = Field(default=None)
+    degrees_of_freedom: Optional[int] = Field(default=None)
+
+
+class EnvironmentVersionRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'version_number'])
+    id: Optional[str] = Field(default=None)
+    version_number: Optional[int] = Field(default=None)
+
+
 class ErrorName(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'type'])
     name: Optional[str] = Field(default=None)
@@ -1653,6 +1824,7 @@ class EvalTask(_Model):
     name: Optional[str] = Field(default=None)
     filters: Optional[Dict[str, Any]] = Field(default=None)
     sampling_rate: Optional[float] = Field(default=None)
+    sampling_policy: Optional[SamplingPolicy] = Field(default=None)
     last_run: Optional[str] = Field(default=None)
     spans_limit: Optional[int] = Field(default=None)
     run_type: Optional[str] = Field(default=None)  # one of: continuous, historical
@@ -1671,6 +1843,24 @@ class EvalTask(_Model):
 class EvalTaskCreateResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id'])
     id: Optional[str] = Field(default=None)
+
+
+class EvalTaskDetailsSamplingPolicy(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['sampling_unit', 'version'])
+    attribute_semantics: Optional[str] = Field(default=None)  # one of: overflow-v1
+    version: Optional[int] = Field(default=None)
+    sampling_unit: Optional[str] = Field(default=None)  # one of: span, trace, session, user, attribute
+    unit_attribute: Optional[SamplingAttribute] = Field(default=None)
+    missing_id: Optional[str] = Field(default=None)  # one of: exclude, row
+    mode: Optional[str] = Field(default=None)  # one of: closed, live
+    window: Optional[SamplingWindow] = Field(default=None)
+    strata: Optional[List[Optional[SamplingRule]]] = Field(default=None)
+    group_by: Optional[List[Optional[SamplingAttribute]]] = Field(default=None)
+    default: Optional[SamplingRule] = Field(default=None)
+    cell_quotas: Optional[Any] = Field(default=None)
+    coordination: Optional[str] = Field(default=None)  # one of: independent, project
+    panel: Optional[str] = Field(default=None)
+    prn_start: Optional[float] = Field(default=None)
 
 
 class EvalTaskMessageResult(_Model):
@@ -1700,6 +1890,7 @@ class EvalTemplateCreateResponseResult(_Model):
 
 class EvalTemplateDetailResponseResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['aggregation_enabled', 'aggregation_function', 'check_internet', 'created_at', 'created_by_name', 'current_version', 'error_localizer_enabled', 'eval_type', 'id', 'multi_choice', 'name', 'output_type', 'owner', 'pass_threshold', 'required_keys', 'tags', 'template_format', 'template_type', 'updated_at', 'version_count'])
+    jev_mapping: Optional[Any] = Field(default=None)
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
@@ -1733,6 +1924,8 @@ class EvalTemplateDetailResponseResult(_Model):
 
 class EvalTemplateListItem(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['created_by_name', 'current_version', 'eval_type', 'id', 'last_updated', 'name', 'output_type', 'owner', 'tags', 'template_type', 'thirty_day_chart', 'thirty_day_error_rate', 'thirty_day_run_count', 'version_count'])
+    jev_mapping: Optional[Any] = Field(default=None)
+    model: Optional[str] = Field(default=None)
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     template_type: Optional[str] = Field(default=None)
@@ -2060,9 +2253,29 @@ class FailurePlacement(_Model):
 class FeedDetailCore(_Model):
     row: Optional[FeedListRow] = Field(default=None)
     description: Optional[str] = Field(default=None)
+    fix_hypothesis: Optional[str] = Field(default=None)
+    falsifier: Optional[str] = Field(default=None)
     success_trace: Optional[TracePreview] = Field(default=None)
     representative_trace: Optional[TracePreview] = Field(default=None)
     rca: Optional[RcaSummary] = Field(default=None)
+
+
+class FeedEscalation(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['affected_trace_count', 'algorithm_version', 'baseline', 'current_count', 'entry_confirmation_minutes', 'entry_threshold', 'evaluated_at', 'input_revision', 'policy_revision', 'recovery_confirmation_minutes', 'recovery_threshold', 'unit', 'window_end', 'window_start'])
+    current_count: Optional[int] = Field(default=None)
+    affected_trace_count: Optional[int] = Field(default=None)
+    baseline: Optional[float] = Field(default=None)
+    entry_threshold: Optional[float] = Field(default=None)
+    recovery_threshold: Optional[float] = Field(default=None)
+    unit: Optional[str] = Field(default=None)  # one of: findings, failed_evaluations
+    window_start: Optional[str] = Field(default=None)
+    window_end: Optional[str] = Field(default=None)
+    evaluated_at: Optional[str] = Field(default=None)
+    algorithm_version: Optional[str] = Field(default=None)
+    policy_revision: Optional[int] = Field(default=None)
+    input_revision: Optional[int] = Field(default=None)
+    entry_confirmation_minutes: Optional[int] = Field(default=None)
+    recovery_confirmation_minutes: Optional[int] = Field(default=None)
 
 
 class FeedListResponse(_Model):
@@ -2075,6 +2288,10 @@ class FeedListResponse(_Model):
 
 class FeedListRow(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['assignees', 'cluster_id', 'modality', 'occurrences', 'sessions', 'severity', 'source', 'status', 'trace_count', 'trends', 'users_affected'])
+    status_origin: Optional[str] = Field(default=None)  # one of: system, manual, legacy_unknown
+    status_revision: Optional[int] = Field(default=None)
+    escalation: Optional[FeedEscalation] = Field(default=None)
+    escalation_error: Optional[str] = Field(default=None)  # one of: evidence_unavailable, calculation_failed
     severity_assessment_status: Optional[str] = Field(default=None)
     severity_source: Optional[str] = Field(default=None)
     severity_reason: Optional[str] = Field(default=None)
@@ -2154,11 +2371,12 @@ class GatewayStatus(_Model):
 
 
 class GatewaySummaryResult(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_url', 'id', 'name', 'status'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_url', 'id', 'last_health_check', 'name', 'status'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     base_url: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)
+    last_health_check: Optional[str] = Field(default=None)
     provider_count: Optional[int] = Field(default=None)
     model_count: Optional[int] = Field(default=None)
 
@@ -2487,8 +2705,41 @@ class HarnessActorView(_Model):
     unused_reason: Optional[str] = Field(default=None)
 
 
+class HarnessActorWritten(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['actions', 'actors', 'channel_options', 'channels', 'has_caller', 'id_hint', 'limit_fields', 'record_max_chars', 'record_schemas', 'reserved_ids', 'revision', 'role_note', 'source', 'trigger_fields'])
+    actors: Optional[List[Optional[HarnessActor]]] = Field(default=None)
+    source: Optional[str] = Field(default=None)  # one of: draft, saved
+    revision: Optional[int] = Field(default=None)
+    record_schemas: Optional[Any] = Field(default=None)
+    actions: Optional[List[Optional[HarnessWorldAction]]] = Field(default=None)
+    channels: Optional[Any] = Field(default=None)
+    loudness: Optional[HarnessActorLoudness] = Field(default=None)
+    reserved_ids: Optional[List[Optional[str]]] = Field(default=None)
+    knowledge_sources: Optional[HarnessActorKnowledgeSources] = Field(default=None)
+    limits: Optional[HarnessActorLimits] = Field(default=None)
+    actor_models: Optional[List[Optional[str]]] = Field(default=None)
+    unresolved: Optional[List[Optional[HarnessActorUnresolved]]] = Field(default=None)
+    has_caller: Optional[bool] = Field(default=None)
+    record_max_chars: Optional[int] = Field(default=None)
+    channel_options: Optional[List[Optional[HarnessActorChannelOption]]] = Field(default=None)
+    id_hint: Optional[str] = Field(default=None)
+    limit_fields: Optional[List[Optional[HarnessActorLimitField]]] = Field(default=None)
+    side_defaults: Optional[HarnessActorSideDefaults] = Field(default=None)
+    field_options: Optional[HarnessActorFieldOptions] = Field(default=None)
+    upload: Optional[HarnessActorUpload] = Field(default=None)
+    trigger_fields: Optional[Any] = Field(default=None)
+    new_actor: Optional[HarnessActor] = Field(default=None)
+    role_note: Optional[str] = Field(default=None)
+
+
 class HarnessAgentCredentialsResponse(_Model):
     agent_version: Optional[HarnessVersion] = Field(default=None)
+
+
+class HarnessApprovalOption(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['label', 'value'])
+    value: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
 
 
 class HarnessBlockedScenario(_Model):
@@ -2618,6 +2869,32 @@ class HarnessCapabilityFix(_Model):
     action: Optional[str] = Field(default=None)
     would: Optional[str] = Field(default=None)
     recheck: Optional[HarnessCapabilityFixRecheck] = Field(default=None)
+    message: Optional[str] = Field(default=None)
+
+
+class HarnessCapabilityFixAction(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['available'])
+    available: Optional[bool] = Field(default=None)
+    held: Optional[str] = Field(default=None)  # one of: fix_needs_defaults, chat_unavailable, rebuild_running, fix_running, unsaved_changes
+
+
+class HarnessCapabilityFixGroup(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['rows'])
+    rows: Optional[List[Optional[str]]] = Field(default=None)
+
+
+class HarnessCapabilityFixGroups(_Model):
+    builder: Optional[HarnessCapabilityFixGroup] = Field(default=None)
+    needs_you: Optional[HarnessCapabilityFixGroup] = Field(default=None)
+    recheck: Optional[HarnessCapabilityFixGroup] = Field(default=None)
+
+
+class HarnessCapabilityFixProgress(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['fix_id', 'state'])
+    state: Optional[str] = Field(default=None)  # one of: queued, fixing, waiting_on_you, waiting_on_other, fixed, could_not_fix
+    reason: Optional[HarnessReadinessFixReason] = Field(default=None)
+    waiting_on: Optional[str] = Field(default=None)
+    fix_id: Optional[str] = Field(default=None)
 
 
 class HarnessCapabilityFixRecheck(_Model):
@@ -2625,6 +2902,15 @@ class HarnessCapabilityFixRecheck(_Model):
     scope: Optional[str] = Field(default=None)  # one of: agent, pair
     method: Optional[str] = Field(default=None)  # one of: POST
     path: Optional[str] = Field(default=None)
+
+
+class HarnessCapabilityFixResult(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['checked', 'fix_id', 'state'])
+    state: Optional[str] = Field(default=None)  # one of: fixed, could_not_fix
+    environment: Optional[RunVersionLabel] = Field(default=None)
+    suite: Optional[RunVersionLabel] = Field(default=None)
+    checked: Optional[bool] = Field(default=None)
+    fix_id: Optional[str] = Field(default=None)
 
 
 class HarnessCapabilityGrading(_Model):
@@ -2700,6 +2986,7 @@ class HarnessCapabilitySelectionReport(_Model):
     rules_version: Optional[str] = Field(default=None)
     computed_at: Optional[str] = Field(default=None)
     selection: Optional[HarnessCapabilitySelectionCounts] = Field(default=None)
+    fix_groups: Optional[HarnessCapabilityFixGroups] = Field(default=None)
 
 
 class HarnessCapabilitySelectionRow(_Model):
@@ -2719,7 +3006,11 @@ class HarnessCapabilitySelectionRow(_Model):
     evidence: Optional[List[Optional[HarnessCapabilityEvidence]]] = Field(default=None)
     checked_at: Optional[str] = Field(default=None)
     fix: Optional[HarnessCapabilityFix] = Field(default=None)
+    fix_group: Optional[str] = Field(default=None)  # one of: needs_you, builder, recheck
     consequence: Optional[str] = Field(default=None)
+    fix_progress: Optional[HarnessCapabilityFixProgress] = Field(default=None)
+    fix_result: Optional[HarnessCapabilityFixResult] = Field(default=None)
+    fix_action: Optional[HarnessCapabilityFixAction] = Field(default=None)
     needed_by: Optional[int] = Field(default=None)
     affected: Optional[HarnessCapabilityAffected] = Field(default=None)
 
@@ -2746,9 +3037,80 @@ class HarnessCertifiedPairingPage(_Model):
     next: Optional[str] = Field(default=None)
 
 
+class HarnessComposition(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['environment'])
+    environment: Optional[List[Optional[HarnessCompositionRelease]]] = Field(default=None)
+    suite: Optional[HarnessCompositionSuite] = Field(default=None)
+    binding: Optional[HarnessCompositionBinding] = Field(default=None)
+    agent: Optional[HarnessCompositionAgent] = Field(default=None)
+    alignment: Optional[Any] = Field(default=None)
+    binding_proof: Optional[HarnessCompositionProof] = Field(default=None)
+
+
+class HarnessCompositionAgent(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_definition_id', 'agent_version_id', 'connector'])
+    agent_definition_id: Optional[str] = Field(default=None)
+    agent_version_id: Optional[str] = Field(default=None)
+    connector: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    version_name: Optional[str] = Field(default=None)
+
+
+class HarnessCompositionBinding(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_tools', 'digest', 'mode', 'tools'])
+    digest: Optional[str] = Field(default=None)
+    mode: Optional[str] = Field(default=None)  # one of: canonical, tool_routed
+    agent_tools: Optional[List[Optional[Any]]] = Field(default=None)
+    tools: Optional[List[Optional[Any]]] = Field(default=None)
+
+
+class HarnessCompositionProof(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['passed', 'scenarios'])
+    passed: Optional[bool] = Field(default=None)
+    scenarios: Optional[Any] = Field(default=None)
+
+
+class HarnessCompositionRelease(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'name'])
+    digest: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+
+
+class HarnessCompositionRule(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'text'])
+    id: Optional[str] = Field(default=None)
+    text: Optional[str] = Field(default=None)
+
+
+class HarnessCompositionScenario(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['key', 'origin'])
+    key: Optional[str] = Field(default=None)
+    origin: Optional[str] = Field(default=None)  # one of: base, specialized, custom
+    derived_from: Optional[str] = Field(default=None)
+
+
+class HarnessCompositionSuite(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'name', 'policy_profile', 'scenarios', 'unscored_agent_rules'])
+    digest: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    parent_digest: Optional[str] = Field(default=None)
+    policy_profile: Optional[Any] = Field(default=None)
+    unscored_agent_rules: Optional[List[Optional[HarnessCompositionRule]]] = Field(default=None)
+    scenarios: Optional[List[Optional[HarnessCompositionScenario]]] = Field(default=None)
+
+
 class HarnessControlStep(_Model):
     tool: Optional[str] = Field(default=None)
     arguments: Optional[Any] = Field(default=None)
+
+
+class HarnessConversationBlockingInput(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'message_id'])
+    message_id: Optional[str] = Field(default=None)
+    kind: Optional[str] = Field(default=None)
+    prompt: Optional[str] = Field(default=None)
+    options: Optional[List[Optional[Any]]] = Field(default=None)
+    options_only: Optional[bool] = Field(default=None)
 
 
 class HarnessConversationEventRead(_Model):
@@ -2762,6 +3124,11 @@ class HarnessConversationEventRead(_Model):
     function_call_id: Optional[str] = Field(default=None)
     payload: Optional[Any] = Field(default=None)
     emitted_at: Optional[str] = Field(default=None)
+
+
+class HarnessConversationHistory(_Model):
+    messages: Optional[HarnessConversationWindow] = Field(default=None)
+    events: Optional[HarnessConversationWindow] = Field(default=None)
 
 
 class HarnessConversationMessage(_Model):
@@ -2781,16 +3148,18 @@ class HarnessConversationMessage(_Model):
 
 
 class HarnessConversationRead(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['conversation_id', 'event_watermark', 'events', 'job_id', 'messages', 'stage', 'state'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['conversation_id', 'event_watermark', 'events', 'events_has_newer', 'job_id', 'messages', 'stage', 'state'])
     conversation_id: Optional[str] = Field(default=None)
     job_id: Optional[str] = Field(default=None)
     state: Optional[str] = Field(default=None)
     stage: Optional[str] = Field(default=None)
     active_invocation_id: Optional[str] = Field(default=None)
-    blocking_input: Optional[Any] = Field(default=None)
+    blocking_input: Optional[HarnessConversationBlockingInput] = Field(default=None)
     messages: Optional[List[Optional[HarnessConversationMessage]]] = Field(default=None)
     events: Optional[List[Optional[HarnessConversationEventRead]]] = Field(default=None)
     event_watermark: Optional[int] = Field(default=None)
+    history: Optional[HarnessConversationHistory] = Field(default=None)
+    events_has_newer: Optional[bool] = Field(default=None)
     runtime: Optional[HarnessConversationRuntime] = Field(default=None)
 
 
@@ -2800,6 +3169,12 @@ class HarnessConversationRuntime(_Model):
     warm_until: Optional[str] = Field(default=None)
     degraded: Optional[bool] = Field(default=None)
     available: Optional[bool] = Field(default=None)
+
+
+class HarnessConversationWindow(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['has_older'])
+    oldest_sequence: Optional[int] = Field(default=None)
+    has_older: Optional[bool] = Field(default=None)
 
 
 class HarnessDraftItem(_Model):
@@ -2882,22 +3257,34 @@ class HarnessDrafts(_Model):
 
 
 class HarnessEnvironment(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'created_at', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'agent_type', 'created_at', 'epoch_pickable', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
     domain: Optional[str] = Field(default=None)
     source_kind: Optional[str] = Field(default=None)
     agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
-    status: Optional[str] = Field(default=None)  # one of: building, running, completed, failed
+    status: Optional[str] = Field(default=None)  # one of: reading, building, designing, awaiting_approval, running, completed, failed
     stage: Optional[str] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
     sub_goals_count: Optional[int] = Field(default=None)
     tools_count: Optional[int] = Field(default=None)
     runs_count: Optional[int] = Field(default=None)
+    agent_version: Optional[AgentVersionRef] = Field(default=None)
+    environment_version: Optional[EnvironmentVersionRef] = Field(default=None)
+    agent_policy: Optional[str] = Field(default=None)  # one of: follow, pinned
     last_updated: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
+    agent: Optional[HarnessEnvironmentAgentRef] = Field(default=None)
     last_run: Optional[HarnessRunSummary] = Field(default=None)
+    epoch_pickable: Optional[bool] = Field(default=None)
+
+
+class HarnessEnvironmentActor(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'role'])
+    name: Optional[str] = Field(default=None)
+    role: Optional[str] = Field(default=None)
+    origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
 
 
 class HarnessEnvironmentAgent(_Model):
@@ -2907,6 +3294,12 @@ class HarnessEnvironmentAgent(_Model):
     provider: Optional[str] = Field(default=None)
     versions_count: Optional[int] = Field(default=None)
     active_version: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentAgentRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentAgentSettings(_Model):
@@ -2926,43 +3319,104 @@ class HarnessEnvironmentAmendment(_Model):
     note: Optional[str] = Field(default=None)
 
 
+class HarnessEnvironmentAmendmentDetail(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'reason', 'subject'])
+    subject: Optional[str] = Field(default=None)
+    kind: Optional[str] = Field(default=None)  # one of: unreachable_tool, contract_change
+    reason: Optional[str] = Field(default=None)
+
+
 class HarnessEnvironmentAvailableEvals(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['evaluations'])
     evaluations: Optional[List[Optional[HarnessEnvironmentOfferedEval]]] = Field(default=None)
 
 
+class HarnessEnvironmentCallActor(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['channel', 'id', 'name', 'persona', 'role', 'scenarios_count'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    role: Optional[str] = Field(default=None)
+    channel: Optional[str] = Field(default=None)
+    persona: Optional[Any] = Field(default=None)
+    loudness_ratio: Optional[float] = Field(default=None)
+    scenarios_count: Optional[int] = Field(default=None)
+
+
+class HarnessEnvironmentCallActorTrigger(_Model):
+    kind: Optional[str] = Field(default=None)  # one of: always, after_seconds, on_tool, contacted, probability, mid_journey, on_keyword, conditional
+    seconds: Optional[float] = Field(default=None)
+    turn: Optional[int] = Field(default=None)
+    tool: Optional[str] = Field(default=None)
+    on_call: Optional[int] = Field(default=None)
+    words: Optional[List[Optional[str]]] = Field(default=None)
+    p: Optional[float] = Field(default=None)
+    collection: Optional[str] = Field(default=None)
+    where: Optional[Any] = Field(default=None)
+
+
 class HarnessEnvironmentCatalogueSubGoal(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['check', 'claim', 'kind', 'name', 'what'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['check', 'claim', 'kind', 'name', 'output', 'overlay', 'what'])
     name: Optional[str] = Field(default=None)
     what: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: checkpoint, judge
     claim: Optional[str] = Field(default=None)
     check: Optional[str] = Field(default=None)
+    output: Optional[str] = Field(default=None)
+    overlay: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentContract(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['amendments', 'sub_goals'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['amendments', 'call_actors', 'fault_targets', 'sub_goals', 'tool_status'])
     agent: Optional[str] = Field(default=None)
     one_liner: Optional[str] = Field(default=None)
     modality: Optional[str] = Field(default=None)
     call_direction: Optional[str] = Field(default=None)
+    domain: Optional[Any] = Field(default=None)
+    system_prompt: Optional[str] = Field(default=None)
+    system_prompt_origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
     system_prompt_excerpt: Optional[str] = Field(default=None)
     tools: Optional[List[Optional[Any]]] = Field(default=None)
     real_use_cases: Optional[List[Optional[str]]] = Field(default=None)
+    real_use_case_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
     hard_constraints: Optional[List[Optional[str]]] = Field(default=None)
+    hard_constraint_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
     runtime: Optional[Any] = Field(default=None)
     dependencies: Optional[List[Optional[Any]]] = Field(default=None)
     runtime_dependencies: Optional[List[Optional[Any]]] = Field(default=None)
     implementation: Optional[str] = Field(default=None)
     tool_entrypoints: Optional[List[Optional[Any]]] = Field(default=None)
     data_store: Optional[Any] = Field(default=None)
+    data_schema: Optional[Any] = Field(default=None)
+    base_environment: Optional[Any] = Field(default=None)
+    refusal_signature: Optional[str] = Field(default=None)
+    data_schema_columns: Optional[Any] = Field(default=None)
+    data_schema_tables: Optional[List[Optional[HarnessEnvironmentSchemaTable]]] = Field(default=None)
+    tool_certification: Optional[List[Optional[HarnessEnvironmentToolCertification]]] = Field(default=None)
+    workers: Optional[List[Optional[HarnessEnvironmentWorker]]] = Field(default=None)
     open_questions: Optional[List[Optional[str]]] = Field(default=None)
     amendments: Optional[List[Optional[HarnessEnvironmentAmendment]]] = Field(default=None)
+    amendment_details: Optional[List[Optional[HarnessEnvironmentAmendmentDetail]]] = Field(default=None)
+    actors: Optional[List[Optional[HarnessEnvironmentActor]]] = Field(default=None)
     sub_goals: Optional[List[Optional[HarnessEnvironmentCatalogueSubGoal]]] = Field(default=None)
+    call_actors: Optional[List[Optional[HarnessEnvironmentCallActor]]] = Field(default=None)
+    door_reach: Optional[Any] = Field(default=None)
+    production_only: Optional[List[Optional[str]]] = Field(default=None)
+    tool_status: Optional[List[Optional[HarnessEnvironmentToolStatus]]] = Field(default=None)
+    from_draft: Optional[bool] = Field(default=None)
+    fault_targets: Optional[List[Optional[HarnessEnvironmentFaultTarget]]] = Field(default=None)
     end_conditions: Optional[HarnessEnvironmentEndConditions] = Field(default=None)
     notes: Optional[str] = Field(default=None)
     chosen_evals: Optional[List[Optional[str]]] = Field(default=None)
     provenance: Optional[HarnessEnvironmentProvenance] = Field(default=None)
+
+
+class HarnessEnvironmentContractItem(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['text'])
+    text: Optional[str] = Field(default=None)
+    short: Optional[str] = Field(default=None)
+    origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
+    enforced_by: Optional[List[Optional[str]]] = Field(default=None)
+    sub_goal: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentCredentialFile(_Model):
@@ -2979,14 +3433,25 @@ class HarnessEnvironmentDetail(_Model):
     scenarios: Optional[List[Optional[HarnessEnvironmentScenario]]] = Field(default=None)
     evaluations: Optional[HarnessEnvironmentEvaluations] = Field(default=None)
     settings: Optional[HarnessEnvironmentSettings] = Field(default=None)
+    actors_tab: Optional[str] = Field(default=None)  # one of: edit, list
+    composition: Optional[HarnessComposition] = Field(default=None)
+
+
+class HarnessEnvironmentDoorProblem(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
+    code: Optional[str] = Field(default=None)  # one of: fault_unreachable, actor_no_door
+    message: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentEndConditions(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['clock', 'ended_reasons'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['clock', 'ended_reasons', 'terminate_reasons', 'truncate_reasons'])
     max_turns: Optional[int] = Field(default=None)
     max_duration_seconds: Optional[int] = Field(default=None)
     clock: Optional[str] = Field(default=None)  # one of: real-time, stepped
     ended_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    terminate_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    truncate_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    seed: Optional[HarnessEnvironmentSeed] = Field(default=None)
 
 
 class HarnessEnvironmentEvalInput(_Model):
@@ -2999,7 +3464,19 @@ class HarnessEnvironmentEvalInput(_Model):
 class HarnessEnvironmentEvaluations(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['results', 'selected'])
     selected: Optional[List[Optional[HarnessEnvironmentSelectedEval]]] = Field(default=None)
+    suggested: Optional[List[Optional[HarnessEnvironmentSuggestedEval]]] = Field(default=None)
     results: Optional[List[Optional[HarnessEnvironmentResult]]] = Field(default=None)
+
+
+class HarnessEnvironmentFaultTarget(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['action', 'modes', 'reachable', 'tool', 'writes'])
+    tool: Optional[str] = Field(default=None)
+    action: Optional[str] = Field(default=None)
+    reachable: Optional[bool] = Field(default=None)
+    writes: Optional[bool] = Field(default=None)
+    modes: Optional[List[Optional[HarnessFaultMode]]] = Field(default=None)
+    defaults: Optional[HarnessFaultDefaults] = Field(default=None)
+    bounds: Optional[HarnessFaultBounds] = Field(default=None)
 
 
 class HarnessEnvironmentOfferedEval(_Model):
@@ -3016,20 +3493,32 @@ class HarnessEnvironmentOfferedEval(_Model):
     inputs: Optional[List[Optional[HarnessEnvironmentEvalInput]]] = Field(default=None)
 
 
+class HarnessEnvironmentOrigin(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind'])
+    kind: Optional[str] = Field(default=None)
+    path: Optional[str] = Field(default=None)
+    field: Optional[str] = Field(default=None)
+    line: Optional[int] = Field(default=None)
+    sha256: Optional[str] = Field(default=None)
+
+
 class HarnessEnvironmentOverview(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'created_at', 'evaluations_count', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'agent_type', 'created_at', 'evaluations_count', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
     domain: Optional[str] = Field(default=None)
     source_kind: Optional[str] = Field(default=None)
     agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
-    status: Optional[str] = Field(default=None)  # one of: building, running, completed, failed
+    status: Optional[str] = Field(default=None)  # one of: reading, building, designing, awaiting_approval, running, completed, failed
     stage: Optional[str] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
     sub_goals_count: Optional[int] = Field(default=None)
     tools_count: Optional[int] = Field(default=None)
     runs_count: Optional[int] = Field(default=None)
+    agent_version: Optional[AgentVersionRef] = Field(default=None)
+    environment_version: Optional[EnvironmentVersionRef] = Field(default=None)
+    agent_policy: Optional[str] = Field(default=None)  # one of: follow, pinned
     last_updated: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     flows_count: Optional[int] = Field(default=None)
@@ -3086,7 +3575,7 @@ class HarnessEnvironmentRunLink(_Model):
 
 
 class HarnessEnvironmentScenario(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['instruction', 'name', 'scenario_id', 'scenario_key', 'status', 'sub_goals'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['actors', 'instruction', 'name', 'scenario_id', 'scenario_key', 'status', 'sub_goals'])
     scenario_key: Optional[str] = Field(default=None)
     scenario_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -3097,6 +3586,8 @@ class HarnessEnvironmentScenario(_Model):
     fixture: Optional[Any] = Field(default=None)
     steps: Optional[int] = Field(default=None)
     sub_goals: Optional[List[Optional[HarnessEnvironmentSubGoal]]] = Field(default=None)
+    actors: Optional[List[Optional[HarnessEnvironmentScenarioCallActor]]] = Field(default=None)
+    door_problem: Optional[HarnessEnvironmentDoorProblem] = Field(default=None)
     persona: Optional[Any] = Field(default=None)
     situation: Optional[str] = Field(default=None)
     outcome: Optional[str] = Field(default=None)
@@ -3104,8 +3595,56 @@ class HarnessEnvironmentScenario(_Model):
     call_execution_id: Optional[str] = Field(default=None)
 
 
+class HarnessEnvironmentScenarioActorAction(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['action', 'when_label'])
+    action: Optional[str] = Field(default=None)
+    arguments: Optional[Any] = Field(default=None)
+    trigger: Optional[HarnessEnvironmentCallActorTrigger] = Field(default=None)
+    when_label: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentScenarioCallActor(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name', 'role', 'side', 'when_label'])
+    id: Optional[str] = Field(default=None)
+    instruction: Optional[str] = Field(default=None)
+    knowledge: Optional[List[Optional[Any]]] = Field(default=None)
+    trigger: Optional[HarnessEnvironmentCallActorTrigger] = Field(default=None)
+    actions: Optional[List[Optional[HarnessEnvironmentScenarioActorAction]]] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    role: Optional[str] = Field(default=None)
+    channel: Optional[str] = Field(default=None)
+    side: Optional[str] = Field(default=None)  # one of: caller, world
+    effective_trigger: Optional[HarnessEnvironmentCallActorTrigger] = Field(default=None)
+    when_label: Optional[str] = Field(default=None)
+    timeout_label: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentSchemaColumn(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'type'])
+    name: Optional[str] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+    enum: Optional[List[Optional[str]]] = Field(default=None)
+    pk: Optional[bool] = Field(default=None)
+    nullable: Optional[bool] = Field(default=None)
+    references: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentSchemaTable(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['columns', 'foreign_keys', 'name', 'primary_key'])
+    name: Optional[str] = Field(default=None)
+    columns: Optional[List[Optional[HarnessEnvironmentSchemaColumn]]] = Field(default=None)
+    primary_key: Optional[List[Optional[str]]] = Field(default=None)
+    foreign_keys: Optional[List[Optional[Any]]] = Field(default=None)
+
+
+class HarnessEnvironmentSeed(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['controls', 'value'])
+    value: Optional[str] = Field(default=None)
+    controls: Optional[List[Optional[str]]] = Field(default=None)
+
+
 class HarnessEnvironmentSelectedEval(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'editable', 'id', 'inputs', 'modality', 'name', 'required_keys', 'runnable', 'source', 'tags'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'editable', 'id', 'inputs', 'modality', 'name', 'pass_threshold', 'required', 'required_keys', 'runnable', 'source', 'tags'])
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: system, custom
@@ -3119,6 +3658,8 @@ class HarnessEnvironmentSelectedEval(_Model):
     id: Optional[str] = Field(default=None)
     runnable: Optional[bool] = Field(default=None)
     editable: Optional[bool] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    pass_threshold: Optional[float] = Field(default=None)
 
 
 class HarnessEnvironmentSettings(_Model):
@@ -3130,7 +3671,7 @@ class HarnessEnvironmentSettings(_Model):
     security: Optional[Any] = Field(default=None)
     artifacts: Optional[Any] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
-    seed: Optional[int] = Field(default=None)
+    seed: Optional[str] = Field(default=None)
     enable_tool_evaluation: Optional[bool] = Field(default=None)
 
 
@@ -3147,6 +3688,8 @@ class HarnessEnvironmentStoreTable(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'rows'])
     name: Optional[str] = Field(default=None)
     rows: Optional[int] = Field(default=None)
+    internal: Optional[bool] = Field(default=None)
+    columns: Optional[List[Optional[HarnessEnvironmentSchemaColumn]]] = Field(default=None)
 
 
 class HarnessEnvironmentSubGoal(_Model):
@@ -3155,13 +3698,144 @@ class HarnessEnvironmentSubGoal(_Model):
     what: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: checkpoint, judge
     claim: Optional[str] = Field(default=None)
+    output: Optional[str] = Field(default=None)
+    overlay: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentSuggestedEval(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'inputs', 'modality', 'name', 'pass_threshold', 'required', 'required_keys', 'source', 'tags'])
+    name: Optional[str] = Field(default=None)
+    description: Optional[str] = Field(default=None)
+    source: Optional[str] = Field(default=None)  # one of: system, custom
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    required_keys: Optional[List[Optional[str]]] = Field(default=None)
+    agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
+    modality: Optional[str] = Field(default=None)  # one of: voice, text, any
+    credits_per_run: Optional[float] = Field(default=None)
+    charges_judge_tokens: Optional[bool] = Field(default=None)
+    inputs: Optional[List[Optional[HarnessEnvironmentEvalInput]]] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    pass_threshold: Optional[float] = Field(default=None)
+
+
+class HarnessEnvironmentTableField(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'type'])
+    name: Optional[str] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentToolCertification(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['availability', 'probe_mode', 'reason', 'tool'])
+    tool: Optional[str] = Field(default=None)
+    availability: Optional[str] = Field(default=None)  # one of: certified, runtime_only, rejected
+    probe_mode: Optional[str] = Field(default=None)  # one of: read_only, disposable_world, provider_sandbox, runtime_only
+    reason: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentToolStatus(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['arguments', 'description', 'effect', 'effects', 'refuses', 'requires', 'returns', 'status', 'status_label', 'tool', 'writes'])
+    tool: Optional[str] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: simulated, in_process, unsupported, unknown
+    status_label: Optional[str] = Field(default=None)
+    status_reason: Optional[str] = Field(default=None)
+    reset_between_trials: Optional[bool] = Field(default=None)
+    runs_at: Optional[str] = Field(default=None)
+    writes: Optional[bool] = Field(default=None)
+    description: Optional[str] = Field(default=None)
+    arguments: Optional[List[Optional[HarnessToolArgument]]] = Field(default=None)
+    returns: Optional[List[Optional[HarnessToolReturn]]] = Field(default=None)
+    requires: Optional[List[Optional[str]]] = Field(default=None)
+    refuses: Optional[str] = Field(default=None)
+    effect: Optional[str] = Field(default=None)  # one of: read, write, unknown
+    effects: Optional[str] = Field(default=None)
+    tables: Optional[HarnessToolTables] = Field(default=None)
+
+
+class HarnessEnvironmentWorker(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['allowed_tools', 'binding', 'display_name', 'enforcement', 'enforcement_label', 'id', 'tools', 'tools_shown'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    display_name: Optional[str] = Field(default=None)
+    tools: Optional[List[Optional[str]]] = Field(default=None)
+    allowed_tools: Optional[List[Optional[str]]] = Field(default=None)
+    tools_shown: Optional[List[Optional[str]]] = Field(default=None)
+    binding: Optional[str] = Field(default=None)  # one of: separate, shared, not_declared
+    enforcement: Optional[str] = Field(default=None)  # one of: held_at_world, not_enforced, bypassed, unknown
+    enforcement_label: Optional[str] = Field(default=None)
+    address_env: Optional[str] = Field(default=None)
+    process: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentWorld(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['personas', 'runtime', 'stores'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['personas', 'runtime', 'stores', 'tables', 'total_rows'])
     runtime: Optional[Any] = Field(default=None)
     personas: Optional[List[Optional[HarnessEnvironmentPersona]]] = Field(default=None)
     stores: Optional[List[Optional[HarnessEnvironmentStore]]] = Field(default=None)
+    tables: Optional[List[Optional[HarnessEnvironmentWorldTable]]] = Field(default=None)
+    total_rows: Optional[int] = Field(default=None)
+
+
+class HarnessEnvironmentWorldTable(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['fields_', 'name', 'rows'])
+    name: Optional[str] = Field(default=None)
+    rows: Optional[int] = Field(default=None)
+    note: Optional[str] = Field(default=None)
+    fields_: Optional[List[Optional[HarnessEnvironmentTableField]]] = Field(default=None, alias='fields')
+
+
+class HarnessFaultBounds(_Model):
+    on_call: Optional[HarnessFaultFloor] = Field(default=None)
+    delay_seconds: Optional[HarnessFaultRange] = Field(default=None)
+    status: Optional[HarnessFaultRange] = Field(default=None)
+    message: Optional[HarnessFaultLength] = Field(default=None)
+
+
+class HarnessFaultDefaults(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['delay_seconds', 'on_call', 'status'])
+    on_call: Optional[int] = Field(default=None)
+    delay_seconds: Optional[float] = Field(default=None)
+    status: Optional[int] = Field(default=None)
+
+
+class HarnessFaultFloor(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['min'])
+    min: Optional[int] = Field(default=None)
+
+
+class HarnessFaultLength(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['max_length'])
+    max_length: Optional[int] = Field(default=None)
+
+
+class HarnessFaultMode(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['fields_', 'hint', 'label', 'mode'])
+    mode: Optional[str] = Field(default=None)  # one of: timeout_before_commit, timeout_after_commit, unavailable, error, approval_required
+    hint: Optional[str] = Field(default=None)
+    approval_options: Optional[List[Optional[HarnessApprovalOption]]] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    fields_: Optional[List[Optional[str]]] = Field(default=None, alias='fields')
+
+
+class HarnessFaultRange(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['max', 'min'])
+    min: Optional[float] = Field(default=None)
+    max: Optional[float] = Field(default=None)
+
+
+class HarnessLockedVersion(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['environment_version_id', 'id', 'label', 'locked_at', 'suite_version_id', 'test', 'train'])
+    id: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    environment_version_id: Optional[str] = Field(default=None)
+    environment_label: Optional[str] = Field(default=None)
+    suite_version_id: Optional[str] = Field(default=None)
+    suite_label: Optional[str] = Field(default=None)
+    locked_at: Optional[str] = Field(default=None)
+    locked_by: Optional[HarnessVersionPerson] = Field(default=None)
+    unlocked_at: Optional[str] = Field(default=None)
+    unlocked_by: Optional[HarnessVersionPerson] = Field(default=None)
+    train: Optional[int] = Field(default=None)
+    test: Optional[int] = Field(default=None)
 
 
 class HarnessNegativeControl(_Model):
@@ -3177,6 +3851,7 @@ class HarnessNudge(_Model):
     target: Optional[str] = Field(default=None)  # one of: environment, suite
     state: Optional[str] = Field(default=None)  # one of: pending, answered_no, queued, running, applied, no_change, replaced, failed
     facts: Optional[HarnessNudgeFacts] = Field(default=None)
+    missing_values: Optional[List[Optional[str]]] = Field(default=None)
     trigger_agent_version: Optional[RunVersionLabel] = Field(default=None)
     base_agent_version: Optional[RunVersionLabel] = Field(default=None)
     base_environment_version: Optional[RunVersionLabel] = Field(default=None)
@@ -3307,6 +3982,12 @@ class HarnessProofLeak(_Model):
     excerpt: Optional[str] = Field(default=None)
 
 
+class HarnessReadinessFixReason(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
+    code: Optional[str] = Field(default=None)
+    message: Optional[str] = Field(default=None)
+
+
 class HarnessReleaseCheckResults(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['hidden_checks_kept', 'reference_passes', 'resets', 'starts', 'wrong_answer_fails'])
     starts: Optional[str] = Field(default=None)  # one of: passed, failed, pending
@@ -3342,6 +4023,7 @@ class HarnessReviewChange(_Model):
     graded: Optional[bool] = Field(default=None)
     revalidate: Optional[List[Optional[str]]] = Field(default=None)
     rows: Optional[List[Optional[Any]]] = Field(default=None)
+    source_changes: Optional[List[Optional[HarnessReviewSourceChange]]] = Field(default=None)
 
 
 class HarnessReviewCounts(_Model):
@@ -3357,6 +4039,16 @@ class HarnessReviewDraft(_Model):
     id: Optional[str] = Field(default=None)
     revision: Optional[int] = Field(default=None)
     parent_id: Optional[str] = Field(default=None)
+
+
+class HarnessReviewSourceChange(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['action', 'filename', 'rules', 'source_id'])
+    source_id: Optional[str] = Field(default=None)
+    action: Optional[str] = Field(default=None)  # one of: added, removed
+    filename: Optional[str] = Field(default=None)
+    role: Optional[str] = Field(default=None)
+    rows: Optional[int] = Field(default=None)
+    rules: Optional[List[Optional[str]]] = Field(default=None)
 
 
 class HarnessRunCreateResponse(_Model):
@@ -3391,6 +4083,8 @@ class HarnessRunPinnedVersions(_Model):
     agent: Optional[RunVersionLabel] = Field(default=None)
     environment: Optional[RunVersionLabel] = Field(default=None)
     suite: Optional[RunVersionLabel] = Field(default=None)
+    split: Optional[str] = Field(default=None)  # one of: train, test
+    locked_version: Optional[RunLockedVersionLabel] = Field(default=None)
 
 
 class HarnessRunPlan(_Model):
@@ -3402,6 +4096,7 @@ class HarnessRunPlan(_Model):
     runnable: Optional[bool] = Field(default=None)
     blocked_code: Optional[str] = Field(default=None)  # one of: production_only
     held_back: Optional[int] = Field(default=None)
+    scenario_keys: Optional[List[Optional[str]]] = Field(default=None)
 
 
 class HarnessRunReadinessSelection(_Model):
@@ -3417,7 +4112,12 @@ class HarnessRunReadinessSelection(_Model):
 
 
 class HarnessRunSummary(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'run_test_id', 'run_test_name', 'status', 'test_execution_id'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'run_test_id', 'run_test_name', 'status', 'test_execution_id', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    trials_passed: Optional[int] = Field(default=None)
+    trials_evaluated: Optional[int] = Field(default=None)
+    trials_inconclusive: Optional[int] = Field(default=None)
+    trials_excluded_not_comparable: Optional[int] = Field(default=None)
+    trial_pass_rate: Optional[float] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: environment, simulate
     test_execution_id: Optional[str] = Field(default=None)
     run_test_id: Optional[str] = Field(default=None)
@@ -3426,9 +4126,17 @@ class HarnessRunSummary(_Model):
     status: Optional[str] = Field(default=None)
     environment: Optional[RunEnvironmentRef] = Field(default=None)
     agent_version: Optional[AgentVersionRef] = Field(default=None)
+    environment_version: Optional[EnvironmentVersionRef] = Field(default=None)
+    partial: Optional[bool] = Field(default=None)
     outcome_passed: Optional[int] = Field(default=None)
     outcome_failed: Optional[int] = Field(default=None)
+    outcome_errored: Optional[int] = Field(default=None)
     outcome_skipped: Optional[int] = Field(default=None)
+    outcome_cancelled: Optional[int] = Field(default=None)
+    outcome_no_score: Optional[int] = Field(default=None)
+    outcome_status: Optional[str] = Field(default=None)  # one of: running, cancelled, passed, failed, no_score
+    pass_rate: Optional[int] = Field(default=None)
+    scored: Optional[int] = Field(default=None)
     started_at: Optional[str] = Field(default=None)
     completed_at: Optional[str] = Field(default=None)
 
@@ -3583,6 +4291,33 @@ class HarnessSuiteMember(_Model):
     number: Optional[int] = Field(default=None)
     name: Optional[str] = Field(default=None)
     use_case: Optional[str] = Field(default=None)
+    issue_cluster_id: Optional[str] = Field(default=None)
+    issue_project_id: Optional[str] = Field(default=None)
+
+
+class HarnessToolArgument(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name'])
+    name: Optional[str] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+    unit: Optional[str] = Field(default=None)
+    values: Optional[List[Optional[Any]]] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    min: Optional[float] = Field(default=None)
+    max: Optional[float] = Field(default=None)
+
+
+class HarnessToolReturn(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'name'])
+    name: Optional[str] = Field(default=None)
+    kind: Optional[str] = Field(default=None)
+
+
+class HarnessToolTables(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['changed', 'label', 'read', 'recorded'])
+    recorded: Optional[bool] = Field(default=None)
+    read: Optional[List[Optional[str]]] = Field(default=None)
+    changed: Optional[List[Optional[str]]] = Field(default=None)
+    label: Optional[str] = Field(default=None)
 
 
 class HarnessValidationError(_Model):
@@ -3639,10 +4374,11 @@ class HarnessVersionPerson(_Model):
 
 
 class HarnessVersions(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent', 'environment', 'suite'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent', 'environment', 'locked_versions', 'suite'])
     agent: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
     environment: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
     suite: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
+    locked_versions: Optional[List[Optional[HarnessLockedVersion]]] = Field(default=None)
 
 
 class HarnessWorldAction(_Model):
@@ -3792,12 +4528,10 @@ class LocalFileDatasetCreateStartedResult(_Model):
     estimated_columns: Optional[int] = Field(default=None)
 
 
-class ModelHubPaginatedResponse(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['count', 'results'])
-    count: Optional[int] = Field(default=None)
-    next: Optional[str] = Field(default=None)
-    previous: Optional[str] = Field(default=None)
-    results: Optional[List[Optional[Any]]] = Field(default=None)
+class MetricObservationCondition(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['operator', 'value'])
+    operator: Optional[str] = Field(default=None)  # one of: eq, ne, lt, lte, gt, gte
+    value: Optional[Any] = Field(default=None)
 
 
 class ModelHubSuccessMessageResult(_Model):
@@ -3805,11 +4539,50 @@ class ModelHubSuccessMessageResult(_Model):
     success: Optional[str] = Field(default=None)
 
 
+class ModelListEntry(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['model_name', 'type'])
+    model_name: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    author: Optional[str] = Field(default=None)
+    version: Optional[str] = Field(default=None)
+    question_types: Optional[List[Optional[str]]] = Field(default=None)
+    min_choices: Optional[int] = Field(default=None)
+    max_choices: Optional[int] = Field(default=None)
+    max_state_bytes: Optional[int] = Field(default=None)
+    notice: Optional[str] = Field(default=None)
+    unavailable_reason: Optional[str] = Field(default=None)
+    connections: Optional[List[Optional[DecisionConnection]]] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+    providers: Optional[str] = Field(default=None)
+    is_available: Optional[bool] = Field(default=None)
+    logo_url: Optional[str] = Field(default=None)
+    best_for: Optional[Any] = Field(default=None)
+    use_case: Optional[Any] = Field(default=None)
+    cutoff: Optional[Any] = Field(default=None)
+    rate_limits: Optional[Any] = Field(default=None)
+    latency: Optional[Any] = Field(default=None)
+    pricing: Optional[Any] = Field(default=None)
+
+
+class ModelListResponse(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['count', 'results'])
+    count: Optional[int] = Field(default=None)
+    next: Optional[str] = Field(default=None)
+    previous: Optional[str] = Field(default=None)
+    results: Optional[List[Optional[ModelListEntry]]] = Field(default=None)
+
+
 class ObservationSpanDetailResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['observation_span'])
     observation_span: Optional[Any] = Field(default=None)
     evals_metrics: Optional[Any] = Field(default=None)
     enrichment: Optional[Any] = Field(default=None)
+
+
+class ObserveProjectRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
 
 
 class OptimizationsCreateResult(_Model):
@@ -3926,6 +4699,7 @@ class ProjectDetailResult(_Model):
     config: Optional[Any] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: demo, prototype, simulator
     session_config: Optional[Any] = Field(default=None)
+    sampling_contact_attribute: Optional[str] = Field(default=None)
     tags: Optional[Any] = Field(default=None)
     sampling_rate: Optional[float] = Field(default=None)
 
@@ -4289,6 +5063,25 @@ class RunEnvironmentRef(_Model):
     name: Optional[str] = Field(default=None)
 
 
+class RunLockedVersionLabel(_Model):
+    id: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    locked: Optional[bool] = Field(default=None)
+
+
+class RunStop(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['check_window_minutes', 'cleanup_grace_minutes', 'kind', 'requested_at', 'status'])
+    status: Optional[str] = Field(default=None)  # one of: requested, confirmed, unconfirmed, cleanup_failed
+    kind: Optional[str] = Field(default=None)  # one of: sandbox, provider, endpoint
+    provider: Optional[str] = Field(default=None)
+    requested_at: Optional[str] = Field(default=None)
+    confirmed_at: Optional[str] = Field(default=None)
+    confirmed_by: Optional[str] = Field(default=None)  # one of: sandbox_absent, provider_call_ended, cleanup_failed, provider_call_open, provider_unchecked, unchecked_no_key, unchecked_key_rejected, unchecked_no_target, unchecked_no_calls, unchecked_too_many_calls
+    reason: Optional[str] = Field(default=None)  # one of: no_key, key_rejected, no_target, no_calls, too_many_calls
+    check_window_minutes: Optional[int] = Field(default=None)
+    cleanup_grace_minutes: Optional[int] = Field(default=None)
+
+
 class RunTestExecutionResponse(_Model):
     message: Optional[str] = Field(default=None)
     execution_id: Optional[str] = Field(default=None)
@@ -4426,6 +5219,54 @@ class SQLResult(_Model):
     page_row_count: Optional[int] = Field(default=None)
     previewed: Optional[bool] = Field(default=None)
     retrieval_note: Optional[str] = Field(default=None)
+
+
+class SamplingAttribute(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['key'])
+    source: Optional[str] = Field(default=None)  # one of: span, resource, metadata
+    key: Optional[str] = Field(default=None)
+
+
+class SamplingPolicy(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['sampling_unit', 'version'])
+    attribute_semantics: Optional[str] = Field(default=None)  # one of: overflow-v1
+    version: Optional[int] = Field(default=None)
+    sampling_unit: Optional[str] = Field(default=None)  # one of: span, trace, session, user, attribute
+    unit_attribute: Optional[SamplingAttribute] = Field(default=None)
+    missing_id: Optional[str] = Field(default=None)  # one of: exclude, row
+    mode: Optional[str] = Field(default=None)  # one of: closed, live
+    window: Optional[SamplingWindow] = Field(default=None)
+    strata: Optional[List[Optional[SamplingRule]]] = Field(default=None)
+    group_by: Optional[List[Optional[SamplingAttribute]]] = Field(default=None)
+    default: Optional[SamplingRule] = Field(default=None)
+    cell_quotas: Optional[Any] = Field(default=None)
+    coordination: Optional[str] = Field(default=None)  # one of: independent, project
+    panel: Optional[str] = Field(default=None)
+    prn_start: Optional[float] = Field(default=None)
+
+
+class SamplingPredicate(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['key'])
+    source: Optional[str] = Field(default=None)  # one of: span, resource, metadata
+    key: Optional[str] = Field(default=None)
+    op: Optional[str] = Field(default=None)  # one of: in, not_in, exists, missing, gt, gte, lt, lte
+    values: Optional[List[Optional[Any]]] = Field(default=None)
+
+
+class SamplingRule(_Model):
+    name: Optional[str] = Field(default=None)
+    filters: Optional[List[Optional[SamplingPredicate]]] = Field(default=None)
+    rate: Optional[float] = Field(default=None)
+    target_n: Optional[int] = Field(default=None)
+    min_n: Optional[int] = Field(default=None)
+    max_n: Optional[int] = Field(default=None)
+    rare_below: Optional[int] = Field(default=None)
+
+
+class SamplingWindow(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['start'])
+    start: Optional[str] = Field(default=None)
+    end: Optional[str] = Field(default=None)
 
 
 class ScenarioDetailResponse(_Model):
@@ -4956,14 +5797,16 @@ class StoredAgent(_Model):
     gaps: Optional[List[Optional[str]]] = Field(default=None)
     instrumentation: Optional[str] = Field(default=None)
     setup_hash: Optional[str] = Field(default=None)
+    extension: Optional[StoredExtension] = Field(default=None)
 
 
 class StoredAgentResponse(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['sdk_version', 'setup_stale', 'stored_at'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['origin', 'sdk_version', 'setup_stale', 'stored_at'])
     agent: Optional[StoredAgent] = Field(default=None)
     sdk_version: Optional[str] = Field(default=None)
     stored_at: Optional[str] = Field(default=None)
     setup_stale: Optional[bool] = Field(default=None)
+    origin: Optional[str] = Field(default=None)  # one of: build, reading
 
 
 class StoredBehaviourUnit(_Model):
@@ -4975,6 +5818,19 @@ class StoredBehaviourUnit(_Model):
     transitions: Optional[List[Optional[str]]] = Field(default=None)
 
 
+class StoredExtension(_Model):
+    framework: Optional[StoredFramework] = Field(default=None)
+    source: Optional[StoredSourceEcho] = Field(default=None)
+    model_source: Optional[StoredModelSource] = Field(default=None)
+
+
+class StoredFramework(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name'])
+    name: Optional[str] = Field(default=None)
+    version: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+
+
 class StoredModel(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name'])
     provider: Optional[str] = Field(default=None)
@@ -4983,11 +5839,22 @@ class StoredModel(_Model):
     max_tokens: Optional[int] = Field(default=None)
 
 
+class StoredModelSource(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['setting'])
+    setting: Optional[str] = Field(default=None)
+    path: Optional[str] = Field(default=None)
+    line: Optional[int] = Field(default=None)
+
+
 class StoredProviderRef(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'provider'])
     provider: Optional[str] = Field(default=None)
     id: Optional[str] = Field(default=None)
     version: Optional[str] = Field(default=None)
+
+
+class StoredSourceEcho(_Model):
+    subfolder: Optional[str] = Field(default=None)
 
 
 class StoredTelephony(_Model):
@@ -5069,6 +5936,12 @@ class TestExecutionDebugAnalysisResponse(_Model):
 
 
 class TestExecutionItemResponse(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    trials_passed: Optional[int] = Field(default=None)
+    trials_evaluated: Optional[int] = Field(default=None)
+    trials_inconclusive: Optional[int] = Field(default=None)
+    trials_excluded_not_comparable: Optional[int] = Field(default=None)
+    trial_pass_rate: Optional[float] = Field(default=None)
     id: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)
     scenarios: Optional[str] = Field(default=None)
@@ -5097,11 +5970,20 @@ class TestExecutionItemResponse(_Model):
     completed_at: Optional[str] = Field(default=None)
     outcome_passed: Optional[int] = Field(default=None)
     outcome_failed: Optional[int] = Field(default=None)
+    outcome_errored: Optional[int] = Field(default=None)
     outcome_skipped: Optional[int] = Field(default=None)
+    outcome_cancelled: Optional[int] = Field(default=None)
+    outcome_no_score: Optional[int] = Field(default=None)
+    outcome_status: Optional[str] = Field(default=None)  # one of: running, cancelled, passed, failed, no_score
+    pass_rate: Optional[int] = Field(default=None)
+    scored: Optional[int] = Field(default=None)
     environment_version: Optional[RunVersionLabel] = Field(default=None)
     suite_version: Optional[RunVersionLabel] = Field(default=None)
     pinned_agent_version: Optional[RunVersionLabel] = Field(default=None)
     agent_differs: Optional[bool] = Field(default=None)
+    stop: Optional[RunStop] = Field(default=None)
+    split: Optional[str] = Field(default=None)  # one of: train, test
+    locked_version: Optional[RunLockedVersionLabel] = Field(default=None)
 
 
 class TraceDetailResult(_Model):
@@ -5109,6 +5991,8 @@ class TraceDetailResult(_Model):
     trace: Optional[Any] = Field(default=None)
     observation_spans: Optional[List[Optional[TraceDetailSpan]]] = Field(default=None)
     summary: Optional[Any] = Field(default=None)
+    cost_coverage: Optional[CostCoverage] = Field(default=None)
+    capture_coverage: Optional[CaptureCoverage] = Field(default=None)
     graph: Optional[Any] = Field(default=None)
 
 
@@ -5171,6 +6055,7 @@ class TraceObserveColumnConfig(_Model):
 
 class TraceObserveListMetadata(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['total_rows'])
+    skill_links_exist: Optional[bool] = Field(default=None)
     total_rows: Optional[int] = Field(default=None)
     total_rows_exact: Optional[int] = Field(default=None)
     total_rows_is_lower_bound: Optional[bool] = Field(default=None)
@@ -5193,6 +6078,7 @@ class TraceObserveListMetadata(_Model):
 
 class TraceObserveListResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['config', 'table'])
+    trace_capture_coverage: Optional[Any] = Field(default=None)
     metadata: Optional[TraceObserveListMetadata] = Field(default=None)
     table: Optional[List[Optional[Any]]] = Field(default=None)
     config: Optional[List[Optional[TraceObserveColumnConfig]]] = Field(default=None)
@@ -5208,12 +6094,15 @@ class TracePreview(_Model):
 class TraceSessionDetailResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['next', 'response', 'session_metadata'])
     session_metadata: Optional[Any] = Field(default=None)
+    cost_coverage: Optional[CostCoverage] = Field(default=None)
+    capture_coverage: Optional[CaptureCoverage] = Field(default=None)
     response: Optional[List[Optional[Any]]] = Field(default=None)
     next: Optional[bool] = Field(default=None)
 
 
 class TraceSessionListMetadata(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['total_rows'])
+    skill_links_exist: Optional[bool] = Field(default=None)
     total_rows: Optional[int] = Field(default=None)
     total_rows_exact: Optional[int] = Field(default=None)
     total_rows_is_lower_bound: Optional[bool] = Field(default=None)
@@ -5237,6 +6126,7 @@ class TraceSessionListMetadata(_Model):
 
 class TraceSessionListResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['config', 'table'])
+    trace_capture_coverage: Optional[Any] = Field(default=None)
     metadata: Optional[TraceSessionListMetadata] = Field(default=None)
     table: Optional[List[Optional[TraceSessionTableRow]]] = Field(default=None)
     config: Optional[List[Optional[TraceObserveColumnConfig]]] = Field(default=None)
@@ -5251,6 +6141,8 @@ class TraceSessionTableRow(_Model):
     created_at: Optional[str] = Field(default=None)
     duration: Optional[float] = Field(default=None)
     total_cost: Optional[float] = Field(default=None)
+    cost_coverage: Optional[CostCoverage] = Field(default=None)
+    capture_coverage: Optional[CaptureCoverage] = Field(default=None)
     total_tokens: Optional[int] = Field(default=None)
     total_traces_count: Optional[int] = Field(default=None)
     first_message: Optional[Any] = Field(default=None)
@@ -5371,7 +6263,7 @@ class UserAlertMonitorListItem(_Model):
     updated_at: Optional[str] = Field(default=None)
     metric_type: Optional[str] = Field(default=None)
     filters: Optional[Any] = Field(default=None)
-    status: Optional[str] = Field(default=None)  # one of: triggered, healthy
+    status: Optional[str] = Field(default=None)  # one of: triggered, healthy, needs_project
     no_of_alerts: Optional[int] = Field(default=None)
     last_triggered: Optional[str] = Field(default=None)
     is_mute: Optional[bool] = Field(default=None)
@@ -5524,10 +6416,12 @@ class _EvalTaskListRowResponse(_Model):
     project_name: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)
     run_type: Optional[str] = Field(default=None)
+    row_type: Optional[str] = Field(default=None)
     filters_applied: Optional[Any] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     evals_applied: Optional[List[Optional[str]]] = Field(default=None)
     sampling_rate: Optional[float] = Field(default=None)
+    sampling_policy: Optional[EvalTaskDetailsSamplingPolicy] = Field(default=None)
     last_run: Optional[str] = Field(default=None)
 
 
@@ -5592,10 +6486,13 @@ AgentFixVerdict.model_rebuild()
 AgentFixVerdictTier.model_rebuild()
 AgentFixVerdictTierPart.model_rebuild()
 AgentFlowGraph.model_rebuild()
+AgentFoundCheck.model_rebuild()
 AgentRunsResponse.model_rebuild()
+AgentVersionCheckFailure.model_rebuild()
 AgentVersionCreateResponse.model_rebuild()
 AgentVersionRef.model_rebuild()
 AgentVersionResponse.model_rebuild()
+AgentVersionSource.model_rebuild()
 AgentccRequestLog.model_rebuild()
 AgentccSession.model_rebuild()
 AnnotationQueue.model_rebuild()
@@ -5613,8 +6510,10 @@ CallWorkerRound.model_rebuild()
 CallWorkerStep.model_rebuild()
 CallWorkerTurn.model_rebuild()
 CallWorkersResponse.model_rebuild()
+CaptureCoverage.model_rebuild()
 Cleanup.model_rebuild()
 Column.model_rebuild()
+CostCoverage.model_rebuild()
 CustomEvalConfig.model_rebuild()
 Dashboard.model_rebuild()
 DashboardDetail.model_rebuild()
@@ -5656,6 +6555,15 @@ DebugAnalysisGoal.model_rebuild()
 DebugAnalysisReport.model_rebuild()
 DebugAnalysisSummary.model_rebuild()
 DebugAnalysisWay.model_rebuild()
+DecisionConnection.model_rebuild()
+DerivedMetricDashboardContext.model_rebuild()
+DerivedMetricFilter.model_rebuild()
+DerivedMetricFrozenRecipe.model_rebuild()
+DerivedMetricInput.model_rebuild()
+DerivedMetricResult.model_rebuild()
+DerivedMetricSavedRunContext.model_rebuild()
+DerivedMetricUncertainty.model_rebuild()
+EnvironmentVersionRef.model_rebuild()
 ErrorName.model_rebuild()
 EvalConfigResponse.model_rebuild()
 EvalExecutionResponseResult.model_rebuild()
@@ -5666,6 +6574,7 @@ EvalRollupEval.model_rebuild()
 EvalRollupSpan.model_rebuild()
 EvalTask.model_rebuild()
 EvalTaskCreateResult.model_rebuild()
+EvalTaskDetailsSamplingPolicy.model_rebuild()
 EvalTaskMessageResult.model_rebuild()
 EvalTaskUpdateResult.model_rebuild()
 EvalTemplateChartPoint.model_rebuild()
@@ -5702,6 +6611,7 @@ ExperimentListV2.model_rebuild()
 FailedRerunItem.model_rebuild()
 FailurePlacement.model_rebuild()
 FeedDetailCore.model_rebuild()
+FeedEscalation.model_rebuild()
 FeedListResponse.model_rebuild()
 FeedListRow.model_rebuild()
 GatewayConfigProvider.model_rebuild()
@@ -5742,7 +6652,9 @@ HarnessActorUnresolved.model_rebuild()
 HarnessActorUpload.model_rebuild()
 HarnessActorValidation.model_rebuild()
 HarnessActorView.model_rebuild()
+HarnessActorWritten.model_rebuild()
 HarnessAgentCredentialsResponse.model_rebuild()
+HarnessApprovalOption.model_rebuild()
 HarnessBlockedScenario.model_rebuild()
 HarnessBlockedTool.model_rebuild()
 HarnessCandidates.model_rebuild()
@@ -5761,7 +6673,12 @@ HarnessCapabilityDroppedCase.model_rebuild()
 HarnessCapabilityEvidence.model_rebuild()
 HarnessCapabilityExcluded.model_rebuild()
 HarnessCapabilityFix.model_rebuild()
+HarnessCapabilityFixAction.model_rebuild()
+HarnessCapabilityFixGroup.model_rebuild()
+HarnessCapabilityFixGroups.model_rebuild()
+HarnessCapabilityFixProgress.model_rebuild()
 HarnessCapabilityFixRecheck.model_rebuild()
+HarnessCapabilityFixResult.model_rebuild()
 HarnessCapabilityGrading.model_rebuild()
 HarnessCapabilityHeldBy.model_rebuild()
 HarnessCapabilityNotGradable.model_rebuild()
@@ -5773,11 +6690,22 @@ HarnessCapabilitySelectionRow.model_rebuild()
 HarnessCapabilityTarget.model_rebuild()
 HarnessCertifiedPairing.model_rebuild()
 HarnessCertifiedPairingPage.model_rebuild()
+HarnessComposition.model_rebuild()
+HarnessCompositionAgent.model_rebuild()
+HarnessCompositionBinding.model_rebuild()
+HarnessCompositionProof.model_rebuild()
+HarnessCompositionRelease.model_rebuild()
+HarnessCompositionRule.model_rebuild()
+HarnessCompositionScenario.model_rebuild()
+HarnessCompositionSuite.model_rebuild()
 HarnessControlStep.model_rebuild()
+HarnessConversationBlockingInput.model_rebuild()
 HarnessConversationEventRead.model_rebuild()
+HarnessConversationHistory.model_rebuild()
 HarnessConversationMessage.model_rebuild()
 HarnessConversationRead.model_rebuild()
 HarnessConversationRuntime.model_rebuild()
+HarnessConversationWindow.model_rebuild()
 HarnessDraftItem.model_rebuild()
 HarnessDraftReview.model_rebuild()
 HarnessDraftSaveResponse.model_rebuild()
@@ -5785,18 +6713,27 @@ HarnessDraftValidateResponse.model_rebuild()
 HarnessDraftValidation.model_rebuild()
 HarnessDrafts.model_rebuild()
 HarnessEnvironment.model_rebuild()
+HarnessEnvironmentActor.model_rebuild()
 HarnessEnvironmentAgent.model_rebuild()
+HarnessEnvironmentAgentRef.model_rebuild()
 HarnessEnvironmentAgentSettings.model_rebuild()
 HarnessEnvironmentAmendment.model_rebuild()
+HarnessEnvironmentAmendmentDetail.model_rebuild()
 HarnessEnvironmentAvailableEvals.model_rebuild()
+HarnessEnvironmentCallActor.model_rebuild()
+HarnessEnvironmentCallActorTrigger.model_rebuild()
 HarnessEnvironmentCatalogueSubGoal.model_rebuild()
 HarnessEnvironmentContract.model_rebuild()
+HarnessEnvironmentContractItem.model_rebuild()
 HarnessEnvironmentCredentialFile.model_rebuild()
 HarnessEnvironmentDetail.model_rebuild()
+HarnessEnvironmentDoorProblem.model_rebuild()
 HarnessEnvironmentEndConditions.model_rebuild()
 HarnessEnvironmentEvalInput.model_rebuild()
 HarnessEnvironmentEvaluations.model_rebuild()
+HarnessEnvironmentFaultTarget.model_rebuild()
 HarnessEnvironmentOfferedEval.model_rebuild()
+HarnessEnvironmentOrigin.model_rebuild()
 HarnessEnvironmentOverview.model_rebuild()
 HarnessEnvironmentPersona.model_rebuild()
 HarnessEnvironmentProvenance.model_rebuild()
@@ -5805,12 +6742,30 @@ HarnessEnvironmentRunEvaluationQueued.model_rebuild()
 HarnessEnvironmentRunEvaluationsQueued.model_rebuild()
 HarnessEnvironmentRunLink.model_rebuild()
 HarnessEnvironmentScenario.model_rebuild()
+HarnessEnvironmentScenarioActorAction.model_rebuild()
+HarnessEnvironmentScenarioCallActor.model_rebuild()
+HarnessEnvironmentSchemaColumn.model_rebuild()
+HarnessEnvironmentSchemaTable.model_rebuild()
+HarnessEnvironmentSeed.model_rebuild()
 HarnessEnvironmentSelectedEval.model_rebuild()
 HarnessEnvironmentSettings.model_rebuild()
 HarnessEnvironmentStore.model_rebuild()
 HarnessEnvironmentStoreTable.model_rebuild()
 HarnessEnvironmentSubGoal.model_rebuild()
+HarnessEnvironmentSuggestedEval.model_rebuild()
+HarnessEnvironmentTableField.model_rebuild()
+HarnessEnvironmentToolCertification.model_rebuild()
+HarnessEnvironmentToolStatus.model_rebuild()
+HarnessEnvironmentWorker.model_rebuild()
 HarnessEnvironmentWorld.model_rebuild()
+HarnessEnvironmentWorldTable.model_rebuild()
+HarnessFaultBounds.model_rebuild()
+HarnessFaultDefaults.model_rebuild()
+HarnessFaultFloor.model_rebuild()
+HarnessFaultLength.model_rebuild()
+HarnessFaultMode.model_rebuild()
+HarnessFaultRange.model_rebuild()
+HarnessLockedVersion.model_rebuild()
 HarnessNegativeControl.model_rebuild()
 HarnessNudge.model_rebuild()
 HarnessNudgeError.model_rebuild()
@@ -5825,11 +6780,13 @@ HarnessPreflightCredentials.model_rebuild()
 HarnessPreflightResponse.model_rebuild()
 HarnessProofControl.model_rebuild()
 HarnessProofLeak.model_rebuild()
+HarnessReadinessFixReason.model_rebuild()
 HarnessReleaseCheckResults.model_rebuild()
 HarnessReleaseChecks.model_rebuild()
 HarnessReviewChange.model_rebuild()
 HarnessReviewCounts.model_rebuild()
 HarnessReviewDraft.model_rebuild()
+HarnessReviewSourceChange.model_rebuild()
 HarnessRunCreateResponse.model_rebuild()
 HarnessRunHeldBack.model_rebuild()
 HarnessRunPinnedVersions.model_rebuild()
@@ -5852,6 +6809,9 @@ HarnessSourceChanges.model_rebuild()
 HarnessSourceUploadResponse.model_rebuild()
 HarnessSourceView.model_rebuild()
 HarnessSuiteMember.model_rebuild()
+HarnessToolArgument.model_rebuild()
+HarnessToolReturn.model_rebuild()
+HarnessToolTables.model_rebuild()
 HarnessValidationError.model_rebuild()
 HarnessVersion.model_rebuild()
 HarnessVersionDiff.model_rebuild()
@@ -5875,9 +6835,12 @@ LegacyKnowledgeBaseTableRow.model_rebuild()
 LoadAgent.model_rebuild()
 LoadProject.model_rebuild()
 LocalFileDatasetCreateStartedResult.model_rebuild()
-ModelHubPaginatedResponse.model_rebuild()
+MetricObservationCondition.model_rebuild()
 ModelHubSuccessMessageResult.model_rebuild()
+ModelListEntry.model_rebuild()
+ModelListResponse.model_rebuild()
 ObservationSpanDetailResult.model_rebuild()
+ObserveProjectRef.model_rebuild()
 OptimizationsCreateResult.model_rebuild()
 Organization.model_rebuild()
 OverviewResponse.model_rebuild()
@@ -5922,6 +6885,8 @@ RcaTrailStep.model_rebuild()
 RepresentativeTrace.model_rebuild()
 RerunCallsResponse.model_rebuild()
 RunEnvironmentRef.model_rebuild()
+RunLockedVersionLabel.model_rebuild()
+RunStop.model_rebuild()
 RunTestExecutionResponse.model_rebuild()
 RunTestResponse.model_rebuild()
 RunVersionLabel.model_rebuild()
@@ -5932,6 +6897,11 @@ SQLDataset.model_rebuild()
 SQLExample.model_rebuild()
 SQLExecution.model_rebuild()
 SQLResult.model_rebuild()
+SamplingAttribute.model_rebuild()
+SamplingPolicy.model_rebuild()
+SamplingPredicate.model_rebuild()
+SamplingRule.model_rebuild()
+SamplingWindow.model_rebuild()
 ScenarioDetailResponse.model_rebuild()
 ScenarioEditResponse.model_rebuild()
 ScenarioPromptItem.model_rebuild()
@@ -5978,8 +6948,12 @@ SpanObserveListResult.model_rebuild()
 StoredAgent.model_rebuild()
 StoredAgentResponse.model_rebuild()
 StoredBehaviourUnit.model_rebuild()
+StoredExtension.model_rebuild()
+StoredFramework.model_rebuild()
 StoredModel.model_rebuild()
+StoredModelSource.model_rebuild()
 StoredProviderRef.model_rebuild()
+StoredSourceEcho.model_rebuild()
 StoredTelephony.model_rebuild()
 StoredTool.model_rebuild()
 StoredToolEndpoint.model_rebuild()
@@ -6089,10 +7063,13 @@ __all__ = [
     'AgentFixVerdictTier',
     'AgentFixVerdictTierPart',
     'AgentFlowGraph',
+    'AgentFoundCheck',
     'AgentRunsResponse',
+    'AgentVersionCheckFailure',
     'AgentVersionCreateResponse',
     'AgentVersionRef',
     'AgentVersionResponse',
+    'AgentVersionSource',
     'AgentccRequestLog',
     'AgentccSession',
     'AnnotationQueue',
@@ -6110,8 +7087,10 @@ __all__ = [
     'CallWorkerStep',
     'CallWorkerTurn',
     'CallWorkersResponse',
+    'CaptureCoverage',
     'Cleanup',
     'Column',
+    'CostCoverage',
     'CustomEvalConfig',
     'Dashboard',
     'DashboardDetail',
@@ -6153,6 +7132,15 @@ __all__ = [
     'DebugAnalysisReport',
     'DebugAnalysisSummary',
     'DebugAnalysisWay',
+    'DecisionConnection',
+    'DerivedMetricDashboardContext',
+    'DerivedMetricFilter',
+    'DerivedMetricFrozenRecipe',
+    'DerivedMetricInput',
+    'DerivedMetricResult',
+    'DerivedMetricSavedRunContext',
+    'DerivedMetricUncertainty',
+    'EnvironmentVersionRef',
     'ErrorName',
     'EvalConfigResponse',
     'EvalExecutionResponseResult',
@@ -6163,6 +7151,7 @@ __all__ = [
     'EvalRollupSpan',
     'EvalTask',
     'EvalTaskCreateResult',
+    'EvalTaskDetailsSamplingPolicy',
     'EvalTaskMessageResult',
     'EvalTaskUpdateResult',
     'EvalTemplateChartPoint',
@@ -6199,6 +7188,7 @@ __all__ = [
     'FailedRerunItem',
     'FailurePlacement',
     'FeedDetailCore',
+    'FeedEscalation',
     'FeedListResponse',
     'FeedListRow',
     'GatewayConfigProvider',
@@ -6239,7 +7229,9 @@ __all__ = [
     'HarnessActorUpload',
     'HarnessActorValidation',
     'HarnessActorView',
+    'HarnessActorWritten',
     'HarnessAgentCredentialsResponse',
+    'HarnessApprovalOption',
     'HarnessBlockedScenario',
     'HarnessBlockedTool',
     'HarnessCandidates',
@@ -6258,7 +7250,12 @@ __all__ = [
     'HarnessCapabilityEvidence',
     'HarnessCapabilityExcluded',
     'HarnessCapabilityFix',
+    'HarnessCapabilityFixAction',
+    'HarnessCapabilityFixGroup',
+    'HarnessCapabilityFixGroups',
+    'HarnessCapabilityFixProgress',
     'HarnessCapabilityFixRecheck',
+    'HarnessCapabilityFixResult',
     'HarnessCapabilityGrading',
     'HarnessCapabilityHeldBy',
     'HarnessCapabilityNotGradable',
@@ -6270,11 +7267,22 @@ __all__ = [
     'HarnessCapabilityTarget',
     'HarnessCertifiedPairing',
     'HarnessCertifiedPairingPage',
+    'HarnessComposition',
+    'HarnessCompositionAgent',
+    'HarnessCompositionBinding',
+    'HarnessCompositionProof',
+    'HarnessCompositionRelease',
+    'HarnessCompositionRule',
+    'HarnessCompositionScenario',
+    'HarnessCompositionSuite',
     'HarnessControlStep',
+    'HarnessConversationBlockingInput',
     'HarnessConversationEventRead',
+    'HarnessConversationHistory',
     'HarnessConversationMessage',
     'HarnessConversationRead',
     'HarnessConversationRuntime',
+    'HarnessConversationWindow',
     'HarnessDraftItem',
     'HarnessDraftReview',
     'HarnessDraftSaveResponse',
@@ -6282,18 +7290,27 @@ __all__ = [
     'HarnessDraftValidation',
     'HarnessDrafts',
     'HarnessEnvironment',
+    'HarnessEnvironmentActor',
     'HarnessEnvironmentAgent',
+    'HarnessEnvironmentAgentRef',
     'HarnessEnvironmentAgentSettings',
     'HarnessEnvironmentAmendment',
+    'HarnessEnvironmentAmendmentDetail',
     'HarnessEnvironmentAvailableEvals',
+    'HarnessEnvironmentCallActor',
+    'HarnessEnvironmentCallActorTrigger',
     'HarnessEnvironmentCatalogueSubGoal',
     'HarnessEnvironmentContract',
+    'HarnessEnvironmentContractItem',
     'HarnessEnvironmentCredentialFile',
     'HarnessEnvironmentDetail',
+    'HarnessEnvironmentDoorProblem',
     'HarnessEnvironmentEndConditions',
     'HarnessEnvironmentEvalInput',
     'HarnessEnvironmentEvaluations',
+    'HarnessEnvironmentFaultTarget',
     'HarnessEnvironmentOfferedEval',
+    'HarnessEnvironmentOrigin',
     'HarnessEnvironmentOverview',
     'HarnessEnvironmentPersona',
     'HarnessEnvironmentProvenance',
@@ -6302,12 +7319,30 @@ __all__ = [
     'HarnessEnvironmentRunEvaluationsQueued',
     'HarnessEnvironmentRunLink',
     'HarnessEnvironmentScenario',
+    'HarnessEnvironmentScenarioActorAction',
+    'HarnessEnvironmentScenarioCallActor',
+    'HarnessEnvironmentSchemaColumn',
+    'HarnessEnvironmentSchemaTable',
+    'HarnessEnvironmentSeed',
     'HarnessEnvironmentSelectedEval',
     'HarnessEnvironmentSettings',
     'HarnessEnvironmentStore',
     'HarnessEnvironmentStoreTable',
     'HarnessEnvironmentSubGoal',
+    'HarnessEnvironmentSuggestedEval',
+    'HarnessEnvironmentTableField',
+    'HarnessEnvironmentToolCertification',
+    'HarnessEnvironmentToolStatus',
+    'HarnessEnvironmentWorker',
     'HarnessEnvironmentWorld',
+    'HarnessEnvironmentWorldTable',
+    'HarnessFaultBounds',
+    'HarnessFaultDefaults',
+    'HarnessFaultFloor',
+    'HarnessFaultLength',
+    'HarnessFaultMode',
+    'HarnessFaultRange',
+    'HarnessLockedVersion',
     'HarnessNegativeControl',
     'HarnessNudge',
     'HarnessNudgeError',
@@ -6322,11 +7357,13 @@ __all__ = [
     'HarnessPreflightResponse',
     'HarnessProofControl',
     'HarnessProofLeak',
+    'HarnessReadinessFixReason',
     'HarnessReleaseCheckResults',
     'HarnessReleaseChecks',
     'HarnessReviewChange',
     'HarnessReviewCounts',
     'HarnessReviewDraft',
+    'HarnessReviewSourceChange',
     'HarnessRunCreateResponse',
     'HarnessRunHeldBack',
     'HarnessRunPinnedVersions',
@@ -6349,6 +7386,9 @@ __all__ = [
     'HarnessSourceUploadResponse',
     'HarnessSourceView',
     'HarnessSuiteMember',
+    'HarnessToolArgument',
+    'HarnessToolReturn',
+    'HarnessToolTables',
     'HarnessValidationError',
     'HarnessVersion',
     'HarnessVersionDiff',
@@ -6372,9 +7412,12 @@ __all__ = [
     'LoadAgent',
     'LoadProject',
     'LocalFileDatasetCreateStartedResult',
-    'ModelHubPaginatedResponse',
+    'MetricObservationCondition',
     'ModelHubSuccessMessageResult',
+    'ModelListEntry',
+    'ModelListResponse',
     'ObservationSpanDetailResult',
+    'ObserveProjectRef',
     'OptimizationsCreateResult',
     'Organization',
     'OverviewResponse',
@@ -6419,6 +7462,8 @@ __all__ = [
     'RepresentativeTrace',
     'RerunCallsResponse',
     'RunEnvironmentRef',
+    'RunLockedVersionLabel',
+    'RunStop',
     'RunTestExecutionResponse',
     'RunTestResponse',
     'RunVersionLabel',
@@ -6429,6 +7474,11 @@ __all__ = [
     'SQLExample',
     'SQLExecution',
     'SQLResult',
+    'SamplingAttribute',
+    'SamplingPolicy',
+    'SamplingPredicate',
+    'SamplingRule',
+    'SamplingWindow',
     'ScenarioDetailResponse',
     'ScenarioEditResponse',
     'ScenarioPromptItem',
@@ -6475,8 +7525,12 @@ __all__ = [
     'StoredAgent',
     'StoredAgentResponse',
     'StoredBehaviourUnit',
+    'StoredExtension',
+    'StoredFramework',
     'StoredModel',
+    'StoredModelSource',
     'StoredProviderRef',
+    'StoredSourceEcho',
     'StoredTelephony',
     'StoredTool',
     'StoredToolEndpoint',

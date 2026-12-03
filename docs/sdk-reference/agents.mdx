@@ -234,7 +234,10 @@ for await (const item of client.agents.list()) {
 client.agents.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
-    agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN,
+    agent_type: list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
+    source: list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
+    environments: list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
+    observe: list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -247,7 +250,10 @@ client.agents.list(params: AgentsListParams = {}, options?: RequestOptions): Pag
 
 export interface AgentsListParams {
   search?: string | null;
-  agent_type?: "voice" | "text" | null;
+  agent_type?: Array<"voice" | "text"> | null;
+  source?: Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  environments?: Array<"with" | "without"> | null;
+  observe?: Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
   limit?: number | null;
 }
@@ -258,7 +264,10 @@ export interface AgentsListParams {
 #### Parameters
 
 <ParamField query="search" type="string" optional />
-<ParamField query="agent_type" type="string" optional enum={["voice", "text"]} />
+<ParamField query="agent_type" type="string[]" optional />
+<ParamField query="source" type="string[]" optional />
+<ParamField query="environments" type="string[]" optional />
+<ParamField query="observe" type="string[]" optional />
 <ParamField query="agent_definition_id" type="string" optional />
 <ParamField query="limit" type="integer" optional />
 
@@ -295,6 +304,7 @@ client.agents.update(
     agent_id: str,
     *,
     observability_enabled: bool | None | NotGiven = NOT_GIVEN,
+    production_project_id: str | None | NotGiven = NOT_GIVEN,
     agent_name: str | None | NotGiven = NOT_GIVEN,
     agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN,
     description: str | None | NotGiven = NOT_GIVEN,
@@ -329,6 +339,7 @@ client.agents.update(agentId: string, params: AgentsUpdateParams = {}, options?:
 
 export interface AgentsUpdateParams {
   observability_enabled?: boolean | null;
+  production_project_id?: string | null;
   agent_name?: string | null;
   agent_type?: "voice" | "text" | null;
   description?: string | null;
@@ -363,6 +374,7 @@ export interface AgentsUpdateParams {
   Positional argument `agent_id`.
 </ParamField>
 <ParamField body="observability_enabled" type="boolean" optional />
+<ParamField body="production_project_id" type="string" optional />
 <ParamField body="agent_name" type="string" optional />
 <ParamField body="agent_type" type="string" optional enum={["voice", "text"]} />
 <ParamField body="description" type="string" optional />
