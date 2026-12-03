@@ -48,11 +48,14 @@ class Files:
 
         from fi.gateway._utils import parse_timeout
 
+        # Each upload the gateway receives is stored as a new file, so a failure after the
+        # request went out is raised rather than retried.
         opts = RequestOptions(
             method="POST",
             url="/v1/files",
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
+            idempotent=False,
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
@@ -165,11 +168,13 @@ class AsyncFiles:
 
         from fi.gateway._utils import parse_timeout
 
+        # See Files.create: an upload that may have been stored is not sent again.
         opts = RequestOptions(
             method="POST",
             url="/v1/files",
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
+            idempotent=False,
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
