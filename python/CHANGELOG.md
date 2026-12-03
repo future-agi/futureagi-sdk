@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.9.0](https://github.com/future-agi/futureagi-sdk/compare/python-v0.8.1...python-v0.9.0) (2026-12-03)
+
+
+### Features
+
+* pair dev runs with one product commit and add the epoch MCP group ([1ad1f70](https://github.com/future-agi/futureagi-sdk/commit/1ad1f704bc7c769f3df57c6ff12f28ec1b4cc2c9))
+* **python:** declare an installed skill, re-verified against disk ([b43d1c7](https://github.com/future-agi/futureagi-sdk/commit/b43d1c73b1a2b3e695468655443a94fb8daba039))
+* **python:** declare an installed skill, re-verified against disk ([cd5e7c6](https://github.com/future-agi/futureagi-sdk/commit/cd5e7c694cab05b87bedbbac1b490bd55476b3d4))
+* **sdkgen:** add the Epoch-from-issue operations to the epoch MCP group ([31f14dd](https://github.com/future-agi/futureagi-sdk/commit/31f14dd6799cc03db3acacb84a167e067276b7bb))
+* **sdkgen:** Epoch-from-issue operations in the epoch MCP group ([05f0446](https://github.com/future-agi/futureagi-sdk/commit/05f04460e747bd1b3cab9481c4af7fc52705e184))
+* **skills:** Skills and agent-context clients with skill load telemetry (Preview) ([e97db03](https://github.com/future-agi/futureagi-sdk/commit/e97db03e40b6c23614776ee4b75225c37465e149))
+
+
+### Bug Fixes
+
+* **datasets:** append later pages to Excel downloads and load JSON downloads ([e150a69](https://github.com/future-agi/futureagi-sdk/commit/e150a698b46e10f418ddfcdedc78eb6bb598673e))
+* **datasets:** check columns for CSV downloads only; choose the format by path ending ([1fb35ab](https://github.com/future-agi/futureagi-sdk/commit/1fb35ab434e3a3add4f59d4c06d2d679e2f08a90))
+* **datasets:** send add-rows in the server's contract; add evaluations without ai-evaluation ([54f5766](https://github.com/future-agi/futureagi-sdk/commit/54f57663b56f43d3e214c59a87cafd2e15a0eb07))
+* **datasets:** send add-rows in the server's contract; add evaluations without ai-evaluation ([d486f1a](https://github.com/future-agi/futureagi-sdk/commit/d486f1a3c2e1a69e851b782cf2f65e78603d37f3))
+* **datasets:** stage downloads and write the target only after the last page ([9cb1d8c](https://github.com/future-agi/futureagi-sdk/commit/9cb1d8cf5e50cb9742c0c48332ef5ced4c0f8488))
+* **datasets:** stage downloads and write the target only after the last page ([37886d9](https://github.com/future-agi/futureagi-sdk/commit/37886d9060dc38783da349e7f0203a96d480c444))
+* **datasets:** write each download to a fresh file ([661c0c8](https://github.com/future-agi/futureagi-sdk/commit/661c0c8dd17ed67c75f742946c962f1200de7810))
+* **datasets:** write each download to a fresh file ([2831c8b](https://github.com/future-agi/futureagi-sdk/commit/2831c8babd95181de66f061182345d4ca5485b31))
+* **gateway:** accept header pairs in extra_headers again ([65d14db](https://github.com/future-agi/futureagi-sdk/commit/65d14db0b89ed8e5a478b3d6352ee4d376c10e97))
+* **gateway:** apply message redaction to batch requests ([4713361](https://github.com/future-agi/futureagi-sdk/commit/4713361d6b88c7873aceb47afd7464f74442e663))
+* **gateway:** apply message redaction to batch requests ([8b5f2cf](https://github.com/future-agi/futureagi-sdk/commit/8b5f2cfdb70f25bc80564af2d4162a43827526df))
+* **gateway:** send only headers the AgentCC gateway reads, and one /v1 in the base URL ([48fac7c](https://github.com/future-agi/futureagi-sdk/commit/48fac7c8508f80b4726fb08d04afb60dc940562e))
+* **gateway:** send only headers the AgentCC gateway reads, and one /v1 in the base URL ([c937f60](https://github.com/future-agi/futureagi-sdk/commit/c937f606ff40d2c9caf748a11c9896ca6c677b2b))
+* **gateway:** to_json writes cache ttl/namespace only when set ([3781eb0](https://github.com/future-agi/futureagi-sdk/commit/3781eb05207d9b7520d33777c0cd5ef5424212b8))
+* **prompt:** a refused refetch drops the cached prompt instead of serving it ([a982d2d](https://github.com/future-agi/futureagi-sdk/commit/a982d2debf22bed9e39262b3ff27a51961334ba7))
+* **prompt:** a refused refetch drops the cached prompt instead of serving it ([58016dd](https://github.com/future-agi/futureagi-sdk/commit/58016dd7adad44814886b3cee9ffd338670f8c65))
+* **prompt:** treat the server's 400 not-found answers as TemplateNotFound ([663f1cc](https://github.com/future-agi/futureagi-sdk/commit/663f1ccda6e752d7d76aa9902c62416e1f9df9e6))
+* **python:** an owned path that is not a regular file is a local modification ([d6e6e2c](https://github.com/future-agi/futureagi-sdk/commit/d6e6e2cc9e5e654d8df7e8697ac227a3343a4ceb))
+* **python:** close a read descriptor exactly once; isolate the link tests ([3ee7b0a](https://github.com/future-agi/futureagi-sdk/commit/3ee7b0a1ea08d60d6712787b6936ac1ae0b73270))
+* **python:** close the buffered reader in SafeProject.read ([8451980](https://github.com/future-agi/futureagi-sdk/commit/845198012af455a5d1e01f5292a272321746416c))
+* **sdkgen:** name the pinned baseline record in scope mismatches and check paired flags by presence ([458f0bd](https://github.com/future-agi/futureagi-sdk/commit/458f0bd84f10fad261c8603dd1533764e733f8c7))
+* **sdkgen:** name the pinned baseline record in scope mismatches; check paired flags by presence ([bdc43cf](https://github.com/future-agi/futureagi-sdk/commit/bdc43cfe614921f4bd05767bd3f47c7672020a06))
+* **sdkgen:** re-sync scopes from product dev 018da02e and let the SDK re-sync scoped groups ([5d046e4](https://github.com/future-agi/futureagi-sdk/commit/5d046e47b5ba84e3c8e7d4cd72dc272fc5949b01))
+* **sdkgen:** re-sync the scoped slice from product dev 018da02e; pin only unscoped operations to the baseline ([7e0d50d](https://github.com/future-agi/futureagi-sdk/commit/7e0d50d0dcce66a3ee89245e7ebe47da72dd7151))
+* **sdkgen:** refuse an operation that joins or leaves a scope against the baseline ([8d84b1f](https://github.com/future-agi/futureagi-sdk/commit/8d84b1fb9dbda83ffde4fa534a11063ff8ae1efb))
+* **sdkgen:** refuse an operation that joins or leaves a scope against the baseline ([dcdfb1c](https://github.com/future-agi/futureagi-sdk/commit/dcdfb1c8fd0cc61c2af2b9ee490ee4d74a960b05))
+* **sdkgen:** report drift for every scope the sync knows, with a range per scope ([2cc35ae](https://github.com/future-agi/futureagi-sdk/commit/2cc35ae1887909041575993906130644d771b845))
+
 ## [0.8.1](https://github.com/future-agi/futureagi-sdk/compare/python-v0.8.0...python-v0.8.1) (2026-11-28)
 
 
