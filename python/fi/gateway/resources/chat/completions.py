@@ -8,6 +8,7 @@ from typing import Any
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
 from fi.gateway._agentcc_params import AGENTCC_PARAM_KEYS as _AGENTCC_PARAM_KEYS
+from fi.gateway._agentcc_params import build_extra_headers as _build_extra_headers
 from fi.gateway._agentcc_params import merge_session_headers as _merge_session_headers
 from fi.gateway.types.chat.chat_completion import ChatCompletion
 
@@ -112,21 +113,11 @@ def _build_body_and_agentcc_params(
         if val is not NOT_GIVEN:
             agentcc_params[key] = val
 
-    # Build extra headers with new params
-    hdrs: dict[str, str] = dict(extra_headers) if extra_headers else {}
-
-    # Custom properties -> x-agentcc-property-{key}
-    if properties:
-        for key, val in properties.items():
-            hdrs[f"x-agentcc-property-{key}"] = val
-
-    # User ID -> x-agentcc-user-id (separate from OpenAI's `user` body param)
-    if user_id is not None:
-        hdrs["x-agentcc-user-id"] = user_id
-
-    # Request ID -> x-agentcc-request-id
-    if request_id is not None:
-        hdrs["x-agentcc-request-id"] = request_id
+    # properties / user_id / request_id are accepted but not sent (the gateway reads no header for
+    # them); build_extra_headers warns once for each. extra_headers are sent as given.
+    hdrs = _build_extra_headers(
+        extra_headers=extra_headers, properties=properties, user_id=user_id, request_id=request_id
+    )
 
     return body, agentcc_params, hdrs
 

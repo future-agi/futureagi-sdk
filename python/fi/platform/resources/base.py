@@ -221,14 +221,14 @@ class SimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'dataset_id': dataset_id, 'columns': columns, 'transcripts': transcripts, 'production': production, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -241,15 +241,15 @@ class SimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DISCARD, path=path, query=query, body=body, model=None, options=options)
 
-    def draft(self, id: str, import_id: str, *, case_ids: List[str], shows: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    def draft(self, id: str, import_id: str, *, case_ids: List[str] | None | NotGiven = NOT_GIVEN, all_pending: bool | None | NotGiven = NOT_GIVEN, shows: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImportReview:
         """Ask the environment's builder to draft a scenario for each waiting case of an evidence import. The builder calls models, so it may incur usage charges. Poll get_evidence_import to review the drafts.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/
         """
         path = {'id': id, 'import_id': import_id}
         query = {**(extra_query or {})}
-        body = {'case_ids': case_ids, 'shows': shows, **(extra_body or {})}
-        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
+        body = {'case_ids': case_ids, 'all_pending': all_pending, 'shows': shows, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, path=path, query=query, body=body, model=models.EvidenceImportReview, options=options)
 
     def get(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Return one evidence import and its cases, read again from their sources, to review the drafted scenarios.
@@ -3225,13 +3225,13 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillSummary]:
         """
 
         GET /model-hub/skills/
         """
         path = None
-        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, **(extra_query or {})}
+        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, 'frontmatter_key': frontmatter_key, 'frontmatter_op': frontmatter_op, 'frontmatter_value': frontmatter_value, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SKILLS_LIST, path=path, query=query, model=models.SkillsHubSkillSummary, options=options)
 
     def list_versions(self, skill_id: str, *, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[Dict[str, Any]]:
@@ -3655,14 +3655,14 @@ class AsyncSimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'dataset_id': dataset_id, 'columns': columns, 'transcripts': transcripts, 'production': production, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     async def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -3675,15 +3675,15 @@ class AsyncSimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DISCARD, path=path, query=query, body=body, model=None, options=options)
 
-    async def draft(self, id: str, import_id: str, *, case_ids: List[str], shows: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    async def draft(self, id: str, import_id: str, *, case_ids: List[str] | None | NotGiven = NOT_GIVEN, all_pending: bool | None | NotGiven = NOT_GIVEN, shows: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImportReview:
         """Ask the environment's builder to draft a scenario for each waiting case of an evidence import. The builder calls models, so it may incur usage charges. Poll get_evidence_import to review the drafts.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/
         """
         path = {'id': id, 'import_id': import_id}
         query = {**(extra_query or {})}
-        body = {'case_ids': case_ids, 'shows': shows, **(extra_body or {})}
-        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
+        body = {'case_ids': case_ids, 'all_pending': all_pending, 'shows': shows, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, path=path, query=query, body=body, model=models.EvidenceImportReview, options=options)
 
     async def get(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Return one evidence import and its cases, read again from their sources, to review the drafted scenarios.
@@ -6659,13 +6659,13 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillSummary]:
         """
 
         GET /model-hub/skills/
         """
         path = None
-        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, **(extra_query or {})}
+        query = {'page_size': page_size, 'search': search, 'tag': tag, 'label': label, 'sort': sort, 'order': order, 'frontmatter_key': frontmatter_key, 'frontmatter_op': frontmatter_op, 'frontmatter_value': frontmatter_value, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SKILLS_LIST, path=path, query=query, model=models.SkillsHubSkillSummary, options=options)
 
     def list_versions(self, skill_id: str, *, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[Dict[str, Any]]:

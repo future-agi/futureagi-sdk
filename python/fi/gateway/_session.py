@@ -16,13 +16,14 @@ class Session:
     """Manages session state across multiple requests.
 
     Tracks a hierarchical path through a workflow, accumulates cost and token
-    counts, and converts its state into HTTP headers sent to the gateway.
+    counts, and sends its id to the gateway (``x-agentcc-session-id``).
 
     Args:
         session_id: Unique identifier. Auto-generated UUID if not provided.
-        name: Optional human-readable label for the session.
-        path: Hierarchical path, starts at ``/``.
-        metadata: Arbitrary key-value metadata to include in requests.
+        name: Optional human-readable label for the session (kept locally, not sent).
+        path: Hierarchical path, starts at ``/`` (kept locally, not sent).
+        metadata: Arbitrary key-value metadata (kept locally, not sent; use ``request_metadata``
+            for metadata the gateway records).
     """
 
     session_id: str = ""
@@ -61,22 +62,25 @@ class Session:
         """Convert session state to HTTP headers.
 
         Returns:
-            Dict of headers to merge into outgoing requests:
-            - ``x-agentcc-session-id``
-            - ``x-agentcc-session-name`` (if set)
-            - ``x-agentcc-session-path`` (if not ``/``)
-            - ``x-agentcc-metadata-{key}`` for each metadata entry
+            ``{"x-agentcc-session-id": session_id}``, the one session header the gateway reads.
+
+        ``name``, ``path`` and ``metadata`` stay on the session for your own use but are not sent:
+        the gateway reads no ``x-agentcc-session-name``, ``x-agentcc-session-path`` or
+        ``x-agentcc-metadata-{key}`` header. Each logs a warning the first time it would have been.
         """
-        headers: dict[str, str] = {
-            "x-agentcc-session-id": self.session_id,
-        }
+        from fi.gateway._header_contract import warn_not_sent
+
         if self.name is not None:
-            headers["x-agentcc-session-name"] = self.name
+            warn_not_sent("session name", "x-agentcc-session-name")
         if self.path != "/":
-            headers["x-agentcc-session-path"] = self.path
-        for key, value in self.metadata.items():
-            headers[f"x-agentcc-metadata-{key}"] = str(value)
-        return headers
+            warn_not_sent("session path (Session.step)", "x-agentcc-session-path")
+        if self.metadata:
+            warn_not_sent(
+                "session metadata",
+                "x-agentcc-metadata-{key}",
+                "request_metadata (sent as the x-agentcc-metadata JSON header) is the metadata the gateway reads.",
+            )
+        return {"x-agentcc-session-id": self.session_id}
 
     def track_request(self, cost: float = 0.0, tokens: int = 0) -> None:
         """Update internal counters after a completed request.

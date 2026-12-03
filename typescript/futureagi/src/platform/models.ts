@@ -1628,6 +1628,15 @@ export interface EvidenceDuplicateOf {
   scenario_name?: string | null;
 }
 
+export interface EvidenceEpoch {
+  state?: string | null; // one of: measuring, launched, ended
+  job_id?: string | null;
+  baseline_run_id?: string | null;
+  baseline_run_test_id?: string | null;
+  fix_run_id?: string | null;
+  ending?: AgentFixFailure | null;
+}
+
 export interface EvidenceExpectedOutcome {
   status?: string | null; // one of: present, partial, truncated, missing, unreadable
   reason?: string | null;
@@ -1658,7 +1667,7 @@ export interface EvidenceImportCase {
   id?: string | null;
   source_id?: string | null;
   name?: string | null;
-  status?: string | null; // one of: pending, unavailable, drafted, blocked, added, discarded, duplicate
+  status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
   reason?: string | null;
   source_available?: boolean | null;
   scenario_key?: string | null;
@@ -1686,9 +1695,32 @@ export interface EvidenceImportListItem {
   source_available?: boolean | null;
   case_count?: number | null;
   added_count?: number | null;
+  drafted_count?: number | null;
+  queued_count?: number | null;
   status?: string | null; // one of: waiting, drafting, drafted, partly_added, blocked
   created_at?: string | null;
   can_discard?: boolean | null;
+}
+
+export interface EvidenceImportReview {
+  id?: string | null;
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_name?: string | null;
+  project_id?: string | null;
+  dataset_id?: string | null;
+  created_at?: string | null;
+  production?: boolean | null;
+  simulated?: boolean | null;
+  drafting?: boolean | null;
+  goal?: string | null; // one of: reproduce, preserve, variants
+  starting_data?: string | null; // one of: synthetic, conversation, blocked
+  suite?: string | null;
+  tags?: Array<string | null> | null;
+  progress?: EvidenceProgress | null;
+  epoch_blocker?: AgentFixFailure | null;
+  epoch_defaults?: AgentFixIssueDefaults | null;
+  epoch?: EvidenceEpoch | null;
+  cases?: Array<EvidenceReviewCase | null> | null;
 }
 
 export interface EvidenceLabel {
@@ -1715,6 +1747,24 @@ export interface EvidencePart {
   reason?: string | null;
 }
 
+export interface EvidenceProgress {
+  total?: number | null;
+  pending?: number | null;
+  queued?: number | null;
+  drafting?: number | null;
+  drafted?: number | null;
+  blocked?: number | null;
+  rejected?: number | null;
+  merged?: number | null;
+  added?: number | null;
+  batch_size?: number | null;
+  batches_done?: number | null;
+  batches_total?: number | null;
+  stopped?: boolean | null;
+  stopped_reason?: string | null; // one of: user, usage_limit
+  stopped_message?: string | null;
+}
+
 export interface EvidenceRedaction {
   method?: string | null; // one of: presidio, basic
   reason?: string | null;
@@ -1732,6 +1782,28 @@ export interface EvidenceRedactionFinding {
   end?: number | null;
   value?: string | null;
   replacement?: string | null;
+}
+
+export interface EvidenceReviewCase {
+  id?: string | null;
+  source_id?: string | null;
+  source_ref?: string | null;
+  name?: string | null;
+  status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
+  reason_code?: string | null; // one of: , no_starting_state, not_drafted, builder_changed_environment, drafting_failed, timed_out, unreadable_draft, no_version
+  reason?: string | null;
+  scenario_name?: string | null;
+  shows?: string | null; // one of: , failure, success, partial
+  variant?: number | null;
+  variant_of?: string | null;
+  merged_into?: string | null;
+  sources?: Array<EvidenceSourceRef | null> | null;
+}
+
+export interface EvidenceSourceRef {
+  case_id?: string | null;
+  source_id?: string | null;
+  source_ref?: string | null;
 }
 
 export interface EvidenceToolCall {
