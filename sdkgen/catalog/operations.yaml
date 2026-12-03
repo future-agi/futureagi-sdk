@@ -733,7 +733,6 @@ operations:
 - id: agents.list
   description: List agent definitions in the current workspace.
   operation: {method: GET, path: /simulate/agent-definitions/}
-  contract_fix: {page_items: results, note: "contract says a bare array; server returns a DRF page {count, next, results}"}
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
   surfaces:
     sdk: {}
