@@ -475,6 +475,13 @@ python sdkgen/check_mcp_descriptions.py --tools-yaml "$catalog/tools.yaml"
 python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --out pair.json
 ```
 
+Where the sync cannot run locally, CI runs it on request: push a commit whose message has a
+`Contract-Sync: full` trailer (after editing the catalog), and the pull request's
+"Contract sync patch" job uploads a contract-sync-patch artifact made by `sync_contract.py` against
+product dev plus `generate.py`. Apply it unedited as its own commit, with a `Contract-Sync: scoped`
+trailer on that commit; the job then runs `sync_scoped_contract.py` with that commit as the SDK
+baseline. Apply that patch as the next commit.
+
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
