@@ -57,8 +57,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python sdkgen/generate.py
-          git add --intent-to-add --all -- python typescript
-          git diff --binary -- python typescript > "$RUNNER_TEMP/generated-code.patch"
+          # The whole tree: the generator writes python/, typescript/ and docs/sdk-reference/.
+          git add --intent-to-add --all
+          git diff --binary > "$RUNNER_TEMP/generated-code.patch"
           test -s "$RUNNER_TEMP/generated-code.patch"
           echo "$HEAD_SHA" > "$RUNNER_TEMP/generated-code.sha"
           echo "::notice::Generated code is stale at $HEAD_SHA. Artifact generated-code-patch holds the regenerated files; apply with: git apply generated-code.patch"
