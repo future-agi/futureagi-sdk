@@ -358,13 +358,16 @@ class DatasetTable(BaseModel):
     def to_excel(self, file_path: str, append: bool = True) -> str:
         """Write the dataset table to an Excel file.
 
+        Appending reads the rows already in the file and writes them back
+        followed by this table's rows (``DataFrame.to_excel`` cannot append).
         With ``append=False`` an existing file is replaced.
         """
         df = self.to_df()
-        if file_path and append and os.path.exists(file_path):
-            df.to_excel(file_path, mode="a", index=False)
-        elif file_path:
-            df.to_excel(file_path, index=False)
+        if not file_path:
+            return file_path
+        if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0:
+            df = pd.concat([pd.read_excel(file_path), df], ignore_index=True)
+        df.to_excel(file_path, index=False)
         return file_path
 
     def to_file(self, file_path: str, append: bool = True) -> str:

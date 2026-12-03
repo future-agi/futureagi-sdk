@@ -146,3 +146,58 @@ def test_later_pages_add_rows_without_a_second_header(monkeypatch, workdir):
     frame = dataset.download(load_to_pandas=True)
 
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
+
+
+def _two_pages(dataset_id):
+    return [
+        _page(dataset_id, ["row-1", "row-2"], total_pages=2),
+        _page(dataset_id, ["row-3"], total_pages=2),
+    ]
+
+
+def test_excel_download_of_two_pages_keeps_every_row(monkeypatch, workdir):
+    """DataFrame.to_excel cannot append; the second page is written after the first page's rows.
+    The Excel engine is replaced by an in-memory one, so the test needs no openpyxl."""
+    work, _ = workdir
+    target = work / "out.xlsx"
+    target.write_text("an older file")
+    sheets = {}
+
+    def to_excel(frame, path, index=True, **kwargs):
+        assert index is False and kwargs == {}
+        sheets[str(path)] = frame.reset_index(drop=True).copy()
+        with open(path, "w") as handle:
+            handle.write("xlsx")
+
+    monkeypatch.setattr(pd.DataFrame, "to_excel", to_excel)
+    monkeypatch.setattr(pd, "read_excel", lambda path, **kwargs: sheets[str(path)].copy())
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    dataset.download(file_path=str(target))
+
+    assert sheets[str(target)]["marker"].tolist() == ["row-1", "row-2", "row-3"]
+
+
+def test_excel_download_of_two_pages_with_openpyxl(monkeypatch, workdir):
+    pytest.importorskip("openpyxl")
+    work, _ = workdir
+    target = work / "out.xlsx"
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    dataset.download(file_path=str(target))
+
+    assert pd.read_excel(target)["marker"].tolist() == ["row-1", "row-2", "row-3"]
+
+
+def test_json_download_of_two_pages_loads_one_row_per_record(monkeypatch, workdir):
+    work, _ = workdir
+    target = work / "out.json"
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    frame = dataset.download(file_path=str(target), load_to_pandas=True)
+
+    assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
+    assert frame.shape == (3, 1)

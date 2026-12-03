@@ -973,7 +973,8 @@ class Dataset(APIKeyAuth):
                 )
         elif file_path.endswith(".json"):
             try:
-                return pd.read_json(file_path, lines=True)
+                # to_json writes one JSON array of row objects, not JSON Lines.
+                return pd.read_json(file_path)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
