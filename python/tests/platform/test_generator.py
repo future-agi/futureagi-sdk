@@ -169,6 +169,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
     assert len(names) == 218
+    assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
     # Without an override the name follows the id.

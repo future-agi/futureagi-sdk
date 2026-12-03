@@ -45,7 +45,8 @@ class TestBuildHeaders:
         headers = client._build_headers(opts)
         assert headers["User-Agent"].startswith("agentcc-python/")
         assert headers["Content-Type"] == "application/json"
-        assert "x-agentcc-sdk-version" in headers
+        # the gateway reads no x-agentcc-sdk-version; the version is in User-Agent
+        assert "x-agentcc-sdk-version" not in headers
 
     def test_auth_header_present(self) -> None:
         client = _make_sync_client()

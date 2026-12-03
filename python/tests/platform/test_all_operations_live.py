@@ -1140,10 +1140,13 @@ def test_issue_epochs(client):
 # The product checks the job's callback host against private hosts before it writes a job
 # (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
 # _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With
-# HARNESS_PUBLIC_BASE_URL unset, as on the standalone stack, that host is the request's Host
+# HARNESS_PUBLIC_BASE_URL unset, that host is the request's Host
 # (harness_provider.py:1752-1755), so a loopback FI_BASE_URL is refused with 400
 # egress_domain_private. A reserved .invalid name stands in for it; nothing resolves it and
-# ALLOWED_HOSTS is "*" there.
+# ALLOWED_HOSTS is "*" there. The product's standalone overlay at d9221c4c sets the setting to
+# https://platform.e2e.invalid (e2e/stack/docker-compose.standalone-e2e.yml:48), which the job's
+# callback base then uses ahead of the request's Host (harness_provider.py:2320-2323 at d9221c4c);
+# the header is kept for stacks that leave it unset.
 _PRIVATE_HOST = re.compile(r"^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|127\.|0\.|169\.254\.|localhost$|.*\.localhost$|host\.docker\.internal$|host\.containers\.internal$)")
 
 
@@ -1255,7 +1258,8 @@ def test_epochs_live(client):
 
     A standalone stack runs no simulation runner, sandbox, improvement engine or GitHub App, so no
     public call can finish a run, fail an Epoch, add a candidate, end an outside attempt with a
-    verdict or draft an evidence case. e2e.yml seeds those with the product's own seeder and services (see
+    verdict or finish drafting an evidence case (draft only queues the builder's turn, whose
+    sandbox start never returns here). e2e.yml seeds those with the product's own seeder and services (see
     .github/scripts/seed_epochs.py, one environment per section). Each call below then goes
     through the product's real view and asserts its success body. Temporal runs in the app
     container but nothing polls the agent-fix queue, so a launched Epoch stays queued; if the
@@ -1319,22 +1323,56 @@ def test_epochs_live(client):
     moved = epochs.candidates.make_default(seed["epochId"], seed["candidateId"])
     assert moved.outcome in ("validating", "activated"), moved.outcome
 
-    # An evidence import with one pending and one drafted case.
+    # An evidence import with one pending and one drafted case. Add first, while nothing drafts,
+    # so the add's answer reads only seeded state; then draft the pending case.
     seed = _epoch_seed("evidence")
     imports = client.simulation.environments.evidence_imports
-    # Drafting needs an https HARNESS_PUBLIC_BASE_URL for the builder's callbacks, which the
-    # standalone stack leaves unset; the view refuses after finding the environment and import.
-    refused_with(lambda: imports.draft(seed["environmentId"], seed["importId"], case_ids=[seed["pendingCaseId"]]),
-                 500, error="public_base_url_missing")
+    env, import_id = seed["environmentId"], seed["importId"]
+    pending, drafted = seed["pendingCaseId"], seed["draftedCaseId"]
+    # No unsaved changes were seen, so the suite is saved with the case unless a Save must be
+    # validated first (simulate/services/evidence_import.py add_to_suite, 1052-1060): saved varies.
     no_draft = {"environment": {"id": None, "revision": 0}, "suite": {"id": None, "revision": 0}}
-    added = imports.add_cases(seed["environmentId"], seed["importId"], case_ids=[seed["draftedCaseId"]],
-                              expected_drafts=no_draft, idempotency_key=_name("add"))
+    key = _name("add")
+    added = imports.add_cases(env, import_id, case_ids=[drafted], expected_drafts=no_draft, idempotency_key=key)
     assert isinstance(added.saved, bool)
-    assert added.evidence_import.id == seed["importId"]
+    assert added.evidence_import.id == import_id and added.evidence_import.drafting is False
     cases = {case.id: case for case in added.evidence_import.cases}
-    assert (cases[seed["draftedCaseId"]].status, cases[seed["draftedCaseId"]].scenario_key) == (
-        "added", seed["draftedScenarioKey"])
-    assert cases[seed["pendingCaseId"]].status == "pending"
+    assert (cases[drafted].status, cases[drafted].scenario_key) == ("added", seed["draftedScenarioKey"])
+    assert cases[pending].status == "pending"
+    # The same key repeats the first answer; with other cases it is refused before any case is
+    # read (_earlier_add, evidence_import.py:982-984 and 1106-1127).
+    again = imports.add_cases(env, import_id, case_ids=[drafted], expected_drafts=no_draft, idempotency_key=key)
+    assert again.saved == added.saved
+    refused_with(lambda: imports.add_cases(env, import_id, case_ids=[pending], expected_drafts=no_draft,
+                                           idempotency_key=key),
+                 409, error="idempotency_key_reused")
+
+    # Draft queues the pending case for the builder and answers the import's review, 202
+    # (draft_evidence_cases, simulate/views/harness_environment.py:1708-1726; start_drafting and
+    # start_next_batch, simulate/services/evidence_drafts.py:587-799; import_review,
+    # simulate/selectors/evidence_review.py:108-204). The case goes to one batch whose drafting
+    # job and chat command are written in the request; on this stack the builder sandbox's start
+    # never returns, so the batch stays in flight (the product's own draft check on the same
+    # stack, e2e/flows/simulate/evidence-import-epoch-api.spec.ts:10-15 and 150-153). The callback
+    # URL comes from HARNESS_PUBLIC_BASE_URL, which the product's standalone overlay sets
+    # (e2e/stack/docker-compose.standalone-e2e.yml:48 at d9221c4c).
+    review = imports.draft(env, import_id, case_ids=[pending])
+    assert (review.id, review.source_kind, review.project_id, review.dataset_id) == (import_id, "transcript", None, None)
+    assert (review.production, review.simulated, review.drafting, review.epoch) == (True, False, True, None)
+    assert (review.goal, review.starting_data, review.suite, review.tags) == ("reproduce", "synthetic", "", [])
+    progress = review.progress
+    assert (progress.total, progress.pending, progress.queued, progress.drafting, progress.drafted,
+            progress.added, progress.blocked, progress.rejected, progress.merged) == (2, 0, 0, 1, 0, 1, 0, 0, 0)
+    assert (progress.batch_size, progress.batches_done, progress.batches_total) == (20, 0, 1)
+    assert (progress.stopped, progress.stopped_reason, progress.stopped_message) == (False, None, "")
+    cases = {case.id: case for case in review.cases}
+    assert set(cases) == {pending, drafted}
+    # A case nobody said what it shows takes the import's goal: reproduce shows a failure.
+    assert (cases[pending].status, cases[pending].shows, cases[pending].reason_code) == ("queued", "failure", "")
+    assert (cases[drafted].status, cases[drafted].scenario_name) == ("added", seed["draftedScenarioKey"])
+    assert sorted(case.source_id for case in review.cases) == ["transcript-1", "transcript-2"]
+    # Only waiting cases can be drafted; the queued one is refused (evidence_drafts.py:618-627).
+    refused_with(lambda: imports.draft(env, import_id, case_ids=[pending]), 409, error="evidence_case_not_pending")
 
     # A finished run with 14 completed and 1 failed voice call (the product's eligible shape).
     seed = _epoch_seed("debug_failures")

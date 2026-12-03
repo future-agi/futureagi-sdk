@@ -1,15 +1,15 @@
 """Gateway configuration dataclasses and header-serialization helpers.
 
-These config objects let users configure gateway behaviour (fallback, load
-balancing, caching, guardrails, routing, traffic mirroring, retry, timeouts)
-from SDK code.  Each sub-config serialises to ``x-agentcc-*`` headers that the
-AgentCC Gateway interprets on the hot path.
+These config objects describe gateway behaviour (fallback, load balancing,
+caching, guardrails, routing, traffic mirroring, retry, timeouts) from SDK code.
 
-The gateway uses a multi-tenant OrgConfig model.  Per-org config (providers,
-guardrails, routing) is pushed from Django to the gateway at deploy time.
-SDK config objects represent **per-request overrides** that layer on top:
-
-    request header  >  per-key  >  per-org  >  global
+Only part of it can be set per request. ``GatewayConfig.to_headers()`` sends the
+parts the AgentCC gateway reads from request headers: cache TTL, namespace and
+force-refresh, ``cache.enabled=False`` (as ``Cache-Control: no-store``) and
+``timeout.total`` (as ``x-agentcc-request-timeout``). Fallback, load balancing,
+routing, mirroring, gateway retries, guardrail policies and the other cache and
+timeout fields are key or organisation configuration on the gateway; they are
+not sent, and the ``agentcc`` logger warns once when one is set.
 """
 
 from __future__ import annotations
@@ -17,6 +17,19 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Any
+
+from fi.gateway._header_contract import (
+    HEADER_CACHE_CONTROL,
+    HEADER_CACHE_FORCE_REFRESH,
+    HEADER_CACHE_NAMESPACE,
+    HEADER_CACHE_TTL,
+    HEADER_REQUEST_TIMEOUT,
+    cache_ttl_value,
+    guardrail_policy_headers,
+    warn_ignored_config,
+    warn_not_sent,
+    warn_unsent_request_params,
+)
 
 # ---------------------------------------------------------------------------
 # Fallback
@@ -253,21 +266,19 @@ def _to_serializable(obj: Any) -> Any:
 class GatewayConfig:
     """Top-level gateway configuration aggregating all sub-configs.
 
-    These are **per-request overrides** that layer on top of the org-level
-    config stored in the gateway.  The gateway applies them with priority::
-
-        request header  >  per-key  >  per-org  >  global
+    ``to_headers()`` sends the per-request parts the gateway reads (see the
+    module docstring); the rest is key or organisation configuration on the
+    gateway and is not sent.
 
     Usage::
 
         config = GatewayConfig(
             cache=CacheConfig(ttl=300, namespace="prod"),
-            fallback=FallbackConfig(targets=[
-                FallbackTarget(model="gpt-4o-mini"),
-            ]),
-            retry=RetryConfig(max_retries=3),
+            timeout=TimeoutConfig(total=30),
         )
         headers = config.to_headers()
+        # {"x-agentcc-cache-ttl": "300s", "x-agentcc-cache-namespace": "prod",
+        #  "x-agentcc-request-timeout": "30000"}
     """
 
     fallback: FallbackConfig | None = None
@@ -284,42 +295,54 @@ class GatewayConfig:
         return _to_serializable(self)  # type: ignore[return-value]
 
     def to_headers(self) -> dict[str, str]:
-        """Serialise config to ``x-agentcc-*`` HTTP headers.
+        """Serialise the per-request parts of the config to the headers the gateway reads.
 
-        The full config is placed in ``x-agentcc-config`` as JSON. Individual
-        backward-compatible headers are also emitted for cache, guardrail,
-        retry, and timeout settings.
+        - ``cache.ttl`` -> ``x-agentcc-cache-ttl`` as a duration in seconds (``300`` -> ``"300s"``);
+        - ``cache.namespace`` -> ``x-agentcc-cache-namespace``;
+        - ``cache.force_refresh=True`` -> ``x-agentcc-cache-force-refresh: true``;
+        - ``cache.enabled=False`` -> ``Cache-Control: no-store`` (no cache lookup, no store);
+        - ``timeout.total`` (seconds) -> ``x-agentcc-request-timeout`` in milliseconds.
+
+        Nothing else is sent (no ``x-agentcc-config``): ``fallback``, ``load_balance``, ``routing``,
+        ``mirror``, ``retry``, ``guardrails``, ``cache.strategy`` / ``semantic_threshold`` /
+        ``cache_by_model`` / ``ignore_keys`` and ``timeout.connect`` / ``read`` / ``write`` / ``pool``
+        have no per-request form on the gateway. Setting one logs a warning, once per field.
         """
         headers: dict[str, str] = {}
-        config_dict = self.to_dict()
+        ignored: list[str] = [
+            name
+            for name in ("fallback", "load_balance", "routing", "mirror", "retry", "guardrails")
+            if getattr(self, name) is not None
+        ]
 
-        if not config_dict:
-            return headers
+        cache = self.cache
+        if cache is not None:
+            if cache.ttl is not None:
+                headers[HEADER_CACHE_TTL] = cache_ttl_value(cache.ttl)
+            if cache.namespace is not None:
+                headers[HEADER_CACHE_NAMESPACE] = cache.namespace
+            if cache.force_refresh:
+                headers[HEADER_CACHE_FORCE_REFRESH] = "true"
+            if not cache.enabled:
+                headers[HEADER_CACHE_CONTROL] = "no-store"
+            if cache.strategy != "exact":
+                ignored.append("cache.strategy")
+            if cache.semantic_threshold is not None:
+                ignored.append("cache.semantic_threshold")
+            if not cache.cache_by_model:
+                ignored.append("cache.cache_by_model")
+            if cache.ignore_keys:
+                ignored.append("cache.ignore_keys")
 
-        # Full JSON blob
-        headers["x-agentcc-config"] = json.dumps(config_dict, separators=(",", ":"))
+        timeout = self.timeout
+        if timeout is not None:
+            if timeout.total is not None:
+                headers[HEADER_REQUEST_TIMEOUT] = str(int(timeout.total * 1000))
+            ignored.extend(
+                f"timeout.{name}" for name in ("connect", "read", "write", "pool") if getattr(timeout, name) is not None
+            )
 
-        # Backward-compatible individual headers
-        if self.cache is not None:
-            if self.cache.ttl is not None:
-                headers["x-agentcc-cache-ttl"] = str(self.cache.ttl)
-            if self.cache.namespace is not None:
-                headers["x-agentcc-cache-namespace"] = self.cache.namespace
-            if self.cache.force_refresh:
-                headers["x-agentcc-cache-force-refresh"] = "true"
-
-        if self.guardrails is not None:
-            policies: list[str] = []
-            if self.guardrails.input_guardrails:
-                policies.extend(self.guardrails.input_guardrails)
-            if self.guardrails.output_guardrails:
-                policies.extend(self.guardrails.output_guardrails)
-            if policies:
-                headers["x-agentcc-guardrail-policy"] = ",".join(policies)
-
-        if self.timeout is not None and self.timeout.total is not None:
-            headers["x-agentcc-request-timeout"] = str(int(self.timeout.total * 1000))
-
+        warn_ignored_config("GatewayConfig", ignored)
         return headers
 
 
@@ -344,7 +367,7 @@ def create_headers(
     guardrail_policy: str | None = None,
     properties: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build a dict of ``x-agentcc-*`` headers suitable for any OpenAI SDK.
+    """Build a dict of the ``x-agentcc-*`` headers the gateway reads, for any OpenAI SDK.
 
     This is the primary entry point for users who want to use AgentCC gateway
     features without migrating away from the ``openai`` package::
@@ -354,17 +377,21 @@ def create_headers(
 
         headers = agentcc.create_headers(
             api_key="sk-...",
-            config=agentcc.GatewayConfig(
-                cache=agentcc.CacheConfig(ttl=300),
-                retry=agentcc.RetryConfig(max_retries=3),
-            ),
+            config=agentcc.GatewayConfig(cache=agentcc.CacheConfig(ttl=300)),
             trace_id="abc",
-            user_id="user-42",
         )
         client = OpenAI(
-            base_url=agentcc.AGENTCC_GATEWAY_URL,
+            base_url=agentcc.AGENTCC_GATEWAY_URL,  # ends in /v1, as the OpenAI SDK expects
             default_headers=headers,
         )
+
+    ``cache_ttl`` in seconds is sent as a duration (``600`` -> ``"600s"``); a string such as
+    ``"10m"`` is sent as given. ``guardrail_policy`` is sent as ``X-Guardrail-Policy`` when it is
+    ``"log-only"``, ``"disabled"`` or ``"strict"`` (the gateway honours it only for a key that
+    allows policy overrides, and answers 403 otherwise); any other value, such as a policy id, is
+    not sent. ``session_name``, ``session_path``, ``user_id``, ``request_id`` and ``properties``
+    are accepted but not sent: the gateway reads no header for them. Each of these logs a
+    warning the first time it is dropped.
     """
     headers: dict[str, str] = {}
 
@@ -378,35 +405,27 @@ def create_headers(
         headers["x-agentcc-session-id"] = session_id
 
     if session_name is not None:
-        headers["x-agentcc-session-name"] = session_name
+        warn_not_sent("session_name", "x-agentcc-session-name")
 
     if session_path is not None:
-        headers["x-agentcc-session-path"] = session_path
+        warn_not_sent("session_path", "x-agentcc-session-path")
 
     if metadata is not None:
         headers["x-agentcc-metadata"] = json.dumps(metadata, separators=(",", ":"))
 
-    if user_id is not None:
-        headers["x-agentcc-user-id"] = user_id
-
-    if request_id is not None:
-        headers["x-agentcc-request-id"] = request_id
+    warn_unsent_request_params(properties=properties, user_id=user_id, request_id=request_id)
 
     if cache_ttl is not None:
-        headers["x-agentcc-cache-ttl"] = str(cache_ttl)
+        headers[HEADER_CACHE_TTL] = cache_ttl_value(cache_ttl)
 
     if cache_namespace is not None:
-        headers["x-agentcc-cache-namespace"] = cache_namespace
+        headers[HEADER_CACHE_NAMESPACE] = cache_namespace
 
     if cache_force_refresh is not None and cache_force_refresh:
-        headers["x-agentcc-cache-force-refresh"] = "true"
+        headers[HEADER_CACHE_FORCE_REFRESH] = "true"
 
     if guardrail_policy is not None:
-        headers["x-agentcc-guardrail-policy"] = guardrail_policy
-
-    if properties is not None:
-        for key, value in properties.items():
-            headers[f"x-agentcc-property-{key}"] = value
+        headers.update(guardrail_policy_headers(guardrail_policy, "guardrail_policy"))
 
     # Merge config headers (config.to_headers() takes precedence for overlaps)
     if config is not None:

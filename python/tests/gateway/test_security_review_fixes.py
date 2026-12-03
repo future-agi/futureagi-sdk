@@ -93,7 +93,8 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         sessions = {}
 
         async def worker(name: str, first: bool):
-            async with gw.session(name=name) as sess:
+            # the session id is the session header the gateway reads (a session name is not sent)
+            async with gw.session(session_id=f"sess-{name}") as sess:
                 sessions[name] = sess
                 if first:
                     started.set()
@@ -106,8 +107,8 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         a, b = await asyncio.gather(worker("A", True), worker("B", False))
         assert (a, b) == (1, 1)  # each request was credited to its own session
         assert gw._active_session is None  # nothing left behind
-        sent = [c.request.headers["x-agentcc-session-name"] for c in route.calls]
-        assert sorted(sent) == ["A", "B"]  # each request carried the session of its task
+        sent = [c.request.headers["x-agentcc-session-id"] for c in route.calls]
+        assert sorted(sent) == ["sess-A", "sess-B"]  # each request carried the session of its task
 
     asyncio.run(scenario())
 
@@ -328,6 +329,76 @@ def test_redact_messages_covers_tool_call_arguments(tmp_path):
         assert body["messages"][1]["tool_calls"][0]["function"] == {"name": "lookup", "arguments": "[REDACTED]"}
         assert body["messages"][1]["content"] is None  # a null content stays null
         assert body["tools"][0]["function"]["name"] == "lookup"  # tool schemas are not private
+
+
+# ---------------------------------------- redaction covers batch requests
+
+
+BATCH = {"batch_id": "batch-1", "status": "queued", "total": 2, "max_concurrency": 10}
+
+
+def _batch_requests() -> list[dict]:
+    return [
+        {"model": "gpt-4o", "messages": [{"role": "user", "content": "marker-alpha"}]},
+        {"model": "gpt-4o", "messages": [{"role": "user", "content": "marker-beta"}]},
+    ]
+
+
+def _assert_batch_redacted(route, seen, recorder, requests, rec_path) -> None:
+    # the gateway gets the original prompts
+    sent = route.calls.last.request.content.decode()
+    assert "marker-alpha" in sent and "marker-beta" in sent
+    recorder.save()
+    saved = rec_path.read_text()
+    bodies = (
+        seen.started + seen.ended + [r["request"]["body"] for r in recorder.recordings]
+    )
+    assert len(bodies) == 3
+    for text in [json.dumps(b) for b in bodies] + [saved]:
+        assert "marker-alpha" not in text and "marker-beta" not in text
+    for body in bodies:
+        assert body["max_concurrency"] == 10
+        for item in body["requests"]:
+            assert item["model"] == "gpt-4o"
+            assert item["messages"] == [{"role": "user", "content": "[REDACTED]"}]
+    assert requests == _batch_requests()  # the caller's list is not changed
+
+
+@respx.mock
+def test_redact_messages_covers_batch_requests(tmp_path):
+    route = respx.post(f"{BASE}/v1/batches").mock(
+        return_value=httpx.Response(200, json=BATCH)
+    )
+    rec_path = tmp_path / "rec.json"
+    seen, recorder = _Seen(), RequestRecorder(str(rec_path))
+    gw = Gateway(
+        api_key="k", base_url=BASE, redact_messages=True, callbacks=[seen, recorder]
+    )
+    requests = _batch_requests()
+    gw.batches.create(requests=requests)
+    _assert_batch_redacted(route, seen, recorder, requests, rec_path)
+
+
+@respx.mock
+def test_redact_messages_covers_async_batch_requests(tmp_path):
+    route = respx.post(f"{BASE}/v1/batches").mock(
+        return_value=httpx.Response(200, json=BATCH)
+    )
+    rec_path = tmp_path / "rec.json"
+    seen, recorder = _Seen(), RequestRecorder(str(rec_path))
+    requests = _batch_requests()
+
+    async def scenario():
+        gw = AsyncGateway(
+            api_key="k",
+            base_url=BASE,
+            redact_messages=True,
+            callbacks=[seen, recorder],
+        )
+        await gw.batches.create(requests=requests)
+
+    asyncio.run(scenario())
+    _assert_batch_redacted(route, seen, recorder, requests, rec_path)
 
 
 # ---------------------------------------------------------------- [P2] a consumed stream is accounted and reported

@@ -481,10 +481,10 @@ catalog names all 218 product tools, with none missing and none extra.
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-unchanged `BACKEND_VERSION` pin (`v1.59.0`) serves 100 of the 218 tool names.
-Before promotion to `main`, sync the full slice with `sync_contract.py` from a
-published backend release with exact MCP parity, update the pin to that release,
-and pass the pinned-image E2E job. A passing paired build is not a substitute.
+`BACKEND_VERSION` pin (`v1.62.0`) serves 173 of the 218 tool names (its 184, less the
+11 retired). Promotion to `main` pins a published backend release whose MCP manifest
+matches the catalog (`check_mcp_parity.py --ref`) and passes the pinned-image E2E job;
+a passing paired build is not a substitute.
 
 The four SQL calls opt in to `surfaces.sdk.declared_optional_nullability`. An
 optional request field may be omitted; it accepts null only if its Swagger

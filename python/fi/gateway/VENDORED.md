@@ -31,8 +31,9 @@ Changes from upstream:
   - `with_options()` shared the parent's base client, so timeout, retries, headers, session and
     metadata overrides were ignored once the parent had made a request; `trace_id` was accepted
     and dropped;
-  - `FI_GATEWAY_API_KEY` / `FI_GATEWAY_URL` (and the `/v1` fix) now apply to every entry point
-    (`AgentCC`, `health_check`, `validate_environment`, `patch_openai`), through `_env.py`.
+  - `FI_GATEWAY_API_KEY` / `FI_GATEWAY_URL` (and the `/v1` fix) apply to `AgentCC`, `Gateway` and
+    `patch_openai`, through `_env.py` (`health_check` and the other helpers: see the header and
+    base-URL fix below; `validate_environment` still checks only the `AGENTCC_*` names).
 - bugs found in the security / correctness review of futureagi-sdk#35 (regression tests in
   `tests/gateway/test_security_review_fixes.py`):
   - `redact_messages=True` was stored and never applied: callbacks (and so `RequestRecorder`)
@@ -72,7 +73,52 @@ Changes from upstream:
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
   - redaction left `messages[].tool_calls[].function.arguments` (and `function_call.arguments`)
-    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`).
+    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`);
+  - redaction skipped the `requests` list of `batches.create`, so callbacks and `RequestRecorder`
+    files kept every batch prompt; each entry is redacted like a single request body now.
+- request headers and base URLs checked against the AgentCC gateway source (regression tests in
+  `tests/gateway/test_header_contract.py`; the rules are in `_header_contract.py`):
+  - parameters whose header the gateway never reads are still accepted (no signature changes) but
+    are not sent; the first use of each logs one warning on the `agentcc` logger. They are
+    `properties` (`x-agentcc-property-*`), `user_id` (`x-agentcc-user-id`), `request_id` (request
+    `x-agentcc-request-id`), a session's `name`, `path` and `metadata`
+    (`x-agentcc-session-name`, `x-agentcc-session-path`, `x-agentcc-metadata-{key}`; the session
+    id is still sent), and `create_headers(session_name=, session_path=)`. Headers the caller
+    writes (`default_headers`, `extra_headers`) are sent as given;
+  - `GatewayConfig.to_headers()` (dataclass and Pydantic) no longer sends `x-agentcc-config`,
+    which the gateway never read. Fallback, load balancing, routing, mirroring, gateway retries,
+    guardrails and the cache and timeout fields without a header are key or organisation
+    configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
+    `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
+  - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
+    longer sent. `create_headers(guardrail_policy=)` sends `X-Guardrail-Policy` when the value is
+    `log-only`, `disabled` or `strict` (the only values the gateway accepts), and warns otherwise.
+    The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; unchanged;
+  - the cache TTL was sent as a bare number (`"300"`), which the gateway's duration parser
+    ignores; a number is now sent as seconds with a unit (`"300s"`), strings such as `"10m"` as
+    given. A float `request_timeout` is sent as whole milliseconds (the gateway ignores `"30.5"`);
+  - `x-agentcc-sdk-version` is no longer sent (no reader; the version is in `User-Agent`);
+  - `health_check`, `check_valid_key` and `return_raw_request` remove a trailing `/v1` like the
+    clients (they called `/v1/v1/...`); `health_check` reads `FI_GATEWAY_*` before `AGENTCC_*` and
+    calls `/healthz` (the gateway has no `/health`);
+  - `AGENTCC_GATEWAY_URL` reads `FI_GATEWAY_URL`, then `AGENTCC_BASE_URL`, then the hosted
+    gateway, and ends in exactly one `/v1`: it is the base URL for an OpenAI-compatible SDK, which
+    does not add `/v1` itself. `AgentCC` / `Gateway` remove that `/v1` before adding their own.
+  - (review, 2026-12-03) the base URL is cleaned once: `Gateway` / `AsyncGateway` cleaned it and then
+    `AgentCC.__init__` cleaned it again, removing two trailing `/v1` (`https://h/v1/v1` -> `https://h`),
+    and `with_options()` passed the cleaned URL back through `__init__` (`https://h/x/v1/v1` ->
+    `https://h/x` on the derived client). `_fi._resolve` no longer cleans, and `with_options()` keeps
+    the parent's `_base_url`;
+  - the header layers in `_build_headers` merge case-insensitively: a later layer replaces an earlier
+    one whatever the case of the name, so `extra_headers={"cache-control": "no-cache"}` or
+    `cache_control="no-cache"` replaces the config's `Cache-Control: no-store` and one value is sent
+    (before, both were sent and the gateway read the first). A lowercase `cache-control` in
+    `default_headers` now loses to the config, which comes later in the order;
+  - the Pydantic `config.GatewayConfig.to_headers()` sends `cache.ttl` / `cache.namespace` when the
+    caller set them (`model_fields_set`), not when they differ from the model defaults: an explicit
+    `CacheConfig(ttl="1h")` was dropped, and the gateway then used the key's or organisation's TTL or
+    its configured default (5 minutes when none is set). (An unsent namespace is `default` on the gateway, so the namespace change
+    has no effect there.)
 
 Tests are in `tests/gateway/` (upstream `sdk/python/tests`, same rewrite). `test_gateway_live.py` runs
 against a real gateway when `FI_GATEWAY_URL` / `FI_GATEWAY_API_KEY` are set (see its docstring).
