@@ -1812,9 +1812,8 @@ operations:
   description: List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
   operation: {method: GET, path: '/simulate/api/harness-jobs/{id}/scenarios/'}
   contract_fix:
-    query: {page: integer, limit: integer, search: string, ordering: string, group_by: string, lifecycle: string}
     untyped: true
-    note: contract declares neither the view's query parameters nor its response
+    note: contract does not declare the view's response
   surfaces: {sdk: {}, mcp: {name: list_harness_scenarios, group: simulation, access: read, max_page_size: {limit: 100}}}
 
 - id: simulation.jobs.scenarios.amend
