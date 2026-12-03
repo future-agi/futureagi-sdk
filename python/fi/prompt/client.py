@@ -1,4 +1,5 @@
 import hashlib as _hashlib
+import re
 import time
 import threading
 from typing import Dict, Optional
@@ -124,13 +125,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
         if response.status_code == 403:
             raise InvalidAuthError()
         if response.status_code == 404:
-            # Attempt to extract 'name' query param for better message
-            import urllib.parse as _up
-
-            parsed = _up.urlparse(response.request.url)
-            qs = _up.parse_qs(parsed.query)
-            name_param = qs.get("name", [None])[0]
-            raise TemplateNotFound(name_param or "unknown")
+            raise TemplateNotFound(_template_name_param(response))
         if response.status_code == 400:
             detail = None
             try:
@@ -146,12 +141,39 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
             if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
                  raise TemplateNotFound(f"Label '{detail.get('label')}'")
 
+            # The server reports a deleted template, or a version it does not
+            # have, as HTTP 400 with these words rather than 404. They are
+            # definite answers, so a cached copy must not outlive them. The
+            # "Failed to retrieve template" prefix alone is not: that route
+            # puts it on every error it catches.
+            if isinstance(detail, dict):
+                text = " ".join(
+                    value for value in (detail.get("result"), detail.get("message"), detail.get("detail"))
+                    if isinstance(value, str)
+                )
+                if "No PromptTemplate matches the given query" in text:
+                    raise TemplateNotFound(_template_name_param(response))
+                if _MISSING_VERSION.search(text):
+                    raise TemplateNotFound(_template_name_param(response))
+
             raise SDKException(
                 detail.get("message", "Bad request – please verify request body.")
                 if isinstance(detail, dict) else "Bad request – please verify request body."
             )
         else:
             response.raise_for_status()
+
+
+# "No version 'v2' found for this template" (and "... for template 'x'").
+_MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
+
+
+def _template_name_param(response) -> str:
+    """The request's 'name' query parameter, for a not-found message."""
+    import urllib.parse as _up
+
+    qs = _up.parse_qs(_up.urlparse(response.request.url).query)
+    return qs.get("name", [None])[0] or "unknown"
 
 
 def _status_of(exc: BaseException) -> Optional[int]:

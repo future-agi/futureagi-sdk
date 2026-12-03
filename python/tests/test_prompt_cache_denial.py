@@ -5,10 +5,13 @@ lost) or 404 (template deleted) is an answer: it removes the cached copy and the
 every later call too. Only a connection error, timeout, 429 or 5xx falls back to the stale copy.
 """
 
+import json
 import uuid
+from concurrent.futures import Future
 
 import pytest
 import requests
+from requests_futures.sessions import FuturesSession
 
 import fi.prompt.client as prompt_client
 from fi.api.auth import APIKeyAuth
@@ -148,3 +151,78 @@ def test_a_missing_production_label_still_falls_back_to_the_default_version(serv
     assert server.calls[0][0].endswith(Routes.prompt_label_get_by_name.value)
     assert server.calls[1][0].endswith(Routes.get_template_by_name.value)
     assert "label" not in server.calls[1][1]
+
+
+# --------------------------------------------------- real responses through the transport
+
+
+def _real_response(url, params, status, body):
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    response.encoding = "utf-8"
+    response.request = requests.Request("GET", url, params=params).prepare()
+    response.url = response.request.url
+    return response
+
+
+def _bad_request(text):
+    # The server's error envelope for gm.bad_request(text).
+    return {"status": False, "type": "invalid_request_error", "code": "bad_request",
+            "detail": text, "message": text, "error": text, "result": text}
+
+
+def _seed_expired(lookup):
+    client = APIKeyAuth(fi_api_key=KEYS["fi_api_key"], fi_secret_key=KEYS["fi_secret_key"], fi_base_url=KEYS["fi_base_url"])
+    try:
+        key = f"{prompt_cache.make_key('support', **LOOKUPS[lookup])}|scope:{prompt_client._template_cache_scope(client)}"
+    finally:
+        client.close()
+    prompt_cache.set(key, PromptTemplate(id=TEMPLATE_ID, name="support", version="v2"), ttl_sec=-1)
+    return key
+
+
+@pytest.mark.parametrize(
+    "lookup, answers",
+    [
+        # Default lookup of a deleted template: production is 404, the fallback route answers 400.
+        ("default", [(404, {"detail": "Not found."}), (400, _bad_request("Failed to retrieve template: No PromptTemplate matches the given query."))]),
+        # A deleted pinned version.
+        ("version", [(400, _bad_request("No version 'v2' found for this template"))]),
+    ],
+    ids=["deleted-template", "deleted-version"],
+)
+def test_a_deleted_template_or_version_from_the_server_drops_the_cached_copy(monkeypatch, lookup, answers):
+    monkeypatch.setattr(prompt_cache, "_store", {})
+    key = _seed_expired(lookup)
+    queue = list(answers)
+    seen = []
+
+    def request(self, method, url, params=None, **kwargs):
+        seen.append(dict(params or {}))
+        status, body = queue.pop(0)
+        future = Future()
+        future.set_result(_real_response(url, params, status, body))
+        return future
+
+    monkeypatch.setattr(FuturesSession, "request", request)
+
+    with pytest.raises(TemplateNotFound):
+        fetch(lookup)
+    assert key not in prompt_cache._store
+    assert queue == [] and len(seen) == len(answers)
+
+
+def test_the_generic_retrieve_failure_is_not_a_not_found(monkeypatch):
+    """The fallback route puts "Failed to retrieve template" on every error it catches; alone it is not a 404."""
+    monkeypatch.setattr(prompt_cache, "_store", {})
+
+    def request(self, method, url, params=None, **kwargs):
+        future = Future()
+        future.set_result(_real_response(url, params, 400, _bad_request("Failed to retrieve template: database is busy")))
+        return future
+
+    monkeypatch.setattr(FuturesSession, "request", request)
+    with pytest.raises(SDKException) as error:
+        fetch("version")
+    assert type(error.value) is SDKException
