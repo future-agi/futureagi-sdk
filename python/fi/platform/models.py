@@ -1783,6 +1783,16 @@ class EvidenceDuplicateOf(_Model):
     scenario_name: Optional[str] = Field(default=None)
 
 
+class EvidenceEpoch(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['job_id', 'state'])
+    state: Optional[str] = Field(default=None)  # one of: measuring, launched, ended
+    job_id: Optional[str] = Field(default=None)
+    baseline_run_id: Optional[str] = Field(default=None)
+    baseline_run_test_id: Optional[str] = Field(default=None)
+    fix_run_id: Optional[str] = Field(default=None)
+    ending: Optional[AgentFixFailure] = Field(default=None)
+
+
 class EvidenceExpectedOutcome(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['reason', 'status', 'text'])
     status: Optional[str] = Field(default=None)  # one of: present, partial, truncated, missing, unreadable
@@ -1817,7 +1827,7 @@ class EvidenceImportCase(_Model):
     id: Optional[str] = Field(default=None)
     source_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
-    status: Optional[str] = Field(default=None)  # one of: pending, unavailable, drafted, blocked, added, discarded, duplicate
+    status: Optional[str] = Field(default=None)  # one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
     reason: Optional[str] = Field(default=None)
     source_available: Optional[bool] = Field(default=None)
     scenario_key: Optional[str] = Field(default=None)
@@ -1839,16 +1849,40 @@ class EvidenceImportCase(_Model):
 
 
 class EvidenceImportListItem(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['added_count', 'can_discard', 'case_count', 'created_at', 'id', 'source_available', 'source_kind', 'status'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['added_count', 'can_discard', 'case_count', 'created_at', 'drafted_count', 'id', 'queued_count', 'source_available', 'source_kind', 'status'])
     id: Optional[str] = Field(default=None)
     source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset
     source_name: Optional[str] = Field(default=None)
     source_available: Optional[bool] = Field(default=None)
     case_count: Optional[int] = Field(default=None)
     added_count: Optional[int] = Field(default=None)
+    drafted_count: Optional[int] = Field(default=None)
+    queued_count: Optional[int] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: waiting, drafting, drafted, partly_added, blocked
     created_at: Optional[str] = Field(default=None)
     can_discard: Optional[bool] = Field(default=None)
+
+
+class EvidenceImportReview(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['cases', 'created_at', 'drafting', 'goal', 'id', 'production', 'simulated', 'source_kind', 'starting_data', 'suite', 'tags'])
+    id: Optional[str] = Field(default=None)
+    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset
+    source_name: Optional[str] = Field(default=None)
+    project_id: Optional[str] = Field(default=None)
+    dataset_id: Optional[str] = Field(default=None)
+    created_at: Optional[str] = Field(default=None)
+    production: Optional[bool] = Field(default=None)
+    simulated: Optional[bool] = Field(default=None)
+    drafting: Optional[bool] = Field(default=None)
+    goal: Optional[str] = Field(default=None)  # one of: reproduce, preserve, variants
+    starting_data: Optional[str] = Field(default=None)  # one of: synthetic, conversation, blocked
+    suite: Optional[str] = Field(default=None)
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    progress: Optional[EvidenceProgress] = Field(default=None)
+    epoch_blocker: Optional[AgentFixFailure] = Field(default=None)
+    epoch_defaults: Optional[AgentFixIssueDefaults] = Field(default=None)
+    epoch: Optional[EvidenceEpoch] = Field(default=None)
+    cases: Optional[List[Optional[EvidenceReviewCase]]] = Field(default=None)
 
 
 class EvidenceLabel(_Model):
@@ -1879,6 +1913,25 @@ class EvidencePart(_Model):
     reason: Optional[str] = Field(default=None)
 
 
+class EvidenceProgress(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'batch_size', 'batches_done', 'batches_total', 'blocked', 'drafted', 'drafting', 'merged', 'pending', 'queued', 'rejected', 'stopped', 'stopped_message', 'total'])
+    total: Optional[int] = Field(default=None)
+    pending: Optional[int] = Field(default=None)
+    queued: Optional[int] = Field(default=None)
+    drafting: Optional[int] = Field(default=None)
+    drafted: Optional[int] = Field(default=None)
+    blocked: Optional[int] = Field(default=None)
+    rejected: Optional[int] = Field(default=None)
+    merged: Optional[int] = Field(default=None)
+    added: Optional[int] = Field(default=None)
+    batch_size: Optional[int] = Field(default=None)
+    batches_done: Optional[int] = Field(default=None)
+    batches_total: Optional[int] = Field(default=None)
+    stopped: Optional[bool] = Field(default=None)
+    stopped_reason: Optional[str] = Field(default=None)  # one of: user, usage_limit
+    stopped_message: Optional[str] = Field(default=None)
+
+
 class EvidenceRedaction(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['findings', 'method', 'reason', 'total'])
     method: Optional[str] = Field(default=None)  # one of: presidio, basic
@@ -1898,6 +1951,30 @@ class EvidenceRedactionFinding(_Model):
     end: Optional[int] = Field(default=None)
     value: Optional[str] = Field(default=None)
     replacement: Optional[str] = Field(default=None)
+
+
+class EvidenceReviewCase(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name', 'reason', 'reason_code', 'scenario_name', 'shows', 'source_id', 'source_ref', 'sources', 'status', 'variant'])
+    id: Optional[str] = Field(default=None)
+    source_id: Optional[str] = Field(default=None)
+    source_ref: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
+    reason_code: Optional[str] = Field(default=None)  # one of: , no_starting_state, not_drafted, builder_changed_environment, drafting_failed, timed_out, unreadable_draft, no_version
+    reason: Optional[str] = Field(default=None)
+    scenario_name: Optional[str] = Field(default=None)
+    shows: Optional[str] = Field(default=None)  # one of: , failure, success, partial
+    variant: Optional[int] = Field(default=None)
+    variant_of: Optional[str] = Field(default=None)
+    merged_into: Optional[str] = Field(default=None)
+    sources: Optional[List[Optional[EvidenceSourceRef]]] = Field(default=None)
+
+
+class EvidenceSourceRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['case_id', 'source_id', 'source_ref'])
+    case_id: Optional[str] = Field(default=None)
+    source_id: Optional[str] = Field(default=None)
+    source_ref: Optional[str] = Field(default=None)
 
 
 class EvidenceToolCall(_Model):
@@ -5600,17 +5677,22 @@ EvalTemplateUpdateResponseResult.model_rebuild()
 EvalsConfigsCreateResult.model_rebuild()
 EventsOverTimePoint.model_rebuild()
 EvidenceDuplicateOf.model_rebuild()
+EvidenceEpoch.model_rebuild()
 EvidenceExpectedOutcome.model_rebuild()
 EvidenceImport.model_rebuild()
 EvidenceImportAddResponse.model_rebuild()
 EvidenceImportCase.model_rebuild()
 EvidenceImportListItem.model_rebuild()
+EvidenceImportReview.model_rebuild()
 EvidenceLabel.model_rebuild()
 EvidenceLabels.model_rebuild()
 EvidenceNewCheck.model_rebuild()
 EvidencePart.model_rebuild()
+EvidenceProgress.model_rebuild()
 EvidenceRedaction.model_rebuild()
 EvidenceRedactionFinding.model_rebuild()
+EvidenceReviewCase.model_rebuild()
+EvidenceSourceRef.model_rebuild()
 EvidenceToolCall.model_rebuild()
 EvidenceToolCalls.model_rebuild()
 EvidenceTranscript.model_rebuild()
@@ -6092,17 +6174,22 @@ __all__ = [
     'EvalsConfigsCreateResult',
     'EventsOverTimePoint',
     'EvidenceDuplicateOf',
+    'EvidenceEpoch',
     'EvidenceExpectedOutcome',
     'EvidenceImport',
     'EvidenceImportAddResponse',
     'EvidenceImportCase',
     'EvidenceImportListItem',
+    'EvidenceImportReview',
     'EvidenceLabel',
     'EvidenceLabels',
     'EvidenceNewCheck',
     'EvidencePart',
+    'EvidenceProgress',
     'EvidenceRedaction',
     'EvidenceRedactionFinding',
+    'EvidenceReviewCase',
+    'EvidenceSourceRef',
     'EvidenceToolCall',
     'EvidenceToolCalls',
     'EvidenceTranscript',

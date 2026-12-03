@@ -154,7 +154,8 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # `epoch` group and the 13 of its `skills` group from the scoped product sources
     # (x-contract-sources.epoch and .skills), plus 33 simulation environment tools that product
     # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183 in all. Product dev
-    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
+    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt, and
+    # 7efe746cd5d46009f33ec958f5f551d344b70fbb exposes the builder job, create_environment_build: 184.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -165,7 +166,8 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 183
+    assert len(names) == 184
+    assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
     # Without an override the name follows the id.
