@@ -946,8 +946,12 @@ class Dataset(APIKeyAuth):
         different set of columns raises ``DatasetError``. JSON and Excel pages
         are collected and written once.
         """
-        extension = os.path.splitext(file_path)[1]
-        if extension not in (".csv", ".json", ".xlsx", ".xls"):
+        # The same dispatch as DatasetTable.to_file: by the end of the path.
+        extension = next(
+            (suffix for suffix in (".json", ".csv", ".xlsx", ".xls") if file_path.endswith(suffix)),
+            None,
+        )
+        if extension is None:
             raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
@@ -965,17 +969,19 @@ class Dataset(APIKeyAuth):
                         response_handler=DatasetResponseHandler,
                     )
                     page = dataset_table.to_df()
-                    if columns is None:
-                        columns = list(page.columns)
-                    elif set(page.columns) != set(columns):
-                        raise DatasetError(
-                            f"Page {params['current_page_index'] + 1} of the dataset has "
-                            "different columns from page 1; the download was stopped and "
-                            f"'{file_path}' was not changed."
-                        )
-                    else:
-                        page = page[columns]
                     if extension == ".csv":
+                        # CSV rows are matched to the header by position, so
+                        # later pages take page 1's column order.
+                        if columns is None:
+                            columns = list(page.columns)
+                        elif set(page.columns) != set(columns):
+                            raise DatasetError(
+                                f"Page {params['current_page_index'] + 1} of the dataset has "
+                                "different columns from page 1; the download was stopped and "
+                                f"'{file_path}' was not changed."
+                            )
+                        else:
+                            page = page[columns]
                         first = params["current_page_index"] == 0
                         page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
                     elif extension == ".json":

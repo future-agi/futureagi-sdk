@@ -376,3 +376,15 @@ def test_a_page_with_other_columns_raises_and_keeps_the_old_file(monkeypatch, wo
 
     assert target.read_text() == "marker\nold-row\n"
     assert list(scratch.iterdir()) == []
+
+
+def test_a_file_named_only_by_its_extension_still_downloads(monkeypatch, workdir):
+    """The format is chosen by the end of the path, as DatasetTable.to_file chooses it."""
+    work, _ = workdir
+    target = work / ".csv"
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _two_pages(ID_A))
+
+    dataset.download(file_path=str(target))
+
+    assert pd.read_csv(target)["marker"].tolist() == ["row-1", "row-2", "row-3"]
