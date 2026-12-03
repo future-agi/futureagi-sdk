@@ -60,6 +60,7 @@ class AgentConnectResponse(_Model):
 class AgentDefinitionCreateResponse(_Model):
     message: Optional[str] = Field(default=None)
     agent: Optional[AgentDefinitionResponse] = Field(default=None)
+    exists: Optional[bool] = Field(default=None)
 
 
 class AgentDefinitionDetailResponse(_Model):
@@ -2117,7 +2118,7 @@ class EvaluationColumn(_Model):
 
 
 class EvaluationSummary(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['errored', 'failed', 'id', 'measured', 'missing', 'name', 'passed'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['errored', 'failed', 'id', 'measured', 'missing', 'name', 'passed', 'required'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     passed: Optional[int] = Field(default=None)
@@ -2127,6 +2128,7 @@ class EvaluationSummary(_Model):
     missing: Optional[int] = Field(default=None)
     pass_rate: Optional[float] = Field(default=None)
     average_score: Optional[float] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
 
 
 class EventsOverTimePoint(_Model):
@@ -2511,6 +2513,7 @@ class FoundAgent(_Model):
     evidence: Optional[List[Optional[str]]] = Field(default=None)
     env_names: Optional[List[Optional[str]]] = Field(default=None)
     estimates: Optional[FoundAgentEstimates] = Field(default=None)
+    connected_agent_id: Optional[str] = Field(default=None)
 
 
 class FoundAgentEstimates(_Model):
@@ -3296,7 +3299,7 @@ class HarnessCertifiedPairingPage(_Model):
 
 
 class HarnessCompareCall(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['csat_status', 'evaluations', 'execution_status', 'goal', 'id', 'modality', 'outcome', 'scenario', 'scoring_status', 'sub_goal_results', 'sub_goals'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['csat_status', 'evaluations', 'execution_status', 'goal', 'id', 'modality', 'outcome', 'required_evals_failed', 'scenario', 'scoring_status', 'sub_goal_results', 'sub_goals'])
     id: Optional[str] = Field(default=None)
     scenario: Optional[str] = Field(default=None)
     scenario_details: Optional[str] = Field(default=None)
@@ -3311,6 +3314,7 @@ class HarnessCompareCall(_Model):
     source_scenario_key: Optional[str] = Field(default=None)
     trial_index: Optional[int] = Field(default=None)
     outcome: Optional[str] = Field(default=None)  # one of: queued, in_progress, passed, failed, inconclusive, no_score, error, cancelled
+    required_evals_failed: Optional[List[Optional[str]]] = Field(default=None)
     outcome_reason: Optional[str] = Field(default=None)
     execution_status: Optional[str] = Field(default=None)
     modality: Optional[str] = Field(default=None)
@@ -3637,7 +3641,7 @@ class HarnessEnvironment(_Model):
     domain: Optional[str] = Field(default=None)
     source_kind: Optional[str] = Field(default=None)
     agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
-    status: Optional[str] = Field(default=None)  # one of: building, designing, awaiting_approval, running, completed, failed
+    status: Optional[str] = Field(default=None)  # one of: reading, building, designing, awaiting_approval, running, completed, failed
     stage: Optional[str] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
     sub_goals_count: Optional[int] = Field(default=None)
@@ -3651,6 +3655,13 @@ class HarnessEnvironment(_Model):
     agent: Optional[HarnessEnvironmentAgentRef] = Field(default=None)
     last_run: Optional[HarnessRunSummary] = Field(default=None)
     epoch_pickable: Optional[bool] = Field(default=None)
+
+
+class HarnessEnvironmentActor(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'role'])
+    name: Optional[str] = Field(default=None)
+    role: Optional[str] = Field(default=None)
+    origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
 
 
 class HarnessEnvironmentAgent(_Model):
@@ -3685,6 +3696,13 @@ class HarnessEnvironmentAmendment(_Model):
     note: Optional[str] = Field(default=None)
 
 
+class HarnessEnvironmentAmendmentDetail(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'reason', 'subject'])
+    subject: Optional[str] = Field(default=None)
+    kind: Optional[str] = Field(default=None)  # one of: unreachable_tool, contract_change
+    reason: Optional[str] = Field(default=None)
+
+
 class HarnessEnvironmentAvailableEvals(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['evaluations'])
     evaluations: Optional[List[Optional[HarnessEnvironmentOfferedEval]]] = Field(default=None)
@@ -3714,12 +3732,14 @@ class HarnessEnvironmentCallActorTrigger(_Model):
 
 
 class HarnessEnvironmentCatalogueSubGoal(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['check', 'claim', 'kind', 'name', 'what'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['check', 'claim', 'kind', 'name', 'output', 'overlay', 'what'])
     name: Optional[str] = Field(default=None)
     what: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: checkpoint, judge
     claim: Optional[str] = Field(default=None)
     check: Optional[str] = Field(default=None)
+    output: Optional[str] = Field(default=None)
+    overlay: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentContract(_Model):
@@ -3728,19 +3748,32 @@ class HarnessEnvironmentContract(_Model):
     one_liner: Optional[str] = Field(default=None)
     modality: Optional[str] = Field(default=None)
     call_direction: Optional[str] = Field(default=None)
+    domain: Optional[Any] = Field(default=None)
+    system_prompt: Optional[str] = Field(default=None)
+    system_prompt_origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
     system_prompt_excerpt: Optional[str] = Field(default=None)
     tools: Optional[List[Optional[Any]]] = Field(default=None)
     real_use_cases: Optional[List[Optional[str]]] = Field(default=None)
+    real_use_case_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
     hard_constraints: Optional[List[Optional[str]]] = Field(default=None)
+    hard_constraint_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
     runtime: Optional[Any] = Field(default=None)
     dependencies: Optional[List[Optional[Any]]] = Field(default=None)
     runtime_dependencies: Optional[List[Optional[Any]]] = Field(default=None)
     implementation: Optional[str] = Field(default=None)
     tool_entrypoints: Optional[List[Optional[Any]]] = Field(default=None)
-    workers: Optional[List[Optional[HarnessEnvironmentWorker]]] = Field(default=None)
     data_store: Optional[Any] = Field(default=None)
+    data_schema: Optional[Any] = Field(default=None)
+    base_environment: Optional[Any] = Field(default=None)
+    refusal_signature: Optional[str] = Field(default=None)
+    data_schema_columns: Optional[Any] = Field(default=None)
+    data_schema_tables: Optional[List[Optional[HarnessEnvironmentSchemaTable]]] = Field(default=None)
+    tool_certification: Optional[List[Optional[HarnessEnvironmentToolCertification]]] = Field(default=None)
+    workers: Optional[List[Optional[HarnessEnvironmentWorker]]] = Field(default=None)
     open_questions: Optional[List[Optional[str]]] = Field(default=None)
     amendments: Optional[List[Optional[HarnessEnvironmentAmendment]]] = Field(default=None)
+    amendment_details: Optional[List[Optional[HarnessEnvironmentAmendmentDetail]]] = Field(default=None)
+    actors: Optional[List[Optional[HarnessEnvironmentActor]]] = Field(default=None)
     sub_goals: Optional[List[Optional[HarnessEnvironmentCatalogueSubGoal]]] = Field(default=None)
     call_actors: Optional[List[Optional[HarnessEnvironmentCallActor]]] = Field(default=None)
     door_reach: Optional[Any] = Field(default=None)
@@ -3752,6 +3785,15 @@ class HarnessEnvironmentContract(_Model):
     notes: Optional[str] = Field(default=None)
     chosen_evals: Optional[List[Optional[str]]] = Field(default=None)
     provenance: Optional[HarnessEnvironmentProvenance] = Field(default=None)
+
+
+class HarnessEnvironmentContractItem(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['text'])
+    text: Optional[str] = Field(default=None)
+    short: Optional[str] = Field(default=None)
+    origin: Optional[HarnessEnvironmentOrigin] = Field(default=None)
+    enforced_by: Optional[List[Optional[str]]] = Field(default=None)
+    sub_goal: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentCredentialFile(_Model):
@@ -3779,11 +3821,14 @@ class HarnessEnvironmentDoorProblem(_Model):
 
 
 class HarnessEnvironmentEndConditions(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['clock', 'ended_reasons'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['clock', 'ended_reasons', 'terminate_reasons', 'truncate_reasons'])
     max_turns: Optional[int] = Field(default=None)
     max_duration_seconds: Optional[int] = Field(default=None)
     clock: Optional[str] = Field(default=None)  # one of: real-time, stepped
     ended_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    terminate_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    truncate_reasons: Optional[List[Optional[str]]] = Field(default=None)
+    seed: Optional[HarnessEnvironmentSeed] = Field(default=None)
 
 
 class HarnessEnvironmentEvalInput(_Model):
@@ -3796,6 +3841,7 @@ class HarnessEnvironmentEvalInput(_Model):
 class HarnessEnvironmentEvaluations(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['results', 'selected'])
     selected: Optional[List[Optional[HarnessEnvironmentSelectedEval]]] = Field(default=None)
+    suggested: Optional[List[Optional[HarnessEnvironmentSuggestedEval]]] = Field(default=None)
     results: Optional[List[Optional[HarnessEnvironmentResult]]] = Field(default=None)
 
 
@@ -3824,6 +3870,15 @@ class HarnessEnvironmentOfferedEval(_Model):
     inputs: Optional[List[Optional[HarnessEnvironmentEvalInput]]] = Field(default=None)
 
 
+class HarnessEnvironmentOrigin(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind'])
+    kind: Optional[str] = Field(default=None)
+    path: Optional[str] = Field(default=None)
+    field: Optional[str] = Field(default=None)
+    line: Optional[int] = Field(default=None)
+    sha256: Optional[str] = Field(default=None)
+
+
 class HarnessEnvironmentOverview(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'agent_type', 'created_at', 'evaluations_count', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
     id: Optional[str] = Field(default=None)
@@ -3832,7 +3887,7 @@ class HarnessEnvironmentOverview(_Model):
     domain: Optional[str] = Field(default=None)
     source_kind: Optional[str] = Field(default=None)
     agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
-    status: Optional[str] = Field(default=None)  # one of: building, designing, awaiting_approval, running, completed, failed
+    status: Optional[str] = Field(default=None)  # one of: reading, building, designing, awaiting_approval, running, completed, failed
     stage: Optional[str] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
     sub_goals_count: Optional[int] = Field(default=None)
@@ -3941,8 +3996,32 @@ class HarnessEnvironmentScenarioCallActor(_Model):
     timeout_label: Optional[str] = Field(default=None)
 
 
+class HarnessEnvironmentSchemaColumn(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'type'])
+    name: Optional[str] = Field(default=None)
+    type: Optional[str] = Field(default=None)
+    enum: Optional[List[Optional[str]]] = Field(default=None)
+    pk: Optional[bool] = Field(default=None)
+    nullable: Optional[bool] = Field(default=None)
+    references: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentSchemaTable(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['columns', 'foreign_keys', 'name', 'primary_key'])
+    name: Optional[str] = Field(default=None)
+    columns: Optional[List[Optional[HarnessEnvironmentSchemaColumn]]] = Field(default=None)
+    primary_key: Optional[List[Optional[str]]] = Field(default=None)
+    foreign_keys: Optional[List[Optional[Any]]] = Field(default=None)
+
+
+class HarnessEnvironmentSeed(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['controls', 'value'])
+    value: Optional[str] = Field(default=None)
+    controls: Optional[List[Optional[str]]] = Field(default=None)
+
+
 class HarnessEnvironmentSelectedEval(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'editable', 'id', 'inputs', 'modality', 'name', 'required_keys', 'runnable', 'source', 'tags'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'editable', 'id', 'inputs', 'modality', 'name', 'pass_threshold', 'required', 'required_keys', 'runnable', 'source', 'tags'])
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: system, custom
@@ -3956,6 +4035,8 @@ class HarnessEnvironmentSelectedEval(_Model):
     id: Optional[str] = Field(default=None)
     runnable: Optional[bool] = Field(default=None)
     editable: Optional[bool] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    pass_threshold: Optional[float] = Field(default=None)
 
 
 class HarnessEnvironmentSettings(_Model):
@@ -3967,7 +4048,7 @@ class HarnessEnvironmentSettings(_Model):
     security: Optional[Any] = Field(default=None)
     artifacts: Optional[Any] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
-    seed: Optional[int] = Field(default=None)
+    seed: Optional[str] = Field(default=None)
     enable_tool_evaluation: Optional[bool] = Field(default=None)
 
 
@@ -3984,6 +4065,8 @@ class HarnessEnvironmentStoreTable(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'rows'])
     name: Optional[str] = Field(default=None)
     rows: Optional[int] = Field(default=None)
+    internal: Optional[bool] = Field(default=None)
+    columns: Optional[List[Optional[HarnessEnvironmentSchemaColumn]]] = Field(default=None)
 
 
 class HarnessEnvironmentSubGoal(_Model):
@@ -3992,12 +4075,38 @@ class HarnessEnvironmentSubGoal(_Model):
     what: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: checkpoint, judge
     claim: Optional[str] = Field(default=None)
+    output: Optional[str] = Field(default=None)
+    overlay: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentSuggestedEval(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'inputs', 'modality', 'name', 'pass_threshold', 'required', 'required_keys', 'source', 'tags'])
+    name: Optional[str] = Field(default=None)
+    description: Optional[str] = Field(default=None)
+    source: Optional[str] = Field(default=None)  # one of: system, custom
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    required_keys: Optional[List[Optional[str]]] = Field(default=None)
+    agent_type: Optional[str] = Field(default=None)  # one of: voice, chat
+    modality: Optional[str] = Field(default=None)  # one of: voice, text, any
+    credits_per_run: Optional[float] = Field(default=None)
+    charges_judge_tokens: Optional[bool] = Field(default=None)
+    inputs: Optional[List[Optional[HarnessEnvironmentEvalInput]]] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    pass_threshold: Optional[float] = Field(default=None)
 
 
 class HarnessEnvironmentTableField(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'type'])
     name: Optional[str] = Field(default=None)
     type: Optional[str] = Field(default=None)
+
+
+class HarnessEnvironmentToolCertification(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['availability', 'probe_mode', 'reason', 'tool'])
+    tool: Optional[str] = Field(default=None)
+    availability: Optional[str] = Field(default=None)  # one of: certified, runtime_only, rejected
+    probe_mode: Optional[str] = Field(default=None)  # one of: read_only, disposable_world, provider_sandbox, runtime_only
+    reason: Optional[str] = Field(default=None)
 
 
 class HarnessEnvironmentToolStatus(_Model):
@@ -4404,7 +4513,10 @@ class HarnessRunReadinessSelection(_Model):
 
 
 class HarnessRunSummary(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'run_test_id', 'run_test_name', 'status', 'test_execution_id', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'kind', 'run_test_id', 'run_test_name', 'status', 'test_execution_id', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    graded_passed: Optional[int] = Field(default=None)
+    graded_measured: Optional[int] = Field(default=None)
+    graded_pass_rate: Optional[float] = Field(default=None)
     trials_passed: Optional[int] = Field(default=None)
     trials_evaluated: Optional[int] = Field(default=None)
     trials_inconclusive: Optional[int] = Field(default=None)
@@ -4639,6 +4751,10 @@ class HarnessToolArgument(_Model):
     name: Optional[str] = Field(default=None)
     type: Optional[str] = Field(default=None)
     unit: Optional[str] = Field(default=None)
+    values: Optional[List[Optional[Any]]] = Field(default=None)
+    required: Optional[bool] = Field(default=None)
+    min: Optional[float] = Field(default=None)
+    max: Optional[float] = Field(default=None)
 
 
 class HarnessToolReturn(_Model):
@@ -6265,7 +6381,7 @@ class SimulateRunV3CallsSummary(_Model):
 
 
 class SimulateRunV3EvaluationResult(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name', 'reason', 'status', 'type'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name', 'reason', 'required', 'status', 'type'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     type: Optional[str] = Field(default=None)
@@ -6274,6 +6390,7 @@ class SimulateRunV3EvaluationResult(_Model):
     passed: Optional[bool] = Field(default=None)
     reason: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: pending, succeeded, failed, timed_out, skipped
+    required: Optional[bool] = Field(default=None)
 
 
 class SimulateRunV3ScoringCounts(_Model):
@@ -6853,7 +6970,10 @@ class TestExecutionDebugAnalysisResponse(_Model):
 
 
 class TestExecutionItemResponse(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    graded_passed: Optional[int] = Field(default=None)
+    graded_measured: Optional[int] = Field(default=None)
+    graded_pass_rate: Optional[float] = Field(default=None)
     trials_passed: Optional[int] = Field(default=None)
     trials_evaluated: Optional[int] = Field(default=None)
     trials_inconclusive: Optional[int] = Field(default=None)
@@ -7721,15 +7841,18 @@ HarnessDraftValidateResponse.model_rebuild()
 HarnessDraftValidation.model_rebuild()
 HarnessDrafts.model_rebuild()
 HarnessEnvironment.model_rebuild()
+HarnessEnvironmentActor.model_rebuild()
 HarnessEnvironmentAgent.model_rebuild()
 HarnessEnvironmentAgentRef.model_rebuild()
 HarnessEnvironmentAgentSettings.model_rebuild()
 HarnessEnvironmentAmendment.model_rebuild()
+HarnessEnvironmentAmendmentDetail.model_rebuild()
 HarnessEnvironmentAvailableEvals.model_rebuild()
 HarnessEnvironmentCallActor.model_rebuild()
 HarnessEnvironmentCallActorTrigger.model_rebuild()
 HarnessEnvironmentCatalogueSubGoal.model_rebuild()
 HarnessEnvironmentContract.model_rebuild()
+HarnessEnvironmentContractItem.model_rebuild()
 HarnessEnvironmentCredentialFile.model_rebuild()
 HarnessEnvironmentDetail.model_rebuild()
 HarnessEnvironmentDoorProblem.model_rebuild()
@@ -7738,6 +7861,7 @@ HarnessEnvironmentEvalInput.model_rebuild()
 HarnessEnvironmentEvaluations.model_rebuild()
 HarnessEnvironmentFaultTarget.model_rebuild()
 HarnessEnvironmentOfferedEval.model_rebuild()
+HarnessEnvironmentOrigin.model_rebuild()
 HarnessEnvironmentOverview.model_rebuild()
 HarnessEnvironmentPersona.model_rebuild()
 HarnessEnvironmentProvenance.model_rebuild()
@@ -7748,12 +7872,17 @@ HarnessEnvironmentRunLink.model_rebuild()
 HarnessEnvironmentScenario.model_rebuild()
 HarnessEnvironmentScenarioActorAction.model_rebuild()
 HarnessEnvironmentScenarioCallActor.model_rebuild()
+HarnessEnvironmentSchemaColumn.model_rebuild()
+HarnessEnvironmentSchemaTable.model_rebuild()
+HarnessEnvironmentSeed.model_rebuild()
 HarnessEnvironmentSelectedEval.model_rebuild()
 HarnessEnvironmentSettings.model_rebuild()
 HarnessEnvironmentStore.model_rebuild()
 HarnessEnvironmentStoreTable.model_rebuild()
 HarnessEnvironmentSubGoal.model_rebuild()
+HarnessEnvironmentSuggestedEval.model_rebuild()
 HarnessEnvironmentTableField.model_rebuild()
+HarnessEnvironmentToolCertification.model_rebuild()
 HarnessEnvironmentToolStatus.model_rebuild()
 HarnessEnvironmentWorker.model_rebuild()
 HarnessEnvironmentWorld.model_rebuild()
@@ -8391,15 +8520,18 @@ __all__ = [
     'HarnessDraftValidation',
     'HarnessDrafts',
     'HarnessEnvironment',
+    'HarnessEnvironmentActor',
     'HarnessEnvironmentAgent',
     'HarnessEnvironmentAgentRef',
     'HarnessEnvironmentAgentSettings',
     'HarnessEnvironmentAmendment',
+    'HarnessEnvironmentAmendmentDetail',
     'HarnessEnvironmentAvailableEvals',
     'HarnessEnvironmentCallActor',
     'HarnessEnvironmentCallActorTrigger',
     'HarnessEnvironmentCatalogueSubGoal',
     'HarnessEnvironmentContract',
+    'HarnessEnvironmentContractItem',
     'HarnessEnvironmentCredentialFile',
     'HarnessEnvironmentDetail',
     'HarnessEnvironmentDoorProblem',
@@ -8408,6 +8540,7 @@ __all__ = [
     'HarnessEnvironmentEvaluations',
     'HarnessEnvironmentFaultTarget',
     'HarnessEnvironmentOfferedEval',
+    'HarnessEnvironmentOrigin',
     'HarnessEnvironmentOverview',
     'HarnessEnvironmentPersona',
     'HarnessEnvironmentProvenance',
@@ -8418,12 +8551,17 @@ __all__ = [
     'HarnessEnvironmentScenario',
     'HarnessEnvironmentScenarioActorAction',
     'HarnessEnvironmentScenarioCallActor',
+    'HarnessEnvironmentSchemaColumn',
+    'HarnessEnvironmentSchemaTable',
+    'HarnessEnvironmentSeed',
     'HarnessEnvironmentSelectedEval',
     'HarnessEnvironmentSettings',
     'HarnessEnvironmentStore',
     'HarnessEnvironmentStoreTable',
     'HarnessEnvironmentSubGoal',
+    'HarnessEnvironmentSuggestedEval',
     'HarnessEnvironmentTableField',
+    'HarnessEnvironmentToolCertification',
     'HarnessEnvironmentToolStatus',
     'HarnessEnvironmentWorker',
     'HarnessEnvironmentWorld',

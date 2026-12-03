@@ -185,14 +185,14 @@ class SimulationEnvironmentsEvaluationsResource(Resource):
 
     _t: SyncTransport
 
-    def add(self, id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    def add(self, id: str, *, name: str, required: bool | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Add one catalogue eval to an environment by exact name; it grades calls from now on (no backfill). Returns the environment.
 
         POST /simulate/api/harness-environments/{id}/evaluations/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'required': required, 'pass_threshold': pass_threshold, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
     def available(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentAvailableEvals:
@@ -389,14 +389,14 @@ class SimulationEnvironmentsRunsResource(Resource):
 
     _t: SyncTransport
 
-    def add_evaluation(self, id: str, execution_id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationQueued:
+    def add_evaluation(self, id: str, execution_id: str, *, name: str, required: bool | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationQueued:
         """Add an eval by name from inside a finished run and grade that run's finished calls that have no verdict for it; returns the queued and skipped counts. Spends judge credits.
 
         POST /simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/
         """
         path = {'id': id, 'execution_id': execution_id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'required': required, 'pass_threshold': pass_threshold, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, path=path, query=query, body=body, model=models.HarnessEnvironmentRunEvaluationQueued, options=options)
 
     def regrade(self, id: str, execution_id: str, *, eval_config_ids: List[str], enable_tool_evaluation: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationsQueued:
@@ -777,14 +777,14 @@ class AgentsVersionsResource(Resource):
         body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
-    def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
+    def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
         """Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
 
         POST /simulate/agent-definitions/{agent_id}/versions/create/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'commit_message': commit_message, 'observability_enabled': observability_enabled, **(extra_body or {})}
+        body = {'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'source_version_id': source_version_id, 'commit_message': commit_message, 'observability_enabled': observability_enabled, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_VERSIONS_CREATE, path=path, query=query, body=body, model=models.AgentVersionCreateResponse, options=options)
 
     def discard(self, agent_id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionActionResponse:
@@ -1658,17 +1658,17 @@ class SimulationEnvironmentsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_COMPARE_RUNS, path=path, query=query, body=body, model=models.HarnessCompareRuns, options=options)
 
-    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    def get(self, id: str, *, contract_version: Literal[1, 2] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Return a simulation environment with its contract, world, scenarios and evaluations.
 
         GET /simulate/api/harness-environments/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'contract_version': contract_version, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_GET, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.HarnessEnvironment]:
+    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.HarnessEnvironment]:
         """List simulation environments in the current workspace, optionally for one agent definition.
 
         GET /simulate/api/harness-environments/
@@ -2352,14 +2352,14 @@ class AgentsResource(Resource):
         query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'limit': limit, **(extra_query or {})}
         return self._t.paginate(_ops.OP_AGENTS_LIST, path=path, query=query, model=models.AgentDefinitionListResponse, options=options)
 
-    def update(self, agent_id: str, *, observability_enabled: bool | None | NotGiven = NOT_GIVEN, production_project_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
+    def update(self, agent_id: str, *, source_version_id: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, production_project_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
         """Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
 
         PUT /simulate/agent-definitions/{agent_id}/edit/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'observability_enabled': observability_enabled, 'production_project_id': production_project_id, 'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, **(extra_body or {})}
+        body = {'source_version_id': source_version_id, 'observability_enabled': observability_enabled, 'production_project_id': production_project_id, 'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_UPDATE, path=path, query=query, body=body, model=models.AgentDefinitionEditResponse, options=options)
 
 
@@ -3094,13 +3094,13 @@ class ModelsResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, name: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, exclude_providers: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelListResponse:
+    def list(self, *, name: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, exclude_providers: List[str] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelListResponse:
         """List the LLM models available to prompts and evaluations, with their providers.
 
         GET /model-hub/api/models_list/
         """
         path = None
-        query = {'name': name, 'search': search, 'model_type': model_type, 'exclude_providers': exclude_providers, **(extra_query or {})}
+        query = {'name': name, 'search': search, 'model_type': model_type, 'exclude_providers': exclude_providers, 'page': page, 'limit': limit, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_MODELS_LIST, path=path, query=query, body=body, model=models.ModelListResponse, options=options)
 
@@ -3877,14 +3877,14 @@ class AsyncSimulationEnvironmentsEvaluationsResource(Resource):
 
     _t: AsyncTransport
 
-    async def add(self, id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    async def add(self, id: str, *, name: str, required: bool | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Add one catalogue eval to an environment by exact name; it grades calls from now on (no backfill). Returns the environment.
 
         POST /simulate/api/harness-environments/{id}/evaluations/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'required': required, 'pass_threshold': pass_threshold, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
     async def available(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentAvailableEvals:
@@ -4081,14 +4081,14 @@ class AsyncSimulationEnvironmentsRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def add_evaluation(self, id: str, execution_id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationQueued:
+    async def add_evaluation(self, id: str, execution_id: str, *, name: str, required: bool | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationQueued:
         """Add an eval by name from inside a finished run and grade that run's finished calls that have no verdict for it; returns the queued and skipped counts. Spends judge credits.
 
         POST /simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/
         """
         path = {'id': id, 'execution_id': execution_id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'required': required, 'pass_threshold': pass_threshold, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, path=path, query=query, body=body, model=models.HarnessEnvironmentRunEvaluationQueued, options=options)
 
     async def regrade(self, id: str, execution_id: str, *, eval_config_ids: List[str], enable_tool_evaluation: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentRunEvaluationsQueued:
@@ -4469,14 +4469,14 @@ class AsyncAgentsVersionsResource(Resource):
         body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
-    async def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
+    async def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
         """Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
 
         POST /simulate/agent-definitions/{agent_id}/versions/create/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'commit_message': commit_message, 'observability_enabled': observability_enabled, **(extra_body or {})}
+        body = {'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'source_version_id': source_version_id, 'commit_message': commit_message, 'observability_enabled': observability_enabled, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CREATE, path=path, query=query, body=body, model=models.AgentVersionCreateResponse, options=options)
 
     async def discard(self, agent_id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionActionResponse:
@@ -5350,17 +5350,17 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_COMPARE_RUNS, path=path, query=query, body=body, model=models.HarnessCompareRuns, options=options)
 
-    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    async def get(self, id: str, *, contract_version: Literal[1, 2] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Return a simulation environment with its contract, world, scenarios and evaluations.
 
         GET /simulate/api/harness-environments/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'contract_version': contract_version, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_GET, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.HarnessEnvironment]:
+    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.HarnessEnvironment]:
         """List simulation environments in the current workspace, optionally for one agent definition.
 
         GET /simulate/api/harness-environments/
@@ -6044,14 +6044,14 @@ class AsyncAgentsResource(Resource):
         query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'limit': limit, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_AGENTS_LIST, path=path, query=query, model=models.AgentDefinitionListResponse, options=options)
 
-    async def update(self, agent_id: str, *, observability_enabled: bool | None | NotGiven = NOT_GIVEN, production_project_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
+    async def update(self, agent_id: str, *, source_version_id: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, production_project_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
         """Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
 
         PUT /simulate/agent-definitions/{agent_id}/edit/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'observability_enabled': observability_enabled, 'production_project_id': production_project_id, 'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, **(extra_body or {})}
+        body = {'source_version_id': source_version_id, 'observability_enabled': observability_enabled, 'production_project_id': production_project_id, 'agent_name': agent_name, 'agent_type': agent_type, 'description': description, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'knowledge_base': knowledge_base, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_UPDATE, path=path, query=query, body=body, model=models.AgentDefinitionEditResponse, options=options)
 
 
@@ -6786,13 +6786,13 @@ class AsyncModelsResource(Resource):
 
     _t: AsyncTransport
 
-    async def list(self, *, name: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, exclude_providers: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelListResponse:
+    async def list(self, *, name: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, exclude_providers: List[str] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelListResponse:
         """List the LLM models available to prompts and evaluations, with their providers.
 
         GET /model-hub/api/models_list/
         """
         path = None
-        query = {'name': name, 'search': search, 'model_type': model_type, 'exclude_providers': exclude_providers, **(extra_query or {})}
+        query = {'name': name, 'search': search, 'model_type': model_type, 'exclude_providers': exclude_providers, 'page': page, 'limit': limit, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_MODELS_LIST, path=path, query=query, body=body, model=models.ModelListResponse, options=options)
 

@@ -44,6 +44,8 @@ client.models.list(
     search: str | None | NotGiven = NOT_GIVEN,
     model_type: str | None | NotGiven = NOT_GIVEN,
     exclude_providers: list[str] | None | NotGiven = NOT_GIVEN,
+    page: int | None | NotGiven = NOT_GIVEN,
+    limit: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.ModelListResponse
@@ -57,6 +59,10 @@ export interface ModelsListParams {
   search?: string | null;
   model_type?: string | null;
   exclude_providers?: Array<string> | null;
+  /** 1-based page number. The URL also accepts `last`. */
+  page?: number | null;
+  /** Number of results per page. Invalid or non-positive values use the default page size of 10. */
+  limit?: number | null;
 }
 ```
 
@@ -68,6 +74,12 @@ export interface ModelsListParams {
 <ParamField query="search" type="string" optional />
 <ParamField query="model_type" type="string" optional />
 <ParamField query="exclude_providers" type="string[]" optional />
+<ParamField query="page" type="integer" optional>
+  1-based page number. The URL also accepts `last`.
+</ParamField>
+<ParamField query="limit" type="integer" optional>
+  Number of results per page. Invalid or non-positive values use the default page size of 10.
+</ParamField>
 
 #### Returns
 

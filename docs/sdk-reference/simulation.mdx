@@ -347,13 +347,19 @@ const result = await client.simulation.environments.get("your-id");
 client.simulation.environments.get(
     id: str,
     *,
+    contract_version: Literal[1, 2] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessEnvironmentDetail
 ```
 
 ```typescript TypeScript
-client.simulation.environments.get(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+client.simulation.environments.get(id: string, params: SimulationEnvironmentsGetParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+
+export interface SimulationEnvironmentsGetParams {
+  /** Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema. */
+  contract_version?: 1 | 2 | null;
+}
 ```
 
 </Expandable>
@@ -362,6 +368,9 @@ client.simulation.environments.get(id: string, options?: RequestOptions): Promis
 
 <ParamField path="id" type="string" required>
   Positional argument `id`.
+</ParamField>
+<ParamField query="contract_version" type="integer" optional enum={["1", "2"]}>
+  Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.
 </ParamField>
 
 #### Returns
@@ -400,7 +409,7 @@ client.simulation.environments.list(
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    status: Literal['awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
+    status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
     agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -416,7 +425,7 @@ export interface SimulationEnvironmentsListParams {
   /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
   project_id?: string | null;
   search?: string | null;
-  status?: "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
+  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
   agent_type?: "voice" | "chat" | null;
 }
 ```
@@ -431,7 +440,7 @@ export interface SimulationEnvironmentsListParams {
   Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project.
 </ParamField>
 <ParamField query="search" type="string" optional />
-<ParamField query="status" type="string" optional enum={["awaiting_approval", "building", "running", "completed", "failed"]} />
+<ParamField query="status" type="string" optional enum={["reading", "awaiting_approval", "building", "running", "completed", "failed"]} />
 <ParamField query="agent_type" type="string" optional enum={["voice", "chat"]} />
 
 The pager sends `page` itself; pass `limit` to change the page size.
@@ -1543,6 +1552,8 @@ client.simulation.environments.evaluations.add(
     id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1554,6 +1565,8 @@ client.simulation.environments.evaluations.add(id: string, params: SimulationEnv
 
 export interface SimulationEnvironmentsEvaluationsAddParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -1565,6 +1578,8 @@ export interface SimulationEnvironmentsEvaluationsAddParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 
@@ -2667,6 +2682,8 @@ client.simulation.environments.runs.add_evaluation(
     execution_id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2678,6 +2695,8 @@ client.simulation.environments.runs.addEvaluation(id: string, executionId: strin
 
 export interface SimulationEnvironmentsRunsAddEvaluationParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -2692,6 +2711,8 @@ export interface SimulationEnvironmentsRunsAddEvaluationParams {
   Positional argument `execution_id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 

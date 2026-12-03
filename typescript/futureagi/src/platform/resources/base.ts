@@ -112,6 +112,8 @@ export interface AgentsListParams {
 }
 
 export interface AgentsUpdateParams {
+  /** Source version id */
+  source_version_id?: string | null;
   /** Observability enabled */
   observability_enabled?: boolean | null;
   /** Production project id */
@@ -239,6 +241,8 @@ export interface AgentsVersionsCreateParams {
   livekit_config_json?: Record<string, unknown> | null;
   /** Livekit max concurrency */
   livekit_max_concurrency?: number | null;
+  /** Source version id */
+  source_version_id?: string | null;
   /** Commit message */
   commit_message?: string | null;
   /** Observability enabled */
@@ -1216,6 +1220,10 @@ export interface ModelsListParams {
   search?: string | null;
   model_type?: string | null;
   exclude_providers?: Array<string> | null;
+  /** 1-based page number. The URL also accepts `last`. */
+  page?: number | null;
+  /** Number of results per page. Invalid or non-positive values use the default page size of 10. */
+  limit?: number | null;
 }
 
 export interface OptimizationsCreateParams {
@@ -1515,13 +1523,18 @@ export interface SimulationEnvironmentsCompareRunsParams {
   page_size?: number | null;
 }
 
+export interface SimulationEnvironmentsGetParams {
+  /** Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema. */
+  contract_version?: 1 | 2 | null;
+}
+
 export interface SimulationEnvironmentsListParams {
   limit?: number | null;
   agent_definition_id?: string | null;
   /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
   project_id?: string | null;
   search?: string | null;
-  status?: "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
+  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
   agent_type?: "voice" | "chat" | null;
 }
 
@@ -1646,6 +1659,10 @@ export interface SimulationEnvironmentsDraftsValidateParams {
 export interface SimulationEnvironmentsEvaluationsAddParams {
   /** Name */
   name: string;
+  /** Required */
+  required?: boolean | null;
+  /** Pass threshold */
+  pass_threshold?: number | null;
 }
 
 export interface SimulationEnvironmentsEvaluationsSetToolCallParams {
@@ -1769,6 +1786,10 @@ export interface SimulationEnvironmentsReadinessRecheckParams {
 export interface SimulationEnvironmentsRunsAddEvaluationParams {
   /** Name */
   name: string;
+  /** Required */
+  required?: boolean | null;
+  /** Pass threshold */
+  pass_threshold?: number | null;
 }
 
 export interface SimulationEnvironmentsRunsRegradeParams {
@@ -2837,7 +2858,7 @@ export class SimulationEnvironmentsEvaluationsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evaluations/
    */
   add(id: string, params: SimulationEnvironmentsEvaluationsAddParams, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
-    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, { path: { id: id }, query: {}, body: { name: params.name } }, options);
+    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, { path: { id: id }, query: {}, body: { name: params.name, required: params.required, pass_threshold: params.pass_threshold } }, options);
   }
 
   /**
@@ -3023,7 +3044,7 @@ export class SimulationEnvironmentsRunsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/
    */
   addEvaluation(id: string, executionId: string, params: SimulationEnvironmentsRunsAddEvaluationParams, options?: RequestOptions): Promise<models.HarnessEnvironmentRunEvaluationQueued> {
-    return this._t.call<models.HarnessEnvironmentRunEvaluationQueued>(ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, { path: { id: id, execution_id: executionId }, query: {}, body: { name: params.name } }, options);
+    return this._t.call<models.HarnessEnvironmentRunEvaluationQueued>(ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, { path: { id: id, execution_id: executionId }, query: {}, body: { name: params.name, required: params.required, pass_threshold: params.pass_threshold } }, options);
   }
 
   /**
@@ -3377,7 +3398,7 @@ export class AgentsVersionsResource extends Resource {
    * POST /simulate/agent-definitions/{agent_id}/versions/create/
    */
   create(agentId: string, params: AgentsVersionsCreateParams = {}, options?: RequestOptions): Promise<models.AgentVersionCreateResponse> {
-    return this._t.call<models.AgentVersionCreateResponse>(ops.OP_AGENTS_VERSIONS_CREATE, { path: { agent_id: agentId }, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, commit_message: params.commit_message, observability_enabled: params.observability_enabled } }, options);
+    return this._t.call<models.AgentVersionCreateResponse>(ops.OP_AGENTS_VERSIONS_CREATE, { path: { agent_id: agentId }, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, source_version_id: params.source_version_id, commit_message: params.commit_message, observability_enabled: params.observability_enabled } }, options);
   }
 
   /**
@@ -4204,8 +4225,8 @@ export class SimulationEnvironmentsResource extends Resource {
    *
    * GET /simulate/api/harness-environments/{id}/
    */
-  get(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
-    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_GET, { path: { id: id }, query: {} }, options);
+  get(id: string, params: SimulationEnvironmentsGetParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
+    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_GET, { path: { id: id }, query: { contract_version: params.contract_version } }, options);
   }
 
   /**
@@ -4860,7 +4881,7 @@ export class AgentsResource extends Resource {
    * PUT /simulate/agent-definitions/{agent_id}/edit/
    */
   update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse> {
-    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { observability_enabled: params.observability_enabled, production_project_id: params.production_project_id, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, production_project_id: params.production_project_id, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
   }
 }
 
@@ -5583,7 +5604,7 @@ export class ModelsResource extends Resource {
    * GET /model-hub/api/models_list/
    */
   list(params: ModelsListParams = {}, options?: RequestOptions): Promise<models.ModelListResponse> {
-    return this._t.call<models.ModelListResponse>(ops.OP_MODELS_LIST, { path: {}, query: { name: params.name, search: params.search, model_type: params.model_type, exclude_providers: params.exclude_providers } }, options);
+    return this._t.call<models.ModelListResponse>(ops.OP_MODELS_LIST, { path: {}, query: { name: params.name, search: params.search, model_type: params.model_type, exclude_providers: params.exclude_providers, page: params.page, limit: params.limit } }, options);
   }
 }
 

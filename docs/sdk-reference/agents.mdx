@@ -500,6 +500,7 @@ const result = await client.agents.update("your-agent-id");
 client.agents.update(
     agent_id: str,
     *,
+    source_version_id: str | None | NotGiven = NOT_GIVEN,
     observability_enabled: bool | None | NotGiven = NOT_GIVEN,
     production_project_id: str | None | NotGiven = NOT_GIVEN,
     agent_name: str | None | NotGiven = NOT_GIVEN,
@@ -535,6 +536,7 @@ client.agents.update(
 client.agents.update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse>
 
 export interface AgentsUpdateParams {
+  source_version_id?: string | null;
   observability_enabled?: boolean | null;
   production_project_id?: string | null;
   agent_name?: string | null;
@@ -570,6 +572,7 @@ export interface AgentsUpdateParams {
 <ParamField path="agent_id" type="string" required>
   Positional argument `agent_id`.
 </ParamField>
+<ParamField body="source_version_id" type="string" optional />
 <ParamField body="observability_enabled" type="boolean" optional />
 <ParamField body="production_project_id" type="string" optional />
 <ParamField body="agent_name" type="string" optional />
@@ -894,6 +897,7 @@ client.agents.versions.create(
     livekit_agent_name: str | None | NotGiven = NOT_GIVEN,
     livekit_config_json: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN,
+    source_version_id: str | None | NotGiven = NOT_GIVEN,
     commit_message: str | None | NotGiven = NOT_GIVEN,
     observability_enabled: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -927,6 +931,7 @@ export interface AgentsVersionsCreateParams {
   livekit_agent_name?: string | null;
   livekit_config_json?: Record<string, unknown> | null;
   livekit_max_concurrency?: number | null;
+  source_version_id?: string | null;
   commit_message?: string | null;
   observability_enabled?: boolean | null;
 }
@@ -960,6 +965,7 @@ export interface AgentsVersionsCreateParams {
 <ParamField body="livekit_agent_name" type="string" optional />
 <ParamField body="livekit_config_json" type="object" optional />
 <ParamField body="livekit_max_concurrency" type="integer" optional />
+<ParamField body="source_version_id" type="string" optional />
 <ParamField body="commit_message" type="string" optional />
 <ParamField body="observability_enabled" type="boolean" optional />
 

@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,80 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "2a48ae5756e5cee697202ea5ee36802058274be7",
-      "openapi_sha256": "9b5273bd518448435339f0f5bc545b5bb1960c3a2a8204e248686295f4a21bfd",
-      "mcp_sha256": "ee6015a94737b17981ab6d1dc91726660483090895ae3af84f9344bcbcbcbfc4",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "2a48ae5756e5cee697202ea5ee36802058274be7",
-      "openapi_sha256": "9b5273bd518448435339f0f5bc545b5bb1960c3a2a8204e248686295f4a21bfd",
-      "mcp_sha256": "ee6015a94737b17981ab6d1dc91726660483090895ae3af84f9344bcbcbcbfc4",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "2a48ae5756e5cee697202ea5ee36802058274be7",
-      "openapi_sha256": "9b5273bd518448435339f0f5bc545b5bb1960c3a2a8204e248686295f4a21bfd",
-      "mcp_sha256": "ee6015a94737b17981ab6d1dc91726660483090895ae3af84f9344bcbcbcbfc4",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "publish_skill",
-        "read_skill_file",
-        "set_skill_label",
-        "update_skill_tags"
-      ]
-    },
-    "other": {
-      "sdk_commit": "6e197f791629ed3b4c10eeb11e9f3ac31abcf0d1",
-      "slice_sha256": "b5e34a0f361f68ff36a395cfa0a258169ff3014aa52c824d5f015d7db152a598",
-      "openapi_sha256": "9b5273bd518448435339f0f5bc545b5bb1960c3a2a8204e248686295f4a21bfd"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "fa115846943db9336df7fd5d7afe4e614b8f6552e0f23c2fa8052ed7688a862c",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -2762,6 +2689,23 @@
             "items": {
               "type": "string"
             }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "1-based page number. The URL also accepts `last`.",
+            "required": false,
+            "type": "integer",
+            "default": 1,
+            "minimum": 1
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+            "required": false,
+            "type": "integer",
+            "minimum": 1
           }
         ],
         "responses": {
@@ -10773,7 +10717,7 @@
       "parameters": [],
       "post": {
         "operationId": "simulate_agent-definitions_create_create",
-        "description": "Create a new agent definition with its first version.",
+        "description": "Create a new agent definition with its first version. A Vapi or Retell\nassistant, or a LiveKit agent name and URL, already connected in the\nworkspace answers its agent instead.",
         "parameters": [
           {
             "name": "data",
@@ -10789,6 +10733,12 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentDefinitionCreateResponse"
             }
           },
           "201": {
@@ -10809,7 +10759,19 @@
               "$ref": "#/definitions/ApiErrorWithDetailsResponse"
             }
           },
+          "422": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
           "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "503": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/ApiErrorWithDetailsResponse"
@@ -12593,6 +12555,7 @@
             "required": false,
             "type": "string",
             "enum": [
+              "reading",
               "awaiting_approval",
               "building",
               "running",
@@ -12645,12 +12608,28 @@
         "operationId": "simulate_api_harness-environments_read",
         "summary": "One environment: overview, contract, world, scenarios, evaluations, settings.",
         "description": "Same shape whichever door built it. A section the pipeline has not reached\nyet is null, so the client renders \"building\" rather than an empty pane. A\ncoding agent's read leaves out the held-back cases.\nDesigns and adaptations are also read here.",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "contract_version",
+            "in": "query",
+            "description": "Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.",
+            "required": false,
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "default": 1
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/HarnessEnvironmentDetail"
+            },
+            "x-contract-version-2": {
+              "$ref": "#/definitions/HarnessEnvironmentDetailV2"
             }
           },
           "default": {
@@ -12662,7 +12641,8 @@
         },
         "tags": [
           "simulate"
-        ]
+        ],
+        "x-runtime-request-validation": true
       },
       "patch": {
         "operationId": "simulate_api_harness-environments_partial_update",
@@ -12728,6 +12708,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -12771,6 +12757,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -12814,6 +12806,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -12880,6 +12878,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -12962,6 +12966,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -12994,6 +13004,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -21981,6 +21997,11 @@
         },
         "agent": {
           "$ref": "#/definitions/AgentDefinitionResponse"
+        },
+        "exists": {
+          "title": "Exists",
+          "type": "boolean",
+          "readOnly": true
         }
       }
     },
@@ -22331,6 +22352,11 @@
     "AgentDefinitionEditRequest": {
       "type": "object",
       "properties": {
+        "source_version_id": {
+          "title": "Source version id",
+          "type": "string",
+          "format": "uuid"
+        },
         "observability_enabled": {
           "title": "Observability enabled",
           "type": "boolean"
@@ -26465,6 +26491,11 @@
           "maximum": 25,
           "minimum": 1
         },
+        "source_version_id": {
+          "title": "Source version id",
+          "type": "string",
+          "format": "uuid"
+        },
         "commit_message": {
           "title": "Commit message",
           "type": "string",
@@ -29337,6 +29368,7 @@
         "sub_goals",
         "sub_goal_results",
         "outcome",
+        "required_evals_failed",
         "cost_breakdown_cents",
         "evaluations",
         "function_calls",
@@ -29809,6 +29841,14 @@
             "error",
             "cancelled"
           ]
+        },
+        "required_evals_failed": {
+          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "cost_breakdown_cents": {
           "$ref": "#/definitions/CostBreakdown"
@@ -37781,7 +37821,8 @@
         "errored",
         "missing",
         "pass_rate",
-        "average_score"
+        "average_score",
+        "required"
       ],
       "type": "object",
       "properties": {
@@ -37824,6 +37865,11 @@
           "title": "Average score",
           "type": "number",
           "x-nullable": true
+        },
+        "required": {
+          "title": "Required",
+          "description": "Marked required on the environment; a failing score fails the call.",
+          "type": "boolean"
         }
       }
     },
@@ -40313,6 +40359,13 @@
         },
         "estimates": {
           "$ref": "#/definitions/FoundAgentEstimates"
+        },
+        "connected_agent_id": {
+          "title": "Connected agent id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true,
+          "x-nullable": true
         }
       }
     },
@@ -44618,6 +44671,7 @@
         "source_scenario_key",
         "trial_index",
         "outcome",
+        "required_evals_failed",
         "execution_status",
         "modality",
         "provider",
@@ -44729,6 +44783,14 @@
             "error",
             "cancelled"
           ]
+        },
+        "required_evals_failed": {
+          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "outcome_reason": {
           "title": "Outcome reason",
@@ -46646,6 +46708,7 @@
           "title": "Status",
           "type": "string",
           "enum": [
+            "reading",
             "building",
             "designing",
             "awaiting_approval",
@@ -46715,6 +46778,30 @@
         }
       }
     },
+    "HarnessEnvironmentActor": {
+      "required": [
+        "name",
+        "role",
+        "origin"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "title": "Role",
+          "type": "string",
+          "minLength": 1
+        },
+        "origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentAddEvaluation": {
       "required": [
         "name"
@@ -46726,6 +46813,16 @@
           "type": "string",
           "maxLength": 255,
           "minLength": 1
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "pass_threshold": {
+          "title": "Pass threshold",
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
         }
       }
     },
@@ -46868,6 +46965,63 @@
         }
       }
     },
+    "HarnessEnvironmentAmendmentDetail": {
+      "required": [
+        "subject",
+        "kind",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "subject": {
+          "title": "Subject",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "unreachable_tool",
+            "contract_change"
+          ]
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessEnvironmentAmendmentV2": {
+      "required": [
+        "subject",
+        "kind",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "subject": {
+          "title": "Subject",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "unreachable_tool",
+            "contract_change"
+          ],
+          "x-nullable": true
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "HarnessEnvironmentAvailableEvals": {
       "required": [
         "evaluations"
@@ -46989,7 +47143,9 @@
         "what",
         "kind",
         "claim",
-        "check"
+        "check",
+        "output",
+        "overlay"
       ],
       "type": "object",
       "properties": {
@@ -47016,6 +47172,14 @@
         },
         "check": {
           "title": "Check",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        },
+        "overlay": {
+          "title": "Overlay",
           "type": "string"
         }
       }
@@ -47052,12 +47216,26 @@
           "type": "string",
           "x-nullable": true
         },
+        "domain": {
+          "title": "Domain",
+          "type": "object",
+          "x-nullable": true
+        },
+        "system_prompt": {
+          "title": "System prompt",
+          "type": "string",
+          "x-nullable": true
+        },
+        "system_prompt_origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
         "system_prompt_excerpt": {
           "title": "System prompt excerpt",
           "type": "string",
           "x-nullable": true
         },
         "tools": {
+          "description": "ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
           "type": "array",
           "items": {
             "type": "object"
@@ -47072,11 +47250,25 @@
           },
           "x-nullable": true
         },
+        "real_use_case_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
         "hard_constraints": {
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
+          },
+          "x-nullable": true
+        },
+        "hard_constraint_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
           },
           "x-nullable": true
         },
@@ -47093,6 +47285,7 @@
           "x-nullable": true
         },
         "runtime_dependencies": {
+          "description": "Runtime dependencies with used_by containing only consumers identified by ALK.",
           "type": "array",
           "items": {
             "type": "object"
@@ -47105,11 +47298,56 @@
           "x-nullable": true
         },
         "tool_entrypoints": {
+          "description": "Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
           "type": "array",
           "items": {
             "type": "object"
           },
           "x-nullable": true
+        },
+        "data_store": {
+          "title": "Data store",
+          "description": "ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+          "type": "object",
+          "x-nullable": true
+        },
+        "data_schema": {
+          "title": "Data schema",
+          "type": "object",
+          "x-nullable": true
+        },
+        "base_environment": {
+          "title": "Base environment",
+          "type": "object",
+          "x-nullable": true
+        },
+        "refusal_signature": {
+          "title": "Refusal signature",
+          "type": "string",
+          "x-nullable": true
+        },
+        "data_schema_columns": {
+          "title": "Data schema columns",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessEnvironmentSchemaColumn"
+            }
+          },
+          "x-nullable": true
+        },
+        "data_schema_tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentSchemaTable"
+          }
+        },
+        "tool_certification": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentToolCertification"
+          }
         },
         "workers": {
           "description": "The workers the app's source declares; a run shows which of them took part.",
@@ -47117,11 +47355,6 @@
           "items": {
             "$ref": "#/definitions/HarnessEnvironmentWorker"
           },
-          "x-nullable": true
-        },
-        "data_store": {
-          "title": "Data store",
-          "type": "object",
           "x-nullable": true
         },
         "open_questions": {
@@ -47137,6 +47370,20 @@
           "items": {
             "$ref": "#/definitions/HarnessEnvironmentAmendment"
           }
+        },
+        "amendment_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentAmendmentDetail"
+          },
+          "x-nullable": true
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentActor"
+          },
+          "x-nullable": true
         },
         "sub_goals": {
           "type": "array",
@@ -47205,6 +47452,326 @@
       },
       "x-nullable": true
     },
+    "HarnessEnvironmentContractItem": {
+      "required": [
+        "text"
+      ],
+      "type": "object",
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string",
+          "minLength": 1
+        },
+        "short": {
+          "title": "Short",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
+        "enforced_by": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "sub_goal": {
+          "title": "Sub goal",
+          "type": "string"
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessEnvironmentContractV2": {
+      "required": [
+        "tools",
+        "real_use_cases",
+        "hard_constraints",
+        "tool_entrypoints",
+        "data_store",
+        "data_schema",
+        "amendments",
+        "sub_goals",
+        "call_actors",
+        "tool_status",
+        "fault_targets",
+        "end_conditions",
+        "provenance",
+        "data_schema_legacy",
+        "amendments_legacy"
+      ],
+      "type": "object",
+      "properties": {
+        "agent": {
+          "title": "Agent",
+          "type": "string",
+          "x-nullable": true
+        },
+        "one_liner": {
+          "title": "One liner",
+          "type": "string",
+          "x-nullable": true
+        },
+        "modality": {
+          "title": "Modality",
+          "type": "string",
+          "x-nullable": true
+        },
+        "call_direction": {
+          "title": "Call direction",
+          "type": "string",
+          "x-nullable": true
+        },
+        "domain": {
+          "title": "Domain",
+          "type": "object",
+          "x-nullable": true
+        },
+        "system_prompt": {
+          "title": "System prompt",
+          "type": "string",
+          "x-nullable": true
+        },
+        "system_prompt_origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
+        "system_prompt_excerpt": {
+          "title": "System prompt excerpt",
+          "type": "string",
+          "x-nullable": true
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentToolV2"
+          },
+          "x-nullable": true
+        },
+        "real_use_cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
+        "real_use_case_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
+        "hard_constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
+        "hard_constraint_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
+        "runtime": {
+          "title": "Runtime",
+          "type": "object",
+          "x-nullable": true
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "x-nullable": true
+        },
+        "runtime_dependencies": {
+          "description": "Runtime dependencies with used_by containing only consumers identified by ALK.",
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "x-nullable": true
+        },
+        "implementation": {
+          "title": "Implementation",
+          "type": "string",
+          "x-nullable": true
+        },
+        "tool_entrypoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentToolEntrypointV2"
+          },
+          "x-nullable": true
+        },
+        "data_store": {
+          "$ref": "#/definitions/HarnessEnvironmentDataStoreV2"
+        },
+        "data_schema": {
+          "title": "Data schema",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessEnvironmentSchemaColumn"
+            }
+          },
+          "x-nullable": true
+        },
+        "base_environment": {
+          "title": "Base environment",
+          "type": "object",
+          "x-nullable": true
+        },
+        "refusal_signature": {
+          "title": "Refusal signature",
+          "type": "string",
+          "x-nullable": true
+        },
+        "data_schema_columns": {
+          "title": "Data schema columns",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessEnvironmentSchemaColumn"
+            }
+          },
+          "x-nullable": true
+        },
+        "data_schema_tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentSchemaTable"
+          }
+        },
+        "tool_certification": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentToolCertification"
+          }
+        },
+        "workers": {
+          "description": "The workers the app's source declares; a run shows which of them took part.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentWorker"
+          },
+          "x-nullable": true
+        },
+        "open_questions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-nullable": true
+        },
+        "amendments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentAmendmentV2"
+          }
+        },
+        "amendment_details": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentAmendmentDetail"
+          },
+          "x-nullable": true
+        },
+        "actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentActor"
+          },
+          "x-nullable": true
+        },
+        "sub_goals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentCatalogueSubGoal"
+          }
+        },
+        "call_actors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentCallActor"
+          }
+        },
+        "door_reach": {
+          "title": "Door reach",
+          "description": "Per tool: whether the world's door stands in front of it, so actors can take it and faults apply.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "production_only": {
+          "description": "Tools that reach a system the environment has no copy of: Unsupported for this controlled test.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "tool_status": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentToolStatus"
+          }
+        },
+        "from_draft": {
+          "title": "From draft",
+          "description": "Whether this is an open draft's contract, which no run uses until the draft is saved.",
+          "type": "boolean"
+        },
+        "fault_targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentFaultTarget"
+          }
+        },
+        "end_conditions": {
+          "$ref": "#/definitions/HarnessEnvironmentEndConditions"
+        },
+        "notes": {
+          "title": "Notes",
+          "type": "string",
+          "x-nullable": true
+        },
+        "chosen_evals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-nullable": true
+        },
+        "provenance": {
+          "$ref": "#/definitions/HarnessEnvironmentProvenance"
+        },
+        "data_schema_legacy": {
+          "title": "Data schema legacy",
+          "type": "object",
+          "x-nullable": true
+        },
+        "amendments_legacy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentAmendment"
+          }
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentCredentialFile": {
       "required": [
         "environment_name"
@@ -47217,6 +47784,84 @@
           "minLength": 1
         }
       }
+    },
+    "HarnessEnvironmentDataStoreV2": {
+      "required": [
+        "configured_by",
+        "configured_by_legacy"
+      ],
+      "type": "object",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "configured_by": {
+          "$ref": "#/definitions/HarnessEnvironmentStoreConfiguration"
+        },
+        "configured_by_legacy": {
+          "title": "Configured by legacy",
+          "type": "string",
+          "x-nullable": true
+        },
+        "configuration": {
+          "$ref": "#/definitions/HarnessEnvironmentStoreConfiguration"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string",
+          "enum": [
+            "external_db",
+            "in_process",
+            "prompt_embedded",
+            "provider_kb",
+            "none"
+          ],
+          "x-nullable": true
+        },
+        "config_key": {
+          "title": "Config key",
+          "type": "string"
+        },
+        "host": {
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "database": {
+          "title": "Database",
+          "type": "string"
+        },
+        "user": {
+          "title": "User",
+          "type": "string"
+        },
+        "password_from": {
+          "title": "Password from",
+          "type": "string"
+        },
+        "schema_from": {
+          "title": "Schema from",
+          "type": "string"
+        },
+        "loaded_by": {
+          "title": "Loaded by",
+          "type": "string"
+        },
+        "loader_module": {
+          "title": "Loader module",
+          "type": "string"
+        }
+      },
+      "x-nullable": true
     },
     "HarnessEnvironmentDetail": {
       "required": [
@@ -47273,6 +47918,69 @@
         }
       }
     },
+    "HarnessEnvironmentDetailV2": {
+      "required": [
+        "id",
+        "overview",
+        "contract",
+        "world",
+        "scenarios",
+        "evaluations",
+        "settings",
+        "actors_tab",
+        "composition",
+        "contract_version"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "overview": {
+          "$ref": "#/definitions/HarnessEnvironmentOverview"
+        },
+        "contract": {
+          "$ref": "#/definitions/HarnessEnvironmentContractV2"
+        },
+        "world": {
+          "$ref": "#/definitions/HarnessEnvironmentWorld"
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentScenario"
+          }
+        },
+        "evaluations": {
+          "$ref": "#/definitions/HarnessEnvironmentEvaluations"
+        },
+        "settings": {
+          "$ref": "#/definitions/HarnessEnvironmentSettings"
+        },
+        "actors_tab": {
+          "title": "Actors tab",
+          "description": "edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.",
+          "type": "string",
+          "enum": [
+            "edit",
+            "list"
+          ],
+          "x-nullable": true
+        },
+        "composition": {
+          "$ref": "#/definitions/HarnessComposition"
+        },
+        "contract_version": {
+          "title": "Contract version",
+          "type": "integer",
+          "enum": [
+            2
+          ]
+        }
+      }
+    },
     "HarnessEnvironmentDoorProblem": {
       "required": [
         "code",
@@ -47296,12 +48004,32 @@
       },
       "x-nullable": true
     },
+    "HarnessEnvironmentEffectEvidence": {
+      "required": [
+        "origin",
+        "excerpt"
+      ],
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
+        "excerpt": {
+          "title": "Excerpt",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentEndConditions": {
       "required": [
         "max_turns",
         "max_duration_seconds",
         "clock",
-        "ended_reasons"
+        "ended_reasons",
+        "terminate_reasons",
+        "truncate_reasons"
       ],
       "type": "object",
       "properties": {
@@ -47329,6 +48057,23 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "terminate_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "truncate_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "seed": {
+          "$ref": "#/definitions/HarnessEnvironmentSeed"
         }
       }
     },
@@ -47491,6 +48236,12 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/HarnessEnvironmentSelectedEval"
+          }
+        },
+        "suggested": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentSuggestedEval"
           }
         },
         "results": {
@@ -47675,6 +48426,39 @@
         }
       }
     },
+    "HarnessEnvironmentOrigin": {
+      "required": [
+        "kind"
+      ],
+      "type": "object",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "field": {
+          "title": "Field",
+          "type": "string"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentOverview": {
       "required": [
         "id",
@@ -47742,6 +48526,7 @@
           "title": "Status",
           "type": "string",
           "enum": [
+            "reading",
             "building",
             "designing",
             "awaiting_approval",
@@ -47903,6 +48688,23 @@
           }
         }
       }
+    },
+    "HarnessEnvironmentProviderFunction": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "title": "Url",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "parameters": {
+          "title": "Parameters",
+          "type": "object",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "HarnessEnvironmentRename": {
       "required": [
@@ -48287,6 +49089,105 @@
         }
       }
     },
+    "HarnessEnvironmentSchemaColumn": {
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "enum": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-nullable": true
+        },
+        "pk": {
+          "title": "Pk",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "nullable": {
+          "title": "Nullable",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "references": {
+          "title": "References",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "HarnessEnvironmentSchemaTable": {
+      "required": [
+        "name",
+        "columns",
+        "primary_key",
+        "foreign_keys"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentSchemaColumn"
+          }
+        },
+        "primary_key": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "foreign_keys": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "HarnessEnvironmentSeed": {
+      "required": [
+        "value",
+        "controls"
+      ],
+      "type": "object",
+      "properties": {
+        "value": {
+          "title": "Value",
+          "description": "Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer.",
+          "type": "string",
+          "minLength": 1
+        },
+        "controls": {
+          "description": "Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
     "HarnessEnvironmentSelectedEval": {
       "required": [
         "name",
@@ -48301,7 +49202,9 @@
         "inputs",
         "id",
         "runnable",
-        "editable"
+        "editable",
+        "required",
+        "pass_threshold"
       ],
       "type": "object",
       "properties": {
@@ -48379,6 +49282,16 @@
         "editable": {
           "title": "Editable",
           "type": "boolean"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "pass_threshold": {
+          "title": "Pass threshold",
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
         }
       }
     },
@@ -48455,7 +49368,9 @@
         },
         "seed": {
           "title": "Seed",
-          "type": "integer",
+          "description": "Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+          "type": "string",
+          "minLength": 1,
           "x-nullable": true
         },
         "enable_tool_evaluation": {
@@ -48466,6 +49381,7 @@
     },
     "HarnessEnvironmentStatusCounts": {
       "required": [
+        "reading",
         "awaiting_approval",
         "building",
         "running",
@@ -48474,6 +49390,10 @@
       ],
       "type": "object",
       "properties": {
+        "reading": {
+          "title": "Reading",
+          "type": "integer"
+        },
         "awaiting_approval": {
           "title": "Awaiting approval",
           "type": "integer"
@@ -48530,6 +49450,37 @@
         }
       }
     },
+    "HarnessEnvironmentStoreConfiguration": {
+      "required": [
+        "source",
+        "ref"
+      ],
+      "type": "object",
+      "properties": {
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "enum": [
+            "environment",
+            "file",
+            "provider_field",
+            "system_prompt"
+          ]
+        },
+        "ref": {
+          "title": "Ref",
+          "type": "string",
+          "minLength": 1
+        },
+        "section": {
+          "title": "Section",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentStoreTable": {
       "required": [
         "name",
@@ -48545,6 +49496,17 @@
         "rows": {
           "title": "Rows",
           "type": "integer"
+        },
+        "internal": {
+          "title": "Internal",
+          "type": "boolean"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentSchemaColumn"
+          },
+          "x-nullable": true
         }
       }
     },
@@ -48574,6 +49536,105 @@
         "claim": {
           "title": "Claim",
           "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        },
+        "overlay": {
+          "title": "Overlay",
+          "type": "string"
+        }
+      }
+    },
+    "HarnessEnvironmentSuggestedEval": {
+      "required": [
+        "name",
+        "description",
+        "source",
+        "tags",
+        "required_keys",
+        "agent_type",
+        "modality",
+        "credits_per_run",
+        "charges_judge_tokens",
+        "inputs",
+        "required",
+        "pass_threshold"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "enum": [
+            "system",
+            "custom"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "agent_type": {
+          "title": "Agent type",
+          "type": "string",
+          "enum": [
+            "voice",
+            "chat"
+          ]
+        },
+        "modality": {
+          "title": "Modality",
+          "type": "string",
+          "enum": [
+            "voice",
+            "text",
+            "any"
+          ]
+        },
+        "credits_per_run": {
+          "title": "Credits per run",
+          "type": "number"
+        },
+        "charges_judge_tokens": {
+          "title": "Charges judge tokens",
+          "type": "boolean"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessEnvironmentEvalInput"
+          }
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "pass_threshold": {
+          "title": "Pass threshold",
+          "type": "number",
+          "maximum": 1,
+          "minimum": 0
         }
       }
     },
@@ -48608,6 +49669,158 @@
           "type": "boolean"
         }
       }
+    },
+    "HarnessEnvironmentToolCertification": {
+      "required": [
+        "tool",
+        "availability",
+        "probe_mode",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "tool": {
+          "title": "Tool",
+          "type": "string",
+          "minLength": 1
+        },
+        "availability": {
+          "title": "Availability",
+          "type": "string",
+          "enum": [
+            "certified",
+            "runtime_only",
+            "rejected"
+          ]
+        },
+        "probe_mode": {
+          "title": "Probe mode",
+          "type": "string",
+          "enum": [
+            "read_only",
+            "disposable_world",
+            "provider_sandbox",
+            "runtime_only"
+          ]
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      }
+    },
+    "HarnessEnvironmentToolEntrypointV2": {
+      "required": [
+        "tool",
+        "origin",
+        "origin_evidence"
+      ],
+      "type": "object",
+      "properties": {
+        "tool": {
+          "title": "Tool",
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string"
+        },
+        "module": {
+          "title": "Module",
+          "type": "string"
+        },
+        "callable": {
+          "title": "Callable",
+          "type": "string"
+        },
+        "factory": {
+          "title": "Factory",
+          "type": "string"
+        },
+        "first_arg": {
+          "title": "First arg",
+          "type": "string"
+        },
+        "service": {
+          "title": "Service",
+          "type": "string"
+        },
+        "endpoint": {
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "method": {
+          "title": "Method",
+          "type": "string"
+        },
+        "notes": {
+          "title": "Notes",
+          "type": "string"
+        },
+        "origin": {
+          "title": "Origin",
+          "type": "string",
+          "enum": [
+            "provider_builtin",
+            "provider_custom_function",
+            "source"
+          ],
+          "x-nullable": true
+        },
+        "origin_evidence": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
+        "implementation_origin": {
+          "title": "Implementation origin",
+          "type": "string",
+          "enum": [
+            "provider_builtin",
+            "provider_custom_function",
+            "source"
+          ],
+          "x-nullable": true
+        },
+        "source": {
+          "$ref": "#/definitions/HarnessEnvironmentToolSource"
+        },
+        "provider_function": {
+          "$ref": "#/definitions/HarnessEnvironmentProviderFunction"
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessEnvironmentToolSource": {
+      "required": [
+        "path",
+        "line_start",
+        "line_end",
+        "code"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1
+        },
+        "line_start": {
+          "title": "Line start",
+          "type": "integer",
+          "minimum": 1
+        },
+        "line_end": {
+          "title": "Line end",
+          "type": "integer",
+          "minimum": 1
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
     },
     "HarnessEnvironmentToolStatus": {
       "required": [
@@ -48725,6 +49938,85 @@
           "$ref": "#/definitions/HarnessToolTables"
         }
       }
+    },
+    "HarnessEnvironmentToolV2": {
+      "required": [
+        "name",
+        "effect",
+        "effect_legacy"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "arg_types": {
+          "title": "Arg types",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "arg_values": {
+          "title": "Arg values",
+          "type": "object"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/HarnessEnvironmentOrigin"
+        },
+        "effect": {
+          "title": "Effect",
+          "type": "string",
+          "enum": [
+            "read",
+            "write",
+            "external",
+            "control"
+          ],
+          "x-nullable": true
+        },
+        "effect_legacy": {
+          "title": "Effect legacy",
+          "type": "string",
+          "x-nullable": true
+        },
+        "effect_kind": {
+          "title": "Effect kind",
+          "type": "string",
+          "enum": [
+            "read",
+            "write",
+            "external",
+            "control"
+          ],
+          "x-nullable": true
+        },
+        "effect_evidence": {
+          "$ref": "#/definitions/HarnessEnvironmentEffectEvidence"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "x-nullable": true
     },
     "HarnessEnvironmentWorker": {
       "required": [
@@ -49468,6 +50760,13 @@
           "title": "Attempt",
           "type": "integer"
         },
+        "attempt_started_at": {
+          "title": "Attempt started at",
+          "description": "When the current attempt was created; null before the first one.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "completed_scenarios": {
           "title": "Completed scenarios",
           "type": "integer"
@@ -49536,6 +50835,16 @@
         "failure": {
           "title": "Failure",
           "type": "object",
+          "x-nullable": true
+        },
+        "retry_from": {
+          "title": "Retry from",
+          "description": "Where trying a stopped build again starts; null when it cannot be tried again.",
+          "type": "string",
+          "enum": [
+            "start",
+            "checks"
+          ],
           "x-nullable": true
         }
       }
@@ -51556,6 +52865,9 @@
     },
     "HarnessRunSummary": {
       "required": [
+        "graded_passed",
+        "graded_measured",
+        "graded_pass_rate",
         "trials_passed",
         "trials_evaluated",
         "trials_inconclusive",
@@ -51585,6 +52897,22 @@
       ],
       "type": "object",
       "properties": {
+        "graded_passed": {
+          "title": "Graded passed",
+          "description": "Calls that passed.",
+          "type": "integer"
+        },
+        "graded_measured": {
+          "title": "Graded measured",
+          "description": "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          "type": "integer"
+        },
+        "graded_pass_rate": {
+          "title": "Graded pass rate",
+          "description": "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          "type": "number",
+          "x-nullable": true
+        },
         "trials_passed": {
           "title": "Trials passed",
           "description": "Comparable trials that passed.",
@@ -53993,7 +55321,11 @@
       "required": [
         "name",
         "type",
-        "unit"
+        "unit",
+        "values",
+        "required",
+        "min",
+        "max"
       ],
       "type": "object",
       "properties": {
@@ -54013,6 +55345,32 @@
           "description": "The unit or format it is written in, where the name does not say.",
           "type": "string",
           "minLength": 1,
+          "x-nullable": true
+        },
+        "values": {
+          "description": "The values it is allowed to take, where the agent limits them.",
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "x-nullable": true
+        },
+        "required": {
+          "title": "Required",
+          "description": "Whether a call needs it; null when the reading did not record it.",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "min": {
+          "title": "Min",
+          "description": "The lowest value it accepts, where one is stated.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "max": {
+          "title": "Max",
+          "description": "The highest value it accepts, where one is stated.",
+          "type": "number",
           "x-nullable": true
         }
       }
@@ -60709,6 +62067,7 @@
         "source_scenario_key",
         "trial_index",
         "outcome",
+        "required_evals_failed",
         "execution_status",
         "modality",
         "provider",
@@ -60819,6 +62178,14 @@
             "error",
             "cancelled"
           ]
+        },
+        "required_evals_failed": {
+          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "outcome_reason": {
           "title": "Outcome reason",
@@ -65214,7 +66581,8 @@
         "score",
         "passed",
         "reason",
-        "status"
+        "status",
+        "required"
       ],
       "type": "object",
       "properties": {
@@ -65263,6 +66631,11 @@
             "timed_out",
             "skipped"
           ]
+        },
+        "required": {
+          "title": "Required",
+          "description": "Marked required on the environment: a failing score fails the call.",
+          "type": "boolean"
         }
       }
     },
@@ -67482,7 +68855,6 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$",
             "minLength": 1
           },
-          "default": [],
           "maxItems": 20
         },
         "acknowledge_warnings": {
@@ -69814,6 +71186,9 @@
     },
     "TestExecutionItemResponse": {
       "required": [
+        "graded_passed",
+        "graded_measured",
+        "graded_pass_rate",
         "trials_passed",
         "trials_evaluated",
         "trials_inconclusive",
@@ -69822,6 +71197,22 @@
       ],
       "type": "object",
       "properties": {
+        "graded_passed": {
+          "title": "Graded passed",
+          "description": "Calls that passed.",
+          "type": "integer"
+        },
+        "graded_measured": {
+          "title": "Graded measured",
+          "description": "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          "type": "integer"
+        },
+        "graded_pass_rate": {
+          "title": "Graded pass rate",
+          "description": "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          "type": "number",
+          "x-nullable": true
+        },
         "trials_passed": {
           "title": "Trials passed",
           "description": "Comparable trials that passed.",
