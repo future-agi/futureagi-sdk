@@ -1564,16 +1564,28 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   /** Project id */
   project_id?: string | null;
   ids?: Array<string> | null;
+  selection?: Record<string, unknown> | null;
   /** Dataset id */
   dataset_id?: string | null;
+  /** Selected all rows */
+  selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   /** Production */
   production?: boolean | null;
+  /** Goal */
+  goal?: "reproduce" | "preserve" | "variants" | null;
+  /** Starting data */
+  starting_data?: "synthetic" | "conversation" | "blocked" | null;
+  /** Suite */
+  suite?: string | null;
+  tags?: Array<string> | null;
 }
 
 export interface SimulationEnvironmentsEvidenceImportsDraftParams {
-  case_ids: Array<string>;
+  case_ids?: Array<string> | null;
+  /** All pending */
+  all_pending?: boolean | null;
   /** Shows */
   shows?: Record<string, unknown> | null;
 }
@@ -2219,6 +2231,12 @@ export interface SkillsListParams {
   label?: string | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
+  frontmatter_key?: string | null;
+  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  frontmatter_value?: string | null;
 }
 
 export interface SkillsListVersionsParams {
@@ -2587,7 +2605,7 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evidence-imports/
    */
   create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, dataset_id: params.dataset_id, columns: params.columns, transcripts: params.transcripts, production: params.production } }, options);
+    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
   }
 
   /**
@@ -2604,8 +2622,8 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/
    */
-  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, shows: params.shows } }, options);
+  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams = {}, options?: RequestOptions): Promise<models.EvidenceImportReview> {
+    return this._t.call<models.EvidenceImportReview>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, all_pending: params.all_pending, shows: params.shows } }, options);
   }
 
   /**
@@ -5444,7 +5462,7 @@ Both resource kinds share this read and the caller's workspace scope.
    * GET /model-hub/skills/
    */
   list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillSummary> {
-    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order } }, options);
+    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order, frontmatter_key: params.frontmatter_key, frontmatter_op: params.frontmatter_op, frontmatter_value: params.frontmatter_value } }, options);
   }
 
   /**

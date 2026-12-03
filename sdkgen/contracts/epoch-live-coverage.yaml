@@ -31,14 +31,13 @@ operations:
     bucket: a
     asserts: "200 the created import with its one pending case; 404 Evidence import not found after discard"
   simulation.environments.evidence_imports.draft:
-    bucket: c
-    asserts: '500 {"error": "public_base_url_missing"} on a seeded environment and import with a pending case'
-    reason: "drafting needs an https HARNESS_PUBLIC_BASE_URL for the builder's callbacks and a sandbox to run the turn; the standalone stack sets neither"
-    seeded: "seed_epochs.py evidence"
+    bucket: a
+    asserts: '202 the import review: drafting, the pending case queued in the one batch in flight (showing failure, the reproduce goal), the added case beside it, progress 2 total, 1 drafting, 1 added, 1 batch of 20; a second draft of the queued case is 409 {"error": "evidence_case_not_pending"}'
+    seeded: "seed_epochs.py evidence (after add_cases); the drafting job and chat command are written in the request and the builder sandbox's start never returns on this stack (product e2e/flows/simulate/evidence-import-epoch-api.spec.ts), with HARNESS_PUBLIC_BASE_URL from the product's standalone overlay"
     unpaired: "pinned/latest mode seeds nothing (seeding reads product internals at the resolved commit), so test_epochs_live asserts the unknown-id refusal instead (_epoch_refusals)"
   simulation.environments.evidence_imports.add_cases:
     bucket: a
-    asserts: '200 with the drafted case added under its scenario key and the pending case untouched'
+    asserts: '200 with the drafted case added under its scenario key, the pending case untouched and nothing drafting; the same idempotency key repeats saved, and with other cases is 409 {"error": "idempotency_key_reused"}'
     seeded: "seed_epochs.py evidence: transcript import plus one case DRAFTED as evidence_drafts._settle leaves it (only the builder's sandbox turn drafts a case)"
     unpaired: "pinned/latest mode seeds nothing (seeding reads product internals at the resolved commit), so test_epochs_live asserts the unknown-id refusal instead (_epoch_refusals)"
   simulation.environments.evidence_imports.discard:
