@@ -354,6 +354,8 @@ python sdkgen/sync_contract.py ../future-agi/api_contracts/openapi/swagger.json 
 python sdkgen/generate.py                            # regenerate everything, scaffold new resources
 python sdkgen/generate.py --only python              # any of: python, typescript, docs
 python sdkgen/generate.py --check                    # CI: exit 1 if generated code is stale or a scaffold is missing
+# On a stale result, CI's "Generated code is current" job uploads a generated-code-patch artifact
+# (the regenerated files at that head, and the head sha): `git apply generated-code.patch` applies it.
 
 # Live tests against a real backend, e.g. a local install of the monorepo (./bin/install)
 python sdkgen/local_api_key.py --email <admin email> --password-file <file>       # writes .env.local (gitignored)

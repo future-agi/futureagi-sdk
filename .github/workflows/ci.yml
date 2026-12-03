@@ -45,7 +45,32 @@ jobs:
         # fi/platform/resources/{base,__init__}.py, their TypeScript twins)
         # differs from what the contract and catalog produce, or when a
         # resource scaffold is missing.
+        id: regen
         run: python sdkgen/generate.py --check
+      - name: Write the regenerated code as a patch
+        # Only for drift (a catalog error fails the regeneration too, so no patch is written).
+        # The patch holds exactly what `python sdkgen/generate.py` writes at this commit, so a
+        # change made where the generator cannot run applies it with `git apply` unedited.
+        id: generated_patch
+        if: ${{ failure() && steps.regen.outcome == 'failure' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python sdkgen/generate.py
+          git add --intent-to-add --all -- python typescript
+          git diff --binary -- python typescript > "$RUNNER_TEMP/generated-code.patch"
+          test -s "$RUNNER_TEMP/generated-code.patch"
+          echo "$HEAD_SHA" > "$RUNNER_TEMP/generated-code.sha"
+          echo "::notice::Generated code is stale at $HEAD_SHA. Artifact generated-code-patch holds the regenerated files; apply with: git apply generated-code.patch"
+      - name: Upload the regenerated code patch
+        if: ${{ failure() && steps.generated_patch.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-code-patch
+          path: |
+            ${{ runner.temp }}/generated-code.patch
+            ${{ runner.temp }}/generated-code.sha
+          if-no-files-found: error
       - name: Non-Skills operations match their SDK baseline
         run: python sdkgen/check_skills_baseline.py
       - name: Pick the product revision to pair with
