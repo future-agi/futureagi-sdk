@@ -46,7 +46,7 @@ class CompletionCreateParams(TypedDict, total=False):
     session_id: str | None
     trace_id: str | None
     request_metadata: dict[str, str] | None
-    request_timeout: int | None
+    request_timeout: int | None  # whole milliseconds, at least 1 (30000 = 30 s); "30s" is not sent
     cache_ttl: str | None
     cache_namespace: str | None
     cache_force_refresh: bool | None

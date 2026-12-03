@@ -4,7 +4,8 @@ Pins, on the wire (respx), each header decision and the base-URL handling:
 
 - the gateway reads trace id, session id, the JSON metadata header, the request timeout (integer
   milliseconds), the cache TTL as a duration (``300s``), cache namespace / force refresh,
-  ``Cache-Control`` and ``X-Guardrail-Policy`` (``log-only`` / ``disabled`` / ``strict`` only);
+  ``Cache-Control`` and ``X-Guardrail-Policy`` (``log-only`` / ``disabled`` / ``strict`` only); a
+  per-request ``guardrail_policy`` or ``request_timeout`` in another form is not sent, with a warning;
 - it reads no ``x-agentcc-config``, ``x-agentcc-guardrail-policy``, ``x-agentcc-session-name`` /
   ``-path``, ``x-agentcc-metadata-{key}``, ``x-agentcc-user-id``, ``x-agentcc-property-*``,
   request ``x-agentcc-request-id``, ``x-agentcc-cache-enabled`` or ``x-agentcc-sdk-version``: the
@@ -179,10 +180,31 @@ def test_with_options_client_calls_the_same_url() -> None:
         ("https://gw.test/api/v1x", "https://gw.test/api/v1x"),
         ("https://gw.test/V1", "https://gw.test/V1"),
         ("", ""),
+        # surrounding whitespace, and a query string or fragment, are removed before the /v1 rule
+        ("  https://gw.test/v1/  ", "https://gw.test"),
+        ("\thttps://gw.test/proxy/v1\n", "https://gw.test/proxy"),
+        ("https://gw.test/v1?tenant=a", "https://gw.test"),
+        ("https://gw.test/v1/?tenant=a", "https://gw.test"),
+        ("https://gw.test/proxy/v1#section", "https://gw.test/proxy"),
+        ("https://gw.test/x?a=1#f", "https://gw.test/x"),
+        ("https://gw.test/x#f?a=1", "https://gw.test/x"),
+        (" https://gw.test/v1/v1?a=1 ", "https://gw.test/v1"),
+        ("https://gw.test?a=1", "https://gw.test"),
+        ("   ", ""),
     ],
 )
 def test_clean_base_url(url: str, cleaned: str) -> None:
     assert clean_base_url(url) == cleaned
+
+
+@pytest.mark.parametrize("client_class", [AgentCC, Gateway])
+def test_base_url_with_whitespace_and_query_calls_the_plain_url(client_class: Any) -> None:
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client_class(api_key=KEY, base_url=" https://gw.test/v1/?tenant=a\n").chat.completions.create(
+            model="gpt-4o-mini", messages=MSG
+        )
+        assert str(route.calls.last.request.url) == CHAT
 
 
 def test_openai_base_url_default_and_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,9 +309,34 @@ def test_cache_ttl_is_a_duration(cache_ttl: Any, sent: str) -> None:
     assert _send(cache_ttl=cache_ttl).headers["x-agentcc-cache-ttl"] == sent
 
 
-@pytest.mark.parametrize(("request_timeout", "sent"), [(30000, "30000"), (30000.7, "30000")])
-def test_request_timeout_is_whole_milliseconds(request_timeout: Any, sent: str) -> None:
+@pytest.mark.parametrize(
+    ("request_timeout", "sent"),
+    [(30000, "30000"), (30000.7, "30000"), (1, "1"), ("30000", "30000"), (" 2500 ", "2500"), ("1500.9", "1500")],
+)
+def test_request_timeout_is_whole_milliseconds(
+    request_timeout: Any, sent: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
     assert _send(request_timeout=request_timeout).headers["x-agentcc-request-timeout"] == sent
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "request_timeout",
+    ["30s", "1m", "abc", "", "1e3", True, False, 0, 0.5, -5, float("nan"), float("inf")],
+)
+def test_request_timeout_the_gateway_ignores_is_not_sent(
+    request_timeout: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A string with a unit, a bool or a value below 1 is ignored by the gateway: it is not sent, the
+    call still goes through, and the agentcc logger warns once."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    for _ in range(2):
+        request = _send(request_timeout=request_timeout)
+        assert "x-agentcc-request-timeout" not in request.headers
+    messages = _warnings(caplog)
+    assert len(messages) == 1
+    assert "request_timeout" in messages[0] and "milliseconds" in messages[0]
 
 
 @pytest.mark.parametrize("mode", ["log-only", "disabled", "strict"])
@@ -297,6 +344,20 @@ def test_guardrail_policy_param_is_x_guardrail_policy(mode: str) -> None:
     request = _send(guardrail_policy=mode)
     assert request.headers["x-guardrail-policy"] == mode
     assert "x-agentcc-guardrail-policy" not in request.headers
+
+
+@pytest.mark.parametrize("value", ["pg-1", "warn", "pii-filter,toxicity", "STRICT", "", 1, True])
+def test_guardrail_policy_param_that_is_not_a_mode_is_not_sent(
+    value: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The per-request parameter goes through the same filter as create_headers: only a mode is sent."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    for _ in range(2):
+        request = _send(guardrail_policy=value)
+        assert "x-guardrail-policy" not in request.headers
+    messages = _warnings(caplog)
+    assert len(messages) == 1
+    assert "guardrail_policy" in messages[0] and "X-Guardrail-Policy" in messages[0]
 
 
 def test_cache_control_param_is_sent() -> None:
@@ -359,6 +420,68 @@ def test_extra_headers_as_pairs_are_sent(extra_headers: Any) -> None:
         assert route.calls.last.request.headers.get_list("x-caller") == ["pairs"]
 
 
+EMBEDDINGS = {
+    "object": "list",
+    "data": [{"object": "embedding", "index": 0, "embedding": [0.1]}],
+    "model": "m",
+    "usage": {"prompt_tokens": 1, "completion_tokens": 0, "total_tokens": 1},
+}
+
+
+def test_extra_headers_from_a_generator_are_sent_on_every_attempt() -> None:
+    """An iterator of pairs is read once, into a dict, when the request options are built: the retry
+    sends the same headers as the first attempt."""
+
+    def pairs() -> Iterator[tuple[str, str]]:
+        yield ("X-Caller", "generator")
+        yield ("cache-control", "no-cache")
+
+    with respx.mock:
+        route = respx.post(f"{BASE}/v1/embeddings").mock(
+            side_effect=[
+                httpx.Response(503, json={"error": {"message": "busy"}}, headers={"retry-after": "0"}),
+                httpx.Response(200, json=EMBEDDINGS),
+            ]
+        )
+        AgentCC(api_key=KEY, base_url=BASE, max_retries=1).embeddings.create(
+            model="m", input="hi", extra_headers=pairs()
+        )
+        assert route.call_count == 2
+        for call in route.calls:
+            assert call.request.headers.get_list("x-caller") == ["generator"]
+            assert call.request.headers.get_list("cache-control") == ["no-cache"]
+
+
+def test_request_options_hold_extra_headers_as_a_dict() -> None:
+    from fi.gateway._base_client import RequestOptions
+
+    given = {"X-Caller": "dict"}
+    assert RequestOptions(method="POST", url="/v1/x", headers=given).headers is given
+    pairs = RequestOptions(method="POST", url="/v1/x", headers=iter([("X-Caller", "pairs")]))  # type: ignore[arg-type]
+    assert pairs.headers == {"X-Caller": "pairs"}
+    assert RequestOptions(method="POST", url="/v1/x", headers=None).headers == {}  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("client_class", [AgentCC, AsyncAgentCC])
+def test_with_options_extra_headers_replace_default_headers_in_any_case(client_class: Any) -> None:
+    """with_options() merges like the request path: a later name replaces an earlier one whatever its case."""
+    parent = client_class(api_key=KEY, base_url=BASE, default_headers={"X-Team": "a", "cache-control": "no-cache"})
+    child = parent.with_options(extra_headers={"x-team": "b"}, trace_id="t-1")
+    assert child._default_headers == {"cache-control": "no-cache", "x-team": "b", "x-agentcc-trace-id": "t-1"}
+    grandchild = child.with_options(extra_headers=[("Cache-Control", "no-store"), ("X-AgentCC-Trace-Id", "t-2")])
+    assert grandchild._default_headers == {"x-team": "b", "Cache-Control": "no-store", "X-AgentCC-Trace-Id": "t-2"}
+    assert parent._default_headers == {"X-Team": "a", "cache-control": "no-cache"}  # the parent is unchanged
+
+
+def test_with_options_chain_sends_the_latest_header_once() -> None:
+    parent = AgentCC(api_key=KEY, base_url=BASE, default_headers={"cache-control": "a"})
+    child = parent.with_options(extra_headers={"Cache-Control": "b"}).with_options(extra_headers={"cache-control": "c"})
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        child.chat.completions.create(model="gpt-4o-mini", messages=MSG)
+        assert route.calls.last.request.headers.get_list("cache-control") == ["c"]
+
+
 # ----------------------------------------------------------------------------- headers the gateway does not read
 
 
@@ -393,8 +516,9 @@ def test_session_sends_its_id_only_and_warns_once(caplog: pytest.LogCaptureFixtu
             assert call.request.headers["x-agentcc-session-id"] == "sess-1"
     messages = _warnings(caplog)
     assert len(messages) == 3
-    assert any("session name" in m for m in messages)
-    assert any("session path" in m for m in messages)
+    # one statement, as in the Session docstring: the name and path stay local and are not sent
+    assert any("session name is not sent" in m and "stays local, on the Session" in m for m in messages)
+    assert any("session path" in m and "stays local, on the Session" in m for m in messages)
     assert any("session metadata" in m for m in messages)
 
 
@@ -452,7 +576,8 @@ def test_create_headers_guardrail_mode(mode: str) -> None:
 
 @pytest.mark.parametrize("value", ["pg-1", "warn", "pii-filter,toxicity", "STRICT"])
 def test_create_headers_guardrail_value_that_is_not_a_mode(value: str, caplog: pytest.LogCaptureFixture) -> None:
-    """Any other value is a 400 on the gateway; it is not sent, with a warning."""
+    """The gateway can answer any other value with a 400 (when guardrails apply to the request); it is not
+    sent, with a warning."""
     caplog.set_level(logging.WARNING, logger="agentcc")
     assert create_headers(guardrail_policy=value) == {}
     assert len(_warnings(caplog)) == 1
