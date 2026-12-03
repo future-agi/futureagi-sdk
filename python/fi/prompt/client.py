@@ -1,7 +1,10 @@
 import hashlib as _hashlib
+import re
 import time
 import threading
 from typing import Dict, Optional
+
+import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.api.types import HttpMethod, RequestConfig
@@ -122,13 +125,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
         if response.status_code == 403:
             raise InvalidAuthError()
         if response.status_code == 404:
-            # Attempt to extract 'name' query param for better message
-            import urllib.parse as _up
-
-            parsed = _up.urlparse(response.request.url)
-            qs = _up.parse_qs(parsed.query)
-            name_param = qs.get("name", [None])[0]
-            raise TemplateNotFound(name_param or "unknown")
+            raise TemplateNotFound(_template_name_param(response))
         if response.status_code == 400:
             detail = None
             try:
@@ -144,12 +141,57 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
             if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
                  raise TemplateNotFound(f"Label '{detail.get('label')}'")
 
+            # The server reports a deleted template, or a version it does not
+            # have, as HTTP 400 with these words rather than 404. They are
+            # definite answers, so a cached copy must not outlive them. The
+            # "Failed to retrieve template" prefix alone is not: that route
+            # puts it on every error it catches.
+            if isinstance(detail, dict):
+                text = " ".join(
+                    value for value in (detail.get("result"), detail.get("message"), detail.get("detail"))
+                    if isinstance(value, str)
+                )
+                if "No PromptTemplate matches the given query" in text:
+                    raise TemplateNotFound(_template_name_param(response))
+                if _MISSING_VERSION.search(text):
+                    raise TemplateNotFound(_template_name_param(response))
+
             raise SDKException(
                 detail.get("message", "Bad request – please verify request body.")
                 if isinstance(detail, dict) else "Bad request – please verify request body."
             )
         else:
             response.raise_for_status()
+
+
+# "No version 'v2' found for this template" (and "... for template 'x'").
+_MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
+
+
+def _template_name_param(response) -> str:
+    """The request's 'name' query parameter, for a not-found message."""
+    import urllib.parse as _up
+
+    qs = _up.parse_qs(_up.urlparse(response.request.url).query)
+    return qs.get("name", [None])[0] or "unknown"
+
+
+def _status_of(exc: BaseException) -> Optional[int]:
+    response = getattr(exc, "response", None) if isinstance(exc, _requests.exceptions.HTTPError) else None
+    return getattr(response, "status_code", None)
+
+
+def _template_access_denied(exc: BaseException) -> bool:
+    """The server answered that this caller may not have the template, or that it does not exist."""
+    return isinstance(exc, (InvalidAuthError, TemplateNotFound)) or _status_of(exc) in (401, 403, 404)
+
+
+def _template_fetch_transient(exc: BaseException) -> bool:
+    """A failure that says nothing about the template: no answer, a rate limit or a server error."""
+    if isinstance(exc, (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout)):
+        return True
+    status = _status_of(exc)
+    return status is not None and (status == 429 or status >= 500)
 
 
 def _template_cache_scope(client: APIKeyAuth) -> str:
@@ -653,6 +695,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                         ),
                         response_handler=PromptResponseHandler,
                     )
+                except InvalidAuthError:
+                    # A denial is not a missing label: never fall back past it.
+                    raise
                 except (TemplateNotFound, SDKException):
                     logger.info(
                         "Template with label 'production' not found for '%s'. Falling back to default.",
@@ -680,7 +725,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             )
 
         except Exception as exc:
-            if stale:
+            if _template_access_denied(exc):
+                # 401/403: this caller lost access; 404: the template is gone.
+                # Drop the cached copy so no later call serves it either.
+                prompt_cache.discard(cache_key)
+                raise
+            # A stale copy covers only a fetch that got no usable answer
+            # (connection error, timeout, 429, 5xx), never a refusal.
+            if stale is not None and _template_fetch_transient(exc):
                 logger.warning(
                     "Using stale cached template '%s' due to fetch failure: %s",
                     name,
