@@ -354,6 +354,8 @@ python sdkgen/sync_contract.py ../future-agi/api_contracts/openapi/swagger.json 
 python sdkgen/generate.py                            # regenerate everything, scaffold new resources
 python sdkgen/generate.py --only python              # any of: python, typescript, docs
 python sdkgen/generate.py --check                    # CI: exit 1 if generated code is stale or a scaffold is missing
+# On a stale result, CI's "Generated code is current" job uploads a generated-code-patch artifact
+# (the regenerated files at that head, and the head sha): `git apply generated-code.patch` applies it.
 
 # Live tests against a real backend, e.g. a local install of the monorepo (./bin/install)
 python sdkgen/local_api_key.py --email <admin email> --password-file <file>       # writes .env.local (gitignored)
@@ -472,6 +474,13 @@ python sdkgen/check_mcp_parity.py --tools "$catalog/tools.generated.json"
 python sdkgen/check_mcp_descriptions.py --tools-yaml "$catalog/tools.yaml"
 python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --out pair.json
 ```
+
+Where the sync cannot run locally, CI runs it on request: push a commit whose message has a
+`Contract-Sync: full` trailer (after editing the catalog), and the pull request's
+"Contract sync patch" job uploads a contract-sync-patch artifact made by `sync_contract.py` against
+product dev plus `generate.py`. Apply it unedited as its own commit, with a `Contract-Sync: scoped`
+trailer on that commit; the job then runs `sync_scoped_contract.py` with that commit as the SDK
+baseline. Apply that patch as the next commit.
 
 The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
 and projects routes and transitive definitions, including SDK-only Skills routes.
