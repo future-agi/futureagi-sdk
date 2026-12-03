@@ -199,8 +199,18 @@ class GatewayConfig(BaseModel):
         return headers
 
     def to_json(self) -> str:
-        """Serialize the full config to JSON (excluding None fields)."""
-        return self.model_dump_json(exclude_none=True)
+        """Serialize the full config to JSON (excluding None fields).
+
+        ``cache.ttl`` and ``cache.namespace`` are written only when the caller set them, so a config
+        loaded back with ``model_validate_json`` sends the same headers as the original: a default
+        ``"1h"`` written out would come back as set and be sent as an explicit TTL.
+        """
+        unset = (
+            {name for name in ("ttl", "namespace") if name not in self.cache.model_fields_set}
+            if self.cache is not None
+            else set()
+        )
+        return self.model_dump_json(exclude_none=True, exclude={"cache": unset} if unset else None)
 
 
 __all__ = [

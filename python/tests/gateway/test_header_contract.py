@@ -487,3 +487,28 @@ def test_pydantic_cache_config_sends_what_the_caller_set() -> None:
     assert explicit.to_headers() == {"x-agentcc-cache-ttl": "1h", "x-agentcc-cache-namespace": "default"}
     assert PydanticGatewayConfig(cache=PydanticCacheConfig()).to_headers() == {}
     assert PydanticGatewayConfig(cache=PydanticCacheConfig(ttl="1h")).to_headers() == {"x-agentcc-cache-ttl": "1h"}
+
+
+@pytest.mark.parametrize(
+    "cache_kwargs",
+    [
+        {},
+        {"mode": "semantic", "semantic_threshold": 0.85},
+        {"ttl": "1h"},
+        {"namespace": "default"},
+        {"ttl": "1h", "namespace": "default"},
+        {"ttl": "5m", "namespace": "ns", "enabled": False, "force_refresh": True},
+    ],
+)
+def test_pydantic_config_json_round_trip_sends_the_same_headers(cache_kwargs: dict[str, Any]) -> None:
+    """A config saved with to_json() and loaded back sends what the original sent: default ttl/namespace
+    values the caller never set are not written, so they don't come back as explicit headers."""
+    from fi.gateway.config import CacheConfig as PydanticCacheConfig
+    from fi.gateway.config import GatewayConfig as PydanticGatewayConfig
+
+    cfg = PydanticGatewayConfig(cache=PydanticCacheConfig(**cache_kwargs))
+    reloaded = PydanticGatewayConfig.model_validate_json(cfg.to_json())
+    assert reloaded.to_headers() == cfg.to_headers()
+    assert reloaded.cache is not None and cfg.cache is not None
+    assert reloaded.cache.ttl == cfg.cache.ttl
+    assert reloaded.cache.namespace == cfg.cache.namespace
