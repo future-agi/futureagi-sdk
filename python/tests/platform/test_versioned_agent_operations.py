@@ -154,6 +154,15 @@ def test_a_builder_job_sends_an_idempotency_key_given_or_new():
     assert all("idempotency_key" not in json.loads(request.content) for request in sent)
 
 
+def test_a_builder_job_uses_the_options_idempotency_key():
+    # RequestOptions(idempotency_key=...) is the same key: it must be sent, not a second one beside it.
+    sent: list[httpx.Request] = []
+    client = _client(sent)
+    client.simulation.jobs.create(agent={"kind": "existing"}, artifacts={"level": "standard"},
+                                  options=fp.RequestOptions(idempotency_key="opt-1"))
+    assert [request.headers.get("idempotency-key") for request in sent] == ["opt-1"]
+
+
 def test_async_runs_and_builder_jobs_send_an_idempotency_key_given_or_new():
     sent: list[httpx.Request] = []
 
