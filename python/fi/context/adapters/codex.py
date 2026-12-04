@@ -58,6 +58,18 @@ def split_managed(content: bytes, context_id: str) -> tuple[bytes, bytes, bytes]
     return content[:start], content[start:stop], content[stop:]
 
 
+def require_utf8_local(content: bytes) -> None:
+    """Review diffs and campaign exports decode text; never record bytes they cannot show."""
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise InstallationError(
+            "runtime_incompatible",
+            "Existing project instructions (AGENTS.md or CLAUDE.md) are not UTF-8 text; re-save them as UTF-8 and plan again.",
+            7,
+        ) from None
+
+
 def preserve_local(
     content: bytes | None, block: bytes, *, adopt: bool
 ) -> tuple[bytes, bytes, bool]:
@@ -73,6 +85,7 @@ def preserve_local(
             "unmanaged_collision",
             "Existing project instructions require an explicit local-segment adoption plan.",
         )
+    require_utf8_local(content)
     # Put the managed block first, preserving every preexisting local byte exactly.
     return block + content, content, True
 
