@@ -50,6 +50,26 @@ class ResponseHandler(Generic[T, U], ABC):
         pass
 
 
+def _merge_headers(
+    base: Dict[str, str],
+    override: Optional[Dict[str, str]],
+) -> Dict[str, str]:
+    """Merge ``override`` on top of ``base`` with case-insensitive key replacement."""
+    if not override:
+        return dict(base)
+    override_lower = {k.lower() for k in override}
+    merged = {k: v for k, v in base.items() if k.lower() not in override_lower}
+    merged.update(override)
+    return merged
+
+
+def _handwritten_user_agent() -> str:
+    """User-Agent token sent by the hand-written platform SDK modules."""
+    from fi import __version__
+
+    return f"futureagi-python-handwritten/{__version__}"
+
+
 class HttpClient:
     """Base HTTP client with improved request handling"""
 
@@ -59,6 +79,7 @@ class HttpClient:
         session: Optional[FuturesSession] = None,
         default_headers: Optional[Dict[str, str]] = None,
         allow_insecure_http: Optional[bool] = None,
+        user_agent: Optional[str] = None,
         **kwargs,
     ):
         self._allow_insecure_http = allow_insecure_http
@@ -69,9 +90,20 @@ class HttpClient:
                 max_workers=kwargs.get("max_workers", DEFAULT_MAX_WORKERS),
             ),
         )
-        self._default_headers = default_headers or {}
+        self._default_headers = dict(default_headers) if default_headers else {}
+        self._user_agent = user_agent
         self._default_timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
         _judge_session_chain(self._session)
+
+    def _request_headers(
+        self,
+        extra: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        """Build outbound headers: user_agent default < _default_headers < per-request extra."""
+        headers = dict(self._default_headers)
+        if self._user_agent and not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = self._user_agent
+        return _merge_headers(headers, extra)
 
     def _session_for_headers(self) -> Optional[_requests.Session]:
         """The ``requests`` session whose headers, cookies and authentication apply to a request."""
@@ -134,7 +166,7 @@ class HttpClient:
         """
 
         url = config.url
-        headers = {**self._default_headers, **(config.headers or {})}
+        headers = self._request_headers(config.headers)
         params = config.params or {}
         # Don't turn an empty GET configuration into a JSON request body.
         # Keep explicit nonempty payloads and the existing default for writes.
@@ -174,6 +206,7 @@ class APIKeyAuth(HttpClient):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        default_headers: Optional[Dict[str, str]] = None,
         **kwargs,
     ):
         api_key = fi_api_key or os.environ.get(API_KEY_ENVVAR_NAME)
@@ -183,12 +216,16 @@ class APIKeyAuth(HttpClient):
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 
-        super().__init__(
-            base_url=fi_base_url,
-            default_headers={
+        headers = _merge_headers(
+            dict(default_headers) if default_headers else {},
+            {
                 "X-Api-Key": api_key,
                 "X-Secret-Key": secret_key,
             },
+        )
+        super().__init__(
+            base_url=fi_base_url,
+            default_headers=headers,
             **kwargs,
         )
 

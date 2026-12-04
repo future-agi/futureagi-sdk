@@ -6,7 +6,7 @@ from typing import Dict, Optional
 
 import requests as _requests
 
-from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.api.auth import APIKeyAuth, ResponseHandler, _handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
@@ -278,6 +278,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=_handwritten_user_agent(),
         )
 
         response = auth_client.request(
@@ -301,6 +302,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        kwargs.setdefault("user_agent", _handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -516,6 +518,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=_handwritten_user_agent(),
         )
 
         try:
@@ -642,6 +645,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=_handwritten_user_agent(),
         )
         # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
         cache_key = f"{prompt_cache.make_key(name, version=version, label=label)}|scope:{_template_cache_scope(client)}"

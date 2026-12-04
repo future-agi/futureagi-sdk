@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Union
 import pandas as pd
 from requests import Response
 
-from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.api.auth import APIKeyAuth, ResponseHandler, _handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel, BulkAnnotationResponse, Project
 from fi.utils.errors import InvalidAuthError, SDKException
@@ -110,6 +110,7 @@ class Annotation(APIKeyAuth):
     def __init__(self, fi_api_key: Optional[str] = None, 
                  fi_secret_key: Optional[str] = None, 
                  fi_base_url: Optional[str] = None, **kwargs):
+        kwargs.setdefault("user_agent", _handwritten_user_agent())
         super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
 
     def log_annotations(

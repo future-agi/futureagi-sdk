@@ -2,7 +2,7 @@ from typing import List, Optional, Union
 
 from requests import Response
 
-from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.api.auth import APIKeyAuth, ResponseHandler, _handwritten_user_agent
 from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 from fi.utils.routes import Routes
 
@@ -51,6 +51,7 @@ class ProviderAPIKeyClient(APIKeyAuth):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        **kwargs,
     ):
         """
         Initialize the ProviderAPIKeyClient
@@ -64,7 +65,8 @@ class ProviderAPIKeyClient(APIKeyAuth):
         Returns:
             ProviderAPIKeyClient: The initialized client
         """
-        super().__init__(fi_api_key, fi_secret_key, fi_base_url)
+        kwargs.setdefault("user_agent", _handwritten_user_agent())
+        super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
         self.api_key = api_key
 
     # Instance methods for chaining

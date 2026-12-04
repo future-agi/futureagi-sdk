@@ -651,6 +651,8 @@ export interface HttpClientConfig {
     retryDelay?: number;
     /** Send keyed requests over plain http to hosts that are not loopback (also FI_ALLOW_INSECURE_HTTP=1). */
     allowInsecureHttp?: boolean;
+    /** Default User-Agent header when defaultHeaders does not already set one. */
+    userAgent?: string;
 }
 
 /**
@@ -670,14 +672,19 @@ export class HttpClient {
         this._defaultRetryAttempts = config.retryAttempts || 3;
         this._defaultRetryDelay = config.retryDelay || 1000;
 
+        const callerHeaders = config.defaultHeaders ?? {};
+        const hasUserAgent = Object.keys(callerHeaders).some(
+            (key) => key.toLowerCase() === 'user-agent'
+        );
+
         // Create axios instance with default configuration
         this._axiosInstance = axios.create({
             baseURL: this._baseUrl,
             timeout: this._defaultTimeout,
             headers: {
                 'Content-Type': 'application/json',
-                'User-Agent': '@future-agi/sdk',
-                ...config.defaultHeaders,
+                ...(config.userAgent && !hasUserAgent ? { 'User-Agent': config.userAgent } : {}),
+                ...callerHeaders,
             },
             // Enable connection pooling
             maxRedirects: 5,

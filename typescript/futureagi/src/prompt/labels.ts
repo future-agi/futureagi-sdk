@@ -1,6 +1,7 @@
 import type { AxiosResponse } from 'axios';
 import type { Prompt } from './client';
 import { APIKeyAuth, APIKeyAuthConfig } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { SDKException } from '../utils/errors';
@@ -108,7 +109,7 @@ export async function setDefaultVersion(
   version: string,
   options: APIKeyAuthConfig = {},
 ): Promise<Record<string, any>> {
-  const client = new APIKeyAuth(options);
+  const client = new APIKeyAuth({ userAgent: handwrittenUserAgent(), ...options });
   try {
     const res = (await client.request({
       method: HttpMethod.POST,
@@ -129,7 +130,7 @@ export async function getTemplateLabels(
   }: APIKeyAuthConfig & { template_name?: string; template_id?: string } = {},
 ): Promise<Record<string, any>> {
   if (!template_name && !template_id) throw new SDKException('template_name or template_id is required');
-  const client = new APIKeyAuth(options);
+  const client = new APIKeyAuth({ userAgent: handwrittenUserAgent(), ...options });
   try {
     const params: Record<string, any> = template_name ? { template_name } : { template_id };
     const res = (await client.request({
@@ -149,7 +150,7 @@ export async function assignLabelToTemplateVersion(
   label: string,
   options: APIKeyAuthConfig = {},
 ): Promise<Record<string, any>> {
-  const client = new APIKeyAuth(options);
+  const client = new APIKeyAuth({ userAgent: handwrittenUserAgent(), ...options });
   try {
     // Resolve template_id via search
     const search = (await client.request({
@@ -204,7 +205,7 @@ export async function removeLabelFromTemplateVersion(
   label: string,
   options: APIKeyAuthConfig = {},
 ): Promise<Record<string, any>> {
-  const client = new APIKeyAuth(options);
+  const client = new APIKeyAuth({ userAgent: handwrittenUserAgent(), ...options });
   try {
     // Resolve template_id via search
     const search = (await client.request({

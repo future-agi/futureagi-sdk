@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from requests import Response
 
-from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.api.auth import APIKeyAuth, ResponseHandler, _handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel
 from fi.queues.types import (
@@ -250,6 +250,7 @@ class AnnotationQueue(APIKeyAuth):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        kwargs.setdefault("user_agent", _handwritten_user_agent())
         super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
 
     # ------------------------------------------------------------------
