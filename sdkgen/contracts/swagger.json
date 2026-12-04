@@ -13,6 +13,14 @@
     },
     "version": "v1"
   },
+  "security": [
+    {
+      "X-Api-Key": []
+    },
+    {
+      "X-Secret-Key": []
+    }
+  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -31,15 +39,80 @@
       "name": "X-Secret-Key"
     }
   },
-  "security": [
-    {
-      "X-Api-Key": []
+  "x-contract-sources": {
+    "sql": {
+      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
+      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
+      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
+      "tools": [
+        "cancel_sql",
+        "get_sql_catalog",
+        "get_sql_result",
+        "run_sql"
+      ]
     },
-    {
-      "X-Secret-Key": []
+    "epoch": {
+      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
+      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
+      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
+      "tools": [
+        "add_evidence_import_cases",
+        "create_evidence_import",
+        "discard_evidence_import",
+        "draft_evidence_import",
+        "get_debug_failures",
+        "get_epoch",
+        "get_epoch_attempt_verdict",
+        "get_epoch_candidate_patch",
+        "get_epoch_coding_agent_brief",
+        "get_epoch_launch_options",
+        "get_evidence_import",
+        "get_issue_epoch",
+        "get_issue_epoch_plan",
+        "launch_epoch",
+        "list_epochs",
+        "list_evidence_imports",
+        "list_issue_epochs",
+        "make_epoch_candidate_default",
+        "open_epoch_candidate_pull_request",
+        "retry_epoch",
+        "run_debug_failures",
+        "run_issue_epoch",
+        "start_issue_epoch",
+        "stop_epoch",
+        "stop_issue_epoch",
+        "submit_epoch_attempt"
+      ]
+    },
+    "skills": {
+      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
+      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
+      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
+      "tools": [
+        "get_agent_context",
+        "get_agent_context_snapshot",
+        "get_latest_skill_load",
+        "get_skill",
+        "get_skill_usage",
+        "list_agent_context_versions",
+        "list_agent_contexts",
+        "list_skill_versions",
+        "list_skills",
+        "publish_skill",
+        "read_skill_file",
+        "set_skill_label",
+        "update_skill_tags"
+      ]
+    },
+    "other": {
+      "sdk_commit": "a3e9e0d2f9ef95a60a4135b77fc77dd4123e7114",
+      "slice_sha256": "bd9b21998535d199252d36f04181eaa378dc336ee57ff2a5a621a3bc6c16bb8c",
+      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b"
     }
-  ],
-  "x-source-sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
+  },
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
