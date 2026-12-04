@@ -160,6 +160,7 @@ const result = await client.traces.list();
 ```python Python
 client.traces.list(
     *,
+    include_skill_links: bool | None | NotGiven = NOT_GIVEN,
     sort_params: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
     project_version_id: str | None | NotGiven = NOT_GIVEN,
@@ -172,6 +173,7 @@ client.traces.list(
     attribute_keys: str | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
     interval: str | None | NotGiven = NOT_GIVEN,
+    simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceObserveListResult
@@ -181,6 +183,7 @@ client.traces.list(
 client.traces.list(params: TracesListParams = {}, options?: RequestOptions): Promise<models.TraceObserveListResult>
 
 export interface TracesListParams {
+  include_skill_links?: boolean | null;
   sort_params?: string | null;
   project_id?: string | null;
   project_version_id?: string | null;
@@ -197,6 +200,8 @@ export interface TracesListParams {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean | null;
   interval?: string | null;
+  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
+  simulation_filter?: "exclude" | "include" | "only" | null;
 }
 ```
 
@@ -204,6 +209,7 @@ export interface TracesListParams {
 
 #### Parameters
 
+<ParamField query="include_skill_links" type="boolean" optional />
 <ParamField query="sort_params" type="string" optional />
 <ParamField query="project_id" type="string" optional />
 <ParamField query="project_version_id" type="string" optional />
@@ -224,6 +230,9 @@ export interface TracesListParams {
   Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.
 </ParamField>
 <ParamField query="interval" type="string" optional />
+<ParamField query="simulation_filter" type="string" optional enum={["exclude", "include", "only"]}>
+  Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
+</ParamField>
 
 #### Returns
 
@@ -264,9 +273,11 @@ client.traces.properties.list(
     per_eval_config: bool | None | NotGiven = NOT_GIVEN,
     exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    category: Literal['system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column'] | None | NotGiven = NOT_GIVEN,
-    role: Literal['metric', 'dimension'] | None | NotGiven = NOT_GIVEN,
-    source: Literal['traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN,
+    category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN,
+    context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN,
+    level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN,
+    role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN,
+    source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN,
     page: int | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
     cursor_mode: bool | None | NotGiven = NOT_GIVEN,
@@ -286,9 +297,13 @@ export interface TracesPropertiesListParams {
   per_eval_config?: boolean | null;
   exclude_custom_attributes?: boolean | null;
   search?: string | null;
-  category?: "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | null;
-  role?: "metric" | "dimension" | null;
-  source?: "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
+  category?: "" | "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | "derived_metric" | "metric" | null;
+  /** Unified cursor catalog context. Native user metrics require explicit users; source=users alone does not admit them. Trace fields stay disabled. */
+  context?: "sessions" | "spans" | "traces" | "users" | "task_sessions" | "task_spans" | "task_traces" | "task" | "tasks" | null;
+  /** Filter by the active definition's source grain, before projection. */
+  level?: "span" | "trace" | "conversation" | "user" | null;
+  role?: "" | "metric" | "dimension" | null;
+  source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
   cursor_mode?: boolean | null;
@@ -306,9 +321,15 @@ export interface TracesPropertiesListParams {
 <ParamField query="per_eval_config" type="boolean" optional />
 <ParamField query="exclude_custom_attributes" type="boolean" optional />
 <ParamField query="search" type="string" optional />
-<ParamField query="category" type="string" optional enum={["system_metric", "eval_metric", "annotation_metric", "custom_attribute", "custom_column"]} />
-<ParamField query="role" type="string" optional enum={["metric", "dimension"]} />
-<ParamField query="source" type="string" optional enum={["traces", "spans", "sessions", "users", "voice_calls", "prompts", "datasets", "simulation", "both", "all"]} />
+<ParamField query="category" type="string" optional enum={["", "system_metric", "eval_metric", "annotation_metric", "custom_attribute", "custom_column", "derived_metric", "metric"]} />
+<ParamField query="context" type="string" optional enum={["sessions", "spans", "traces", "users", "task_sessions", "task_spans", "task_traces", "task", "tasks"]}>
+  Unified cursor catalog context. Native user metrics require explicit users; source=users alone does not admit them. Trace fields stay disabled.
+</ParamField>
+<ParamField query="level" type="string" optional enum={["span", "trace", "conversation", "user"]}>
+  Filter by the active definition's source grain, before projection.
+</ParamField>
+<ParamField query="role" type="string" optional enum={["", "metric", "dimension"]} />
+<ParamField query="source" type="string" optional enum={["", "traces", "spans", "sessions", "users", "voice_calls", "prompts", "datasets", "simulation", "both", "all"]} />
 <ParamField query="page" type="integer" optional />
 <ParamField query="page_size" type="integer" optional />
 <ParamField query="cursor_mode" type="boolean" optional />

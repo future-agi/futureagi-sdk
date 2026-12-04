@@ -163,11 +163,12 @@ def operation_options(options: RequestOptions | None, headers: Mapping[str, Any]
 
 def with_idempotency_key(options: RequestOptions | None, key: str | None) -> RequestOptions:
     """The call's options with an `Idempotency-Key` header: the key given, else one already in the
-    headers, else a new one. Set once per call, so every retry of it sends the same key."""
+    headers, else the options' own idempotency_key, else a new one. Set once per call, so every retry
+    of it sends the same key (and never a second key beside the options' own)."""
     headers = dict((options.headers if options else None) or {})
     given = next((value for name, value in headers.items() if name.lower() == "idempotency-key"), None)
     headers = {name: value for name, value in headers.items() if name.lower() != "idempotency-key"}
-    headers["Idempotency-Key"] = key or given or str(uuid.uuid4())
+    headers["Idempotency-Key"] = key or given or (options.idempotency_key if options else None) or str(uuid.uuid4())
     return replace(options or RequestOptions(), headers=headers)
 
 
