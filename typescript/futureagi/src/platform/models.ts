@@ -309,6 +309,7 @@ export interface AgentFixEvalWarning {
 export interface AgentFixFailure {
   code?: string | null;
   message?: string | null;
+  conflicting_files?: Array<string | null> | null;
 }
 
 export interface AgentFixFlakyProtected {
@@ -452,6 +453,7 @@ export interface AgentFixIssueStatusList {
 export interface AgentFixLaunchBlocked {
   code?: string | null;
   message?: string | null;
+  conflicting_files?: Array<string | null> | null;
   cluster_id?: string | null;
 }
 
@@ -570,11 +572,33 @@ export interface AgentFixPullRequest {
   pull_request_url?: string | null;
 }
 
+export interface AgentFixRecheckPreview {
+  reuses_baseline?: boolean | null;
+  baseline_run_id?: string | null;
+  baseline_run_number?: number | null;
+  steps?: number | null;
+  scenario_count?: number | null;
+  estimated_credits?: number | null;
+  target_agent_version?: AgentFixCheckedVersion | null;
+}
+
+export interface AgentFixRecheckSpec {
+  source_fix_run_id?: string | null;
+  source_fix_run_number?: number | null;
+  source_candidate_id?: string | null;
+  target_agent_version_id?: string | null;
+  target_version_number?: number | null;
+  reused_baseline_run_id?: string | null;
+  rebased_candidate_version_id?: string | null;
+  rebased_base_commit?: string | null;
+}
+
 export interface AgentFixReport {
   ending?: string | null;
   summary?: string | null;
   winner_candidate_id?: string | null;
   flaky_protected?: Array<AgentFixFlakyProtected | null> | null;
+  stopped_at_budget?: AgentFixStoppedAtBudget | null;
 }
 
 export interface AgentFixRequest {
@@ -597,6 +621,9 @@ export interface AgentFixRequest {
   measured_automatically?: boolean | null;
   outside_candidate?: AgentFixOutsideCandidate | null;
   verify_change?: AgentFixVerifyChangeSpec | null;
+  recheck?: AgentFixRecheckSpec | null;
+  continued_from_budget_credits?: number | null;
+  lineage_budget_credits?: number | null;
   diagnosis_override?: string | null;
 }
 
@@ -624,6 +651,16 @@ export interface AgentFixRun {
   failure?: AgentFixFailure | null;
   retried_from_id?: string | null;
   retryable?: boolean | null;
+  continuable?: boolean | null;
+  lineage_spent_credits?: number | null;
+  lineage_budget_credits?: number | null;
+  estimated_seconds_remaining?: number | null;
+  notify_me?: boolean | null;
+  agent_moved_on?: boolean | null;
+  current_agent_version?: AgentFixCheckedVersion | null;
+  closed_as?: string | null; // one of: superseded, dismissed
+  closed_at?: string | null;
+  closed_by?: HarnessVersionPerson | null;
   attempt_of_id?: string | null;
   counted?: boolean | null;
   limited_validation?: boolean | null;
@@ -661,6 +698,16 @@ export interface AgentFixRunDetail {
   failure?: AgentFixFailure | null;
   retried_from_id?: string | null;
   retryable?: boolean | null;
+  continuable?: boolean | null;
+  lineage_spent_credits?: number | null;
+  lineage_budget_credits?: number | null;
+  estimated_seconds_remaining?: number | null;
+  notify_me?: boolean | null;
+  agent_moved_on?: boolean | null;
+  current_agent_version?: AgentFixCheckedVersion | null;
+  closed_as?: string | null; // one of: superseded, dismissed
+  closed_at?: string | null;
+  closed_by?: HarnessVersionPerson | null;
   attempt_of_id?: string | null;
   counted?: boolean | null;
   limited_validation?: boolean | null;
@@ -676,11 +723,17 @@ export interface AgentFixRunDetail {
   eval_grading?: string | null; // one of: none, pending, done, incomplete
   flaky_protected_text?: Array<string | null> | null;
   scenario_names?: unknown | null;
+  recheck_preview?: AgentFixRecheckPreview | null;
 }
 
 export interface AgentFixShipReadiness {
   path?: string | null; // one of: pull_request, make_default
   blocked?: AgentFixFailure | null;
+}
+
+export interface AgentFixStoppedAtBudget {
+  tried?: number | null;
+  of?: number | null;
 }
 
 export interface AgentFixVerdict {
@@ -4617,6 +4670,11 @@ export interface LegacyKnowledgeBaseTableRow {
   created_by?: string | null;
 }
 
+export interface LinkedAgentRef {
+  id?: string | null;
+  name?: string | null;
+}
+
 export interface LoadAgent {
   key?: Array<string | null> | null;
   name?: string | null;
@@ -4850,6 +4908,8 @@ export interface ProjectDetailResult {
   sampling_contact_attribute?: string | null;
   tags?: unknown | null;
   sampling_rate?: number | null;
+  linked_agent?: LinkedAgentRef | null;
+  has_traces?: boolean | null;
 }
 
 export interface PromptHistoryExecution {

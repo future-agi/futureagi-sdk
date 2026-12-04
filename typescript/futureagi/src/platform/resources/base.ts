@@ -1269,6 +1269,10 @@ export interface OptimizationsListParams {
   limit?: number | null;
 }
 
+export interface ProjectsGetParams {
+  include_has_traces?: boolean | null;
+}
+
 export interface ProjectsListParams {
   name?: string | null;
   project_type?: string | null;
@@ -1567,6 +1571,7 @@ export interface SimulationEnvironmentsRenameParams {
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   /** Split */
   split?: "train" | "test" | null;
   /** Trials */
@@ -1589,6 +1594,8 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split. */
+  exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
 }
@@ -1763,6 +1770,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
   bucket?: "eligible" | "blocked" | "stale" | "untested" | null;
   row?: "start" | "message" | "continuity" | "streaming" | "tool_discovery" | "tool_routing" | "state" | "audio" | "files" | "browser" | "children" | "hidden_material" | "reset" | "resume" | "cancel" | "cost" | null;
@@ -1776,17 +1785,20 @@ export interface SimulationEnvironmentsReadinessGetParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
 }
 
 export interface SimulationEnvironmentsReadinessGetForScenariosParams {
-  scenario_ids: Array<string>;
   /** Agent version id */
   agent_version_id?: string | null;
   /** Environment version id */
   environment_version_id?: string | null;
   /** Suite version id */
   suite_version_id?: string | null;
+  scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   /** Trials */
   trials?: number | null;
 }
@@ -1908,6 +1920,8 @@ export interface SimulationEpochsLaunchParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Notify me */
+  notify_me?: boolean | null;
 }
 
 export interface SimulationEpochsLaunchOptionsParams {
@@ -2023,6 +2037,8 @@ export interface SimulationIssueEpochsRunParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Notify me */
+  notify_me?: boolean | null;
   /** Diagnosis override */
   diagnosis_override?: string | null;
 }
@@ -3021,7 +3037,7 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/capabilities/cases/
    */
   cases(id: string, params: SimulationEnvironmentsReadinessCasesParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilityCasePage> {
-    return this._t.call<models.HarnessCapabilityCasePage>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, trials: params.trials, bucket: params.bucket, row: params.row, cursor: params.cursor } }, options);
+    return this._t.call<models.HarnessCapabilityCasePage>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, exclude_keys: params.exclude_keys, trials: params.trials, bucket: params.bucket, row: params.row, cursor: params.cursor } }, options);
   }
 
   /**
@@ -3030,7 +3046,7 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/capabilities/
    */
   get(id: string, params: SimulationEnvironmentsReadinessGetParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
-    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, trials: params.trials } }, options);
+    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, exclude_keys: params.exclude_keys, trials: params.trials } }, options);
   }
 
   /**
@@ -3038,8 +3054,8 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/capabilities/
    */
-  getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
-    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, trials: params.trials } }, options);
+  getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
+    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, { path: { id: id }, query: {}, body: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, trials: params.trials } }, options);
   }
 
   /**
@@ -4281,7 +4297,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/run/
    */
   run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse> {
-    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -4290,7 +4306,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/run-plan/
    */
   runPlan(id: string, params: SimulationEnvironmentsRunPlanParams = {}, options?: RequestOptions): Promise<models.HarnessRunPlan> {
-    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys, split: params.split } }, options);
+    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys, exclude_scenario_keys: params.exclude_scenario_keys, split: params.split } }, options);
   }
 
   /**
@@ -4347,7 +4363,7 @@ export class SimulationEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-runs/
    */
   launch(params: SimulationEpochsLaunchParams, options?: RequestOptions): Promise<models.AgentFixRun> {
-    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd } }, options);
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me } }, options);
   }
 
   /**
@@ -4527,7 +4543,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/{id}/run/
    */
   run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, diagnosis_override: params.diagnosis_override } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -5679,8 +5695,8 @@ export class ProjectsResource extends Resource {
    *
    * GET /tracer/project/{id}/
    */
-  get(id: string, options?: RequestOptions): Promise<models.ProjectDetailResult> {
-    return this._t.call<models.ProjectDetailResult>(ops.OP_PROJECTS_GET, { path: { id: id }, query: {} }, options);
+  get(id: string, params: ProjectsGetParams = {}, options?: RequestOptions): Promise<models.ProjectDetailResult> {
+    return this._t.call<models.ProjectDetailResult>(ops.OP_PROJECTS_GET, { path: { id: id }, query: { include_has_traces: params.include_has_traces } }, options);
   }
 
   /**

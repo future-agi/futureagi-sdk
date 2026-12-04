@@ -333,34 +333,34 @@ class SimulationEnvironmentsReadinessResource(Resource):
 
     _t: SyncTransport
 
-    def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
+    def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
         """List one page, by scenario number, of the selected scenarios in one readiness bucket (eligible, blocked, stale or untested) or held back by one readiness row; pass the previous page's next as cursor. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/cases/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, path=path, query=query, body=body, model=models.HarnessCapabilityCasePage, options=options)
 
-    def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
-    def get_for_scenarios(self, id: str, *, scenario_ids: List[str], agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    def get_for_scenarios(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the same run readiness report as readiness.get for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
 
         POST /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'trials': trials, **(extra_body or {})}
+        body = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'trials': trials, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
     def history(self, id: str, *, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCertifiedPairingPage:
@@ -1687,24 +1687,24 @@ class SimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -1756,14 +1756,14 @@ class SimulationEpochsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixRunDetail, options=options)
 
-    def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+    def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
         """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
 
         POST /simulate/api/agent-fix-runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, **(extra_body or {})}
+        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_LAUNCH, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
     def launch_options(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixLaunchOptions:
@@ -1946,14 +1946,14 @@ class SimulationIssueEpochsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
 
-    def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+    def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
         """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
 
         POST /simulate/api/agent-fix-issues/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
 
     def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
@@ -3145,13 +3145,13 @@ class ProjectsResource(Resource):
 
     _t: SyncTransport
 
-    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
+    def get(self, id: str, *, include_has_traces: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
         """Return a tracing project by its identifier.
 
         GET /tracer/project/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'include_has_traces': include_has_traces, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_PROJECTS_GET, path=path, query=query, body=body, model=models.ProjectDetailResult, options=options)
 
@@ -4025,34 +4025,34 @@ class AsyncSimulationEnvironmentsReadinessResource(Resource):
 
     _t: AsyncTransport
 
-    async def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
+    async def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
         """List one page, by scenario number, of the selected scenarios in one readiness bucket (eligible, blocked, stale or untested) or held back by one readiness row; pass the previous page's next as cursor. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/cases/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, path=path, query=query, body=body, model=models.HarnessCapabilityCasePage, options=options)
 
-    async def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    async def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
-    async def get_for_scenarios(self, id: str, *, scenario_ids: List[str], agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    async def get_for_scenarios(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the same run readiness report as readiness.get for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
 
         POST /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'trials': trials, **(extra_body or {})}
+        body = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'trials': trials, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
     async def history(self, id: str, *, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCertifiedPairingPage:
@@ -5379,24 +5379,24 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -5448,14 +5448,14 @@ class AsyncSimulationEpochsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixRunDetail, options=options)
 
-    async def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+    async def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
         """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
 
         POST /simulate/api/agent-fix-runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, **(extra_body or {})}
+        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_LAUNCH, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
     async def launch_options(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixLaunchOptions:
@@ -5638,14 +5638,14 @@ class AsyncSimulationIssueEpochsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
 
-    async def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+    async def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
         """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
 
         POST /simulate/api/agent-fix-issues/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
 
     async def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
@@ -6837,13 +6837,13 @@ class AsyncProjectsResource(Resource):
 
     _t: AsyncTransport
 
-    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
+    async def get(self, id: str, *, include_has_traces: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
         """Return a tracing project by its identifier.
 
         GET /tracer/project/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'include_has_traces': include_has_traces, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_PROJECTS_GET, path=path, query=query, body=body, model=models.ProjectDetailResult, options=options)
 

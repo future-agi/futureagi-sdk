@@ -528,6 +528,7 @@ client.simulation.environments.run(
     id: str,
     *,
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     seed: str | None | NotGiven = NOT_GIVEN,
@@ -546,6 +547,7 @@ client.simulation.environments.run(id: string, params: SimulationEnvironmentsRun
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   split?: "train" | "test" | null;
   trials?: number | null;
   seed?: string | null;
@@ -565,6 +567,7 @@ export interface SimulationEnvironmentsRunParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
 <ParamField body="split" type="string" optional enum={["train", "test"]} />
 <ParamField body="trials" type="integer" optional />
 <ParamField body="seed" type="string" optional />
@@ -606,6 +609,7 @@ client.simulation.environments.run_plan(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     scenario_keys: str | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN,
     split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -621,6 +625,8 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split. */
+  exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
 }
@@ -638,6 +644,9 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="scenario_keys" type="string" optional>
   The scenarios the run would select, comma-separated; absent or blank selects every scenario.
+</ParamField>
+<ParamField query="exclude_scenario_keys" type="string" optional>
+  The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.
 </ParamField>
 <ParamField query="split" type="string" optional enum={["train", "test"]}>
   The split of the locked version the run would run; absent previews the scenarios selected.
@@ -2346,6 +2355,7 @@ client.simulation.environments.readiness.cases(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN,
     row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN,
@@ -2364,6 +2374,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
   bucket?: "eligible" | "blocked" | "stale" | "untested" | null;
   row?: "start" | "message" | "continuity" | "streaming" | "tool_discovery" | "tool_routing" | "state" | "audio" | "files" | "browser" | "children" | "hidden_material" | "reset" | "resume" | "cancel" | "cost" | null;
@@ -2384,6 +2396,9 @@ export interface SimulationEnvironmentsReadinessCasesParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
+</ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
 </ParamField>
 <ParamField query="trials" type="integer" optional />
 <ParamField query="bucket" type="string" optional enum={["eligible", "blocked", "stale", "untested"]} />
@@ -2426,6 +2441,7 @@ client.simulation.environments.readiness.get(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2441,6 +2457,8 @@ export interface SimulationEnvironmentsReadinessGetParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2457,6 +2475,9 @@ export interface SimulationEnvironmentsReadinessGetParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
+</ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
 </ParamField>
 <ParamField query="trials" type="integer" optional />
 
@@ -2475,11 +2496,11 @@ Return the same run readiness report as readiness.get for a selection of scenari
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.readiness.get_for_scenarios("your-id", scenario_ids=[])
+result = client.simulation.environments.readiness.get_for_scenarios("your-id")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.readiness.getForScenarios("your-id", { scenario_ids: [] });
+const result = await client.simulation.environments.readiness.getForScenarios("your-id");
 ```
 
 </CodeGroup>
@@ -2490,10 +2511,11 @@ const result = await client.simulation.environments.readiness.getForScenarios("y
 client.simulation.environments.readiness.get_for_scenarios(
     id: str,
     *,
-    scenario_ids: list[str],
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -2502,13 +2524,14 @@ client.simulation.environments.readiness.get_for_scenarios(
 ```
 
 ```typescript TypeScript
-client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
+client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
 
 export interface SimulationEnvironmentsReadinessGetForScenariosParams {
-  scenario_ids: Array<string>;
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
+  scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2520,10 +2543,11 @@ export interface SimulationEnvironmentsReadinessGetForScenariosParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="scenario_ids" type="string[]" required />
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
+<ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
 <ParamField body="trials" type="integer" optional />
 
 #### Returns
@@ -4113,6 +4137,7 @@ client.simulation.epochs.launch(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4134,6 +4159,7 @@ export interface SimulationEpochsLaunchParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
 }
 ```
 
@@ -4152,6 +4178,7 @@ export interface SimulationEpochsLaunchParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
 
 #### Returns
 
@@ -5451,6 +5478,7 @@ client.simulation.issue_epochs.run(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
     diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -5471,6 +5499,7 @@ export interface SimulationIssueEpochsRunParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
   diagnosis_override?: string | null;
 }
 ```
@@ -5491,6 +5520,7 @@ export interface SimulationIssueEpochsRunParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
 <ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns

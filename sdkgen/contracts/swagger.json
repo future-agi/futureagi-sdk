@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,80 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "dcb13ff639237f2e3523cd0f1012a51a8048a277",
-      "openapi_sha256": "8fc2672765dd6555abe064cb09ad8a71f96ba8df16c68bb4647d74db76346a77",
-      "mcp_sha256": "c53c5cef18b0d5bec22fe6580fc86989d5d2c0c09853c7e5ce155fd58bbd813c",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "dcb13ff639237f2e3523cd0f1012a51a8048a277",
-      "openapi_sha256": "8fc2672765dd6555abe064cb09ad8a71f96ba8df16c68bb4647d74db76346a77",
-      "mcp_sha256": "c53c5cef18b0d5bec22fe6580fc86989d5d2c0c09853c7e5ce155fd58bbd813c",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "dcb13ff639237f2e3523cd0f1012a51a8048a277",
-      "openapi_sha256": "8fc2672765dd6555abe064cb09ad8a71f96ba8df16c68bb4647d74db76346a77",
-      "mcp_sha256": "c53c5cef18b0d5bec22fe6580fc86989d5d2c0c09853c7e5ce155fd58bbd813c",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "publish_skill",
-        "read_skill_file",
-        "set_skill_label",
-        "update_skill_tags"
-      ]
-    },
-    "other": {
-      "sdk_commit": "b43eda023c908f4377ab6b08f3fe75d954146031",
-      "slice_sha256": "4cccb7c05f5e2cce630c52076b0719794a0c069457f91221cd716c0091e7c3cc",
-      "openapi_sha256": "8fc2672765dd6555abe064cb09ad8a71f96ba8df16c68bb4647d74db76346a77"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -13248,6 +13175,19 @@
             "maxItems": 200
           },
           {
+            "name": "exclude_keys",
+            "in": "query",
+            "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          {
             "name": "trials",
             "in": "query",
             "required": false,
@@ -13349,6 +13289,19 @@
             "name": "keys",
             "in": "query",
             "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 200
+          },
+          {
+            "name": "exclude_keys",
+            "in": "query",
+            "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
             "required": false,
             "type": "array",
             "items": {
@@ -14475,6 +14428,13 @@
             "name": "scenario_keys",
             "in": "query",
             "description": "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "exclude_scenario_keys",
+            "in": "query",
+            "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
             "required": false,
             "type": "string"
           },
@@ -20339,7 +20299,15 @@
       "get": {
         "operationId": "tracer_project_read",
         "description": "Get a single project by ID with sampling rate.",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "include_has_traces",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -20375,6 +20343,7 @@
         "tags": [
           "tracer"
         ],
+        "x-runtime-request-validation": true,
         "x-runtime-response-validation": true
       }
     },
@@ -24114,6 +24083,13 @@
           "title": "Message",
           "type": "string",
           "minLength": 1
+        },
+        "conflicting_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "x-nullable": true
@@ -24733,6 +24709,11 @@
           "type": "number",
           "x-nullable": true
         },
+        "notify_me": {
+          "title": "Notify me",
+          "type": "boolean",
+          "default": false
+        },
         "case_ids": {
           "description": "The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.",
           "type": "array",
@@ -24977,6 +24958,11 @@
           "title": "Cost limit usd",
           "type": "number",
           "x-nullable": true
+        },
+        "notify_me": {
+          "title": "Notify me",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -24997,6 +24983,13 @@
           "title": "Message",
           "type": "string",
           "minLength": 1
+        },
+        "conflicting_files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "cluster_id": {
           "title": "Cluster id",
@@ -25567,6 +25560,107 @@
         }
       }
     },
+    "AgentFixRecheckPreview": {
+      "required": [
+        "reuses_baseline",
+        "baseline_run_id",
+        "baseline_run_number",
+        "steps",
+        "scenario_count",
+        "estimated_credits",
+        "target_agent_version"
+      ],
+      "type": "object",
+      "properties": {
+        "reuses_baseline": {
+          "title": "Reuses baseline",
+          "type": "boolean"
+        },
+        "baseline_run_id": {
+          "title": "Baseline run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "baseline_run_number": {
+          "title": "Baseline run number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "steps": {
+          "title": "Steps",
+          "type": "integer",
+          "minimum": 1
+        },
+        "scenario_count": {
+          "title": "Scenario count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_credits": {
+          "title": "Estimated credits",
+          "type": "number",
+          "minimum": 0
+        },
+        "target_agent_version": {
+          "$ref": "#/definitions/AgentFixCheckedVersion"
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixRecheckSpec": {
+      "required": [
+        "source_fix_run_id",
+        "source_candidate_id",
+        "target_agent_version_id"
+      ],
+      "type": "object",
+      "properties": {
+        "source_fix_run_id": {
+          "title": "Source fix run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_fix_run_number": {
+          "title": "Source fix run number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "source_candidate_id": {
+          "title": "Source candidate id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_agent_version_id": {
+          "title": "Target agent version id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "target_version_number": {
+          "title": "Target version number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "reused_baseline_run_id": {
+          "title": "Reused baseline run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "rebased_candidate_version_id": {
+          "title": "Rebased candidate version id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "rebased_base_commit": {
+          "title": "Rebased base commit",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "x-nullable": true
+    },
     "AgentFixReport": {
       "required": [
         "ending",
@@ -25597,6 +25691,9 @@
             "$ref": "#/definitions/AgentFixFlakyProtected"
           },
           "default": []
+        },
+        "stopped_at_budget": {
+          "$ref": "#/definitions/AgentFixStoppedAtBudget"
         }
       },
       "x-nullable": true
@@ -25722,6 +25819,19 @@
         "verify_change": {
           "$ref": "#/definitions/AgentFixVerifyChangeSpec"
         },
+        "recheck": {
+          "$ref": "#/definitions/AgentFixRecheckSpec"
+        },
+        "continued_from_budget_credits": {
+          "title": "Continued from budget credits",
+          "type": "number",
+          "x-nullable": true
+        },
+        "lineage_budget_credits": {
+          "title": "Lineage budget credits",
+          "type": "number",
+          "x-nullable": true
+        },
         "diagnosis_override": {
           "title": "Diagnosis override",
           "type": "string",
@@ -25742,6 +25852,8 @@
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id"
       ],
       "type": "object",
@@ -25868,6 +25980,59 @@
           "title": "Retryable",
           "type": "boolean",
           "readOnly": true
+        },
+        "continuable": {
+          "title": "Continuable",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "lineage_spent_credits": {
+          "title": "Lineage spent credits",
+          "type": "number",
+          "readOnly": true
+        },
+        "lineage_budget_credits": {
+          "title": "Lineage budget credits",
+          "type": "number",
+          "readOnly": true
+        },
+        "estimated_seconds_remaining": {
+          "title": "Estimated seconds remaining",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "notify_me": {
+          "title": "Notify me",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "agent_moved_on": {
+          "title": "Agent moved on",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "current_agent_version": {
+          "$ref": "#/definitions/AgentFixCheckedVersion"
+        },
+        "closed_as": {
+          "title": "Closed as",
+          "type": "string",
+          "enum": [
+            "superseded",
+            "dismissed"
+          ],
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "closed_at": {
+          "title": "Closed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "closed_by": {
+          "$ref": "#/definitions/HarnessVersionPerson"
         },
         "attempt_of_id": {
           "title": "Attempt of id",
@@ -25948,6 +26113,8 @@
         "report",
         "failure",
         "retried_from_id",
+        "closed_at",
+        "closed_by",
         "attempt_of_id"
       ],
       "type": "object",
@@ -26074,6 +26241,59 @@
           "title": "Retryable",
           "type": "boolean",
           "readOnly": true
+        },
+        "continuable": {
+          "title": "Continuable",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "lineage_spent_credits": {
+          "title": "Lineage spent credits",
+          "type": "number",
+          "readOnly": true
+        },
+        "lineage_budget_credits": {
+          "title": "Lineage budget credits",
+          "type": "number",
+          "readOnly": true
+        },
+        "estimated_seconds_remaining": {
+          "title": "Estimated seconds remaining",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "notify_me": {
+          "title": "Notify me",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "agent_moved_on": {
+          "title": "Agent moved on",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "current_agent_version": {
+          "$ref": "#/definitions/AgentFixCheckedVersion"
+        },
+        "closed_as": {
+          "title": "Closed as",
+          "type": "string",
+          "enum": [
+            "superseded",
+            "dismissed"
+          ],
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "closed_at": {
+          "title": "Closed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "closed_by": {
+          "$ref": "#/definitions/HarnessVersionPerson"
         },
         "attempt_of_id": {
           "title": "Attempt of id",
@@ -26173,6 +26393,9 @@
             "minLength": 1
           },
           "readOnly": true
+        },
+        "recheck_preview": {
+          "$ref": "#/definitions/AgentFixRecheckPreview"
         }
       }
     },
@@ -26285,6 +26508,26 @@
         },
         "blocked": {
           "$ref": "#/definitions/AgentFixFailure"
+        }
+      },
+      "x-nullable": true
+    },
+    "AgentFixStoppedAtBudget": {
+      "required": [
+        "tried",
+        "of"
+      ],
+      "type": "object",
+      "properties": {
+        "tried": {
+          "title": "Tried",
+          "type": "integer",
+          "minimum": 0
+        },
+        "of": {
+          "title": "Of",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "x-nullable": true
@@ -44751,9 +44994,6 @@
       }
     },
     "HarnessCapabilitySelection": {
-      "required": [
-        "scenario_ids"
-      ],
       "type": "object",
       "properties": {
         "agent_version_id": {
@@ -44772,6 +45012,16 @@
           "format": "uuid"
         },
         "scenario_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 1000
+        },
+        "exclude_scenario_ids": {
+          "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
           "type": "array",
           "items": {
             "type": "string",
@@ -53092,6 +53342,16 @@
           },
           "maxItems": 1000
         },
+        "exclude_scenario_ids": {
+          "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 1000
+        },
         "split": {
           "title": "Split",
           "description": "Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out.",
@@ -57361,6 +57621,26 @@
         }
       }
     },
+    "LinkedAgentRef": {
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
+    },
     "LoadAgent": {
       "required": [
         "key",
@@ -59665,6 +59945,14 @@
         "sampling_rate": {
           "title": "Sampling rate",
           "type": "number"
+        },
+        "linked_agent": {
+          "$ref": "#/definitions/LinkedAgentRef"
+        },
+        "has_traces": {
+          "title": "Has traces",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
