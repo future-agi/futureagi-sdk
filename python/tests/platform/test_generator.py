@@ -451,6 +451,17 @@ def test_a_contract_fix_the_contract_no_longer_needs_fails_the_build(
         generate.load(contract, CATALOG)
 
 
+def test_a_query_fix_with_as_renames_a_contract_parameter():
+    fix = {"query": {"version_id": {"type": "string", "as": "preflight_version_id"}}, "note": "n"}
+    ops = generate.load(copy.deepcopy(CONTRACT), _with("agents.build_preflight", contract_fix=fix))
+    op = next(o for o in ops if o.id == "agents.build_preflight")
+    query = [p for p in op.params if p.location == "query"]
+    assert [(p.name, p.arg_name) for p in query] == [("version_id", "preflight_version_id")]
+    same = {"query": {"version_id": {"type": "string", "as": None}}, "note": "n"}
+    with pytest.raises(generate.CatalogError, match="query.version_id is stale"):
+        generate.load(copy.deepcopy(CONTRACT), _with("agents.build_preflight", contract_fix=same))
+
+
 def test_models_list_their_required_fields_for_strict_mode():
     from fi.platform import models
 
