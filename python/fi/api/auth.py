@@ -21,6 +21,7 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
 T = TypeVar("T")
@@ -48,26 +49,6 @@ class ResponseHandler(Generic[T, U], ABC):
     def _handle_error(cls, response: Response) -> None:
         """Handle error responses"""
         pass
-
-
-def _merge_headers(
-    base: Dict[str, str],
-    override: Optional[Dict[str, str]],
-) -> Dict[str, str]:
-    """Merge ``override`` on top of ``base`` with case-insensitive key replacement."""
-    if not override:
-        return dict(base)
-    override_lower = {k.lower() for k in override}
-    merged = {k: v for k, v in base.items() if k.lower() not in override_lower}
-    merged.update(override)
-    return merged
-
-
-def _handwritten_user_agent() -> str:
-    """User-Agent token sent by the hand-written platform SDK modules."""
-    from fi import __version__
-
-    return f"futureagi-python-handwritten/{__version__}"
 
 
 class HttpClient:

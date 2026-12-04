@@ -208,7 +208,7 @@ export class Dataset extends APIKeyAuth {
     private _datasetConfig: DatasetConfig | null = null;
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
-        super({ userAgent: handwrittenUserAgent(), ...config });
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
         
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()

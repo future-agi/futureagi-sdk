@@ -15,9 +15,11 @@ from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 from fi.client import Client as LegacyClient
 from fi.datasets.dataset import Dataset
 from fi.kb.client import KnowledgeBase
+from fi.kb.types import KnowledgeBaseConfig
 from fi.platform import Client as PlatformClient
 from fi.prompt.client import Prompt
 from fi.queues.client import AnnotationQueue
+from fi.utils import _user_agent as ua_mod
 
 EXPECTED_HANDWRITTEN_UA = f"futureagi-python-handwritten/{__version__}"
 EXPECTED_PLATFORM_UA = f"futureagi-python/{__version__}"
@@ -210,3 +212,61 @@ def test_generated_platform_client_keeps_platform_user_agent() -> None:
         client.request("GET", "/accounts/clients/")
 
     assert seen == [EXPECTED_PLATFORM_UA]
+
+
+def test_prompt_get_and_delete_by_name_and_kb_update_send_handwritten_ua(tmp_path) -> None:
+    sample = tmp_path / "note.txt"
+    sample.write_text("hello", encoding="utf-8")
+    template_payload = {
+        "status": True,
+        "result": {
+            "id": "00000000-0000-4000-8000-000000000002",
+            "name": "t",
+            "version": "v1",
+            "prompt_config": [{"messages": [{"role": "user", "content": "hi"}], "configuration": {"model_name": "gpt-4o-mini"}}],
+        },
+        "results": [],
+    }
+    with _RecorderServer(body=template_payload) as server:
+        Prompt.get_template_by_name(
+            "t",
+            version="v1",
+            fi_api_key="k",
+            fi_secret_key="s",
+            fi_base_url=server.base_url,
+        ).close()
+        Prompt.delete_template_by_name(
+            "t",
+            fi_api_key="k",
+            fi_secret_key="s",
+            fi_base_url=server.base_url,
+        )
+        assert server.recorded_user_agents == [EXPECTED_HANDWRITTEN_UA] * 3
+
+    kb_payload = {
+        "status": True,
+        "result": {
+            "id": "00000000-0000-4000-8000-000000000001",
+            "name": "docs-v2",
+            "files": ["note.txt"],
+        },
+    }
+    with _RecorderServer(body=kb_payload) as server:
+        kb = KnowledgeBase(fi_api_key="k", fi_secret_key="s", fi_base_url=server.base_url)
+        kb.kb = KnowledgeBaseConfig(id="00000000-0000-4000-8000-000000000001", name="docs")
+        try:
+            kb.update_kb("docs", new_name="docs-v2", file_paths=[str(sample)])
+        finally:
+            kb.close()
+        assert server.recorded_user_agents == [EXPECTED_HANDWRITTEN_UA]
+
+
+def test_handwritten_user_agent_falls_back_when_fi_version_missing(monkeypatch) -> None:
+    import fi
+
+    monkeypatch.delattr(fi, "__version__", raising=False)
+    monkeypatch.setattr(ua_mod._metadata, "version", lambda pkg: "9.8.7" if pkg == "futureagi" else "0.0.0")
+    assert ua_mod.handwritten_user_agent() == "futureagi-python-handwritten/9.8.7"
+
+    monkeypatch.setattr(ua_mod._metadata, "version", lambda pkg: (_ for _ in ()).throw(RuntimeError("missing")))
+    assert ua_mod.handwritten_user_agent() == "futureagi-python-handwritten/unknown"

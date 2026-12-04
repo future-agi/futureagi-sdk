@@ -1,6 +1,7 @@
 from typing import Dict, Optional, List, Union
 
-from fi.api.auth import APIKeyAuth, ResponseHandler, _handwritten_user_agent
+from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig
 
@@ -103,7 +104,7 @@ class KnowledgeBase(APIKeyAuth):
                 If provided, the SDK will look it up server-side and cache its id for subsequent calls.
         """
 
-        kwargs.setdefault("user_agent", _handwritten_user_agent())
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -453,7 +454,12 @@ class KnowledgeBase(APIKeyAuth):
 
         from fi.api.auth import _prepare, _send_prepared
 
-        merged_headers = self._request_headers(headers)
+        build_headers = getattr(self, "_request_headers", None)
+        merged_headers = (
+            build_headers(headers)
+            if callable(build_headers)
+            else merge_headers(self._default_headers, headers)
+        )
         with requests.Session() as session:
             prepared = _prepare(session, requests.Request(method=method, url=url, headers=merged_headers, data=data, files=files, json=json), self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)

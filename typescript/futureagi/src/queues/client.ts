@@ -195,7 +195,7 @@ export { CLEAR };
 
 export class AnnotationQueue extends APIKeyAuth {
     constructor(config: APIKeyAuthConfig = {}) {
-        super({ userAgent: handwrittenUserAgent(), ...config });
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
     }
 
     // ------------------------------------------------------------------
