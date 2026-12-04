@@ -28,6 +28,62 @@ from .._transport import (
 )
 
 
+class AgentsVersionsCodeResource(Resource):
+    """`client.agents.versions.code`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def changes(self, agent_id: str, version_id: str, *, against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeChangesResponse:
+        """List the files added, removed or modified in an agent version since another version (against), by default the version before it.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'against': against, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_CODE_CHANGES, path=path, query=query, body=body, model=models.AgentCodeChangesResponse, options=options)
+
+    def compare(self, agent_id: str, version_id: str, *, against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeCompareResponse:
+        """Summarise the code difference between an agent version and another version (against), by default the version before it; returns each changed file with its added and removed line counts, and whether the code or the environment values changed.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'against': against, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_CODE_COMPARE, path=path, query=query, body=body, model=models.AgentCodeCompareResponse, options=options)
+
+    def file(self, agent_id: str, version_id: str, *, path: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeFileResponse:
+        """Read one file of an agent version's stored code by its path; returns its size, kind, language and, for a text file up to 1 MiB, its content.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/
+        """
+        _path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'path': path, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_CODE_FILE, path=_path, query=query, body=body, model=models.AgentCodeFileResponse, options=options)
+
+    def patches(self, agent_id: str, version_id: str, *, path: List[str], against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodePatchesResponse:
+        """Get the line-by-line patches of up to 25 changed files (path, repeated) between an agent version and another version (against), by default the version before it.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/
+        """
+        _path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'path': path, 'against': against, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_CODE_PATCHES, path=_path, query=query, body=body, model=models.AgentCodePatchesResponse, options=options)
+
+    def tree(self, agent_id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeTreeResponse:
+        """List the files in an agent version's stored code, under the folder the agent lives in; truncated is true past 5000 files.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_CODE_TREE, path=path, query=query, body=body, model=models.AgentCodeTreeResponse, options=options)
+
+
 class SimulationEnvironmentsActorsResource(Resource):
     """`client.simulation.environments.actors`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -112,6 +168,92 @@ class SimulationEnvironmentsActorsResource(Resource):
         query = {**(extra_query or {})}
         body = {'op': op, 'actor_id': actor_id, 'changes': changes, 'id': new_id, 'share_actions': share_actions, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_VALIDATE, path=path, query=query, body=body, model=models.HarnessActorValidation, options=options)
+
+
+class SimulationEnvironmentsDesignReviewResource(Resource):
+    """`client.simulation.environments.design_review`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def approve(self, id: str, *, revision: str, sources: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Approve the design at the revision read and start the build from it, edits included, optionally accepting picked sources. Refused with 409 when the design changed since that revision or is closed.
+
+        POST /simulate/api/harness-environments/{id}/design-review/approve/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'revision': revision, 'sources': sources, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_APPROVE, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    def discard(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Discard the design and delete the environment with it.
+
+        POST /simulate/api/harness-environments/{id}/design-review/discard/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_DISCARD, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    def edit(self, id: str, *, op: Literal['remove', 'edit'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Remove a table, tool, rule or use case from the design, or edit a rule's text (op remove or edit, kind, item_id, text). Returns the design with the edit.
+
+        POST /simulate/api/harness-environments/{id}/design-review/edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'op': op, 'kind': kind, 'id': item_id, 'text': text, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_EDIT, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Read the design an agent-built environment waits on before its build (tables, tools, rules, use cases, brief, actors and the edits made), with its status and the revision to approve.
+
+        GET /simulate/api/harness-environments/{id}/design-review/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_GET, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    def impact(self, id: str, *, kind: Literal['table', 'tool'], item_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignImpact:
+        """Show what removing a table or tool (kind, item_id) from the design would touch, the tools and rules that use it.
+
+        GET /simulate/api/harness-environments/{id}/design-review/impact/
+        """
+        path = {'id': id}
+        query = {'kind': kind, 'id': item_id, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_IMPACT, path=path, query=query, body=body, model=models.DesignImpact, options=options)
+
+    def remove_source(self, id: str, *, key: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignSources:
+        """Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null.
+
+        POST /simulate/api/harness-environments/{id}/design-review/sources/remove/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'key': key, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_REMOVE_SOURCE, path=path, query=query, body=body, model=models.DesignSources, options=options)
+
+    def retry_source(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignSources:
+        """Read the build's sources again after a read that left nothing to review. Returns the new source review id.
+
+        POST /simulate/api/harness-environments/{id}/design-review/sources/retry/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_RETRY_SOURCE, path=path, query=query, body=body, model=models.DesignSources, options=options)
+
+    def undo_edit(self, id: str, edit_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Take back one edit made to the design. Returns the design without it.
+
+        DELETE /simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/
+        """
+        path = {'id': id, 'edit_id': edit_id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_UNDO_EDIT, path=path, query=query, body=body, model=models.DesignReview, options=options)
 
 
 class SimulationEnvironmentsDraftsResource(Resource):
@@ -333,34 +475,34 @@ class SimulationEnvironmentsReadinessResource(Resource):
 
     _t: SyncTransport
 
-    def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
+    def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
         """List one page, by scenario number, of the selected scenarios in one readiness bucket (eligible, blocked, stale or untested) or held back by one readiness row; pass the previous page's next as cursor. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/cases/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, path=path, query=query, body=body, model=models.HarnessCapabilityCasePage, options=options)
 
-    def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
-    def get_for_scenarios(self, id: str, *, scenario_ids: List[str], agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    def get_for_scenarios(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the same run readiness report as readiness.get for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
 
         POST /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'trials': trials, **(extra_body or {})}
+        body = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'trials': trials, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
     def history(self, id: str, *, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCertifiedPairingPage:
@@ -408,6 +550,42 @@ class SimulationEnvironmentsRunsResource(Resource):
         query = {**(extra_query or {})}
         body = {'eval_config_ids': eval_config_ids, 'enable_tool_evaluation': enable_tool_evaluation, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUNS_REGRADE, path=path, query=query, body=body, model=models.HarnessEnvironmentRunEvaluationsQueued, options=options)
+
+
+class SimulationEnvironmentsScenarioTagsResource(Resource):
+    """`client.simulation.environments.scenario_tags`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def change(self, environment_id: str, *, scenario_keys: List[str], add: List[str] | None | NotGiven = NOT_GIVEN, remove: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessScenarioTagsChangeResult:
+        """Add and remove tags on many scenarios at once (scenario_keys, add, remove). Returns each scenario's tags and every tag the environment carries after the change.
+
+        POST /simulate/api/harness-environments/{environment_id}/scenario-tags/change/
+        """
+        path = {'environment_id': environment_id}
+        query = {**(extra_query or {})}
+        body = {'scenario_keys': scenario_keys, 'add': add, 'remove': remove, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_CHANGE, path=path, query=query, body=body, model=models.HarnessScenarioTagsChangeResult, options=options)
+
+    def list(self, environment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentTags:
+        """List every tag the environment's scenarios carry.
+
+        GET /simulate/api/harness-environments/{environment_id}/scenario-tags/
+        """
+        path = {'environment_id': environment_id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_LIST, path=path, query=query, body=body, model=models.HarnessEnvironmentTags, options=options)
+
+    def set(self, environment_id: str, scenario_key: str, *, tags: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessScenarioTagsResult:
+        """Replace one scenario's tags; an empty list clears them.
+
+        PUT /simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/
+        """
+        path = {'environment_id': environment_id, 'scenario_key': scenario_key}
+        query = {**(extra_query or {})}
+        body = {'tags': tags, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_SET, path=path, query=query, body=body, model=models.HarnessScenarioTagsResult, options=options)
 
 
 class SimulationEnvironmentsScenariosResource(Resource):
@@ -504,6 +682,62 @@ class SimulationEnvironmentsScenariosResource(Resource):
         query = {'job_id': job_id, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, path=path, query=query, body=body, model=models.HarnessScenarioValidationStatus, options=options)
+
+
+class SimulationEnvironmentsScratchDesignResource(Resource):
+    """`client.simulation.environments.scratch_design`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def approve(self, id: str, *, revision: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Approve a scratch design at the revision read; the builder goes on with the edits made. Refused with 409 when the design changed since that revision, was already approved, or the builder is not asking for approval yet.
+
+        POST /simulate/api/harness-environments/{id}/design-edits/approve/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'revision': revision, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_APPROVE, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    def edit(self, id: str, *, op: Literal['remove', 'edit'], section: Literal['records', 'tools', 'rules', 'people', 'use_cases'], index: int, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Remove an item of a scratch design (section records, tools, rules, people or use_cases, and its index), or edit a rule's text. Returns the edits.
+
+        POST /simulate/api/harness-environments/{id}/design-edits/edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'op': op, 'section': section, 'index': index, 'text': text, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Read the edits made to a design built from scratch while the builder waits for its approval, with its status and the revision to approve.
+
+        GET /simulate/api/harness-environments/{id}/design-edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_GET, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    def impact(self, id: str, *, section: Literal['records', 'tools'], index: int, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignImpact:
+        """Show what removing a record or tool of a scratch design (section and index) would touch, the tools and rules that use it.
+
+        GET /simulate/api/harness-environments/{id}/design-edits/impact/
+        """
+        path = {'id': id}
+        query = {'section': section, 'index': index, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_IMPACT, path=path, query=query, body=body, model=models.ScratchDesignImpact, options=options)
+
+    def undo_edit(self, id: str, edit_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Take back one edit made to a scratch design. Returns the edits without it.
+
+        DELETE /simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/
+        """
+        path = {'id': id, 'edit_id': edit_id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_UNDO_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
 
 
 class SimulationEnvironmentsVersionsResource(Resource):
@@ -766,6 +1000,8 @@ class AgentsVersionsResource(Resource):
     """`client.agents.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
     _t: SyncTransport
+    code: AgentsVersionsCodeResource
+    _children: Dict[str, type] = {'code': AgentsVersionsCodeResource}
 
     def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
@@ -776,6 +1012,16 @@ class AgentsVersionsResource(Resource):
         query = {**(extra_query or {})}
         body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
+
+    def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
+        """Compare an agent version with the version an environment was built from; returns whether the environment still fits, and the tools, services, rules, prompt and model that changed.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'environment_id': environment_id, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_VERSIONS_COMPATIBILITY, path=path, query=query, body=body, model=models.AgentVersionCompatibilityResponse, options=options)
 
     def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
         """Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
@@ -1638,15 +1884,18 @@ class SimulationEnvironmentsResource(Resource):
 
     _t: SyncTransport
     actors: SimulationEnvironmentsActorsResource
+    design_review: SimulationEnvironmentsDesignReviewResource
     drafts: SimulationEnvironmentsDraftsResource
     evaluations: SimulationEnvironmentsEvaluationsResource
     evidence_imports: SimulationEnvironmentsEvidenceImportsResource
     nudges: SimulationEnvironmentsNudgesResource
     readiness: SimulationEnvironmentsReadinessResource
     runs: SimulationEnvironmentsRunsResource
+    scenario_tags: SimulationEnvironmentsScenarioTagsResource
     scenarios: SimulationEnvironmentsScenariosResource
+    scratch_design: SimulationEnvironmentsScratchDesignResource
     versions: SimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'versions': SimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'design_review': SimulationEnvironmentsDesignReviewResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenario_tags': SimulationEnvironmentsScenarioTagsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'scratch_design': SimulationEnvironmentsScratchDesignResource, 'versions': SimulationEnvironmentsVersionsResource}
 
     def compare_runs(self, id: str, *, runs: str, search: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, ordering: Literal['movement', 'scenario'] | None | NotGiven = NOT_GIVEN, group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCompareRuns:
         """Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
@@ -1687,24 +1936,34 @@ class SimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    def retry_build(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
+        """Start a stopped build again from its approved design; a build that already froze its world and scenarios resumes at the release checks. Returns the state and where it resumes (start or checks).
+
+        POST /simulate/api/harness-environments/{id}/build/retry/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
+
+    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -2322,6 +2581,26 @@ class AgentsResource(Resource):
         query = {**(extra_query or {})}
         body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_CONNECT, path=path, query=query, body=body, model=models.AgentConnectResponse, options=options)
+
+    def connect_availability(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectAvailabilityResponse:
+        """Whether connecting an agent from code reads it in a sandbox on this deployment (reading_enabled).
+
+        GET /simulate/agents/connect/availability/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_CONNECT_AVAILABILITY, path=path, query=query, body=body, model=models.AgentConnectAvailabilityResponse, options=options)
+
+    def connected(self, *, connector: Literal['vapi', 'retell', 'retell_chat', 'livekit'], assistant_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, phone_number: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ConnectedAgentResponse:
+        """Find the connected agent a Vapi, Retell or LiveKit build would run on, by connector and the provider's assistant id, or the LiveKit agent name and URL. Returns its id, name and the names of its stored keys, or nulls when none is connected.
+
+        GET /simulate/agents/connected/
+        """
+        path = None
+        query = {'connector': connector, 'assistant_id': assistant_id, 'agent_name': agent_name, 'livekit_url': livekit_url, 'phone_number': phone_number, **(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_AGENTS_CONNECTED, path=path, query=query, body=body, model=models.ConnectedAgentResponse, options=options)
 
     def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
         """Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.
@@ -3145,13 +3424,13 @@ class ProjectsResource(Resource):
 
     _t: SyncTransport
 
-    def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
+    def get(self, id: str, *, include_has_traces: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
         """Return a tracing project by its identifier.
 
         GET /tracer/project/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'include_has_traces': include_has_traces, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_PROJECTS_GET, path=path, query=query, body=body, model=models.ProjectDetailResult, options=options)
 
@@ -3720,6 +3999,62 @@ class WorkspacesResource(Resource):
         return self._t.call(_ops.OP_WORKSPACES_LIST, path=path, query=query, body=body, model=models.WorkspaceManagementListResult, options=options)
 
 
+class AsyncAgentsVersionsCodeResource(Resource):
+    """`client.agents.versions.code`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def changes(self, agent_id: str, version_id: str, *, against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeChangesResponse:
+        """List the files added, removed or modified in an agent version since another version (against), by default the version before it.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'against': against, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CODE_CHANGES, path=path, query=query, body=body, model=models.AgentCodeChangesResponse, options=options)
+
+    async def compare(self, agent_id: str, version_id: str, *, against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeCompareResponse:
+        """Summarise the code difference between an agent version and another version (against), by default the version before it; returns each changed file with its added and removed line counts, and whether the code or the environment values changed.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'against': against, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CODE_COMPARE, path=path, query=query, body=body, model=models.AgentCodeCompareResponse, options=options)
+
+    async def file(self, agent_id: str, version_id: str, *, path: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeFileResponse:
+        """Read one file of an agent version's stored code by its path; returns its size, kind, language and, for a text file up to 1 MiB, its content.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/
+        """
+        _path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'path': path, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CODE_FILE, path=_path, query=query, body=body, model=models.AgentCodeFileResponse, options=options)
+
+    async def patches(self, agent_id: str, version_id: str, *, path: List[str], against: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodePatchesResponse:
+        """Get the line-by-line patches of up to 25 changed files (path, repeated) between an agent version and another version (against), by default the version before it.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/
+        """
+        _path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'path': path, 'against': against, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CODE_PATCHES, path=_path, query=query, body=body, model=models.AgentCodePatchesResponse, options=options)
+
+    async def tree(self, agent_id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentCodeTreeResponse:
+        """List the files in an agent version's stored code, under the folder the agent lives in; truncated is true past 5000 files.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CODE_TREE, path=path, query=query, body=body, model=models.AgentCodeTreeResponse, options=options)
+
+
 class AsyncSimulationEnvironmentsActorsResource(Resource):
     """`client.simulation.environments.actors`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -3804,6 +4139,92 @@ class AsyncSimulationEnvironmentsActorsResource(Resource):
         query = {**(extra_query or {})}
         body = {'op': op, 'actor_id': actor_id, 'changes': changes, 'id': new_id, 'share_actions': share_actions, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_VALIDATE, path=path, query=query, body=body, model=models.HarnessActorValidation, options=options)
+
+
+class AsyncSimulationEnvironmentsDesignReviewResource(Resource):
+    """`client.simulation.environments.design_review`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def approve(self, id: str, *, revision: str, sources: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Approve the design at the revision read and start the build from it, edits included, optionally accepting picked sources. Refused with 409 when the design changed since that revision or is closed.
+
+        POST /simulate/api/harness-environments/{id}/design-review/approve/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'revision': revision, 'sources': sources, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_APPROVE, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    async def discard(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Discard the design and delete the environment with it.
+
+        POST /simulate/api/harness-environments/{id}/design-review/discard/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_DISCARD, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    async def edit(self, id: str, *, op: Literal['remove', 'edit'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Remove a table, tool, rule or use case from the design, or edit a rule's text (op remove or edit, kind, item_id, text). Returns the design with the edit.
+
+        POST /simulate/api/harness-environments/{id}/design-review/edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'op': op, 'kind': kind, 'id': item_id, 'text': text, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_EDIT, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Read the design an agent-built environment waits on before its build (tables, tools, rules, use cases, brief, actors and the edits made), with its status and the revision to approve.
+
+        GET /simulate/api/harness-environments/{id}/design-review/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_GET, path=path, query=query, body=body, model=models.DesignReview, options=options)
+
+    async def impact(self, id: str, *, kind: Literal['table', 'tool'], item_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignImpact:
+        """Show what removing a table or tool (kind, item_id) from the design would touch, the tools and rules that use it.
+
+        GET /simulate/api/harness-environments/{id}/design-review/impact/
+        """
+        path = {'id': id}
+        query = {'kind': kind, 'id': item_id, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_IMPACT, path=path, query=query, body=body, model=models.DesignImpact, options=options)
+
+    async def remove_source(self, id: str, *, key: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignSources:
+        """Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null.
+
+        POST /simulate/api/harness-environments/{id}/design-review/sources/remove/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'key': key, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_REMOVE_SOURCE, path=path, query=query, body=body, model=models.DesignSources, options=options)
+
+    async def retry_source(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignSources:
+        """Read the build's sources again after a read that left nothing to review. Returns the new source review id.
+
+        POST /simulate/api/harness-environments/{id}/design-review/sources/retry/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_RETRY_SOURCE, path=path, query=query, body=body, model=models.DesignSources, options=options)
+
+    async def undo_edit(self, id: str, edit_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+        """Take back one edit made to the design. Returns the design without it.
+
+        DELETE /simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/
+        """
+        path = {'id': id, 'edit_id': edit_id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_UNDO_EDIT, path=path, query=query, body=body, model=models.DesignReview, options=options)
 
 
 class AsyncSimulationEnvironmentsDraftsResource(Resource):
@@ -4025,34 +4446,34 @@ class AsyncSimulationEnvironmentsReadinessResource(Resource):
 
     _t: AsyncTransport
 
-    async def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
+    async def cases(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN, row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilityCasePage:
         """List one page, by scenario number, of the selected scenarios in one readiness bucket (eligible, blocked, stale or untested) or held back by one readiness row; pass the previous page's next as cursor. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/cases/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, 'bucket': bucket, 'row': row, 'cursor': cursor, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, path=path, query=query, body=body, model=models.HarnessCapabilityCasePage, options=options)
 
-    async def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    async def get(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, keys: List[str] | None | NotGiven = NOT_GIVEN, exclude_keys: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
 
         GET /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'trials': trials, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'keys': keys, 'exclude_keys': exclude_keys, 'trials': trials, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
-    async def get_for_scenarios(self, id: str, *, scenario_ids: List[str], agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
+    async def get_for_scenarios(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCapabilitySelectionReport:
         """Return the same run readiness report as readiness.get for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
 
         POST /simulate/api/harness-environments/{id}/capabilities/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'trials': trials, **(extra_body or {})}
+        body = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'trials': trials, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, path=path, query=query, body=body, model=models.HarnessCapabilitySelectionReport, options=options)
 
     async def history(self, id: str, *, cursor: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCertifiedPairingPage:
@@ -4100,6 +4521,42 @@ class AsyncSimulationEnvironmentsRunsResource(Resource):
         query = {**(extra_query or {})}
         body = {'eval_config_ids': eval_config_ids, 'enable_tool_evaluation': enable_tool_evaluation, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUNS_REGRADE, path=path, query=query, body=body, model=models.HarnessEnvironmentRunEvaluationsQueued, options=options)
+
+
+class AsyncSimulationEnvironmentsScenarioTagsResource(Resource):
+    """`client.simulation.environments.scenario_tags`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def change(self, environment_id: str, *, scenario_keys: List[str], add: List[str] | None | NotGiven = NOT_GIVEN, remove: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessScenarioTagsChangeResult:
+        """Add and remove tags on many scenarios at once (scenario_keys, add, remove). Returns each scenario's tags and every tag the environment carries after the change.
+
+        POST /simulate/api/harness-environments/{environment_id}/scenario-tags/change/
+        """
+        path = {'environment_id': environment_id}
+        query = {**(extra_query or {})}
+        body = {'scenario_keys': scenario_keys, 'add': add, 'remove': remove, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_CHANGE, path=path, query=query, body=body, model=models.HarnessScenarioTagsChangeResult, options=options)
+
+    async def list(self, environment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentTags:
+        """List every tag the environment's scenarios carry.
+
+        GET /simulate/api/harness-environments/{environment_id}/scenario-tags/
+        """
+        path = {'environment_id': environment_id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_LIST, path=path, query=query, body=body, model=models.HarnessEnvironmentTags, options=options)
+
+    async def set(self, environment_id: str, scenario_key: str, *, tags: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessScenarioTagsResult:
+        """Replace one scenario's tags; an empty list clears them.
+
+        PUT /simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/
+        """
+        path = {'environment_id': environment_id, 'scenario_key': scenario_key}
+        query = {**(extra_query or {})}
+        body = {'tags': tags, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_SET, path=path, query=query, body=body, model=models.HarnessScenarioTagsResult, options=options)
 
 
 class AsyncSimulationEnvironmentsScenariosResource(Resource):
@@ -4196,6 +4653,62 @@ class AsyncSimulationEnvironmentsScenariosResource(Resource):
         query = {'job_id': job_id, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, path=path, query=query, body=body, model=models.HarnessScenarioValidationStatus, options=options)
+
+
+class AsyncSimulationEnvironmentsScratchDesignResource(Resource):
+    """`client.simulation.environments.scratch_design`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def approve(self, id: str, *, revision: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Approve a scratch design at the revision read; the builder goes on with the edits made. Refused with 409 when the design changed since that revision, was already approved, or the builder is not asking for approval yet.
+
+        POST /simulate/api/harness-environments/{id}/design-edits/approve/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'revision': revision, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_APPROVE, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    async def edit(self, id: str, *, op: Literal['remove', 'edit'], section: Literal['records', 'tools', 'rules', 'people', 'use_cases'], index: int, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Remove an item of a scratch design (section records, tools, rules, people or use_cases, and its index), or edit a rule's text. Returns the edits.
+
+        POST /simulate/api/harness-environments/{id}/design-edits/edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'op': op, 'section': section, 'index': index, 'text': text, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Read the edits made to a design built from scratch while the builder waits for its approval, with its status and the revision to approve.
+
+        GET /simulate/api/harness-environments/{id}/design-edits/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_GET, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
+
+    async def impact(self, id: str, *, section: Literal['records', 'tools'], index: int, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignImpact:
+        """Show what removing a record or tool of a scratch design (section and index) would touch, the tools and rules that use it.
+
+        GET /simulate/api/harness-environments/{id}/design-edits/impact/
+        """
+        path = {'id': id}
+        query = {'section': section, 'index': index, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_IMPACT, path=path, query=query, body=body, model=models.ScratchDesignImpact, options=options)
+
+    async def undo_edit(self, id: str, edit_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScratchDesignEdits:
+        """Take back one edit made to a scratch design. Returns the edits without it.
+
+        DELETE /simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/
+        """
+        path = {'id': id, 'edit_id': edit_id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_UNDO_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
 
 
 class AsyncSimulationEnvironmentsVersionsResource(Resource):
@@ -4458,6 +4971,8 @@ class AsyncAgentsVersionsResource(Resource):
     """`client.agents.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
     _t: AsyncTransport
+    code: AsyncAgentsVersionsCodeResource
+    _children: Dict[str, type] = {'code': AsyncAgentsVersionsCodeResource}
 
     async def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
@@ -4468,6 +4983,16 @@ class AsyncAgentsVersionsResource(Resource):
         query = {**(extra_query or {})}
         body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
+
+    async def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
+        """Compare an agent version with the version an environment was built from; returns whether the environment still fits, and the tools, services, rules, prompt and model that changed.
+
+        GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/
+        """
+        path = {'agent_id': agent_id, 'version_id': version_id}
+        query = {'environment_id': environment_id, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_VERSIONS_COMPATIBILITY, path=path, query=query, body=body, model=models.AgentVersionCompatibilityResponse, options=options)
 
     async def create(self, agent_id: str, *, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, commit_message: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCreateResponse:
         """Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
@@ -5330,15 +5855,18 @@ class AsyncSimulationEnvironmentsResource(Resource):
 
     _t: AsyncTransport
     actors: AsyncSimulationEnvironmentsActorsResource
+    design_review: AsyncSimulationEnvironmentsDesignReviewResource
     drafts: AsyncSimulationEnvironmentsDraftsResource
     evaluations: AsyncSimulationEnvironmentsEvaluationsResource
     evidence_imports: AsyncSimulationEnvironmentsEvidenceImportsResource
     nudges: AsyncSimulationEnvironmentsNudgesResource
     readiness: AsyncSimulationEnvironmentsReadinessResource
     runs: AsyncSimulationEnvironmentsRunsResource
+    scenario_tags: AsyncSimulationEnvironmentsScenarioTagsResource
     scenarios: AsyncSimulationEnvironmentsScenariosResource
+    scratch_design: AsyncSimulationEnvironmentsScratchDesignResource
     versions: AsyncSimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'design_review': AsyncSimulationEnvironmentsDesignReviewResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenario_tags': AsyncSimulationEnvironmentsScenarioTagsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'scratch_design': AsyncSimulationEnvironmentsScratchDesignResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
 
     async def compare_runs(self, id: str, *, runs: str, search: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, ordering: Literal['movement', 'scenario'] | None | NotGiven = NOT_GIVEN, group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCompareRuns:
         """Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
@@ -5379,24 +5907,34 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    async def retry_build(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
+        """Start a stopped build again from its approved design; a build that already froze its world and scenarios resumes at the release checks. Returns the state and where it resumes (start or checks).
+
+        POST /simulate/api/harness-environments/{id}/build/retry/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
+
+    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -6014,6 +6552,26 @@ class AsyncAgentsResource(Resource):
         query = {**(extra_query or {})}
         body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_CONNECT, path=path, query=query, body=body, model=models.AgentConnectResponse, options=options)
+
+    async def connect_availability(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectAvailabilityResponse:
+        """Whether connecting an agent from code reads it in a sandbox on this deployment (reading_enabled).
+
+        GET /simulate/agents/connect/availability/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_CONNECT_AVAILABILITY, path=path, query=query, body=body, model=models.AgentConnectAvailabilityResponse, options=options)
+
+    async def connected(self, *, connector: Literal['vapi', 'retell', 'retell_chat', 'livekit'], assistant_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, phone_number: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ConnectedAgentResponse:
+        """Find the connected agent a Vapi, Retell or LiveKit build would run on, by connector and the provider's assistant id, or the LiveKit agent name and URL. Returns its id, name and the names of its stored keys, or nulls when none is connected.
+
+        GET /simulate/agents/connected/
+        """
+        path = None
+        query = {'connector': connector, 'assistant_id': assistant_id, 'agent_name': agent_name, 'livekit_url': livekit_url, 'phone_number': phone_number, **(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_AGENTS_CONNECTED, path=path, query=query, body=body, model=models.ConnectedAgentResponse, options=options)
 
     async def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
         """Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.
@@ -6837,13 +7395,13 @@ class AsyncProjectsResource(Resource):
 
     _t: AsyncTransport
 
-    async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
+    async def get(self, id: str, *, include_has_traces: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ProjectDetailResult:
         """Return a tracing project by its identifier.
 
         GET /tracer/project/{id}/
         """
         path = {'id': id}
-        query = {**(extra_query or {})}
+        query = {'include_has_traces': include_has_traces, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_PROJECTS_GET, path=path, query=query, body=body, model=models.ProjectDetailResult, options=options)
 
@@ -7418,6 +7976,7 @@ __all__ = [
     'AgentsRunsResource',
     'AgentsScansResource',
     'AgentsVersionsResource',
+    'AgentsVersionsCodeResource',
     'AlertsResource',
     'AlertsLogsResource',
     'AlertsRulesResource',
@@ -7463,13 +8022,16 @@ __all__ = [
     'SimulationCallsResource',
     'SimulationEnvironmentsResource',
     'SimulationEnvironmentsActorsResource',
+    'SimulationEnvironmentsDesignReviewResource',
     'SimulationEnvironmentsDraftsResource',
     'SimulationEnvironmentsEvaluationsResource',
     'SimulationEnvironmentsEvidenceImportsResource',
     'SimulationEnvironmentsNudgesResource',
     'SimulationEnvironmentsReadinessResource',
     'SimulationEnvironmentsRunsResource',
+    'SimulationEnvironmentsScenarioTagsResource',
     'SimulationEnvironmentsScenariosResource',
+    'SimulationEnvironmentsScratchDesignResource',
     'SimulationEnvironmentsVersionsResource',
     'SimulationEpochsResource',
     'SimulationEpochsCandidatesResource',
@@ -7494,6 +8056,7 @@ __all__ = [
     'AsyncAgentsRunsResource',
     'AsyncAgentsScansResource',
     'AsyncAgentsVersionsResource',
+    'AsyncAgentsVersionsCodeResource',
     'AsyncAlertsResource',
     'AsyncAlertsLogsResource',
     'AsyncAlertsRulesResource',
@@ -7539,13 +8102,16 @@ __all__ = [
     'AsyncSimulationCallsResource',
     'AsyncSimulationEnvironmentsResource',
     'AsyncSimulationEnvironmentsActorsResource',
+    'AsyncSimulationEnvironmentsDesignReviewResource',
     'AsyncSimulationEnvironmentsDraftsResource',
     'AsyncSimulationEnvironmentsEvaluationsResource',
     'AsyncSimulationEnvironmentsEvidenceImportsResource',
     'AsyncSimulationEnvironmentsNudgesResource',
     'AsyncSimulationEnvironmentsReadinessResource',
     'AsyncSimulationEnvironmentsRunsResource',
+    'AsyncSimulationEnvironmentsScenarioTagsResource',
     'AsyncSimulationEnvironmentsScenariosResource',
+    'AsyncSimulationEnvironmentsScratchDesignResource',
     'AsyncSimulationEnvironmentsVersionsResource',
     'AsyncSimulationEpochsResource',
     'AsyncSimulationEpochsCandidatesResource',

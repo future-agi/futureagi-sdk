@@ -1,9 +1,9 @@
 ---
 title: "Agents"
-description: "Reference for client.agents in the Future AGI Python and TypeScript SDKs: agents.build_preflight, agents.confirm_found_check, agents.connect, agents.create, agents.get, agents.list and 13 more."
+description: "Reference for client.agents in the Future AGI Python and TypeScript SDKs: agents.build_preflight, agents.confirm_found_check, agents.connect, agents.connect_availability, agents.connected, agents.create and 21 more."
 ---
 
-`client.agents` on `fi.Client` (Python) and `client.agents` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.agents.runs`, `client.agents.scans`, `client.agents.versions`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+`client.agents` on `fi.Client` (Python) and `client.agents` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.agents.runs`, `client.agents.scans`, `client.agents.versions`, `client.agents.versions.code`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
 
 ## Methods
 
@@ -14,6 +14,8 @@ description: "Reference for client.agents in the Future AGI Python and TypeScrip
 | [`agents.build_preflight`](#agentsbuild_preflight) | Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. |
 | [`agents.confirm_found_check`](#agentsconfirm_found_check) | Confirm what the first reading found about a connected agent, after reviewing it with agents.versions.get_definition. |
 | [`agents.connect`](#agentsconnect) | Connect a code agent and make its first version. |
+| [`agents.connect_availability`](#agentsconnect_availability) | Whether connecting an agent from code reads it in a sandbox on this deployment (reading_enabled). |
+| [`agents.connected`](#agentsconnected) | Find the connected agent a Vapi, Retell or LiveKit build would run on, by connector and the provider's assistant id, or the LiveKit agent name and URL. |
 | [`agents.create`](#agentscreate) | Create a text or voice agent definition and its first active version. |
 | [`agents.get`](#agentsget) | Return an agent definition by its identifier. |
 | [`agents.list`](#agentslist) | List agent definitions in the current workspace. |
@@ -22,6 +24,7 @@ description: "Reference for client.agents in the Future AGI Python and TypeScrip
 | [`agents.scans.create`](#agentsscanscreate) | Find the agents in a GitHub repository (kind github, repository and optionally ref; a private one needs installation_id) or an uploaded folder (kind archive, archive_artifact_id) before agents.connect. |
 | [`agents.scans.get`](#agentsscansget) | Return a scan, pending or running, then the agents it found (name, subfolder, entry, framework, confidence and the env_names its code reads), none, or why it failed. |
 | [`agents.versions.change`](#agentsversionschange) | Make a new version of an agent, as the Agents page does. |
+| [`agents.versions.compatibility`](#agentsversionscompatibility) | Compare an agent version with the version an environment was built from; returns whether the environment still fits, and the tools, services, rules, prompt and model that changed. |
 | [`agents.versions.create`](#agentsversionscreate) | Snapshot agent configuration into a new version and activate it. |
 | [`agents.versions.discard`](#agentsversionsdiscard) | Set an agent version aside so it is never built or made production, and stop its check. |
 | [`agents.versions.get`](#agentsversionsget) | Return one version of an agent definition. |
@@ -30,6 +33,11 @@ description: "Reference for client.agents in the Future AGI Python and TypeScrip
 | [`agents.versions.retry`](#agentsversionsretry) | Check again an agent version whose check failed, which may incur usage charges. |
 | [`agents.versions.set_production`](#agentsversionsset_production) | Make an agent version the agent's production version, the one a build uses by default and environments following production move to. |
 | [`agents.versions.values`](#agentsversionsvalues) | List the names of a version's values (never a value), each with whether the reading requires it, whether the test environment makes it itself and whether it is a voice provider's key, and the required names it has no value for. |
+| [`agents.versions.code.changes`](#agentsversionscodechanges) | List the files added, removed or modified in an agent version since another version (against), by default the version before it. |
+| [`agents.versions.code.compare`](#agentsversionscodecompare) | Summarise the code difference between an agent version and another version (against), by default the version before it; returns each changed file with its added and removed line counts, and whether the code or the environment values changed. |
+| [`agents.versions.code.file`](#agentsversionscodefile) | Read one file of an agent version's stored code by its path; returns its size, kind, language and, for a text file up to 1 MiB, its content. |
+| [`agents.versions.code.patches`](#agentsversionscodepatches) | Get the line-by-line patches of up to 25 changed files (path, repeated) between an agent version and another version (against), by default the version before it. |
+| [`agents.versions.code.tree`](#agentsversionscodetree) | List the files in an agent version's stored code, under the folder the agent lives in; truncated is true past 5000 files. |
 
 </div>
 
@@ -233,6 +241,111 @@ export interface AgentsConnectParams {
 #### Returns
 
 [`AgentConnectResponse`](/docs/sdk/reference/simulation-models#agentconnectresponse).
+
+### agents.connect_availability
+
+Whether connecting an agent from code reads it in a sandbox on this deployment (reading_enabled).
+
+<ApiEndpoint method="GET" path="/simulate/agents/connect/availability/" />
+
+**MCP tool**: `get_agent_connect_availability`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.connect_availability()
+```
+
+```typescript TypeScript
+const result = await client.agents.connectAvailability();
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.connect_availability(
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentConnectAvailabilityResponse
+```
+
+```typescript TypeScript
+client.agents.connectAvailability(options?: RequestOptions): Promise<models.AgentConnectAvailabilityResponse>
+```
+
+</Expandable>
+
+#### Parameters
+
+This method takes no parameters beyond the per-call `options`.
+
+#### Returns
+
+[`AgentConnectAvailabilityResponse`](/docs/sdk/reference/simulation-models#agentconnectavailabilityresponse).
+
+### agents.connected
+
+Find the connected agent a Vapi, Retell or LiveKit build would run on, by connector and the provider's assistant id, or the LiveKit agent name and URL. Returns its id, name and the names of its stored keys, or nulls when none is connected.
+
+<ApiEndpoint method="GET" path="/simulate/agents/connected/" />
+
+**MCP tool**: `find_connected_agent`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.connected(connector="vapi")
+```
+
+```typescript TypeScript
+const result = await client.agents.connected({ connector: "vapi" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.connected(
+    *,
+    connector: Literal['vapi', 'retell', 'retell_chat', 'livekit'],
+    assistant_id: str | None | NotGiven = NOT_GIVEN,
+    agent_name: str | None | NotGiven = NOT_GIVEN,
+    livekit_url: str | None | NotGiven = NOT_GIVEN,
+    phone_number: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ConnectedAgentResponse
+```
+
+```typescript TypeScript
+client.agents.connected(params: AgentsConnectedParams, options?: RequestOptions): Promise<models.ConnectedAgentResponse>
+
+export interface AgentsConnectedParams {
+  connector: "vapi" | "retell" | "retell_chat" | "livekit";
+  assistant_id?: string | null;
+  agent_name?: string | null;
+  livekit_url?: string | null;
+  phone_number?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField query="connector" type="string" required enum={["vapi", "retell", "retell_chat", "livekit"]} />
+<ParamField query="assistant_id" type="string" optional />
+<ParamField query="agent_name" type="string" optional />
+<ParamField query="livekit_url" type="string" optional />
+<ParamField query="phone_number" type="string" optional />
+
+#### Returns
+
+[`ConnectedAgentResponse`](/docs/sdk/reference/simulation-models#connectedagentresponse).
 
 ### agents.create
 
@@ -885,6 +998,67 @@ export interface AgentsVersionsChangeParams {
 
 [`AgentVersionChangeResponse`](/docs/sdk/reference/simulation-models#agentversionchangeresponse).
 
+### agents.versions.compatibility
+
+Compare an agent version with the version an environment was built from; returns whether the environment still fits, and the tools, services, rules, prompt and model that changed.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/" />
+
+**MCP tool**: `check_agent_version_compatibility`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.compatibility(
+    "your-agent-id",
+    "your-version-id",
+    environment_id="your-environment-id",
+)
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.compatibility("your-agent-id", "your-version-id", { environment_id: "your-environment-id" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.compatibility(
+    agent_id: str,
+    version_id: str,
+    *,
+    environment_id: str,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentVersionCompatibilityResponse
+```
+
+```typescript TypeScript
+client.agents.versions.compatibility(agentId: string, versionId: string, params: AgentsVersionsCompatibilityParams, options?: RequestOptions): Promise<models.AgentVersionCompatibilityResponse>
+
+export interface AgentsVersionsCompatibilityParams {
+  environment_id: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+<ParamField query="environment_id" type="string" required />
+
+#### Returns
+
+[`AgentVersionCompatibilityResponse`](/docs/sdk/reference/simulation-models#agentversioncompatibilityresponse).
+
 ### agents.versions.create
 
 Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
@@ -1372,3 +1546,297 @@ client.agents.versions.values(agentId: string, versionId: string, options?: Requ
 #### Returns
 
 [`AgentVersionValuesResponse`](/docs/sdk/reference/simulation-models#agentversionvaluesresponse).
+
+## client.agents.versions.code
+
+TypeScript: `client.agents.versions.code`.
+
+### agents.versions.code.changes
+
+List the files added, removed or modified in an agent version since another version (against), by default the version before it.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/" />
+
+**MCP tool**: `list_agent_version_code_changes`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.code.changes("your-agent-id", "your-version-id")
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.code.changes("your-agent-id", "your-version-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.code.changes(
+    agent_id: str,
+    version_id: str,
+    *,
+    against: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentCodeChangesResponse
+```
+
+```typescript TypeScript
+client.agents.versions.code.changes(agentId: string, versionId: string, params: AgentsVersionsCodeChangesParams = {}, options?: RequestOptions): Promise<models.AgentCodeChangesResponse>
+
+export interface AgentsVersionsCodeChangesParams {
+  against?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+<ParamField query="against" type="string" optional />
+
+#### Returns
+
+[`AgentCodeChangesResponse`](/docs/sdk/reference/simulation-models#agentcodechangesresponse).
+
+### agents.versions.code.compare
+
+Summarise the code difference between an agent version and another version (against), by default the version before it; returns each changed file with its added and removed line counts, and whether the code or the environment values changed.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/" />
+
+**MCP tool**: `compare_agent_version_code`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.code.compare("your-agent-id", "your-version-id")
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.code.compare("your-agent-id", "your-version-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.code.compare(
+    agent_id: str,
+    version_id: str,
+    *,
+    against: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentCodeCompareResponse
+```
+
+```typescript TypeScript
+client.agents.versions.code.compare(agentId: string, versionId: string, params: AgentsVersionsCodeCompareParams = {}, options?: RequestOptions): Promise<models.AgentCodeCompareResponse>
+
+export interface AgentsVersionsCodeCompareParams {
+  against?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+<ParamField query="against" type="string" optional />
+
+#### Returns
+
+[`AgentCodeCompareResponse`](/docs/sdk/reference/simulation-models#agentcodecompareresponse).
+
+### agents.versions.code.file
+
+Read one file of an agent version's stored code by its path; returns its size, kind, language and, for a text file up to 1 MiB, its content.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/" />
+
+**MCP tool**: `get_agent_version_code_file`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.code.file(
+    "your-agent-id",
+    "your-version-id",
+    path="your-path",
+)
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.code.file("your-agent-id", "your-version-id", { path: "your-path" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.code.file(
+    agent_id: str,
+    version_id: str,
+    *,
+    path: str,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentCodeFileResponse
+```
+
+```typescript TypeScript
+client.agents.versions.code.file(agentId: string, versionId: string, params: AgentsVersionsCodeFileParams, options?: RequestOptions): Promise<models.AgentCodeFileResponse>
+
+export interface AgentsVersionsCodeFileParams {
+  path: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+<ParamField query="path" type="string" required />
+
+#### Returns
+
+[`AgentCodeFileResponse`](/docs/sdk/reference/simulation-models#agentcodefileresponse).
+
+### agents.versions.code.patches
+
+Get the line-by-line patches of up to 25 changed files (path, repeated) between an agent version and another version (against), by default the version before it.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/" />
+
+**MCP tool**: `get_agent_version_code_patches`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.code.patches(
+    "your-agent-id",
+    "your-version-id",
+    path=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.code.patches("your-agent-id", "your-version-id", { path: [] });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.code.patches(
+    agent_id: str,
+    version_id: str,
+    *,
+    path: list[str],
+    against: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentCodePatchesResponse
+```
+
+```typescript TypeScript
+client.agents.versions.code.patches(agentId: string, versionId: string, params: AgentsVersionsCodePatchesParams, options?: RequestOptions): Promise<models.AgentCodePatchesResponse>
+
+export interface AgentsVersionsCodePatchesParams {
+  path: Array<string>;
+  against?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+<ParamField query="path" type="string[]" required />
+<ParamField query="against" type="string" optional />
+
+#### Returns
+
+[`AgentCodePatchesResponse`](/docs/sdk/reference/simulation-models#agentcodepatchesresponse).
+
+### agents.versions.code.tree
+
+List the files in an agent version's stored code, under the folder the agent lives in; truncated is true past 5000 files.
+
+<ApiEndpoint method="GET" path="/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/" />
+
+**MCP tool**: `get_agent_version_code_tree`
+
+<CodeGroup>
+
+```python Python
+result = client.agents.versions.code.tree("your-agent-id", "your-version-id")
+```
+
+```typescript TypeScript
+const result = await client.agents.versions.code.tree("your-agent-id", "your-version-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.agents.versions.code.tree(
+    agent_id: str,
+    version_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentCodeTreeResponse
+```
+
+```typescript TypeScript
+client.agents.versions.code.tree(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentCodeTreeResponse>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="agent_id" type="string" required>
+  Positional argument `agent_id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+
+#### Returns
+
+[`AgentCodeTreeResponse`](/docs/sdk/reference/simulation-models#agentcodetreeresponse).

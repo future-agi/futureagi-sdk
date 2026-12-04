@@ -1,9 +1,9 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.compare_runs, simulation.environments.get, simulation.environments.list, simulation.environments.rename and 114 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.compare_runs, simulation.environments.get, simulation.environments.list, simulation.environments.rename and 131 more."
 ---
 
-`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.design_review`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenario_tags`, `client.simulation.environments.scenarios`, `client.simulation.environments.scratch_design`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
 
 ## Methods
 
@@ -17,6 +17,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.get`](#simulationenvironmentsget) | Return a simulation environment with its contract, world, scenarios and evaluations. |
 | [`simulation.environments.list`](#simulationenvironmentslist) | List simulation environments in the current workspace, optionally for one agent definition. |
 | [`simulation.environments.rename`](#simulationenvironmentsrename) | Rename a simulation environment (the only editable field); returns the environment. |
+| [`simulation.environments.retry_build`](#simulationenvironmentsretry_build) | Start a stopped build again from its approved design; a build that already froze its world and scenarios resumes at the release checks. |
 | [`simulation.environments.run`](#simulationenvironmentsrun) | Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. |
 | [`simulation.environments.run_plan`](#simulationenvironmentsrun_plan) | Resolve the agent, environment and suite versions a run would pin, with warnings. |
 | [`simulation.environments.set_agent_policy`](#simulationenvironmentsset_agent_policy) | Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). |
@@ -28,6 +29,14 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.actors.set_limits`](#simulationenvironmentsactorsset_limits) | Replace the environment's actor limits in its draft (each a positive number, or None for no limit) and its actors' model; a limit left out takes the channel's default. |
 | [`simulation.environments.actors.update`](#simulationenvironmentsactorsupdate) | Replace one actor in the environment's draft, as a whole record (actor) or as changes to it (changes); its id never changes. |
 | [`simulation.environments.actors.validate`](#simulationenvironmentsactorsvalidate) | Check a create, replace or removal (op) of one actor without writing anything; returns its problems, the actions it would share that share_actions does not confirm, and the id a create would get (new_id asks for one). |
+| [`simulation.environments.design_review.approve`](#simulationenvironmentsdesign_reviewapprove) | Approve the design at the revision read and start the build from it, edits included, optionally accepting picked sources. |
+| [`simulation.environments.design_review.discard`](#simulationenvironmentsdesign_reviewdiscard) | Discard the design and delete the environment with it. |
+| [`simulation.environments.design_review.edit`](#simulationenvironmentsdesign_reviewedit) | Remove a table, tool, rule or use case from the design, or edit a rule's text (op remove or edit, kind, item_id, text). |
+| [`simulation.environments.design_review.get`](#simulationenvironmentsdesign_reviewget) | Read the design an agent-built environment waits on before its build (tables, tools, rules, use cases, brief, actors and the edits made), with its status and the revision to approve. |
+| [`simulation.environments.design_review.impact`](#simulationenvironmentsdesign_reviewimpact) | Show what removing a table or tool (kind, item_id) from the design would touch, the tools and rules that use it. |
+| [`simulation.environments.design_review.remove_source`](#simulationenvironmentsdesign_reviewremove_source) | Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null. |
+| [`simulation.environments.design_review.retry_source`](#simulationenvironmentsdesign_reviewretry_source) | Read the build's sources again after a read that left nothing to review. |
+| [`simulation.environments.design_review.undo_edit`](#simulationenvironmentsdesign_reviewundo_edit) | Take back one edit made to the design. |
 | [`simulation.environments.drafts.decide`](#simulationenvironmentsdraftsdecide) | Accept or reject the changes drafts.review lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. |
 | [`simulation.environments.drafts.discard`](#simulationenvironmentsdraftsdiscard) | Throw away the unsaved changes of one piece of the environment (piece environment or suite). |
 | [`simulation.environments.drafts.list`](#simulationenvironmentsdraftslist) | Return an environment's unsaved environment and suite drafts (with parent_id and revision for a save) and the drafts a rebuild set aside. |
@@ -54,6 +63,9 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.readiness.recheck`](#simulationenvironmentsreadinessrecheck) | Validate a pairing of versions again (absent ones are the defaults) without a run; moves no default. |
 | [`simulation.environments.runs.add_evaluation`](#simulationenvironmentsrunsadd_evaluation) | Add an eval by name from inside a finished run and grade that run's finished calls that have no verdict for it; returns the queued and skipped counts. |
 | [`simulation.environments.runs.regrade`](#simulationenvironmentsrunsregrade) | Grade a completed run's calls again with the environment's evals (eval_config_ids), replacing their previous scores; the calls are not rerun. |
+| [`simulation.environments.scenario_tags.change`](#simulationenvironmentsscenario_tagschange) | Add and remove tags on many scenarios at once (scenario_keys, add, remove). |
+| [`simulation.environments.scenario_tags.list`](#simulationenvironmentsscenario_tagslist) | List every tag the environment's scenarios carry. |
+| [`simulation.environments.scenario_tags.set`](#simulationenvironmentsscenario_tagsset) | Replace one scenario's tags; an empty list clears them. |
 | [`simulation.environments.scenarios.archive`](#simulationenvironmentsscenariosarchive) | Take one scenario (key) out of future runs, with an optional reason; its identity, runs and evidence are kept, and restore brings it back. |
 | [`simulation.environments.scenarios.records`](#simulationenvironmentsscenariosrecords) | Return the seeded rows of one table of the world, to pick a real record for a scenario (key) whose starting record is missing. |
 | [`simulation.environments.scenarios.restore`](#simulationenvironmentsscenariosrestore) | Bring an archived scenario (key) back, at once when the saved suite still holds it, otherwise as a draft to save. |
@@ -63,6 +75,11 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.scenarios.starting_records`](#simulationenvironmentsscenariosstarting_records) | Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. |
 | [`simulation.environments.scenarios.validate`](#simulationenvironmentsscenariosvalidate) | Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. |
 | [`simulation.environments.scenarios.validation_status`](#simulationenvironmentsscenariosvalidation_status) | Return where one scenario validation (job_id) got to, and whether it recorded its proofs. |
+| [`simulation.environments.scratch_design.approve`](#simulationenvironmentsscratch_designapprove) | Approve a scratch design at the revision read; the builder goes on with the edits made. |
+| [`simulation.environments.scratch_design.edit`](#simulationenvironmentsscratch_designedit) | Remove an item of a scratch design (section records, tools, rules, people or use_cases, and its index), or edit a rule's text. |
+| [`simulation.environments.scratch_design.get`](#simulationenvironmentsscratch_designget) | Read the edits made to a design built from scratch while the builder waits for its approval, with its status and the revision to approve. |
+| [`simulation.environments.scratch_design.impact`](#simulationenvironmentsscratch_designimpact) | Show what removing a record or tool of a scratch design (section and index) would touch, the tools and rules that use it. |
+| [`simulation.environments.scratch_design.undo_edit`](#simulationenvironmentsscratch_designundo_edit) | Take back one edit made to a scratch design. |
 | [`simulation.environments.versions.create_agent`](#simulationenvironmentsversionscreate_agent) | Make an environment's next agent version from an uploaded folder (archive_artifact_id from simulation.jobs.upload_sources, alone), a prompt or agent_payload settings; it is checked next, then made the default. |
 | [`simulation.environments.versions.diff`](#simulationenvironmentsversionsdiff) | Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`. |
 | [`simulation.environments.versions.discard_agent`](#simulationenvironmentsversionsdiscard_agent) | Set an agent version of the environment aside so no run picks it. |
@@ -501,6 +518,54 @@ export interface SimulationEnvironmentsRenameParams {
 
 [`HarnessEnvironmentDetail`](/docs/sdk/reference/simulation-models#harnessenvironmentdetail).
 
+### simulation.environments.retry_build
+
+Start a stopped build again from its approved design; a build that already froze its world and scenarios resumes at the release checks. Returns the state and where it resumes (start or checks).
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/build/retry/" />
+
+**MCP tool**: `retry_environment_build`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.retry_build("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.retryBuild("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.retry_build(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessEnvironmentBuildRetry
+```
+
+```typescript TypeScript
+client.simulation.environments.retryBuild(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentBuildRetry>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`HarnessEnvironmentBuildRetry`](/docs/sdk/reference/simulation-models#harnessenvironmentbuildretry).
+
 ### simulation.environments.run
 
 Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
@@ -528,6 +593,7 @@ client.simulation.environments.run(
     id: str,
     *,
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     seed: str | None | NotGiven = NOT_GIVEN,
@@ -546,6 +612,7 @@ client.simulation.environments.run(id: string, params: SimulationEnvironmentsRun
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   split?: "train" | "test" | null;
   trials?: number | null;
   seed?: string | null;
@@ -565,6 +632,7 @@ export interface SimulationEnvironmentsRunParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
 <ParamField body="split" type="string" optional enum={["train", "test"]} />
 <ParamField body="trials" type="integer" optional />
 <ParamField body="seed" type="string" optional />
@@ -606,6 +674,7 @@ client.simulation.environments.run_plan(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     scenario_keys: str | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN,
     split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -621,6 +690,8 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split. */
+  exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
 }
@@ -638,6 +709,9 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="scenario_keys" type="string" optional>
   The scenarios the run would select, comma-separated; absent or blank selects every scenario.
+</ParamField>
+<ParamField query="exclude_scenario_keys" type="string" optional>
+  The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.
 </ParamField>
 <ParamField query="split" type="string" optional enum={["train", "test"]}>
   The split of the locked version the run would run; absent previews the scenarios selected.
@@ -1185,6 +1259,451 @@ export interface SimulationEnvironmentsActorsValidateParams {
 #### Returns
 
 [`HarnessActorValidation`](/docs/sdk/reference/simulation-models#harnessactorvalidation).
+
+## client.simulation.environments.design_review
+
+TypeScript: `client.simulation.environments.designReview`.
+
+### simulation.environments.design_review.approve
+
+Approve the design at the revision read and start the build from it, edits included, optionally accepting picked sources. Refused with 409 when the design changed since that revision or is closed.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-review/approve/" />
+
+**MCP tool**: `approve_environment_design`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.approve("your-id", revision="your-revision")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.approve("your-id", { revision: "your-revision" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.approve(
+    id: str,
+    *,
+    revision: str,
+    sources: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignReview
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.approve(id: string, params: SimulationEnvironmentsDesignReviewApproveParams, options?: RequestOptions): Promise<models.DesignReview>
+
+export interface SimulationEnvironmentsDesignReviewApproveParams {
+  revision: string;
+  sources?: Record<string, unknown> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="revision" type="string" required />
+<ParamField body="sources" type="object" optional />
+
+#### Returns
+
+[`DesignReview`](/docs/sdk/reference/simulation-models#designreview).
+
+### simulation.environments.design_review.discard
+
+Discard the design and delete the environment with it.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-review/discard/" />
+
+**MCP tool**: `discard_environment_design`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.discard("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.discard("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.discard(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignReview
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.discard(id: string, options?: RequestOptions): Promise<models.DesignReview>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`DesignReview`](/docs/sdk/reference/simulation-models#designreview).
+
+### simulation.environments.design_review.edit
+
+Remove a table, tool, rule or use case from the design, or edit a rule's text (op remove or edit, kind, item_id, text). Returns the design with the edit.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-review/edits/" />
+
+**MCP tool**: `edit_environment_design`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.edit(
+    "your-id",
+    op="remove",
+    kind="table",
+    item_id="your-id",
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.edit("your-id", {
+  op: "remove",
+  kind: "table",
+  id: "your-id",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.edit(
+    id: str,
+    *,
+    op: Literal['remove', 'edit'],
+    kind: Literal['table', 'tool', 'rule', 'use_case'],
+    item_id: str,
+    text: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignReview
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.edit(id: string, params: SimulationEnvironmentsDesignReviewEditParams, options?: RequestOptions): Promise<models.DesignReview>
+
+export interface SimulationEnvironmentsDesignReviewEditParams {
+  op: "remove" | "edit";
+  kind: "table" | "tool" | "rule" | "use_case";
+  id: string;
+  text?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="op" type="string" required enum={["remove", "edit"]} />
+<ParamField body="kind" type="string" required enum={["table", "tool", "rule", "use_case"]} />
+<ParamField body="id" type="string" required />
+<ParamField body="text" type="string" optional />
+
+#### Returns
+
+[`DesignReview`](/docs/sdk/reference/simulation-models#designreview).
+
+### simulation.environments.design_review.get
+
+Read the design an agent-built environment waits on before its build (tables, tools, rules, use cases, brief, actors and the edits made), with its status and the revision to approve.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/design-review/" />
+
+**MCP tool**: `get_environment_design_review`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.get("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.get("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.get(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignReview
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.get(id: string, options?: RequestOptions): Promise<models.DesignReview>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`DesignReview`](/docs/sdk/reference/simulation-models#designreview).
+
+### simulation.environments.design_review.impact
+
+Show what removing a table or tool (kind, item_id) from the design would touch, the tools and rules that use it.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/design-review/impact/" />
+
+**MCP tool**: `get_environment_design_impact`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.impact(
+    "your-id",
+    kind="table",
+    item_id="your-id",
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.impact("your-id", {
+  kind: "table",
+  id: "your-id",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.impact(
+    id: str,
+    *,
+    kind: Literal['table', 'tool'],
+    item_id: str,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignImpact
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.impact(id: string, params: SimulationEnvironmentsDesignReviewImpactParams, options?: RequestOptions): Promise<models.DesignImpact>
+
+export interface SimulationEnvironmentsDesignReviewImpactParams {
+  kind: "table" | "tool";
+  id: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField query="kind" type="string" required enum={["table", "tool"]} />
+<ParamField query="id" type="string" required />
+
+#### Returns
+
+[`DesignImpact`](/docs/sdk/reference/simulation-models#designimpact).
+
+### simulation.environments.design_review.remove_source
+
+Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-review/sources/remove/" />
+
+**MCP tool**: `remove_environment_design_source`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.remove_source("your-id", key="your-key")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.removeSource("your-id", { key: "your-key" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.remove_source(
+    id: str,
+    *,
+    key: str,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignSources
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.removeSource(id: string, params: SimulationEnvironmentsDesignReviewRemoveSourceParams, options?: RequestOptions): Promise<models.DesignSources>
+
+export interface SimulationEnvironmentsDesignReviewRemoveSourceParams {
+  key: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="key" type="string" required />
+
+#### Returns
+
+[`DesignSources`](/docs/sdk/reference/simulation-models#designsources).
+
+### simulation.environments.design_review.retry_source
+
+Read the build's sources again after a read that left nothing to review. Returns the new source review id.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-review/sources/retry/" />
+
+**MCP tool**: `retry_environment_design_source`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.retry_source("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.retrySource("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.retry_source(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignSources
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.retrySource(id: string, options?: RequestOptions): Promise<models.DesignSources>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`DesignSources`](/docs/sdk/reference/simulation-models#designsources).
+
+### simulation.environments.design_review.undo_edit
+
+Take back one edit made to the design. Returns the design without it.
+
+<ApiEndpoint method="DELETE" path="/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/" />
+
+**MCP tool**: `undo_environment_design_edit`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.design_review.undo_edit("your-id", "your-edit-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.designReview.undoEdit("your-id", "your-edit-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.design_review.undo_edit(
+    id: str,
+    edit_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.DesignReview
+```
+
+```typescript TypeScript
+client.simulation.environments.designReview.undoEdit(id: string, editId: string, options?: RequestOptions): Promise<models.DesignReview>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="edit_id" type="string" required>
+  Positional argument `edit_id`.
+</ParamField>
+
+#### Returns
+
+[`DesignReview`](/docs/sdk/reference/simulation-models#designreview).
 
 ## client.simulation.environments.drafts
 
@@ -2346,6 +2865,7 @@ client.simulation.environments.readiness.cases(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN,
     row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN,
@@ -2364,6 +2884,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
   bucket?: "eligible" | "blocked" | "stale" | "untested" | null;
   row?: "start" | "message" | "continuity" | "streaming" | "tool_discovery" | "tool_routing" | "state" | "audio" | "files" | "browser" | "children" | "hidden_material" | "reset" | "resume" | "cancel" | "cost" | null;
@@ -2384,6 +2906,9 @@ export interface SimulationEnvironmentsReadinessCasesParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
+</ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
 </ParamField>
 <ParamField query="trials" type="integer" optional />
 <ParamField query="bucket" type="string" optional enum={["eligible", "blocked", "stale", "untested"]} />
@@ -2426,6 +2951,7 @@ client.simulation.environments.readiness.get(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2441,6 +2967,8 @@ export interface SimulationEnvironmentsReadinessGetParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2457,6 +2985,9 @@ export interface SimulationEnvironmentsReadinessGetParams {
 <ParamField query="suite_version_id" type="string" optional />
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
+</ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
 </ParamField>
 <ParamField query="trials" type="integer" optional />
 
@@ -2475,11 +3006,11 @@ Return the same run readiness report as readiness.get for a selection of scenari
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.readiness.get_for_scenarios("your-id", scenario_ids=[])
+result = client.simulation.environments.readiness.get_for_scenarios("your-id")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.readiness.getForScenarios("your-id", { scenario_ids: [] });
+const result = await client.simulation.environments.readiness.getForScenarios("your-id");
 ```
 
 </CodeGroup>
@@ -2490,10 +3021,11 @@ const result = await client.simulation.environments.readiness.getForScenarios("y
 client.simulation.environments.readiness.get_for_scenarios(
     id: str,
     *,
-    scenario_ids: list[str],
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -2502,13 +3034,14 @@ client.simulation.environments.readiness.get_for_scenarios(
 ```
 
 ```typescript TypeScript
-client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
+client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
 
 export interface SimulationEnvironmentsReadinessGetForScenariosParams {
-  scenario_ids: Array<string>;
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
+  scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2520,10 +3053,11 @@ export interface SimulationEnvironmentsReadinessGetForScenariosParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="scenario_ids" type="string[]" required />
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
+<ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
 <ParamField body="trials" type="integer" optional />
 
 #### Returns
@@ -2782,6 +3316,179 @@ export interface SimulationEnvironmentsRunsRegradeParams {
 #### Returns
 
 [`HarnessEnvironmentRunEvaluationsQueued`](/docs/sdk/reference/simulation-models#harnessenvironmentrunevaluationsqueued).
+
+## client.simulation.environments.scenario_tags
+
+TypeScript: `client.simulation.environments.scenarioTags`.
+
+### simulation.environments.scenario_tags.change
+
+Add and remove tags on many scenarios at once (scenario_keys, add, remove). Returns each scenario's tags and every tag the environment carries after the change.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{environment_id}/scenario-tags/change/" />
+
+**MCP tool**: `change_environment_scenario_tags`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scenario_tags.change("your-environment-id", scenario_keys=[])
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scenarioTags.change("your-environment-id", { scenario_keys: [] });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scenario_tags.change(
+    environment_id: str,
+    *,
+    scenario_keys: list[str],
+    add: list[str] | None | NotGiven = NOT_GIVEN,
+    remove: list[str] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessScenarioTagsChangeResult
+```
+
+```typescript TypeScript
+client.simulation.environments.scenarioTags.change(environmentId: string, params: SimulationEnvironmentsScenarioTagsChangeParams, options?: RequestOptions): Promise<models.HarnessScenarioTagsChangeResult>
+
+export interface SimulationEnvironmentsScenarioTagsChangeParams {
+  scenario_keys: Array<string>;
+  add?: Array<string> | null;
+  remove?: Array<string> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="environment_id" type="string" required>
+  Positional argument `environment_id`.
+</ParamField>
+<ParamField body="scenario_keys" type="string[]" required />
+<ParamField body="add" type="string[]" optional />
+<ParamField body="remove" type="string[]" optional />
+
+#### Returns
+
+[`HarnessScenarioTagsChangeResult`](/docs/sdk/reference/simulation-models#harnessscenariotagschangeresult).
+
+### simulation.environments.scenario_tags.list
+
+List every tag the environment's scenarios carry.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{environment_id}/scenario-tags/" />
+
+**MCP tool**: `list_environment_scenario_tags`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scenario_tags.list("your-environment-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scenarioTags.list("your-environment-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scenario_tags.list(
+    environment_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessEnvironmentTags
+```
+
+```typescript TypeScript
+client.simulation.environments.scenarioTags.list(environmentId: string, options?: RequestOptions): Promise<models.HarnessEnvironmentTags>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="environment_id" type="string" required>
+  Positional argument `environment_id`.
+</ParamField>
+
+#### Returns
+
+[`HarnessEnvironmentTags`](/docs/sdk/reference/simulation-models#harnessenvironmenttags).
+
+### simulation.environments.scenario_tags.set
+
+Replace one scenario's tags; an empty list clears them.
+
+<ApiEndpoint method="PUT" path="/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/" />
+
+**MCP tool**: `set_scenario_tags`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scenario_tags.set(
+    "your-environment-id",
+    "your-scenario-key",
+    tags=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scenarioTags.set("your-environment-id", "your-scenario-key", { tags: [] });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scenario_tags.set(
+    environment_id: str,
+    scenario_key: str,
+    *,
+    tags: list[str],
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessScenarioTagsResult
+```
+
+```typescript TypeScript
+client.simulation.environments.scenarioTags.set(environmentId: string, scenarioKey: string, params: SimulationEnvironmentsScenarioTagsSetParams, options?: RequestOptions): Promise<models.HarnessScenarioTagsResult>
+
+export interface SimulationEnvironmentsScenarioTagsSetParams {
+  tags: Array<string>;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="environment_id" type="string" required>
+  Positional argument `environment_id`.
+</ParamField>
+<ParamField path="scenario_key" type="string" required>
+  Positional argument `scenario_key`.
+</ParamField>
+<ParamField body="tags" type="string[]" required />
+
+#### Returns
+
+[`HarnessScenarioTagsResult`](/docs/sdk/reference/simulation-models#harnessscenariotagsresult).
 
 ## client.simulation.environments.scenarios
 
@@ -3302,6 +4009,298 @@ export interface SimulationEnvironmentsScenariosValidationStatusParams {
 #### Returns
 
 [`HarnessScenarioValidationStatus`](/docs/sdk/reference/simulation-models#harnessscenariovalidationstatus).
+
+## client.simulation.environments.scratch_design
+
+TypeScript: `client.simulation.environments.scratchDesign`.
+
+### simulation.environments.scratch_design.approve
+
+Approve a scratch design at the revision read; the builder goes on with the edits made. Refused with 409 when the design changed since that revision, was already approved, or the builder is not asking for approval yet.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-edits/approve/" />
+
+**MCP tool**: `approve_scratch_design`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scratch_design.approve("your-id", revision="your-revision")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scratchDesign.approve("your-id", { revision: "your-revision" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scratch_design.approve(
+    id: str,
+    *,
+    revision: str,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ScratchDesignEdits
+```
+
+```typescript TypeScript
+client.simulation.environments.scratchDesign.approve(id: string, params: SimulationEnvironmentsScratchDesignApproveParams, options?: RequestOptions): Promise<models.ScratchDesignEdits>
+
+export interface SimulationEnvironmentsScratchDesignApproveParams {
+  revision: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="revision" type="string" required />
+
+#### Returns
+
+[`ScratchDesignEdits`](/docs/sdk/reference/simulation-models#scratchdesignedits).
+
+### simulation.environments.scratch_design.edit
+
+Remove an item of a scratch design (section records, tools, rules, people or use_cases, and its index), or edit a rule's text. Returns the edits.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/design-edits/edits/" />
+
+**MCP tool**: `edit_scratch_design`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scratch_design.edit(
+    "your-id",
+    op="remove",
+    section="records",
+    index=1,
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scratchDesign.edit("your-id", {
+  op: "remove",
+  section: "records",
+  index: 1,
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scratch_design.edit(
+    id: str,
+    *,
+    op: Literal['remove', 'edit'],
+    section: Literal['records', 'tools', 'rules', 'people', 'use_cases'],
+    index: int,
+    text: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ScratchDesignEdits
+```
+
+```typescript TypeScript
+client.simulation.environments.scratchDesign.edit(id: string, params: SimulationEnvironmentsScratchDesignEditParams, options?: RequestOptions): Promise<models.ScratchDesignEdits>
+
+export interface SimulationEnvironmentsScratchDesignEditParams {
+  op: "remove" | "edit";
+  section: "records" | "tools" | "rules" | "people" | "use_cases";
+  index: number;
+  text?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="op" type="string" required enum={["remove", "edit"]} />
+<ParamField body="section" type="string" required enum={["records", "tools", "rules", "people", "use_cases"]} />
+<ParamField body="index" type="integer" required />
+<ParamField body="text" type="string" optional />
+
+#### Returns
+
+[`ScratchDesignEdits`](/docs/sdk/reference/simulation-models#scratchdesignedits).
+
+### simulation.environments.scratch_design.get
+
+Read the edits made to a design built from scratch while the builder waits for its approval, with its status and the revision to approve.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/design-edits/" />
+
+**MCP tool**: `get_scratch_design_edits`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scratch_design.get("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scratchDesign.get("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scratch_design.get(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ScratchDesignEdits
+```
+
+```typescript TypeScript
+client.simulation.environments.scratchDesign.get(id: string, options?: RequestOptions): Promise<models.ScratchDesignEdits>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`ScratchDesignEdits`](/docs/sdk/reference/simulation-models#scratchdesignedits).
+
+### simulation.environments.scratch_design.impact
+
+Show what removing a record or tool of a scratch design (section and index) would touch, the tools and rules that use it.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/design-edits/impact/" />
+
+**MCP tool**: `get_scratch_design_impact`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scratch_design.impact(
+    "your-id",
+    section="records",
+    index=1,
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scratchDesign.impact("your-id", {
+  section: "records",
+  index: 1,
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scratch_design.impact(
+    id: str,
+    *,
+    section: Literal['records', 'tools'],
+    index: int,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ScratchDesignImpact
+```
+
+```typescript TypeScript
+client.simulation.environments.scratchDesign.impact(id: string, params: SimulationEnvironmentsScratchDesignImpactParams, options?: RequestOptions): Promise<models.ScratchDesignImpact>
+
+export interface SimulationEnvironmentsScratchDesignImpactParams {
+  section: "records" | "tools";
+  index: number;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField query="section" type="string" required enum={["records", "tools"]} />
+<ParamField query="index" type="integer" required />
+
+#### Returns
+
+[`ScratchDesignImpact`](/docs/sdk/reference/simulation-models#scratchdesignimpact).
+
+### simulation.environments.scratch_design.undo_edit
+
+Take back one edit made to a scratch design. Returns the edits without it.
+
+<ApiEndpoint method="DELETE" path="/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/" />
+
+**MCP tool**: `undo_scratch_design_edit`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scratch_design.undo_edit("your-id", "your-edit-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scratchDesign.undoEdit("your-id", "your-edit-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scratch_design.undo_edit(
+    id: str,
+    edit_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.ScratchDesignEdits
+```
+
+```typescript TypeScript
+client.simulation.environments.scratchDesign.undoEdit(id: string, editId: string, options?: RequestOptions): Promise<models.ScratchDesignEdits>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="edit_id" type="string" required>
+  Positional argument `edit_id`.
+</ParamField>
+
+#### Returns
+
+[`ScratchDesignEdits`](/docs/sdk/reference/simulation-models#scratchdesignedits).
 
 ## client.simulation.environments.versions
 
