@@ -346,10 +346,13 @@ def check_skill_content(raw: bytes, profile: Profile) -> None:
 
     Preview opt-in qualifies discovery only, never executable host extensions.
     Inspect raw text, including code fences: Markdown is not an execution boundary
-    for the host's shell-substitution preprocessing.
+    for the host's shell-substitution preprocessing. A substitution opens on
+    one line: a "!" that ends a line is not joined to a later backtick.
     """
     check_skill_frontmatter(raw)
-    if profile.id == "claude-code" and re.search(r"!\s*`", raw.decode("utf-8")):
+    if profile.id == "claude-code" and re.search(
+        r"![^\S\r\n]*`", raw.decode("utf-8")
+    ):
         raise InstallationError(
             "runtime_incompatible",
             "Dynamic shell substitutions require manual integration; the Claude Code profile is text-only.",

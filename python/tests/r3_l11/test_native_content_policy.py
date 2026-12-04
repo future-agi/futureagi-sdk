@@ -55,6 +55,7 @@ def with_skill_text(raw, linked):
     b"!```\nfixture-only\n```\n",
     b"```markdown\n!`fixture-only`\n```\n",
     b"~~~text\n!`fixture-only`\n~~~\n",
+    b"Run it now! `fixture-only`\n",
 ])
 def test_preview_rejects_shell_substitutions_in_complete_skill(project, linked, body):
     source = with_skill_text(b"---\nname: refunds\ndescription: Refund policy.\n---\n" + body, linked)
@@ -91,6 +92,22 @@ def test_plain_fenced_documentation_remains_installable(project, linked):
     apply = materialize.apply_plan if linked else installer.apply_skill_plan
     prepared = plan(source, project=project, profile="claude-code", allow_preview=True)
     apply(prepared, authorize=lambda _: None, quiescent=True)
+    assert (project / ".claude/skills/refunds/SKILL.md").read_bytes() == raw
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["standalone", "linked"])
+@pytest.mark.parametrize("body", [
+    b"Always run the tests first!\n\n```bash\nnpm test\n```\n",
+    b"Always run the tests first!\n```bash\nnpm test\n```\n",
+    b"Always run the tests first!\r\n\r\n```bash\r\nnpm test\r\n```\r\n",
+], ids=["blank-line", "next-line", "crlf"])
+def test_sentence_ending_exclamation_before_fence_installs(project, linked, body):
+    raw = b"---\nname: refunds\ndescription: Run the tests before a merge. Done!\n---\n" + body
+    source = with_skill_text(raw, linked)
+    plan = materialize.plan_install if linked else installer.plan_install_skill
+    apply = materialize.apply_plan if linked else installer.apply_skill_plan
+    prepared = plan(source, project=project, profile="claude-code", allow_preview=True)
+    apply(parse_plan(prepared.to_bytes()), authorize=lambda _: None, quiescent=True)
     assert (project / ".claude/skills/refunds/SKILL.md").read_bytes() == raw
 
 
