@@ -166,6 +166,10 @@ client.agents.connect(
     *,
     kind: Literal['github', 'archive'],
     name: str,
+    production_project_id: str | None | NotGiven = NOT_GIVEN,
+    production_project_name: str | None | NotGiven = NOT_GIVEN,
+    reserve_project: bool | None | NotGiven = NOT_GIVEN,
+    confirm_move: bool | None | NotGiven = NOT_GIVEN,
     repository: str | None | NotGiven = NOT_GIVEN,
     ref: str | None | NotGiven = NOT_GIVEN,
     visibility: Literal['public', 'private'] | None | NotGiven = NOT_GIVEN,
@@ -188,6 +192,10 @@ client.agents.connect(params: AgentsConnectParams, options?: RequestOptions): Pr
 export interface AgentsConnectParams {
   kind: "github" | "archive";
   name: string;
+  production_project_id?: string | null;
+  production_project_name?: string | null;
+  reserve_project?: boolean | null;
+  confirm_move?: boolean | null;
   repository?: string | null;
   ref?: string | null;
   visibility?: "public" | "private" | null;
@@ -207,6 +215,10 @@ export interface AgentsConnectParams {
 
 <ParamField body="kind" type="string" required enum={["github", "archive"]} />
 <ParamField body="name" type="string" required />
+<ParamField body="production_project_id" type="string" optional />
+<ParamField body="production_project_name" type="string" optional />
+<ParamField body="reserve_project" type="boolean" optional />
+<ParamField body="confirm_move" type="boolean" optional />
 <ParamField body="repository" type="string" optional />
 <ParamField body="ref" type="string" optional />
 <ParamField body="visibility" type="string" optional enum={["public", "private"]} />
@@ -258,6 +270,10 @@ client.agents.create(
     agent_name: str,
     agent_type: Literal['voice', 'text'],
     commit_message: str,
+    production_project_id: str | None | NotGiven = NOT_GIVEN,
+    production_project_name: str | None | NotGiven = NOT_GIVEN,
+    reserve_project: bool | None | NotGiven = NOT_GIVEN,
+    confirm_move: bool | None | NotGiven = NOT_GIVEN,
     inbound: bool | None | NotGiven = NOT_GIVEN,
     target_speaks_first: bool | None | NotGiven = NOT_GIVEN,
     description: str | None | NotGiven = NOT_GIVEN,
@@ -294,6 +310,10 @@ export interface AgentsCreateParams {
   agent_name: string;
   agent_type: "voice" | "text";
   commit_message: string;
+  production_project_id?: string | null;
+  production_project_name?: string | null;
+  reserve_project?: boolean | null;
+  confirm_move?: boolean | null;
   inbound?: boolean | null;
   target_speaks_first?: boolean | null;
   description?: string | null;
@@ -327,6 +347,10 @@ export interface AgentsCreateParams {
 <ParamField body="agent_name" type="string" required />
 <ParamField body="agent_type" type="string" required enum={["voice", "text"]} />
 <ParamField body="commit_message" type="string" required />
+<ParamField body="production_project_id" type="string" optional />
+<ParamField body="production_project_name" type="string" optional />
+<ParamField body="reserve_project" type="boolean" optional />
+<ParamField body="confirm_move" type="boolean" optional />
 <ParamField body="inbound" type="boolean" optional />
 <ParamField body="target_speaks_first" type="boolean" optional />
 <ParamField body="description" type="string" optional />
@@ -500,9 +524,12 @@ const result = await client.agents.update("your-agent-id");
 client.agents.update(
     agent_id: str,
     *,
+    production_project_id: str | None | NotGiven = NOT_GIVEN,
+    production_project_name: str | None | NotGiven = NOT_GIVEN,
+    reserve_project: bool | None | NotGiven = NOT_GIVEN,
+    confirm_move: bool | None | NotGiven = NOT_GIVEN,
     source_version_id: str | None | NotGiven = NOT_GIVEN,
     observability_enabled: bool | None | NotGiven = NOT_GIVEN,
-    production_project_id: str | None | NotGiven = NOT_GIVEN,
     agent_name: str | None | NotGiven = NOT_GIVEN,
     agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN,
     description: str | None | NotGiven = NOT_GIVEN,
@@ -536,9 +563,12 @@ client.agents.update(
 client.agents.update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse>
 
 export interface AgentsUpdateParams {
+  production_project_id?: string | null;
+  production_project_name?: string | null;
+  reserve_project?: boolean | null;
+  confirm_move?: boolean | null;
   source_version_id?: string | null;
   observability_enabled?: boolean | null;
-  production_project_id?: string | null;
   agent_name?: string | null;
   agent_type?: "voice" | "text" | null;
   description?: string | null;
@@ -572,9 +602,12 @@ export interface AgentsUpdateParams {
 <ParamField path="agent_id" type="string" required>
   Positional argument `agent_id`.
 </ParamField>
+<ParamField body="production_project_id" type="string" optional />
+<ParamField body="production_project_name" type="string" optional />
+<ParamField body="reserve_project" type="boolean" optional />
+<ParamField body="confirm_move" type="boolean" optional />
 <ParamField body="source_version_id" type="string" optional />
 <ParamField body="observability_enabled" type="boolean" optional />
-<ParamField body="production_project_id" type="string" optional />
 <ParamField body="agent_name" type="string" optional />
 <ParamField body="agent_type" type="string" optional enum={["voice", "text"]} />
 <ParamField body="description" type="string" optional />

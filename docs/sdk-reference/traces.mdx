@@ -173,6 +173,7 @@ client.traces.list(
     attribute_keys: str | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
     interval: str | None | NotGiven = NOT_GIVEN,
+    simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceObserveListResult
@@ -199,6 +200,8 @@ export interface TracesListParams {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean | null;
   interval?: string | null;
+  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
+  simulation_filter?: "exclude" | "include" | "only" | null;
 }
 ```
 
@@ -227,6 +230,9 @@ export interface TracesListParams {
   Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.
 </ParamField>
 <ParamField query="interval" type="string" optional />
+<ParamField query="simulation_filter" type="string" optional enum={["exclude", "include", "only"]}>
+  Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
+</ParamField>
 
 #### Returns
 

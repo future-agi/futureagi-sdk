@@ -69,7 +69,7 @@ export interface AgentDefinitionDetailResponse {
   environment_count?: number | null;
   tested_by_environment?: boolean | null;
   observability_enabled?: boolean | null;
-  observe_project?: ObserveProjectRef | null;
+  observe_project?: ObserveProjectDetailRef | null;
   connected?: boolean | null;
   managed_by?: RunEnvironmentRef | null;
   managed_by_environment?: boolean | null;
@@ -176,6 +176,15 @@ export interface AgentFixAttemptVerdict {
   changed_files?: Array<AgentFixChangedFile | null> | null;
 }
 
+export interface AgentFixBaselineRun {
+  id?: string | null;
+  run_id?: string | null;
+  number?: number | null;
+  agent_version_id?: string | null;
+  agent_version_label?: string | null;
+  agent_version_number?: number | null;
+}
+
 export interface AgentFixCandidate {
   id?: string | null;
   attempt?: number | null;
@@ -185,6 +194,7 @@ export interface AgentFixCandidate {
   outcome?: string | null; // one of: pending, rejected, finalist, winner
   verdict?: AgentFixVerdict | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  cost_credits?: number | null;
   override?: AgentFixOverride | null;
   pull_request_url?: string | null;
   created_at?: string | null;
@@ -199,6 +209,7 @@ export interface AgentFixCandidateDetail {
   outcome?: string | null; // one of: pending, rejected, finalist, winner
   verdict?: AgentFixVerdict | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  cost_credits?: number | null;
   override?: AgentFixOverride | null;
   pull_request_url?: string | null;
   created_at?: string | null;
@@ -231,6 +242,14 @@ export interface AgentFixCheckRun {
   test_execution_id?: string | null;
   label?: string | null;
   state?: string | null;
+  cost_credits?: number | null;
+}
+
+export interface AgentFixCheckedVersion {
+  id?: string | null;
+  version_number?: number | null;
+  label?: string | null;
+  ref?: string | null;
 }
 
 export interface AgentFixCodingAgentBrief {
@@ -323,6 +342,12 @@ export interface AgentFixIssueDefaults {
   cost_margin_pct?: number | null;
 }
 
+export interface AgentFixIssueDiagnosis {
+  description?: string | null;
+  fix_hypothesis?: string | null;
+  falsifier?: string | null;
+}
+
 export interface AgentFixIssueEnvironment {
   id?: string | null;
   name?: string | null;
@@ -338,6 +363,11 @@ export interface AgentFixIssueEpoch {
   retryable?: boolean | null;
   limited_validation?: boolean | null;
   pull_request_url?: string | null;
+}
+
+export interface AgentFixIssueFitWarning {
+  code?: string | null;
+  message?: string | null;
 }
 
 export interface AgentFixIssueJob {
@@ -364,6 +394,14 @@ export interface AgentFixIssueJobDetail {
   created_at?: string | null;
   evidence_import?: EvidenceImport | null;
   defaults?: AgentFixIssueDefaults | null;
+  diagnosis_override?: string | null;
+}
+
+export interface AgentFixIssueLinkedAgent {
+  id?: string | null;
+  name?: string | null;
+  source_kind?: string | null;
+  editable?: boolean | null;
 }
 
 export interface AgentFixIssuePlan {
@@ -375,6 +413,11 @@ export interface AgentFixIssuePlan {
   issue_scenarios?: AgentFixIssueScenarios | null;
   defaults?: AgentFixIssueDefaults | null;
   ship?: AgentFixShipReadiness | null;
+  project_linked?: boolean | null;
+  linked_agent?: AgentFixIssueLinkedAgent | null;
+  agent_editable?: boolean | null;
+  diagnosis?: AgentFixIssueDiagnosis | null;
+  fit_warnings?: Array<AgentFixIssueFitWarning | null> | null;
 }
 
 export interface AgentFixIssueSample {
@@ -454,6 +497,7 @@ export interface AgentFixLaunchOptions {
   ship?: AgentFixShipReadiness | null;
   held_back_from?: string | null; // one of: locked_version, sample
   locked_version_label?: string | null;
+  must_pass_summary?: AgentFixMustPassSummary | null;
 }
 
 export interface AgentFixLaunchScenario {
@@ -486,6 +530,11 @@ export interface AgentFixLaunchSurface {
 
 export interface AgentFixMakeDefault {
   outcome?: string | null;
+}
+
+export interface AgentFixMustPassSummary {
+  total?: number | null;
+  rerun_with_candidate?: number | null;
 }
 
 export interface AgentFixOutsideAttempts {
@@ -547,11 +596,16 @@ export interface AgentFixRequest {
   meters_agent_cost?: boolean | null;
   measured_automatically?: boolean | null;
   outside_candidate?: AgentFixOutsideCandidate | null;
+  verify_change?: AgentFixVerifyChangeSpec | null;
+  diagnosis_override?: string | null;
 }
 
 export interface AgentFixRun {
   id?: string | null;
   number?: number | null;
+  mode?: string | null; // one of: epoch, verify
+  baseline_run?: AgentFixBaselineRun | null;
+  checked_version?: AgentFixCheckedVersion | null;
   environment_id?: string | null;
   environment?: AgentFixEnvironment | null;
   source_run_id?: string | null;
@@ -586,6 +640,9 @@ export interface AgentFixRun {
 export interface AgentFixRunDetail {
   id?: string | null;
   number?: number | null;
+  mode?: string | null; // one of: epoch, verify
+  baseline_run?: AgentFixBaselineRun | null;
+  checked_version?: AgentFixCheckedVersion | null;
   environment_id?: string | null;
   environment?: AgentFixEnvironment | null;
   source_run_id?: string | null;
@@ -649,6 +706,13 @@ export interface AgentFixVerdictTierPart {
   name?: string | null;
   status?: string | null; // one of: passed, failed, skipped
   detail?: string | null;
+}
+
+export interface AgentFixVerifyChangeSpec {
+  candidate_agent_version_id?: string | null;
+  candidate_version_number?: number | null;
+  summary?: string | null;
+  number?: number | null;
 }
 
 export interface AgentFlowGraph {
@@ -1576,6 +1640,14 @@ export interface DebugAnalysisCluster {
   error_type?: string | null;
 }
 
+export interface DebugAnalysisCost {
+  status?: string | null; // one of: estimated, actual, unavailable
+  credits?: number | null;
+  credits_max?: number | null;
+  calls_count?: number | null;
+  already_run?: boolean | null;
+}
+
 export interface DebugAnalysisCoverage {
   scope?: string | null;
   observed_call_count?: number | null;
@@ -1620,6 +1692,16 @@ export interface DebugAnalysisReport {
   error_message?: string | null;
   grouping_status?: string | null;
   recorded_at?: string | null;
+}
+
+export interface DebugAnalysisScoringWarning {
+  kind?: string | null; // one of: tool_evaluation_disabled
+  affected_call_ids?: Array<string | null> | null;
+  affected_call_count?: number | null;
+  affected_goals?: Array<string | null> | null;
+  message?: string | null;
+  estimated_regrade_credits?: number | null;
+  regrade_call_count?: number | null;
 }
 
 export interface DebugAnalysisSummary {
@@ -2270,6 +2352,7 @@ export interface FeedListResponse {
 export interface FeedListRow {
   status_origin?: string | null; // one of: system, manual, legacy_unknown
   status_revision?: number | null;
+  status_changed_at?: string | null;
   escalation?: FeedEscalation | null;
   escalation_error?: string | null; // one of: evidence_unavailable, calculation_failed
   severity_assessment_status?: string | null;
@@ -4627,6 +4710,12 @@ export interface ObservationSpanDetailResult {
   enrichment?: unknown | null;
 }
 
+export interface ObserveProjectDetailRef {
+  id?: string | null;
+  name?: string | null;
+  has_traces?: boolean | null;
+}
+
 export interface ObserveProjectRef {
   id?: string | null;
   name?: string | null;
@@ -5466,6 +5555,7 @@ export interface RunExecution {
   summary?: RunSummary | null;
   fix_run?: RunFixRun | null;
   must_pass_failed?: Array<string | null> | null;
+  regrade_available?: RunRegradeAvailable | null;
 }
 
 export interface RunFacets {
@@ -5503,6 +5593,19 @@ export interface RunLockedVersionLabel {
   id?: string | null;
   label?: string | null;
   locked?: boolean | null;
+}
+
+export interface RunRegradeAvailable {
+  changed_evals?: Array<RunRegradeEvalChange | null> | null;
+  tool_evaluation_added?: boolean | null;
+  regrade_call_count?: number | null;
+  scenario_count?: number | null;
+  estimated_credits?: number | null;
+}
+
+export interface RunRegradeEvalChange {
+  id?: string | null;
+  name?: string | null;
 }
 
 export interface RunResume {
@@ -5598,6 +5701,8 @@ export interface RunTracesV3Response {
 export interface RunVersionLabel {
   id?: string | null;
   label?: string | null;
+  git_ref?: string | null;
+  commit_sha?: string | null;
 }
 
 export interface RuntimeUsageResult {
@@ -6378,9 +6483,11 @@ export interface TestExecutionDebugAnalysisResponse {
   error_message?: string | null;
   report?: DebugAnalysisReport | null;
   findings?: Array<DebugAnalysisFinding | null> | null;
+  cost?: DebugAnalysisCost | null;
   summary?: DebugAnalysisSummary | null;
   goals?: Array<DebugAnalysisGoal | null> | null;
   one_offs?: Array<DebugAnalysisWay | null> | null;
+  scoring_warning?: DebugAnalysisScoringWarning | null;
 }
 
 export interface TestExecutionItemResponse {

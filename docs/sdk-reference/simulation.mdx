@@ -5451,6 +5451,7 @@ client.simulation.issue_epochs.run(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -5470,6 +5471,7 @@ export interface SimulationIssueEpochsRunParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  diagnosis_override?: string | null;
 }
 ```
 
@@ -5489,6 +5491,7 @@ export interface SimulationIssueEpochsRunParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns
 
@@ -5533,6 +5536,7 @@ client.simulation.issue_epochs.start(
     project_id: str,
     environment_id: str,
     member_ids: list[str],
+    diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -5547,6 +5551,7 @@ export interface SimulationIssueEpochsStartParams {
   project_id: string;
   environment_id: string;
   member_ids: Array<string>;
+  diagnosis_override?: string | null;
 }
 ```
 
@@ -5558,6 +5563,7 @@ export interface SimulationIssueEpochsStartParams {
 <ParamField body="project_id" type="string" required />
 <ParamField body="environment_id" type="string" required />
 <ParamField body="member_ids" type="string[]" required />
+<ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns
 

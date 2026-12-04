@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,80 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "73de683a3c27534a93fb4244ad5794f2fe628d8e",
-      "openapi_sha256": "fa115846943db9336df7fd5d7afe4e614b8f6552e0f23c2fa8052ed7688a862c",
-      "mcp_sha256": "9b4eb47a1dbab24bf58bb8b47fc281166255f2832a081566f0e060e49e8b438e",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "73de683a3c27534a93fb4244ad5794f2fe628d8e",
-      "openapi_sha256": "fa115846943db9336df7fd5d7afe4e614b8f6552e0f23c2fa8052ed7688a862c",
-      "mcp_sha256": "9b4eb47a1dbab24bf58bb8b47fc281166255f2832a081566f0e060e49e8b438e",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "73de683a3c27534a93fb4244ad5794f2fe628d8e",
-      "openapi_sha256": "fa115846943db9336df7fd5d7afe4e614b8f6552e0f23c2fa8052ed7688a862c",
-      "mcp_sha256": "9b4eb47a1dbab24bf58bb8b47fc281166255f2832a081566f0e060e49e8b438e",
-      "tools_yaml_sha256": "014d522c67d8afd1273bfbeefde3715079ae9075cf3e4378324e57cb6d8eab01",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "publish_skill",
-        "read_skill_file",
-        "set_skill_label",
-        "update_skill_tags"
-      ]
-    },
-    "other": {
-      "sdk_commit": "1bb79ec7e2b0f46df333d4a60aead713d865bc48",
-      "slice_sha256": "75a42300ae9f6279be9b1c2575e959804961fdf9ca47796f2e1d98a404ffafe1",
-      "openapi_sha256": "fa115846943db9336df7fd5d7afe4e614b8f6552e0f23c2fa8052ed7688a862c"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "8fc2672765dd6555abe064cb09ad8a71f96ba8df16c68bb4647d74db76346a77",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -10832,6 +10759,12 @@
               "$ref": "#/definitions/ApiErrorWithDetailsResponse"
             }
           },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ProductionProjectConflictResponse"
+            }
+          },
           "422": {
             "description": "",
             "schema": {
@@ -11007,6 +10940,12 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ProductionProjectConflictResponse"
             }
           },
           "500": {
@@ -11723,6 +11662,12 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ProductionProjectConflictResponse"
             }
           },
           "422": {
@@ -19611,6 +19556,7 @@
             "enum": [
               "escalating",
               "for_review",
+              "reopened",
               "acknowledged",
               "resolved"
             ]
@@ -20913,6 +20859,19 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "simulation_filter",
+            "in": "query",
+            "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "exclude",
+              "include",
+              "only"
+            ],
+            "default": "exclude"
           }
         ],
         "responses": {
@@ -21800,6 +21759,29 @@
       ],
       "type": "object",
       "properties": {
+        "production_project_id": {
+          "title": "Production project id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "production_project_name": {
+          "title": "Production project name",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "reserve_project": {
+          "title": "Reserve project",
+          "type": "boolean",
+          "default": false
+        },
+        "confirm_move": {
+          "title": "Confirm move",
+          "type": "boolean",
+          "default": false
+        },
         "kind": {
           "title": "Kind",
           "type": "string",
@@ -21910,6 +21892,29 @@
       ],
       "type": "object",
       "properties": {
+        "production_project_id": {
+          "title": "Production project id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "production_project_name": {
+          "title": "Production project name",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "reserve_project": {
+          "title": "Reserve project",
+          "type": "boolean",
+          "default": false
+        },
+        "confirm_move": {
+          "title": "Confirm move",
+          "type": "boolean",
+          "default": false
+        },
         "agent_name": {
           "title": "Agent name",
           "type": "string",
@@ -22389,7 +22394,7 @@
           "readOnly": true
         },
         "observe_project": {
-          "$ref": "#/definitions/ObserveProjectRef"
+          "$ref": "#/definitions/ObserveProjectDetailRef"
         },
         "connected": {
           "title": "Connected",
@@ -22425,6 +22430,29 @@
     "AgentDefinitionEditRequest": {
       "type": "object",
       "properties": {
+        "production_project_id": {
+          "title": "Production project id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "production_project_name": {
+          "title": "Production project name",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "reserve_project": {
+          "title": "Reserve project",
+          "type": "boolean",
+          "default": false
+        },
+        "confirm_move": {
+          "title": "Confirm move",
+          "type": "boolean",
+          "default": false
+        },
         "source_version_id": {
           "title": "Source version id",
           "type": "string",
@@ -22433,12 +22461,6 @@
         "observability_enabled": {
           "title": "Observability enabled",
           "type": "boolean"
-        },
-        "production_project_id": {
-          "title": "Production project id",
-          "type": "string",
-          "format": "uuid",
-          "x-nullable": true
         },
         "agent_name": {
           "title": "Agent name",
@@ -23332,9 +23354,55 @@
         }
       }
     },
+    "AgentFixBaselineRun": {
+      "required": [
+        "id",
+        "run_id",
+        "number",
+        "agent_version_id",
+        "agent_version_label",
+        "agent_version_number"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "number": {
+          "title": "Number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "agent_version_id": {
+          "title": "Agent version id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "agent_version_label": {
+          "title": "Agent version label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_version_number": {
+          "title": "Agent version number",
+          "type": "integer",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "AgentFixCandidate": {
       "required": [
-        "attempt",
         "agent_version_id",
         "version_number",
         "verdict",
@@ -23351,8 +23419,7 @@
         "attempt": {
           "title": "Attempt",
           "type": "integer",
-          "maximum": 32767,
-          "minimum": 0
+          "readOnly": true
         },
         "agent_version_id": {
           "title": "Agent version id",
@@ -23386,6 +23453,12 @@
             "$ref": "#/definitions/AgentFixCheckRun"
           },
           "readOnly": true
+        },
+        "cost_credits": {
+          "title": "Cost credits",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
         },
         "override": {
           "$ref": "#/definitions/AgentFixOverride"
@@ -23404,7 +23477,6 @@
     },
     "AgentFixCandidateDetail": {
       "required": [
-        "attempt",
         "agent_version_id",
         "version_number",
         "verdict",
@@ -23421,8 +23493,7 @@
         "attempt": {
           "title": "Attempt",
           "type": "integer",
-          "maximum": 32767,
-          "minimum": 0
+          "readOnly": true
         },
         "agent_version_id": {
           "title": "Agent version id",
@@ -23456,6 +23527,12 @@
             "$ref": "#/definitions/AgentFixCheckRun"
           },
           "readOnly": true
+        },
+        "cost_credits": {
+          "title": "Cost credits",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
         },
         "override": {
           "$ref": "#/definitions/AgentFixOverride"
@@ -23594,8 +23671,48 @@
           "title": "State",
           "type": "string",
           "minLength": 1
+        },
+        "cost_credits": {
+          "title": "Cost credits",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
         }
       }
+    },
+    "AgentFixCheckedVersion": {
+      "required": [
+        "id",
+        "version_number",
+        "label",
+        "ref"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "version_number": {
+          "title": "Version number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "ref": {
+          "title": "Ref",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "AgentFixCodingAgentBrief": {
       "required": [
@@ -24061,6 +24178,12 @@
           },
           "maxItems": 20,
           "minItems": 1
+        },
+        "diagnosis_override": {
+          "title": "Diagnosis override",
+          "type": "string",
+          "maxLength": 4000,
+          "x-nullable": true
         }
       }
     },
@@ -24102,6 +24225,35 @@
           "type": "integer"
         }
       }
+    },
+    "AgentFixIssueDiagnosis": {
+      "required": [
+        "description",
+        "fix_hypothesis",
+        "falsifier"
+      ],
+      "type": "object",
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "fix_hypothesis": {
+          "title": "Fix hypothesis",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "falsifier": {
+          "title": "Falsifier",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "AgentFixIssueEnvironment": {
       "required": [
@@ -24191,6 +24343,25 @@
       },
       "x-nullable": true
     },
+    "AgentFixIssueFitWarning": {
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "AgentFixIssueJob": {
       "required": [
         "id",
@@ -24262,7 +24433,8 @@
         "epoch",
         "created_at",
         "evidence_import",
-        "defaults"
+        "defaults",
+        "diagnosis_override"
       ],
       "type": "object",
       "properties": {
@@ -24314,8 +24486,44 @@
         },
         "defaults": {
           "$ref": "#/definitions/AgentFixIssueDefaults"
+        },
+        "diagnosis_override": {
+          "title": "Diagnosis override",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
+    },
+    "AgentFixIssueLinkedAgent": {
+      "required": [
+        "id",
+        "name",
+        "source_kind",
+        "editable"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_kind": {
+          "title": "Source kind",
+          "type": "string"
+        },
+        "editable": {
+          "title": "Editable",
+          "type": "boolean"
+        }
+      },
+      "x-nullable": true
     },
     "AgentFixIssuePlan": {
       "required": [
@@ -24326,7 +24534,12 @@
         "open_job_id",
         "issue_scenarios",
         "defaults",
-        "ship"
+        "ship",
+        "project_linked",
+        "linked_agent",
+        "agent_editable",
+        "diagnosis",
+        "fit_warnings"
       ],
       "type": "object",
       "properties": {
@@ -24356,6 +24569,26 @@
         },
         "ship": {
           "$ref": "#/definitions/AgentFixShipReadiness"
+        },
+        "project_linked": {
+          "title": "Project linked",
+          "type": "boolean"
+        },
+        "linked_agent": {
+          "$ref": "#/definitions/AgentFixIssueLinkedAgent"
+        },
+        "agent_editable": {
+          "title": "Agent editable",
+          "type": "boolean"
+        },
+        "diagnosis": {
+          "$ref": "#/definitions/AgentFixIssueDiagnosis"
+        },
+        "fit_warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentFixIssueFitWarning"
+          }
         }
       }
     },
@@ -24436,6 +24669,12 @@
           },
           "maxItems": 20,
           "minItems": 1
+        },
+        "diagnosis_override": {
+          "title": "Diagnosis override",
+          "type": "string",
+          "maxLength": 4000,
+          "x-nullable": true
         }
       }
     },
@@ -24903,6 +25142,9 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "must_pass_summary": {
+          "$ref": "#/definitions/AgentFixMustPassSummary"
         }
       }
     },
@@ -25088,6 +25330,26 @@
           "minLength": 1
         }
       }
+    },
+    "AgentFixMustPassSummary": {
+      "required": [
+        "total",
+        "rerun_with_candidate"
+      ],
+      "type": "object",
+      "properties": {
+        "total": {
+          "title": "Total",
+          "type": "integer",
+          "minimum": 0
+        },
+        "rerun_with_candidate": {
+          "title": "Rerun with candidate",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "x-nullable": true
     },
     "AgentFixOutsideAttempts": {
       "required": [
@@ -25383,6 +25645,14 @@
         },
         "outside_candidate": {
           "$ref": "#/definitions/AgentFixOutsideCandidate"
+        },
+        "verify_change": {
+          "$ref": "#/definitions/AgentFixVerifyChangeSpec"
+        },
+        "diagnosis_override": {
+          "title": "Diagnosis override",
+          "type": "string",
+          "x-nullable": true
         }
       }
     },
@@ -25396,13 +25666,10 @@
         "plan",
         "diagnosis",
         "request",
-        "spent_credits",
-        "committed_credits",
         "report",
         "failure",
         "retried_from_id",
-        "attempt_of_id",
-        "candidates"
+        "attempt_of_id"
       ],
       "type": "object",
       "properties": {
@@ -25416,6 +25683,21 @@
           "title": "Number",
           "type": "integer",
           "x-nullable": true
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "epoch",
+            "verify"
+          ],
+          "readOnly": true
+        },
+        "baseline_run": {
+          "$ref": "#/definitions/AgentFixBaselineRun"
+        },
+        "checked_version": {
+          "$ref": "#/definitions/AgentFixCheckedVersion"
         },
         "environment_id": {
           "title": "Environment id",
@@ -25489,11 +25771,13 @@
         },
         "spent_credits": {
           "title": "Spent credits",
-          "type": "number"
+          "type": "number",
+          "readOnly": true
         },
         "committed_credits": {
           "title": "Committed credits",
-          "type": "number"
+          "type": "number",
+          "readOnly": true
         },
         "report": {
           "$ref": "#/definitions/AgentFixReport"
@@ -25555,7 +25839,8 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/AgentFixCandidate"
-          }
+          },
+          "readOnly": true
         },
         "started_at": {
           "title": "Started at",
@@ -25587,13 +25872,10 @@
         "plan",
         "diagnosis",
         "request",
-        "spent_credits",
-        "committed_credits",
         "report",
         "failure",
         "retried_from_id",
-        "attempt_of_id",
-        "candidates"
+        "attempt_of_id"
       ],
       "type": "object",
       "properties": {
@@ -25607,6 +25889,21 @@
           "title": "Number",
           "type": "integer",
           "x-nullable": true
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "epoch",
+            "verify"
+          ],
+          "readOnly": true
+        },
+        "baseline_run": {
+          "$ref": "#/definitions/AgentFixBaselineRun"
+        },
+        "checked_version": {
+          "$ref": "#/definitions/AgentFixCheckedVersion"
         },
         "environment_id": {
           "title": "Environment id",
@@ -25680,11 +25977,13 @@
         },
         "spent_credits": {
           "title": "Spent credits",
-          "type": "number"
+          "type": "number",
+          "readOnly": true
         },
         "committed_credits": {
           "title": "Committed credits",
-          "type": "number"
+          "type": "number",
+          "readOnly": true
         },
         "report": {
           "$ref": "#/definitions/AgentFixReport"
@@ -25746,7 +26045,8 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/AgentFixCandidateDetail"
-          }
+          },
+          "readOnly": true
         },
         "started_at": {
           "title": "Started at",
@@ -26042,6 +26342,37 @@
           "default": ""
         }
       }
+    },
+    "AgentFixVerifyChangeSpec": {
+      "required": [
+        "candidate_agent_version_id"
+      ],
+      "type": "object",
+      "properties": {
+        "candidate_agent_version_id": {
+          "title": "Candidate agent version id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "candidate_version_number": {
+          "title": "Candidate version number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string",
+          "default": ""
+        },
+        "number": {
+          "title": "Number",
+          "type": "integer",
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1
+        }
+      },
+      "x-nullable": true
     },
     "AgentFlowGraph": {
       "required": [
@@ -34382,6 +34713,46 @@
       },
       "x-nullable": true
     },
+    "DebugAnalysisCost": {
+      "required": [
+        "status",
+        "credits",
+        "credits_max",
+        "calls_count",
+        "already_run"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "estimated",
+            "actual",
+            "unavailable"
+          ]
+        },
+        "credits": {
+          "title": "Credits",
+          "type": "number",
+          "x-nullable": true
+        },
+        "credits_max": {
+          "title": "Credits max",
+          "type": "number",
+          "x-nullable": true
+        },
+        "calls_count": {
+          "title": "Calls count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "already_run": {
+          "title": "Already run",
+          "type": "boolean"
+        }
+      }
+    },
     "DebugAnalysisCoverage": {
       "required": [
         "scope",
@@ -34609,6 +34980,62 @@
           "title": "Recorded at",
           "type": "string",
           "format": "date-time"
+        }
+      },
+      "x-nullable": true
+    },
+    "DebugAnalysisScoringWarning": {
+      "required": [
+        "kind",
+        "affected_call_ids",
+        "affected_call_count",
+        "affected_goals",
+        "message",
+        "estimated_regrade_credits",
+        "regrade_call_count"
+      ],
+      "type": "object",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "tool_evaluation_disabled"
+          ]
+        },
+        "affected_call_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "affected_call_count": {
+          "title": "Affected call count",
+          "type": "integer",
+          "minimum": 1
+        },
+        "affected_goals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        },
+        "estimated_regrade_credits": {
+          "title": "Estimated regrade credits",
+          "type": "number",
+          "x-nullable": true
+        },
+        "regrade_call_count": {
+          "title": "Regrade call count",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "x-nullable": true
@@ -40223,6 +40650,12 @@
         "status_revision": {
           "title": "Status revision",
           "type": "integer"
+        },
+        "status_changed_at": {
+          "title": "Status changed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
         },
         "escalation": {
           "$ref": "#/definitions/FeedEscalation"
@@ -48877,8 +49310,7 @@
           "items": {
             "type": "string",
             "format": "uuid"
-          },
-          "minItems": 1
+          }
         },
         "enable_tool_evaluation": {
           "title": "Enable tool evaluation",
@@ -57626,6 +58058,32 @@
         }
       }
     },
+    "ObserveProjectDetailRef": {
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "has_traces": {
+          "title": "Has traces",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "ObserveProjectRef": {
       "required": [
         "id",
@@ -58788,6 +59246,105 @@
           "x-nullable": true
         }
       }
+    },
+    "ProductionProjectConflictResponse": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error"
+          ],
+          "x-nullable": true
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "x-nullable": true
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string",
+          "x-nullable": true
+        },
+        "result": {
+          "title": "Result",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "x-nullable": true
+        },
+        "attr": {
+          "title": "Attr",
+          "type": "string",
+          "x-nullable": true
+        },
+        "details": {
+          "title": "Details",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "linked_agent": {
+          "$ref": "#/definitions/ProductionProjectLinkedAgent"
+        },
+        "active_poller": {
+          "title": "Active poller",
+          "type": "boolean",
+          "readOnly": true
+        }
+      }
+    },
+    "ProductionProjectLinkedAgent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
     },
     "Project": {
       "required": [
@@ -63599,6 +64156,9 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "regrade_available": {
+          "$ref": "#/definitions/RunRegradeAvailable"
         }
       }
     },
@@ -63799,6 +64359,64 @@
           "title": "Selected all rows",
           "type": "boolean",
           "default": false
+        }
+      }
+    },
+    "RunRegradeAvailable": {
+      "description": "Re-gradable eval edits or tool-call evaluation turned on since this run was graded; null when unchanged or not re-gradable.",
+      "required": [
+        "changed_evals",
+        "tool_evaluation_added",
+        "regrade_call_count",
+        "scenario_count",
+        "estimated_credits"
+      ],
+      "type": "object",
+      "properties": {
+        "changed_evals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RunRegradeEvalChange"
+          }
+        },
+        "tool_evaluation_added": {
+          "title": "Tool evaluation added",
+          "type": "boolean"
+        },
+        "regrade_call_count": {
+          "title": "Regrade call count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "scenario_count": {
+          "title": "Scenario count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated_credits": {
+          "title": "Estimated credits",
+          "type": "number",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
+    "RunRegradeEvalChange": {
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -64470,6 +65088,20 @@
         },
         "label": {
           "title": "Label",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "git_ref": {
+          "title": "Git ref",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "commit_sha": {
+          "title": "Commit sha",
           "type": "string",
           "readOnly": true,
           "minLength": 1,
@@ -71109,9 +71741,11 @@
         "error_message",
         "report",
         "findings",
+        "cost",
         "summary",
         "goals",
-        "one_offs"
+        "one_offs",
+        "scoring_warning"
       ],
       "type": "object",
       "properties": {
@@ -71157,6 +71791,9 @@
             "$ref": "#/definitions/DebugAnalysisFinding"
           }
         },
+        "cost": {
+          "$ref": "#/definitions/DebugAnalysisCost"
+        },
         "summary": {
           "$ref": "#/definitions/DebugAnalysisSummary"
         },
@@ -71171,6 +71808,9 @@
           "items": {
             "$ref": "#/definitions/DebugAnalysisWay"
           }
+        },
+        "scoring_warning": {
+          "$ref": "#/definitions/DebugAnalysisScoringWarning"
         }
       }
     },

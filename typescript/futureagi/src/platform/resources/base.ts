@@ -25,6 +25,14 @@ export interface AgentsConnectParams {
   kind: "github" | "archive";
   /** Name */
   name: string;
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
   /** Repository */
   repository?: string | null;
   /** Ref */
@@ -54,6 +62,14 @@ export interface AgentsCreateParams {
   agent_type: "voice" | "text";
   /** Commit message */
   commit_message: string;
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
   /** Inbound */
   inbound?: boolean | null;
   /** Target speaks first */
@@ -112,12 +128,18 @@ export interface AgentsListParams {
 }
 
 export interface AgentsUpdateParams {
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
   /** Source version id */
   source_version_id?: string | null;
   /** Observability enabled */
   observability_enabled?: boolean | null;
-  /** Production project id */
-  production_project_id?: string | null;
   /** Agent name */
   agent_name?: string | null;
   /** Agent type */
@@ -785,7 +807,7 @@ export interface ErrorClustersGetParams {
 export interface ErrorClustersListParams {
   project_id?: string | null;
   search?: string | null;
-  status?: "escalating" | "for_review" | "acknowledged" | "resolved" | null;
+  status?: "escalating" | "for_review" | "reopened" | "acknowledged" | "resolved" | null;
   severity?: "critical" | "high" | "medium" | "low" | null;
   fix_layer?: string | null;
   source?: "scanner" | "eval" | null;
@@ -2001,6 +2023,8 @@ export interface SimulationIssueEpochsRunParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Diagnosis override */
+  diagnosis_override?: string | null;
 }
 
 export interface SimulationIssueEpochsStartParams {
@@ -2011,6 +2035,8 @@ export interface SimulationIssueEpochsStartParams {
   /** Environment id */
   environment_id: string;
   member_ids: Array<string>;
+  /** Diagnosis override */
+  diagnosis_override?: string | null;
 }
 
 export interface SimulationJobsAdjustParams {
@@ -2681,6 +2707,8 @@ export interface TracesListParams {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean | null;
   interval?: string | null;
+  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
+  simulation_filter?: "exclude" | "include" | "only" | null;
 }
 
 export interface TracesPropertiesListParams {
@@ -4499,7 +4527,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/{id}/run/
    */
   run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -4508,7 +4536,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/
    */
   start(params: SimulationIssueEpochsStartParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_START, { path: {}, query: {}, body: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id, member_ids: params.member_ids } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_START, { path: {}, query: {}, body: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id, member_ids: params.member_ids, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -4845,7 +4873,7 @@ export class AgentsResource extends Resource {
    * POST /simulate/agents/connect/
    */
   connect(params: AgentsConnectParams, options?: RequestOptions): Promise<models.AgentConnectResponse> {
-    return this._t.call<models.AgentConnectResponse>(ops.OP_AGENTS_CONNECT, { path: {}, query: {}, body: { kind: params.kind, name: params.name, repository: params.repository, ref: params.ref, visibility: params.visibility, installation_id: params.installation_id, repository_id: params.repository_id, archive_artifact_id: params.archive_artifact_id, commit_sha: params.commit_sha, subfolder: params.subfolder, entry: params.entry, env_values: params.env_values } }, options);
+    return this._t.call<models.AgentConnectResponse>(ops.OP_AGENTS_CONNECT, { path: {}, query: {}, body: { kind: params.kind, name: params.name, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, repository: params.repository, ref: params.ref, visibility: params.visibility, installation_id: params.installation_id, repository_id: params.repository_id, archive_artifact_id: params.archive_artifact_id, commit_sha: params.commit_sha, subfolder: params.subfolder, entry: params.entry, env_values: params.env_values } }, options);
   }
 
   /**
@@ -4854,7 +4882,7 @@ export class AgentsResource extends Resource {
    * POST /simulate/agent-definitions/create/
    */
   create(params: AgentsCreateParams, options?: RequestOptions): Promise<models.AgentDefinitionCreateResponse> {
-    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
   }
 
   /**
@@ -4881,7 +4909,7 @@ export class AgentsResource extends Resource {
    * PUT /simulate/agent-definitions/{agent_id}/edit/
    */
   update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse> {
-    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, production_project_id: params.production_project_id, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
   }
 }
 
@@ -6182,7 +6210,7 @@ export class TracesResource extends Resource {
    * GET /tracer/trace/list_traces_of_session/
    */
   list(params: TracesListParams = {}, options?: RequestOptions): Promise<models.TraceObserveListResult> {
-    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval } }, options);
+    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter } }, options);
   }
 }
 

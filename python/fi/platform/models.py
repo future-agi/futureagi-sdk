@@ -100,7 +100,7 @@ class AgentDefinitionDetailResponse(_Model):
     environment_count: Optional[int] = Field(default=None)
     tested_by_environment: Optional[bool] = Field(default=None)
     observability_enabled: Optional[bool] = Field(default=None)
-    observe_project: Optional[ObserveProjectRef] = Field(default=None)
+    observe_project: Optional[ObserveProjectDetailRef] = Field(default=None)
     connected: Optional[bool] = Field(default=None)
     managed_by: Optional[RunEnvironmentRef] = Field(default=None)
     managed_by_environment: Optional[bool] = Field(default=None)
@@ -210,8 +210,18 @@ class AgentFixAttemptVerdict(_Model):
     changed_files: Optional[List[Optional[AgentFixChangedFile]]] = Field(default=None)
 
 
+class AgentFixBaselineRun(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id'])
+    id: Optional[str] = Field(default=None)
+    run_id: Optional[str] = Field(default=None)
+    number: Optional[int] = Field(default=None)
+    agent_version_id: Optional[str] = Field(default=None)
+    agent_version_label: Optional[str] = Field(default=None)
+    agent_version_number: Optional[int] = Field(default=None)
+
+
 class AgentFixCandidate(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'attempt', 'pull_request_url', 'version_number'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'pull_request_url', 'version_number'])
     id: Optional[str] = Field(default=None)
     attempt: Optional[int] = Field(default=None)
     agent_version_id: Optional[str] = Field(default=None)
@@ -220,13 +230,14 @@ class AgentFixCandidate(_Model):
     outcome: Optional[str] = Field(default=None)  # one of: pending, rejected, finalist, winner
     verdict: Optional[AgentFixVerdict] = Field(default=None)
     check_runs: Optional[List[Optional[AgentFixCheckRun]]] = Field(default=None)
+    cost_credits: Optional[float] = Field(default=None)
     override: Optional[AgentFixOverride] = Field(default=None)
     pull_request_url: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
 
 
 class AgentFixCandidateDetail(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'attempt', 'pull_request_url', 'version_number'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'pull_request_url', 'version_number'])
     id: Optional[str] = Field(default=None)
     attempt: Optional[int] = Field(default=None)
     agent_version_id: Optional[str] = Field(default=None)
@@ -235,6 +246,7 @@ class AgentFixCandidateDetail(_Model):
     outcome: Optional[str] = Field(default=None)  # one of: pending, rejected, finalist, winner
     verdict: Optional[AgentFixVerdict] = Field(default=None)
     check_runs: Optional[List[Optional[AgentFixCheckRun]]] = Field(default=None)
+    cost_credits: Optional[float] = Field(default=None)
     override: Optional[AgentFixOverride] = Field(default=None)
     pull_request_url: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
@@ -270,6 +282,15 @@ class AgentFixCheckRun(_Model):
     test_execution_id: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
     state: Optional[str] = Field(default=None)
+    cost_credits: Optional[float] = Field(default=None)
+
+
+class AgentFixCheckedVersion(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id'])
+    id: Optional[str] = Field(default=None)
+    version_number: Optional[int] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+    ref: Optional[str] = Field(default=None)
 
 
 class AgentFixCodingAgentBrief(_Model):
@@ -373,6 +394,12 @@ class AgentFixIssueDefaults(_Model):
     cost_margin_pct: Optional[int] = Field(default=None)
 
 
+class AgentFixIssueDiagnosis(_Model):
+    description: Optional[str] = Field(default=None)
+    fix_hypothesis: Optional[str] = Field(default=None)
+    falsifier: Optional[str] = Field(default=None)
+
+
 class AgentFixIssueEnvironment(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
     id: Optional[str] = Field(default=None)
@@ -390,6 +417,12 @@ class AgentFixIssueEpoch(_Model):
     retryable: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
     pull_request_url: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueFitWarning(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
+    code: Optional[str] = Field(default=None)
+    message: Optional[str] = Field(default=None)
 
 
 class AgentFixIssueJob(_Model):
@@ -418,9 +451,19 @@ class AgentFixIssueJobDetail(_Model):
     created_at: Optional[str] = Field(default=None)
     evidence_import: Optional[EvidenceImport] = Field(default=None)
     defaults: Optional[AgentFixIssueDefaults] = Field(default=None)
+    diagnosis_override: Optional[str] = Field(default=None)
+
+
+class AgentFixIssueLinkedAgent(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['editable', 'id', 'name', 'source_kind'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    source_kind: Optional[str] = Field(default=None)
+    editable: Optional[bool] = Field(default=None)
 
 
 class AgentFixIssuePlan(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_editable', 'fit_warnings', 'project_linked'])
     issue: Optional[AgentFixIssue] = Field(default=None)
     environment: Optional[AgentFixIssueEnvironment] = Field(default=None)
     blocked: Optional[AgentFixFailure] = Field(default=None)
@@ -429,6 +472,11 @@ class AgentFixIssuePlan(_Model):
     issue_scenarios: Optional[AgentFixIssueScenarios] = Field(default=None)
     defaults: Optional[AgentFixIssueDefaults] = Field(default=None)
     ship: Optional[AgentFixShipReadiness] = Field(default=None)
+    project_linked: Optional[bool] = Field(default=None)
+    linked_agent: Optional[AgentFixIssueLinkedAgent] = Field(default=None)
+    agent_editable: Optional[bool] = Field(default=None)
+    diagnosis: Optional[AgentFixIssueDiagnosis] = Field(default=None)
+    fit_warnings: Optional[List[Optional[AgentFixIssueFitWarning]]] = Field(default=None)
 
 
 class AgentFixIssueSample(_Model):
@@ -518,6 +566,7 @@ class AgentFixLaunchOptions(_Model):
     ship: Optional[AgentFixShipReadiness] = Field(default=None)
     held_back_from: Optional[str] = Field(default=None)  # one of: locked_version, sample
     locked_version_label: Optional[str] = Field(default=None)
+    must_pass_summary: Optional[AgentFixMustPassSummary] = Field(default=None)
 
 
 class AgentFixLaunchScenario(_Model):
@@ -555,6 +604,12 @@ class AgentFixLaunchSurface(_Model):
 class AgentFixMakeDefault(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['outcome'])
     outcome: Optional[str] = Field(default=None)
+
+
+class AgentFixMustPassSummary(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['rerun_with_candidate', 'total'])
+    total: Optional[int] = Field(default=None)
+    rerun_with_candidate: Optional[int] = Field(default=None)
 
 
 class AgentFixOutsideAttempts(_Model):
@@ -623,12 +678,17 @@ class AgentFixRequest(_Model):
     meters_agent_cost: Optional[bool] = Field(default=None)
     measured_automatically: Optional[bool] = Field(default=None)
     outside_candidate: Optional[AgentFixOutsideCandidate] = Field(default=None)
+    verify_change: Optional[AgentFixVerifyChangeSpec] = Field(default=None)
+    diagnosis_override: Optional[str] = Field(default=None)
 
 
 class AgentFixRun(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_agent_version_id', 'candidates', 'committed_credits', 'environment_id', 'spent_credits'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_agent_version_id', 'environment_id'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
+    mode: Optional[str] = Field(default=None)  # one of: epoch, verify
+    baseline_run: Optional[AgentFixBaselineRun] = Field(default=None)
+    checked_version: Optional[AgentFixCheckedVersion] = Field(default=None)
     environment_id: Optional[str] = Field(default=None)
     environment: Optional[AgentFixEnvironment] = Field(default=None)
     source_run_id: Optional[str] = Field(default=None)
@@ -661,9 +721,12 @@ class AgentFixRun(_Model):
 
 
 class AgentFixRunDetail(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_agent_version_id', 'candidates', 'committed_credits', 'environment_id', 'spent_credits'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_agent_version_id', 'environment_id'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
+    mode: Optional[str] = Field(default=None)  # one of: epoch, verify
+    baseline_run: Optional[AgentFixBaselineRun] = Field(default=None)
+    checked_version: Optional[AgentFixCheckedVersion] = Field(default=None)
     environment_id: Optional[str] = Field(default=None)
     environment: Optional[AgentFixEnvironment] = Field(default=None)
     source_run_id: Optional[str] = Field(default=None)
@@ -731,6 +794,14 @@ class AgentFixVerdictTierPart(_Model):
     name: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: passed, failed, skipped
     detail: Optional[str] = Field(default=None)
+
+
+class AgentFixVerifyChangeSpec(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['candidate_agent_version_id'])
+    candidate_agent_version_id: Optional[str] = Field(default=None)
+    candidate_version_number: Optional[int] = Field(default=None)
+    summary: Optional[str] = Field(default=None)
+    number: Optional[int] = Field(default=None)
 
 
 class AgentFlowGraph(_Model):
@@ -1715,6 +1786,15 @@ class DebugAnalysisCluster(_Model):
     error_type: Optional[str] = Field(default=None)
 
 
+class DebugAnalysisCost(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['already_run', 'calls_count', 'status'])
+    status: Optional[str] = Field(default=None)  # one of: estimated, actual, unavailable
+    credits: Optional[float] = Field(default=None)
+    credits_max: Optional[float] = Field(default=None)
+    calls_count: Optional[int] = Field(default=None)
+    already_run: Optional[bool] = Field(default=None)
+
+
 class DebugAnalysisCoverage(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['observed_call_count', 'read_complete', 'scope'])
     scope: Optional[str] = Field(default=None)
@@ -1764,6 +1844,17 @@ class DebugAnalysisReport(_Model):
     error_message: Optional[str] = Field(default=None)
     grouping_status: Optional[str] = Field(default=None)
     recorded_at: Optional[str] = Field(default=None)
+
+
+class DebugAnalysisScoringWarning(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['affected_call_count', 'affected_call_ids', 'affected_goals', 'kind', 'message', 'regrade_call_count'])
+    kind: Optional[str] = Field(default=None)  # one of: tool_evaluation_disabled
+    affected_call_ids: Optional[List[Optional[str]]] = Field(default=None)
+    affected_call_count: Optional[int] = Field(default=None)
+    affected_goals: Optional[List[Optional[str]]] = Field(default=None)
+    message: Optional[str] = Field(default=None)
+    estimated_regrade_credits: Optional[float] = Field(default=None)
+    regrade_call_count: Optional[int] = Field(default=None)
 
 
 class DebugAnalysisSummary(_Model):
@@ -2473,6 +2564,7 @@ class FeedListRow(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['assignees', 'cluster_id', 'modality', 'occurrences', 'sessions', 'severity', 'source', 'status', 'trace_count', 'trends', 'users_affected'])
     status_origin: Optional[str] = Field(default=None)  # one of: system, manual, legacy_unknown
     status_revision: Optional[int] = Field(default=None)
+    status_changed_at: Optional[str] = Field(default=None)
     escalation: Optional[FeedEscalation] = Field(default=None)
     escalation_error: Optional[str] = Field(default=None)  # one of: evidence_unavailable, calculation_failed
     severity_assessment_status: Optional[str] = Field(default=None)
@@ -5055,6 +5147,13 @@ class ObservationSpanDetailResult(_Model):
     enrichment: Optional[Any] = Field(default=None)
 
 
+class ObserveProjectDetailRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    has_traces: Optional[bool] = Field(default=None)
+
+
 class ObserveProjectRef(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
     id: Optional[str] = Field(default=None)
@@ -5970,6 +6069,7 @@ class RunExecution(_Model):
     summary: Optional[RunSummary] = Field(default=None)
     fix_run: Optional[RunFixRun] = Field(default=None)
     must_pass_failed: Optional[List[Optional[str]]] = Field(default=None)
+    regrade_available: Optional[RunRegradeAvailable] = Field(default=None)
 
 
 class RunFacets(_Model):
@@ -6010,6 +6110,21 @@ class RunLockedVersionLabel(_Model):
     id: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
     locked: Optional[bool] = Field(default=None)
+
+
+class RunRegradeAvailable(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['changed_evals', 'regrade_call_count', 'scenario_count', 'tool_evaluation_added'])
+    changed_evals: Optional[List[Optional[RunRegradeEvalChange]]] = Field(default=None)
+    tool_evaluation_added: Optional[bool] = Field(default=None)
+    regrade_call_count: Optional[int] = Field(default=None)
+    scenario_count: Optional[int] = Field(default=None)
+    estimated_credits: Optional[float] = Field(default=None)
+
+
+class RunRegradeEvalChange(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name'])
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
 
 
 class RunResume(_Model):
@@ -6111,6 +6226,8 @@ class RunTracesV3Response(_Model):
 class RunVersionLabel(_Model):
     id: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
+    git_ref: Optional[str] = Field(default=None)
+    commit_sha: Optional[str] = Field(default=None)
 
 
 class RuntimeUsageResult(_Model):
@@ -6964,9 +7081,11 @@ class TestExecutionDebugAnalysisResponse(_Model):
     error_message: Optional[str] = Field(default=None)
     report: Optional[DebugAnalysisReport] = Field(default=None)
     findings: Optional[List[Optional[DebugAnalysisFinding]]] = Field(default=None)
+    cost: Optional[DebugAnalysisCost] = Field(default=None)
     summary: Optional[DebugAnalysisSummary] = Field(default=None)
     goals: Optional[List[Optional[DebugAnalysisGoal]]] = Field(default=None)
     one_offs: Optional[List[Optional[DebugAnalysisWay]]] = Field(default=None)
+    scoring_warning: Optional[DebugAnalysisScoringWarning] = Field(default=None)
 
 
 class TestExecutionItemResponse(_Model):
@@ -7526,12 +7645,14 @@ AgentDefinitionResponse.model_rebuild()
 AgentFixAgent.model_rebuild()
 AgentFixAttemptTier.model_rebuild()
 AgentFixAttemptVerdict.model_rebuild()
+AgentFixBaselineRun.model_rebuild()
 AgentFixCandidate.model_rebuild()
 AgentFixCandidateDetail.model_rebuild()
 AgentFixCandidateWording.model_rebuild()
 AgentFixCeilingNumbers.model_rebuild()
 AgentFixChangedFile.model_rebuild()
 AgentFixCheckRun.model_rebuild()
+AgentFixCheckedVersion.model_rebuild()
 AgentFixCodingAgentBrief.model_rebuild()
 AgentFixCodingAgentFailure.model_rebuild()
 AgentFixCodingAgentTarget.model_rebuild()
@@ -7544,10 +7665,13 @@ AgentFixFlakyProtected.model_rebuild()
 AgentFixIssue.model_rebuild()
 AgentFixIssueBaseline.model_rebuild()
 AgentFixIssueDefaults.model_rebuild()
+AgentFixIssueDiagnosis.model_rebuild()
 AgentFixIssueEnvironment.model_rebuild()
 AgentFixIssueEpoch.model_rebuild()
+AgentFixIssueFitWarning.model_rebuild()
 AgentFixIssueJob.model_rebuild()
 AgentFixIssueJobDetail.model_rebuild()
+AgentFixIssueLinkedAgent.model_rebuild()
 AgentFixIssuePlan.model_rebuild()
 AgentFixIssueSample.model_rebuild()
 AgentFixIssueSamplePick.model_rebuild()
@@ -7564,6 +7688,7 @@ AgentFixLaunchSourceRun.model_rebuild()
 AgentFixLaunchSuggested.model_rebuild()
 AgentFixLaunchSurface.model_rebuild()
 AgentFixMakeDefault.model_rebuild()
+AgentFixMustPassSummary.model_rebuild()
 AgentFixOutsideAttempts.model_rebuild()
 AgentFixOutsideCandidate.model_rebuild()
 AgentFixOverride.model_rebuild()
@@ -7577,6 +7702,7 @@ AgentFixShipReadiness.model_rebuild()
 AgentFixVerdict.model_rebuild()
 AgentFixVerdictTier.model_rebuild()
 AgentFixVerdictTierPart.model_rebuild()
+AgentFixVerifyChangeSpec.model_rebuild()
 AgentFlowGraph.model_rebuild()
 AgentFoundCheck.model_rebuild()
 AgentFoundCheckResponse.model_rebuild()
@@ -7656,11 +7782,13 @@ DatasetTableMetadata.model_rebuild()
 DatasetTableResult.model_rebuild()
 DatasetTableRow.model_rebuild()
 DebugAnalysisCluster.model_rebuild()
+DebugAnalysisCost.model_rebuild()
 DebugAnalysisCoverage.model_rebuild()
 DebugAnalysisEvidence.model_rebuild()
 DebugAnalysisFinding.model_rebuild()
 DebugAnalysisGoal.model_rebuild()
 DebugAnalysisReport.model_rebuild()
+DebugAnalysisScoringWarning.model_rebuild()
 DebugAnalysisSummary.model_rebuild()
 DebugAnalysisWay.model_rebuild()
 DecisionConnection.model_rebuild()
@@ -7977,6 +8105,7 @@ ModelHubSuccessMessageResult.model_rebuild()
 ModelListEntry.model_rebuild()
 ModelListResponse.model_rebuild()
 ObservationSpanDetailResult.model_rebuild()
+ObserveProjectDetailRef.model_rebuild()
 ObserveProjectRef.model_rebuild()
 OptimizationsCreateResult.model_rebuild()
 Organization.model_rebuild()
@@ -8064,6 +8193,8 @@ RunFacets.model_rebuild()
 RunFixRun.model_rebuild()
 RunGroup.model_rebuild()
 RunLockedVersionLabel.model_rebuild()
+RunRegradeAvailable.model_rebuild()
+RunRegradeEvalChange.model_rebuild()
 RunResume.model_rebuild()
 RunResumeEntry.model_rebuild()
 RunStop.model_rebuild()
@@ -8205,12 +8336,14 @@ __all__ = [
     'AgentFixAgent',
     'AgentFixAttemptTier',
     'AgentFixAttemptVerdict',
+    'AgentFixBaselineRun',
     'AgentFixCandidate',
     'AgentFixCandidateDetail',
     'AgentFixCandidateWording',
     'AgentFixCeilingNumbers',
     'AgentFixChangedFile',
     'AgentFixCheckRun',
+    'AgentFixCheckedVersion',
     'AgentFixCodingAgentBrief',
     'AgentFixCodingAgentFailure',
     'AgentFixCodingAgentTarget',
@@ -8223,10 +8356,13 @@ __all__ = [
     'AgentFixIssue',
     'AgentFixIssueBaseline',
     'AgentFixIssueDefaults',
+    'AgentFixIssueDiagnosis',
     'AgentFixIssueEnvironment',
     'AgentFixIssueEpoch',
+    'AgentFixIssueFitWarning',
     'AgentFixIssueJob',
     'AgentFixIssueJobDetail',
+    'AgentFixIssueLinkedAgent',
     'AgentFixIssuePlan',
     'AgentFixIssueSample',
     'AgentFixIssueSamplePick',
@@ -8243,6 +8379,7 @@ __all__ = [
     'AgentFixLaunchSuggested',
     'AgentFixLaunchSurface',
     'AgentFixMakeDefault',
+    'AgentFixMustPassSummary',
     'AgentFixOutsideAttempts',
     'AgentFixOutsideCandidate',
     'AgentFixOverride',
@@ -8256,6 +8393,7 @@ __all__ = [
     'AgentFixVerdict',
     'AgentFixVerdictTier',
     'AgentFixVerdictTierPart',
+    'AgentFixVerifyChangeSpec',
     'AgentFlowGraph',
     'AgentFoundCheck',
     'AgentFoundCheckResponse',
@@ -8335,11 +8473,13 @@ __all__ = [
     'DatasetTableResult',
     'DatasetTableRow',
     'DebugAnalysisCluster',
+    'DebugAnalysisCost',
     'DebugAnalysisCoverage',
     'DebugAnalysisEvidence',
     'DebugAnalysisFinding',
     'DebugAnalysisGoal',
     'DebugAnalysisReport',
+    'DebugAnalysisScoringWarning',
     'DebugAnalysisSummary',
     'DebugAnalysisWay',
     'DecisionConnection',
@@ -8656,6 +8796,7 @@ __all__ = [
     'ModelListEntry',
     'ModelListResponse',
     'ObservationSpanDetailResult',
+    'ObserveProjectDetailRef',
     'ObserveProjectRef',
     'OptimizationsCreateResult',
     'Organization',
@@ -8743,6 +8884,8 @@ __all__ = [
     'RunFixRun',
     'RunGroup',
     'RunLockedVersionLabel',
+    'RunRegradeAvailable',
+    'RunRegradeEvalChange',
     'RunResume',
     'RunResumeEntry',
     'RunStop',
