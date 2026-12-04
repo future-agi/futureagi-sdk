@@ -1845,12 +1845,12 @@ operations:
 - id: simulation.environments.design_review.retry_source
   description: Read the build's sources again after a read that left nothing to review. Returns the new source review id.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/sources/retry/'}
-  surfaces: {sdk: {}, mcp: {name: retry_environment_design_source, group: simulation, access: write, open_world: true}}
+  surfaces: {sdk: {}, mcp: {name: retry_environment_design_source, group: simulation, access: write}}
 
 - id: simulation.environments.design_review.remove_source
   description: Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/sources/remove/'}
-  surfaces: {sdk: {}, mcp: {name: remove_environment_design_source, group: simulation, access: destructive, open_world: true}}
+  surfaces: {sdk: {}, mcp: {name: remove_environment_design_source, group: simulation, access: destructive}}
 
 - id: simulation.environments.design_review.discard
   description: Discard the design and delete the environment with it.
