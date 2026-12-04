@@ -8,6 +8,7 @@ import json
 
 import pytest
 from fi.context import materialize
+from fi.context.adapters.codex import check_skill_frontmatter
 from fi.context.journal import parse_plan
 from fi.context.lock import (
     InstallationError,
@@ -91,6 +92,232 @@ def test_plain_fenced_documentation_remains_installable(project, linked):
     prepared = plan(source, project=project, profile="claude-code", allow_preview=True)
     apply(prepared, authorize=lambda _: None, quiescent=True)
     assert (project / ".claude/skills/refunds/SKILL.md").read_bytes() == raw
+
+
+SKILLS_DIRECTORY = {"codex": ".agents/skills", "claude-code": ".claude/skills"}
+
+
+@pytest.mark.parametrize("profile", ["codex", "claude-code"])
+@pytest.mark.parametrize("linked", [False, True], ids=["standalone", "linked"])
+@pytest.mark.parametrize("header", [
+    b"description: Refunds & returns policy for *.csv orders.\n",
+    b"description: Use when a customer asks about refunds & returns for orders.\n",
+    b"description: Handles *.csv exports and matches *.csv files.\n",
+    b'description: "Q & A helper for *.csv files & !notes."\n',
+    b"description: 'Sales & Marketing * notes !'\n",
+    b"description: Refund policy.\nmetadata:\n  team: Sales & Marketing\n  files: matches *.csv files\n",
+    b"description: Run the refund checks. Done!\n",
+    # A flow collection that closes on its own line ends where its brackets balance;
+    # a bracket in a quoted scalar does not count.
+    b"metadata: {team: sales}\ndescription: Refunds & returns policy.\n",
+    b"metadata: {\"team\": \"}\", files: ['[x']}\ndescription: Refunds & returns policy.\n",
+], ids=[
+    "amp-and-star", "amp", "star", "double-quoted", "single-quoted", "indented-metadata", "exclamation",
+    "text-after-one-line-flow", "text-after-quoted-bracket-flow",
+])
+def test_frontmatter_punctuation_in_text_installs(project, profile, linked, header):
+    raw = b"---\nname: refunds\n" + header + b"---\nApproved refunds only.\n"
+    source = with_skill_text(raw, linked)
+    plan = materialize.plan_install if linked else installer.plan_install_skill
+    apply = materialize.apply_plan if linked else installer.apply_skill_plan
+    prepared = plan(source, project=project, profile=profile, allow_preview=True)
+    apply(parse_plan(prepared.to_bytes()), authorize=lambda _: None, quiescent=True)
+    assert (project / SKILLS_DIRECTORY[profile] / "refunds/SKILL.md").read_bytes() == raw
+
+
+NBSP, IDEOGRAPHIC_SPACE = chr(0x00A0), chr(0x3000)
+UNICODE_SPACES = [
+    (NBSP, "nbsp"),
+    (IDEOGRAPHIC_SPACE, "ideographic-space"),
+    (chr(0x1680), "ogham-space-mark"),
+    *((chr(code), f"u+{code:04x}") for code in range(0x2000, 0x200B)),
+    (chr(0x202F), "narrow-nbsp"),
+    (chr(0x205F), "medium-mathematical-space"),
+    (chr(0xFEFF), "byte-order-mark"),
+]
+
+# Only space and tab are YAML whitespace: a key may start with a Unicode space,
+# and a tag, anchor or alias on its value is still read.
+UNICODE_SPACE_KEYS = [
+    (
+        f"description: Refund policy.\nmetadata:\n{indent}{space}k: {value}\n".encode(),
+        f"{space_id}-key-{value_id}-{where}",
+    )
+    for space, space_id in UNICODE_SPACES
+    for indent, where in (("", "top-level"), ("  ", "indented"))
+    for value, value_id in (
+        ("!!python/object/apply:os.system [fixture-only]", "tag"),
+        ("&a value", "anchor"),
+        ("*a", "alias"),
+    )
+]
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["standalone", "linked"])
+@pytest.mark.parametrize("header", [
+    b"description: &a Refund policy.\n",
+    b"description: *a\n",
+    b"description: Refund policy.\nmetadata:\n  key: &a value\n  other: *a\n",
+    b"description: Refund policy.\nmetadata:\n  other: *a\n",
+    b"description: Refund policy.\nmetadata:\n  x: !!python/object/apply:os.system [fixture-only]\n",
+    b"description: !custom Refund policy.\n",
+    b"description: Refund policy.\nmetadata:\n  <<: *base\n",
+    b"description: Refund policy.\nmetadata:\n  *a: value\n",
+    b"description: Refund policy.\nmetadata:\n  - &a value\n",
+    b"description: Refund policy.\nmetadata: [*a]\n",
+    b"description: Refund policy.\nmetadata: {team: x,\n  owner: y, *a}\n",
+    b"description: Refund policy.\nmetadata:\n  ? &a key\n  : value\n",
+    b"description: Refund policy.\nmetadata:\n  ? key\n  : *a\n",
+    b"description: Refund policy.\nmetadata: {team: \"}\",\n  owner: y, *a}\n",
+    # A quote right after ":" may open a quoted scalar or be plain text, depending on
+    # the parser, so the flow check stays on to the end of the header.
+    b"description: Refund policy.\nmetadata: [a:\"x, [y\", z]\n  , !custom v]\n",
+    # A second collection on the line of a flow key is followed too.
+    b"description: Refund policy.\nmetadata:\n  [a]: [b,\n    y, !custom v]\n",
+    # A quote still open after an earlier collection closed does not hide the brackets of a later one.
+    b"description: Refund policy.\nmetadata:\n  [a]: 'x\n    y'\n  k: [z, 'q', [\n    ]\n    , !custom v]\n",
+    # After a Unicode space, "#" is not a comment: YAML reads a key.
+    f"description: Refund policy.\nmetadata:\n  {NBSP}#k: &a value\n".encode(),
+    # A lone CR ends a header line for YAML, so "*a" opens a node.
+    b"description: Refund policy.\r*a\n",
+    # A quote after a spaced ":" that follows plain text is not followed, so the
+    # header latches and later text is checked as flow text.
+    b"metadata: {team: \"}\", files: ['[x']}\ndescription: Refunds & returns policy.\n",
+    *(header for header, _ in UNICODE_SPACE_KEYS),
+], ids=[
+    "anchor", "alias", "metadata-anchor", "metadata-alias", "tag", "local-tag", "merge-key", "alias-key", "sequence-anchor", "flow-alias", "multiline-flow-alias",
+    "explicit-key-anchor", "explicit-value-alias", "multiline-flow-after-quoted-bracket", "flow-after-adjacent-colon-quote",
+    "flow-value-after-flow-key", "flow-after-quoted-value-of-flow-key", "unicode-space-comment-key", "alias-after-lone-cr",
+    "text-after-quoted-value-of-plain-key",
+    *(name for _, name in UNICODE_SPACE_KEYS),
+])
+def test_yaml_anchors_aliases_and_tags_still_refused(project, linked, header):
+    raw = b"---\nname: refunds\n" + header + b"---\nApproved refunds only.\n"
+    plan = materialize.plan_install if linked else installer.plan_install_skill
+    with pytest.raises(InstallationError, match="Advanced YAML") as failure:
+        plan(with_skill_text(raw, linked), project=project, profile="codex", allow_preview=True)
+    assert failure.value.code == "runtime_incompatible"
+    assert failure.value.exit_code == 7
+    assert list(project.iterdir()) == []
+
+
+# The same list as frontmatterVectors in the futureagi CLI's
+# internal/skillsync/skillsync_test.go: keep the two byte for byte the same.
+# Each header follows "name: refunds\n" and ends before the closing "---".
+# The third field is whether the header is accepted.
+FRONTMATTER_VECTORS = [
+    # Accepted: text after a flow collection that closes on its own line.
+    ("text-after-one-line-flow", "metadata: {team: sales}\ndescription: Refunds & returns policy.\n", True),
+    ("text-after-quoted-bracket-flow", "metadata: {\"team\": \"}\", files: ['[x']}\ndescription: Refunds & returns policy.\n", True),
+    ("punctuation-after-one-line-flow", "metadata: [a, b]\ndescription: Refunds & returns, *.csv files and !notes.\n", True),
+    ("escaped-quote-in-flow", "metadata: [\"x\\\"]\"]\ndescription: Refunds & returns policy.\n", True),
+    ("doubled-single-quote-in-flow", "metadata: ['it''s ]', b]\ndescription: Refunds & returns policy.\n", True),
+    ("comment-after-flow", "metadata: {a: b} # {\ndescription: Refunds & returns policy.\n", True),
+    ("explicit-key-in-flow", "metadata: [? 'a, [b', c]\ndescription: Refunds & returns policy.\n", True),
+    # Accepted: shapes that leave nothing open, or latch without a later
+    # indicator.
+    ("block-scalar-text", "description: >\n  Refunds & returns policy.\n", True),
+    ("block-scalar-chomp-comment", "description: |- # kept as written\n  Refunds & returns policy.\n", True),
+    ("multiline-quote-text", "description: \"Refund\n  policy.\"\n", True),
+    ("plain-continuation", "description: Refund\n  policy & returns.\n", True),
+    ("crlf-header", "description: Refunds & returns policy.\r\n", True),
+    # Refused: "#" right after a flow indicator or a closing quote starts a
+    # comment for libyaml-based parsers, so the collection stays open.
+    ("flow-comment-after-open-bracket", "description: Refund policy.\nmetadata: [#]\n  a, &y b, *y]\n", False),
+    ("flow-comment-after-closed-quote", "description: Refund policy.\nmetadata: [\"x\"#]\n  , !custom v]\n", False),
+    ("flow-comment-then-python-tag", "description: Refund policy.\nmetadata: [#]\n  a, !!python/object/apply:os.system [fixture-only]]\n", False),
+    ("flow-comment-then-tag", "description: Refund policy.\nmetadata: [#]\n  a, !custom v]\n", False),
+    ("flow-comment-after-comma-tag", "description: Refund policy.\nmetadata: [a,#]\n  b, !custom v]\n", False),
+    ("flow-comment-after-comma-anchor", "description: Refund policy.\nmetadata: [a,#]\n  b, &a v]\n", False),
+    ("flow-comment-after-nested-close", "description: Refund policy.\nmetadata: [[a]#]\n  , !custom v]\n", False),
+    ("flow-comment-after-explicit-key", "description: Refund policy.\nmetadata: [?#]\n  , !custom v]\n", False),
+    ("flow-comment-in-mapping", "description: Refund policy.\nmetadata: {#}\n  k: &y v, j: *y}\n", False),
+    # Refused: a line of Unicode spaces inside an open flow is content.
+    ("unicode-space-line-in-flow", "description: Refund policy.\nmetadata: [\n  \U000000a0\n  \"a, [b\" ]\n  , !custom v]\n", False),
+    # Refused: only LF and CRLF end a header line.
+    ("flow-comment-split-by-u2028", "description: Refund policy.\nmetadata: [a, # note\U00002028  ]\n  b, &y c, *y]\n", False),
+    ("flow-comment-split-by-u2029", "description: Refund policy.\nmetadata: [a, # note\U00002029  ]\n  b, &y c, *y]\n", False),
+    ("flow-comment-split-by-u0085", "description: Refund policy.\nmetadata: [a, # note\U00000085  ]\n  b, &y c, *y]\n", False),
+    ("flow-comment-split-by-lone-cr", "description: Refund policy.\nmetadata: [a, # note\r  ]\n  b, &y c, *y]\n", False),
+    ("u2028-before-quoted-bracket", "description: Refund policy.\nmetadata: [\U00002028  \"a, [b\" ]\n  , !custom v]\n", False),
+    ("alias-after-lone-cr", "description: Refund policy.\r*a\n", False),
+    # Refused: block scalar and multi-line quoted text never closes a later
+    # line's collection.
+    ("block-scalar-then-flow", "description: >\n  ['docs\nmetadata: [a, 'x]\n  y', &a v]\n", False),
+    ("indented-block-scalar-then-flow", "description: Refund policy.\nmetadata:\n  notes: |\n    ['docs\n  k: [a, 'x]\n    y', &a v]\n", False),
+    ("multiline-quote-then-flow", "description: \"Refund\n  ['docs\"\nmetadata: [a, 'x]\n  y', &a v]\n", False),
+    ("block-scalar-indentation-indicator", "description: >2\n  Refunds & returns policy.\n", False),
+    ("multiline-quote-then-text", "description: \"Refund\n  policy.\"\nmetadata:\n  team: Sales & Marketing\n", False),
+    # Refused: a spaced "?" or ":" after plain text is unsure.
+    ("spaced-question-mid-plain-anchor", "description: Refund policy.\nmetadata: [a ? 'x, [b', y]\n  , &a v, *a]\n", False),
+    ("spaced-question-mid-plain-tag", "description: Refund policy.\nmetadata: [a ? 'x, [b', y]\n  , !custom v]\n", False),
+    ("spaced-colon-mid-plain", "description: Refund policy.\nmetadata: [a: 'x, [b', y]\n  , !custom v]\n", False),
+    ("quoted-value-of-plain-key", "metadata: {team: \"}\", files: ['[x']}\ndescription: Refunds & returns policy.\n", False),
+    # Refused: escapes, doubled quotes, comments and stray closes.
+    ("escaped-quote-keeps-flow-open", "description: Refund policy.\nmetadata: [\"a\\\"]\n  \", &b c]\n", False),
+    ("escaped-quote-after-plain-key", "description: Refund policy.\nmetadata: {a: \"x\\\"}\",\n  b: y, &c v}\n", False),
+    ("escaped-quote-unclosed", "metadata: {a: \"x\\\"}\ndescription: Refunds & returns policy.\n", False),
+    ("doubled-single-quote-open-flow", "description: Refund policy.\nmetadata: ['it''s ]',\n  b, &a v]\n", False),
+    ("bracket-in-flow-comment-anchor", "description: Refund policy.\nmetadata: [a, # ]\n  b, &a v]\n", False),
+    ("bracket-in-flow-comment-tag", "description: Refund policy.\nmetadata: [a, # ]\n  b, !custom v]\n", False),
+    ("stray-close", "metadata: [a]]\ndescription: Refunds & returns policy.\n", False),
+    ("comment-line-in-quoted-flow", "description: Refund policy.\nmetadata: ['a\n  # b', [ 'c\n  ', ]\n  , !custom v]\n", False),
+    ("comment-after-adjacent-colon-quote", "description: Refund policy.\nmetadata: {\"team\":\"sales\"}\n# Sales & Marketing\n", False),
+    ("comment-line-in-multiline-flow", "description: Refund policy.\nmetadata: {\n  # Sales & Marketing\n  team: sales}\n", False),
+    # Refused: a key may start with a Unicode space.
+    ("nbsp-key-python-tag", "description: Refund policy.\nmetadata:\n  \U000000a0k: !!python/object/apply:os.system [fixture-only]\n", False),
+    ("nbsp-key-anchor-alias", "description: Refund policy.\nmetadata:\n  \U000000a0a: &x v\n  \U000000a0b: *x\n", False),
+    ("nbsp-key-flow-alias", "description: Refund policy.\nmetadata:\n  \U000000a0k: [*a]\n", False),
+]
+
+
+@pytest.mark.parametrize(
+    "header,accepted",
+    [(header, accepted) for _, header, accepted in FRONTMATTER_VECTORS],
+    ids=[name for name, _, _ in FRONTMATTER_VECTORS],
+)
+def test_frontmatter_vectors_match_the_cli(header, accepted):
+    raw = ("---\nname: refunds\n" + header + "---\nApproved refunds only.\n").encode()
+    if accepted:
+        check_skill_frontmatter(raw)
+        return
+    with pytest.raises(InstallationError, match="Advanced YAML") as failure:
+        check_skill_frontmatter(raw)
+    assert failure.value.code == "runtime_incompatible"
+    assert failure.value.exit_code == 7
+
+
+def test_frontmatter_vectors_against_pyyaml():
+    """PyYAML (a dev dependency) reads the shared vectors independently.
+
+    Wherever it reads an anchor, an alias or an explicit tag, the checker
+    refuses the header. Vectors it cannot read prove nothing either way.
+    """
+    yaml = pytest.importorskip("yaml")
+    read, accepted = 0, []
+    for name, header, _ in FRONTMATTER_VECTORS:
+        try:
+            events = list(yaml.parse("name: refunds\n" + header))
+        except yaml.YAMLError:
+            continue
+        if not any(
+            isinstance(event, yaml.AliasEvent)
+            or getattr(event, "anchor", None) is not None
+            or (isinstance(event, yaml.NodeEvent) and getattr(event, "tag", None) is not None)
+            for event in events
+        ):
+            continue
+        read += 1
+        raw = ("---\nname: refunds\n" + header + "---\nApproved refunds only.\n").encode()
+        try:
+            check_skill_frontmatter(raw)
+        except InstallationError as error:
+            if "Advanced YAML" not in str(error):
+                accepted.append(name)
+        else:
+            accepted.append(name)
+    assert read, "PyYAML read no anchor, alias or tag in any vector, so nothing was compared"
+    assert accepted == [], "PyYAML reads an anchor, alias or tag in these accepted headers"
 
 
 @pytest.mark.parametrize("profile", ["codex", "claude-code"])

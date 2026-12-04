@@ -118,35 +118,214 @@ def check_supporting_path(path: str) -> None:
         )
 
 
+def _header_nodes(line: str) -> tuple[str, ...]:
+    """Text where a YAML node can open on one frontmatter line.
+
+    Anchors (&), aliases (*) and tags (!) are syntax only where a node opens:
+    the line content after block indicators ("- ", "? ", ": ") and a mapping
+    value. Elsewhere in a plain or quoted scalar they are ordinary text.
+    Only space and tab are YAML whitespace: a plain key may start with any
+    other character, including a Unicode space such as U+00A0 or U+3000.
+    """
+    content = re.sub(r"^ *(?:[-?:](?: +|$))*", "", line)
+    key = re.match(
+        r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^ \t#&*!\[{][^\n]*?) *:(?: +|$)""",
+        content,
+    )
+    return (content, content[key.end() :]) if key else (content,)
+
+
+# What may follow a complete node on its line: spaces, then nothing or a
+# comment after a space.
+_TRAILER = re.compile(r"(?: +#.*| *)")
+# The only block scalar header followed: "|" or ">" with an optional chomping
+# indicator and no indentation indicator.
+_BLOCK_SCALAR = re.compile(r"[|>][+-]?(?: +#.*| *)")
+
+
+def _quote_end(text: str) -> int:
+    """Length of the quoted scalar that opens text, or -1 when it does not close on this line.
+
+    text[0] is the quote. In double quotes a backslash escapes the next
+    character; in single quotes '' is a quote. It matches the futureagi CLI's
+    quoteEnd.
+    """
+    quote = text[0]
+    i = 1
+    while i < len(text):
+        c = text[i]
+        if quote == '"' and c == "\\":
+            i += 1
+        elif quote == "'" and c == "'" and text[i + 1 : i + 2] == "'":
+            i += 1
+        elif c == quote:
+            return i + 1
+        i += 1
+    return -1
+
+
+# Where _flow_closes stands between two characters of a flow collection.
+_FLOW_NODE_START = 0  # after "[", "{" or ",", or a spaced "?" or ":" there: a quote opens a quoted scalar
+_FLOW_PLAIN = 1  # inside a plain scalar: a quote is text
+_FLOW_AFTER_NODE = 2  # after a quoted scalar or a nested collection closed
+_FLOW_UNSURE = 3  # after a ":" or "?" that YAML parsers may read differently
+
+
+def _flow_closes(text: str) -> bool:
+    """Whether the flow collection that opens at text[0] closes on this line in a simple form.
+
+    The checker follows the form exactly, and nothing may come after the
+    collection but spaces and a comment. Only these steps are followed:
+    brackets that nest and match; a comma; a quoted scalar that opens where a
+    node starts and closes on this line; a quote inside a plain scalar
+    (text); a spaced "?" or ":" where a node starts; and a spaced ":" after a
+    quoted scalar or a nested collection. A ":" or "?" anywhere else,
+    including a spaced one after plain text, is unsure, and a quote after it
+    does not close. Any "#" inside the collection, a tab, or text right after
+    a quoted scalar or a nested collection does not close either. It matches
+    the futureagi CLI's flowCloses.
+    """
+    stack: list[str] = []
+    at = _FLOW_NODE_START
+    i = 0
+    while i < len(text):
+        if i > 0 and not stack:
+            return _TRAILER.fullmatch(text[i:]) is not None
+        c = text[i]
+        if c in "[{":
+            stack.append(c)
+            at = _FLOW_NODE_START
+        elif c in "]}":
+            if not stack or (c == "]") != (stack[-1] == "["):
+                return False
+            stack.pop()
+            at = _FLOW_AFTER_NODE
+        elif c == ",":
+            at = _FLOW_NODE_START
+        elif c in "\"'":
+            if at == _FLOW_NODE_START:
+                n = _quote_end(text[i:])
+                if n < 0:
+                    return False
+                i += n - 1
+                at = _FLOW_AFTER_NODE
+            elif at != _FLOW_PLAIN:
+                return False
+        elif c in ":?":
+            spaced = text[i + 1 : i + 2] == " "
+            if spaced and (
+                at == _FLOW_NODE_START or (c == ":" and at == _FLOW_AFTER_NODE)
+            ):
+                at = _FLOW_NODE_START
+            else:
+                at = _FLOW_UNSURE
+        elif c == " ":
+            pass
+        elif c in "#\t":
+            return False
+        else:
+            if at == _FLOW_AFTER_NODE:
+                return False
+            at = _FLOW_PLAIN
+        i += 1
+    return not stack
+
+
+def _line_latches(nodes: tuple[str, ...]) -> bool:
+    """Whether a header line may leave YAML state that later lines depend on and the checker does not follow.
+
+    That is a flow collection that does not close by _flow_closes, a quoted
+    scalar that does not close on the line (or, as the last node, has more
+    than a comment after it), or a block scalar header other than
+    _BLOCK_SCALAR. A block scalar's body is checked line by line like any
+    other line, so it can only latch, never unlatch. It matches the futureagi
+    CLI's lineLatches.
+    """
+    for i, node in enumerate(nodes):
+        if not node:
+            continue
+        if node[0] in "[{":
+            if not _flow_closes(node):
+                return True
+        elif node[0] in "\"'":
+            n = _quote_end(node)
+            last = i == len(nodes) - 1
+            if n < 0 or (last and _TRAILER.fullmatch(node[n:]) is None):
+                return True
+        elif node[0] in "|>":
+            if _BLOCK_SCALAR.fullmatch(node) is None:
+                return True
+    return False
+
+
 def check_skill_frontmatter(raw: bytes) -> None:
     """Conservative portable subset; unknown YAML/control semantics fail closed.
 
     This is not a general YAML rewriter. Quoted keys, aliases, tags, merge keys,
     flow mappings and host extensions need separate qualification, not a guess.
+    On a line where a flow collection opens, and on every line after the header
+    latches (_line_latches), any &, * or ! after whitespace or a flow indicator
+    is refused. Only LF and CRLF may end a line of the header.
+
+    The only state carried from one line to the next is the latch, and it is
+    never cleared. Each line is checked on its own; a line leaves the header
+    unlatched only when _line_latches finds nothing it does not follow, so no
+    line can end an earlier line's flow collection or quoted scalar. Once
+    latched, every later line gets the check a line inside a flow collection
+    gets. It matches the futureagi CLI's checkFrontmatter.
     """
+    advanced = InstallationError(
+        "runtime_incompatible",
+        "Advanced YAML/control semantics are not qualified for installation.",
+        7,
+    )
     text = raw.decode("utf-8")
     lines = text.splitlines()
+    breaks = [
+        part[len(line) :]
+        for part, line in zip(text.splitlines(keepends=True), lines)
+    ]
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
         raise InstallationError(
             "runtime_incompatible", "A skill lacks portable frontmatter.", 7
         )
-    header = lines[1 : lines[1:].index("---") + 1]
+    end = lines[1:].index("---")
+    # A lone CR, U+0085, U+2028 or U+2029 ends a line for some YAML parsers and
+    # not for others, and for a host that splits frontmatter at LF only it may
+    # not end the delimiter line either.
+    if any(b not in ("\n", "\r\n", "") for b in breaks[: end + 2]):
+        raise advanced
+    header = lines[1 : end + 1]
     if len("\n".join(header).encode()) > 16384:
         raise InstallationError(
             "runtime_incompatible", "Skill frontmatter exceeds its limit.", 7
         )
     allowed = {"name", "description", "license", "compatibility", "metadata"}
     seen: set[str] = set()
+    latched = False
     for line in header:
-        if not line.strip() or line.lstrip().startswith("#"):
+        # A line of spaces and tabs is blank. A line of other Unicode spaces is
+        # content to YAML; it has no indicator, so it is skipped only before
+        # the header latches.
+        if not line.strip(" \t") or (not latched and not line.strip()):
             continue
-        if "\t" in line or re.search(r"(^|\s)[&*!]|<<\s*:", line):
-            raise InstallationError(
-                "runtime_incompatible",
-                "Advanced YAML/control semantics are not qualified for installation.",
-                7,
-            )
-        if line.startswith(" "):
+        # Only space and tab separate a comment: after a Unicode space, "#"
+        # starts a plain scalar that YAML can read as a key. After the header
+        # latches a "#" line is still checked, as it may be quoted text.
+        comment = line.lstrip(" \t").startswith("#")
+        if comment and not latched:
+            continue
+        nodes = _header_nodes(line)
+        flow = any(node.startswith(("[", "{")) for node in nodes)
+        if (
+            "\t" in line
+            or re.search(r"<<\s*:", line)
+            or any(node.startswith(("&", "*", "!")) for node in nodes)
+            or ((latched or flow) and re.search(r"(^|[\s\[{,:?])[&*!]", line))
+        ):
+            raise advanced
+        latched = latched or _line_latches(nodes)
+        if comment or line.startswith(" "):
             continue
         match = re.fullmatch(r"([a-z][a-z-]*):(?:\s.*)?", line)
         if match is None or match[1] not in allowed or match[1] in seen:
