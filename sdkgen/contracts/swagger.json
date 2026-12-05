@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
-      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
-      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "backend_commit": "807f85d9ece9ccd0da3fca04d88580358051d7b8",
+      "openapi_sha256": "0dbc29dd787c24028188952d88c6f8ae1e4533f24702aae044a0f22207d95410",
+      "mcp_sha256": "71a92b5f64ad29e1d207676f21e7b2e2b4b8578b4515630422bf71c74c472a68",
       "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
-      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
-      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "backend_commit": "807f85d9ece9ccd0da3fca04d88580358051d7b8",
+      "openapi_sha256": "0dbc29dd787c24028188952d88c6f8ae1e4533f24702aae044a0f22207d95410",
+      "mcp_sha256": "71a92b5f64ad29e1d207676f21e7b2e2b4b8578b4515630422bf71c74c472a68",
       "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "b83e5c731e2e801ba0776f2cdedb952a44382e4c",
-      "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b",
-      "mcp_sha256": "36ae47c7d310577a4fe428c9df5cdc12011fc5d3e7491a8504c873a443f62390",
+      "backend_commit": "807f85d9ece9ccd0da3fca04d88580358051d7b8",
+      "openapi_sha256": "0dbc29dd787c24028188952d88c6f8ae1e4533f24702aae044a0f22207d95410",
+      "mcp_sha256": "71a92b5f64ad29e1d207676f21e7b2e2b4b8578b4515630422bf71c74c472a68",
       "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
       "tools": [
         "get_agent_context",
@@ -108,8 +108,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "a3e9e0d2f9ef95a60a4135b77fc77dd4123e7114",
-      "slice_sha256": "bd9b21998535d199252d36f04181eaa378dc336ee57ff2a5a621a3bc6c16bb8c",
+      "sdk_commit": "216dc042abe5d2611e5341486777408e62b4040b",
+      "slice_sha256": "c8740866b7da639e74f5ce7b781062bbd3b3294f304ca1ac8cc7ee3a0b7590c2",
       "openapi_sha256": "7e51399a6f2372e0baac42fb438d7fc32104f969095e51ee0051b53ced60336b"
     }
   },
@@ -12105,12 +12105,20 @@
       "parameters": [],
       "get": {
         "operationId": "simulate_api_agent-fix-runs_list",
-        "description": "A user's epochs: an environment's, or without ``environment_id``, those\nof every environment in the workspace; newest first.",
+        "description": "A user's epochs: an environment's, an agent's, or those of every\nenvironment in the workspace; newest first.",
         "parameters": [
           {
             "name": "environment_id",
             "in": "query",
             "description": "The environment whose epochs to list; left out, the epochs of every environment in the workspace.",
+            "required": false,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "agent_definition_id",
+            "in": "query",
+            "description": "The agent whose epochs to list; left out, the epochs of every agent in the workspace.",
             "required": false,
             "type": "string",
             "format": "uuid"
