@@ -154,6 +154,9 @@ _TRAILER = re.compile(r"(?: +#.*| *)")
 # The only block scalar header followed: "|" or ">" with an optional chomping
 # indicator and no indentation indicator.
 _BLOCK_SCALAR = re.compile(r"[|>][+-]?(?: +#.*| *)")
+# "<<" that is a merge key where a key can open: at the end of a line, or
+# before a flow indicator or a comment (see check_skill_frontmatter).
+_BARE_MERGE_KEY = re.compile(r"<<\s*(?:$|[,\]}#])")
 
 
 def _quote_end(text: str) -> int:
@@ -316,6 +319,9 @@ def check_skill_frontmatter(raw: bytes) -> None:
     allowed = {"name", "description", "license", "compatibility", "metadata"}
     seen: set[str] = set()
     latched = False
+    # The column of the key whose value is a block scalar header or a plain
+    # scalar, while the lines after it may continue that value; -1 otherwise.
+    scalar_col = -1
     for line in header:
         # A line of spaces and tabs is blank. A line of other Unicode spaces is
         # content to YAML; it has no indicator, so it is skipped only before
@@ -330,17 +336,40 @@ def check_skill_frontmatter(raw: bytes) -> None:
             continue
         nodes = _header_nodes(line)
         flow = any(node.startswith(("[", "{")) for node in nodes)
+        # "<<" before a ":" is a merge key anywhere on a line. Where a key can
+        # open, "<<" is also one at the end of a line (an explicit "? <<" key,
+        # or a key whose ":" is on a later line) or before a flow indicator or
+        # a comment: at the start of the line content after block indicators,
+        # unless the line is a block scalar body line or a plain scalar's
+        # continuation line, and anywhere on a line in a flow collection or
+        # after the header latches. In plain text elsewhere, such as "Shift
+        # with <<, >> and mask.", it is not a key. It matches the futureagi
+        # CLI's mergeKey and bareMergeKey.
+        # A line indented deeper than the key of a block scalar header or a
+        # plain value is scalar text, where "<<" cannot open a key.
+        in_scalar = scalar_col >= 0 and len(line) - len(line.lstrip(" ")) > scalar_col
+        merge = (
+            re.search(r"<<\s*:", line)
+            or (not in_scalar and _BARE_MERGE_KEY.match(nodes[0]))
+            or ((latched or flow) and _BARE_MERGE_KEY.search(line))
+        )
         if (
             "\t" in line
-            or re.search(r"<<\s*:", line)
+            or merge
             or any(node.startswith(("&", "*", "!")) for node in nodes)
             or ((latched or flow) and re.search(r"(^|[\s\[{,:?])[&*!]", line))
         ):
             raise advanced
+        if not in_scalar:
+            scalar_col = -1
+            value = nodes[-1]
+            if len(nodes) == 2 and value and value[0] not in "\"'[{#":
+                scalar_col = len(line) - len(nodes[0])
         latched = latched or _line_latches(nodes)
         if comment or line.startswith(" "):
             continue
-        match = re.fullmatch(r"([a-z][a-z-]*):(?:\s.*)?", line)
+        # Only a space separates a value from its key: YAML reads no other.
+        match = re.fullmatch(r"([a-z][a-z-]*):(?: .*)?", line)
         if match is None or match[1] not in allowed or match[1] in seen:
             raise InstallationError(
                 "runtime_incompatible",

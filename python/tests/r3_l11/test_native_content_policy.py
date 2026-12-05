@@ -440,20 +440,73 @@ FRONTMATTER_VECTORS = [
     ("nbsp-key-python-tag", "description: Refund policy.\nmetadata:\n  \U000000a0k: !!python/object/apply:os.system [fixture-only]\n", False),
     ("nbsp-key-anchor-alias", "description: Refund policy.\nmetadata:\n  \U000000a0a: &x v\n  \U000000a0b: *x\n", False),
     ("nbsp-key-flow-alias", "description: Refund policy.\nmetadata:\n  \U000000a0k: [*a]\n", False),
+    # Refused: only a space separates a top-level value from its key.
+    ("nbsp-after-key-colon", "description:\U000000a0Refund policy.\n", False),
+    ("ideographic-space-after-key-colon", "description:\U00003000Refund policy.\n", False),
+    # Refused: merge keys, with no alias to refuse instead.
+    ("merge-key-block", "description: Refund policy.\nmetadata:\n  <<: {a: 1}\n", False),
+    ("merge-key-flow", "description: Refund policy.\nmetadata: {<<: {a: b}}\n", False),
+    ("merge-key-explicit-top-level", "description: Refund policy.\n? <<\n: x\n", False),
+    ("merge-key-explicit-nested", "description: Refund policy.\nmetadata:\n  ? <<\n  : {a: 1}\n", False),
+    ("merge-key-explicit-comment", "description: Refund policy.\nmetadata:\n  ? << # note\n  : {a: 1}\n", False),
+    ("merge-key-explicit-in-flow", "description: Refund policy.\nmetadata: {? <<\n  : {a: b}}\n", False),
+    ("merge-key-explicit-in-flow-comma", "description: Refund policy.\nmetadata: {? <<, a: b}\n", False),
+    ("merge-key-explicit-flow-close", "description: Refund policy.\nmetadata: {a: b, ? <<}\n", False),
+    ("merge-key-explicit-seq-close", "description: Refund policy.\nmetadata: [? <<]\n", False),
+    ("merge-key-explicit-latched", "description: Refund policy.\nmetadata: {a: b,\n  c: d, ? <<\n  : {x: y}}\n", False),
+    ("merge-key-colon-in-block-scalar", "description: >\n  <<: {a: b}\n", False),
+    ("merge-key-explicit-after-plain-scalar", "description: Bitwise operators\n? <<\n: {a: b}\n", False),
+    ("merge-key-explicit-after-block-scalar", "description: >\n  shift bits.\nmetadata:\n  ? <<\n  : {a: b}\n", False),
+    ("merge-key-explicit-after-nested-plain-value", "description: Refund policy.\nmetadata:\n  team: sales\n  ? <<\n  : {a: 1}\n", False),
+    ("merge-key-explicit-after-sequence-item-key", "description: Refund policy.\nmetadata:\n  - team: sales\n    ? <<\n    : {a: 1}\n", False),
+    ("merge-key-explicit-after-comment-value", "description: Refund policy.\nmetadata: # note\n  ? <<\n  : {a: 1}\n", False),
+    ("merge-key-explicit-latched-deeper-line", "description: Refund policy.\nmetadata: {a: b,\n  c: d,\n    ? <<\n    : {x: y}}\n", False),
+    # Accepted: "<<" in prose, where it cannot be a key.
+    ("shift-operator-in-prose", "description: Use << to shift bits.\n", True),
+    ("shift-operators-before-comma", "description: Shift with <<, >> and mask.\n", True),
+    ("shift-operator-at-line-end", "description: Left shift is <<\n", True),
+    ("shift-operators-in-block-scalar", "description: >\n  <<, >> and >>> shift bits.\n", True),
+    ("shift-operators-in-plain-continuation", "description: Bitwise operators\n  <<, >> and >>>.\n", True),
+    # Refused: each line break other than LF and CRLF, inside the header and
+    # at the end of the closing "---" line.
+    ("header-break-vt", "description: Refund policy.\vmetadata:\n  team: sales\n", False),
+    ("header-break-ff", "description: Refund policy.\fmetadata:\n  team: sales\n", False),
+    ("header-break-x1c", "description: Refund policy.\x1cmetadata:\n  team: sales\n", False),
+    ("header-break-x1d", "description: Refund policy.\x1dmetadata:\n  team: sales\n", False),
+    ("header-break-x1e", "description: Refund policy.\x1emetadata:\n  team: sales\n", False),
+    ("header-break-lone-cr", "description: Refund policy.\rmetadata:\n  team: sales\n", False),
+    ("header-break-u0085", "description: Refund policy.\U00000085metadata:\n  team: sales\n", False),
+    ("header-break-u2028", "description: Refund policy.\U00002028metadata:\n  team: sales\n", False),
+    ("header-break-u2029", "description: Refund policy.\U00002029metadata:\n  team: sales\n", False),
+    ("delimiter-break-vt", "description: Refund policy.\n---\vmetadata: x\n", False),
+    ("delimiter-break-ff", "description: Refund policy.\n---\fmetadata: x\n", False),
+    ("delimiter-break-x1c", "description: Refund policy.\n---\x1cmetadata: x\n", False),
+    ("delimiter-break-x1d", "description: Refund policy.\n---\x1dmetadata: x\n", False),
+    ("delimiter-break-x1e", "description: Refund policy.\n---\x1emetadata: x\n", False),
+    ("delimiter-break-lone-cr", "description: Refund policy.\n---\rmetadata: x\n", False),
+    ("delimiter-break-u0085", "description: Refund policy.\n---\U00000085metadata: x\n", False),
+    ("delimiter-break-u2028", "description: Refund policy.\n---\U00002028metadata: x\n", False),
+    ("delimiter-break-u2029", "description: Refund policy.\n---\U00002029metadata: x\n", False),
 ]
+
+# The refused FRONTMATTER_VECTORS whose refusal is the nonportable-key one
+# rather than advanced YAML. The CLI test keeps the same set
+# (nonportableKeyVectors).
+NONPORTABLE_KEY_VECTORS = {"nbsp-after-key-colon", "ideographic-space-after-key-colon"}
 
 
 @pytest.mark.parametrize(
-    "header,accepted",
-    [(header, accepted) for _, header, accepted in FRONTMATTER_VECTORS],
+    "name,header,accepted",
+    FRONTMATTER_VECTORS,
     ids=[name for name, _, _ in FRONTMATTER_VECTORS],
 )
-def test_frontmatter_vectors_match_the_cli(header, accepted):
+def test_frontmatter_vectors_match_the_cli(name, header, accepted):
     raw = ("---\nname: refunds\n" + header + "---\nApproved refunds only.\n").encode()
     if accepted:
         check_skill_frontmatter(raw)
         return
-    with pytest.raises(InstallationError, match="Advanced YAML") as failure:
+    want = "nonportable" if name in NONPORTABLE_KEY_VECTORS else "Advanced YAML"
+    with pytest.raises(InstallationError, match=want) as failure:
         check_skill_frontmatter(raw)
     assert failure.value.code == "runtime_incompatible"
     assert failure.value.exit_code == 7
