@@ -224,7 +224,14 @@ class Stream:
         content_type = response.headers.get("content-type", "")
         if "application/json" in content_type:
             self._is_cache_hit = True
-            body = _json.loads(response.read())
+            try:
+                body = _json.loads(response.read())
+            except Exception as e:
+                self._error = e
+                # A cleanup failure must not mask the read or decode error.
+                with contextlib.suppress(Exception):
+                    self.close()
+                raise
             self._iterator: Iterator[ChatCompletionChunk] = self._cache_hit_iterator(body)
         else:
             parser = SSEParser(response.iter_bytes())
@@ -293,6 +300,9 @@ class Stream:
         """Convert a JSON cache-hit response into a single chunk."""
         try:
             yield self._note(self._cache_hit_chunk(body))
+        except Exception as e:
+            self._error = e
+            raise
         finally:
             self.close()
 
@@ -446,6 +456,9 @@ class AsyncStream:
         try:
             body = _json.loads(await self._response.aread())
             yield self._note(self._cache_hit_chunk(body))
+        except Exception as e:
+            self._error = e
+            raise
         finally:
             await self.aclose()
 
