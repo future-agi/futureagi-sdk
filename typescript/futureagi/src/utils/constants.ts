@@ -37,7 +37,10 @@ export function get_base_url(): string {
 }
 
 // Session settings
-export const DEFAULT_TIMEOUT = 200;
+/** Default request timeout in milliseconds: 200 seconds, matching the Python SDK's 200 s default. */
+export const DEFAULT_TIMEOUT_MS = 200_000;
+/** Default request timeout in milliseconds (same as {@link DEFAULT_TIMEOUT_MS}). */
+export const DEFAULT_TIMEOUT = DEFAULT_TIMEOUT_MS;
 export const DEFAULT_MAX_WORKERS = 8;
 export const DEFAULT_MAX_QUEUE = 5000;
 export const PAGE_SIZE = 100;

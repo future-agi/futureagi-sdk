@@ -15,6 +15,7 @@ interface RequestConfig {
     files?: Record<string, any>;
     data?: Record<string, any>;
     json?: Record<string, any>;
+    /** Request timeout in milliseconds; overrides the client's default for this call. */
     timeout?: number;
     retry_attempts?: number;
     retry_delay?: number;
