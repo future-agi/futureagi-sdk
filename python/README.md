@@ -276,7 +276,9 @@ print(compiled)
 **A/B Testing Example:**
 
 ```python
-import OpenAI from "openai"
+import random
+
+from openai import OpenAI  # pip install openai
 from fi.prompt import Prompt
 
 # Fetch different variants
@@ -284,7 +286,6 @@ variant_a = await Prompt.getTemplateByName("customer_support", label="variant-a"
 variant_b = await Prompt.getTemplateByName("customer_support", label="variant-b")
 
 # Randomly select and use
-import random
 selected = random.choice([variant_a, variant_b])
 client = Prompt(selected)
 compiled = client.compile({"customer_name": "Alice", "issue_type": "refund"})
