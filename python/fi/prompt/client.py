@@ -10,7 +10,7 @@ from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
-from fi.utils.errors import TemplateNotFound
+from fi.utils.errors import PromptLabelAssignmentFailed, TemplateNotFound
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
 from fi.prompt.cache import prompt_cache
@@ -558,15 +558,21 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         """Fetch template version history"""
         logger.info(f"Fetching template version history for {self.template.name}")
 
-        response = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_version_history.value,
-                params={"template_id": self.template.id},
+        # The history is paginated; read every page so no version is missed.
+        results = []
+        for page in range(1, 1001):
+            # The handler checks the status, so an error page raises instead of ending the walk.
+            data = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=self._base_url + "/" + Routes.get_template_version_history.value,
+                    params={"template_id": self.template.id, "page": page},
+                ),
+                response_handler=SimpleJsonResponseHandler,
             )
-        )
-
-        results = response.json().get("results", [])
+            results.extend(data.get("results", []))
+            if not data.get("next"):
+                break
         if not results:
             raise ValueError(f"No template found with name: {self.template.name}")
 
@@ -591,10 +597,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     def _current_version_is_draft(self) -> bool:
         """Check backend state to know if the current version is still draft."""
-        history = self._fetch_template_version_history()
-        for entry in history:
-            if entry.get("template_version") == self.template.version:
-                return bool(entry.get("is_draft"))
+        # One filtered lookup (server-side ``template_version``), not a walk of the whole history.
+        entry = self._find_version_entry(str(self.template.id), str(self.template.version))
+        if entry is not None:
+            return bool(entry.get("is_draft"))
         # If not found assume draft (conservative)
         return True
 
@@ -785,11 +791,13 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Perform label assignment after successful commit if requested
         label_to_assign = label or self._pending_label
+        label_failure: Optional[PromptLabelAssignmentFailed] = None
         if label_to_assign is not None and self.template and self.template.id and self.template.version:
             try:
                 self._assign_label_by_name(label_to_assign)
             except Exception as exc:
                 logger.error("Failed to assign label '%s' to version %s after commit: %s", label_to_assign, self.template.version, exc)
+                label_failure = PromptLabelAssignmentFailed(label_to_assign, self.template.version, cause=exc)
             finally:
                 # Clear pending label regardless of success
                 self._pending_label = None
@@ -797,6 +805,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         # After successful commit we refresh status info using history
         if not self._current_version_is_draft():
             self.template.status = "committed"
+        if label_failure is not None:
+            # The commit went through; do not report plain success while the label is missing.
+            raise label_failure
         return True
 
     def create_new_version(
@@ -820,11 +831,34 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             self._apply_template_updates(template)
 
         # If the current version is still in draft (backend-checked), commit it first.
+        label_failure: Optional[PromptLabelAssignmentFailed] = None
         if self._current_version_is_draft():
-            self.commit_current_version(message=commit_message, set_default=set_default, label=label)
+            try:
+                self.commit_current_version(message=commit_message, set_default=set_default, label=label)
+            except PromptLabelAssignmentFailed as exc:
+                # The commit went through; keep going so the next draft is still opened.
+                label_failure = exc
 
         # Now create a fresh draft version
-        self._create_new_draft()
+        try:
+            self._create_new_draft()
+        except Exception as draft_exc:
+            if label_failure is None:
+                raise
+            # Keep the label failure visible: raise it, chained from the draft error.
+            raise PromptLabelAssignmentFailed(
+                label_failure.label,
+                label_failure.version,
+                cause=label_failure.__cause__,
+                draft_error=draft_exc,
+            ) from draft_exc
+        if label_failure is not None:
+            raise PromptLabelAssignmentFailed(
+                label_failure.label,
+                label_failure.version,
+                cause=label_failure.__cause__,
+                new_draft_open=True,
+            )
         return self
 
     # ------------------------------------------------------------------

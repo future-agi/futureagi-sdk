@@ -2,9 +2,12 @@ from typing import Dict, Optional
 
 from fi.api.auth import APIKeyAuth
 from fi.api.types import HttpMethod, RequestConfig
-from fi.utils.errors import SDKException
+from fi.utils.errors import PromptLabelNotFound, SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+
+# Upper bound on pages read in one lookup, so a server that never ends its ``next`` chain cannot loop forever.
+_MAX_PAGES = 1000
 
 
 class LabelManagementMixin:
@@ -25,15 +28,81 @@ class LabelManagementMixin:
         )
         return response
 
+    def _iter_label_pages(self):
+        """Yield label rows page by page until the API reports no ``next`` page."""
+        url = self._base_url + "/" + Routes.prompt_labels.value
+        for page in range(1, _MAX_PAGES + 1):
+            data = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=url,
+                    params={"page": page},
+                ),
+                response_handler=self._get_simple_json_response_handler(),
+            )
+            if isinstance(data, list):
+                yield from data
+                return
+            if not isinstance(data, dict):
+                return
+            items = data.get("results")
+            if not isinstance(items, list):
+                return
+            yield from items
+            if not data.get("next"):
+                return
+
     def get_label_by_name(self, name: str) -> Optional[Dict]:
-        """Fetch a label by case-insensitive name from list_labels() result."""
-        data = self.list_labels()
-        items = data.get("results") if isinstance(data, dict) else data
-        if not isinstance(items, list):
-            return None
-        for item in items:
+        """Fetch a label by case-insensitive name, reading every page of the label list."""
+        for item in self._iter_label_pages():
             if str(item.get("name", "")).lower() == name.lower():
                 return item
+        return None
+
+    def _resolve_template_id_by_name(self, template_name: str) -> str:
+        """Resolve a template id by exact name, reading every page of the search results."""
+        url = self._base_url + "/" + Routes.get_template_id_by_name.value
+        for page in range(1, _MAX_PAGES + 1):
+            # The handler checks the status, so an error page raises instead of ending the walk.
+            data = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=url,
+                    params={"search": template_name, "page": page},
+                ),
+                response_handler=self._get_simple_json_response_handler(),
+            )
+            for item in data.get("results", []):
+                if item["name"] == template_name:
+                    return str(item["id"])
+            if not data.get("next"):
+                break
+        raise PromptLabelNotFound("template", template_name, f"No template found with name: {template_name}")
+
+    def _find_version_entry(self, template_id: str, version: str) -> Optional[Dict]:
+        """Find a version's history row by name, filtering on the server and reading every page."""
+        url = self._base_url + "/" + Routes.get_template_version_history.value
+        for page in range(1, _MAX_PAGES + 1):
+            data = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=url,
+                    params={"template_id": template_id, "template_version": version, "page": page},
+                ),
+                response_handler=self._get_simple_json_response_handler(),
+            )
+            for entry in data.get("results", []):
+                if str(entry.get("template_version")) == version:
+                    return entry
+            if not data.get("next"):
+                break
+        return None
+
+    @staticmethod
+    def _entry_version_id(entry: Dict) -> Optional[str]:
+        for key in ("id", "version_id", "execution_id"):
+            if entry.get(key):
+                return str(entry[key])
         return None
 
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:
@@ -202,8 +271,10 @@ class LabelManagementMixin:
         """Internal: assign label by name to version."""
         label_id = self._get_label_id(name)
         if not label_id:
-            raise SDKException(f"Label '{name}' not found. Create it first, then assign.")
-        
+            raise PromptLabelNotFound(
+                "label", name, f"Label '{name}' not found. Create it first, then assign."
+            )
+
         tpl_id = str(self.template.id) if self.template and self.template.id else None
         ver = version or (self.template.version if self.template else None)
         if not tpl_id or not ver:
@@ -224,12 +295,14 @@ class LabelManagementMixin:
         # Get version_id
         version_id = self._get_version_id_by_name(version_name)
         if not version_id:
-            raise SDKException(f"Could not resolve version_id for version '{version_name}'")
-        
+            raise PromptLabelNotFound(
+                "version", version_name, f"Could not resolve version_id for version '{version_name}'"
+            )
+
         # Get label_id
         item = self.get_label_by_name(label_name)
         if not item or not item.get("id"):
-            raise SDKException(f"Label '{label_name}' not found")
+            raise PromptLabelNotFound("label", label_name, f"Label '{label_name}' not found")
         
         response = self.request(
             config=RequestConfig(
@@ -245,50 +318,24 @@ class LabelManagementMixin:
         """Internal: assign label to template/version using only names."""
         
         # 1) Resolve template_id
-        template_resp = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_id_by_name.value,
-                params={"search": template_name},
-            ),
-        )
-        # Extract template_id from response 
-        data = template_resp.json()
-        if "search=" in template_resp.url:
-            results = data.get("results", [])
-            for item in results:
-                if item["name"] == template_name:
-                    template_id = item["id"]
-                    break
-            else:
-                raise SDKException(f"No template found with name: {template_name}")
-        else:
-            template_id = str(data.get("id", ""))
+        template_id = self._resolve_template_id_by_name(template_name)
 
         # 2) Ensure version exists and is not draft
-        history_resp = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_version_history.value,
-                params={"template_id": template_id},
-            )
-        )
-        history = history_resp.json().get("results", [])
-        matched = None
-        for entry in history:
-            if str(entry.get("template_version")) == version:
-                matched = entry
-                break
+        matched = self._find_version_entry(template_id, version)
         if not matched:
-            raise SDKException(f"No version '{version}' found for template '{template_name}'")
+            raise PromptLabelNotFound(
+                "version", version, f"No version '{version}' found for template '{template_name}'"
+            )
         is_draft = matched.get("is_draft")
         if is_draft:
             raise SDKException("Cannot assign label to a draft version. Commit the version first.")
 
-        # 3) Resolve or create label_id
+        # 3) Resolve label_id
         label_id = self._get_label_id(label)
         if not label_id:
-            raise SDKException(f"Label '{label}' not found. Create it first, then assign.")
+            raise PromptLabelNotFound(
+                "label", label, f"Label '{label}' not found. Create it first, then assign."
+            )
 
         # 4) Assign
         resp = self.request(
@@ -305,50 +352,20 @@ class LabelManagementMixin:
         """Internal: remove label from template/version using only names."""
         
         # 1) Resolve template_id
-        template_resp = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_id_by_name.value,
-                params={"search": template_name},
-            ),
-        )
-        # Extract template_id from response 
-        data = template_resp.json()
-        if "search=" in template_resp.url:
-            results = data.get("results", [])
-            for item in results:
-                if item["name"] == template_name:
-                    template_id = item["id"]
-                    break
-            else:
-                raise SDKException(f"No template found with name: {template_name}")
-        else:
-            template_id = str(data.get("id", ""))
-        
+        template_id = self._resolve_template_id_by_name(template_name)
+
         # 2) Resolve version_id
-        history_resp = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_version_history.value,
-                params={"template_id": template_id},
-            )
-        )
-        history = history_resp.json().get("results", [])
-        version_id = None
-        for entry in history:
-            if str(entry.get("template_version")) == version:
-                for key in ("id", "version_id", "execution_id"):
-                    if entry.get(key):
-                        version_id = str(entry.get(key))
-                        break
-                break
+        entry = self._find_version_entry(template_id, version)
+        version_id = self._entry_version_id(entry) if entry else None
         if not version_id:
-            raise SDKException(f"No version '{version}' found for template '{template_name}'")
+            raise PromptLabelNotFound(
+                "version", version, f"No version '{version}' found for template '{template_name}'"
+            )
 
         # 3) Resolve label_id
         item = self.get_label_by_name(label)
         if not item or not item.get("id"):
-            raise SDKException(f"Label '{label}' not found")
+            raise PromptLabelNotFound("label", label, f"Label '{label}' not found")
 
         # 4) Remove
         resp = self.request(
@@ -363,14 +380,10 @@ class LabelManagementMixin:
 
     def _get_version_id_by_name(self, version_name: str) -> Optional[str]:
         """Lookup internal version_id by version name via history endpoint."""
-        history = self._fetch_template_version_history()
-        for entry in history:
-            if str(entry.get("template_version")) == version_name:
-                # Try common id keys
-                for key in ("id", "version_id", "execution_id"):
-                    if entry.get(key):
-                        return str(entry[key])
-        return None
+        if not self.template or not self.template.id:
+            raise ValueError("Template must be loaded")
+        entry = self._find_version_entry(str(self.template.id), version_name)
+        return self._entry_version_id(entry) if entry else None
 
     def _get_simple_json_response_handler(self):
         """Return the SimpleJsonResponseHandler class for use in requests."""

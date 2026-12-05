@@ -7,9 +7,10 @@ import {
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
-import { PromptLabels, setDefaultVersion as labelsSetDefaultVersion, getTemplateLabels as labelsGetTemplateLabels, assignLabelToTemplateVersion as labelsAssign, removeLabelFromTemplateVersion as labelsRemove } from './labels';
+import { PromptLabels, findVersionEntry, setDefaultVersion as labelsSetDefaultVersion, getTemplateLabels as labelsGetTemplateLabels, assignLabelToTemplateVersion as labelsAssign, removeLabelFromTemplateVersion as labelsRemove } from './labels';
 import {
   InvalidAuthError,
+  PromptLabelAssignmentFailed,
   SDKException,
   TemplateAlreadyExists,
   TemplateNotFound,
@@ -488,16 +489,22 @@ export class Prompt extends APIKeyAuth {
     if (!this.template || !this.template.id) {
       throw new SDKException('Template must be created before fetching history.');
     }
-    const res = (await this.request(
-      {
-        method: HttpMethod.GET,
-        url: `${this.baseUrl}/${Routes.get_template_version_history}`,
-        params: { template_id: this.template.id },
-        timeout: 60000, // 60 second timeout for history operations
-      } as RequestConfig,
-    )) as AxiosResponse;
-
-    return (res.data ?? res).results ?? [];
+    // The history is paginated; read every page so no version is missed.
+    const all: any[] = [];
+    for (let page = 1; page <= 1000; page += 1) {
+      const res = (await this.request(
+        {
+          method: HttpMethod.GET,
+          url: `${this.baseUrl}/${Routes.get_template_version_history}`,
+          params: { template_id: this.template.id, page },
+          timeout: 60000, // 60 second timeout for history operations
+        } as RequestConfig,
+      )) as AxiosResponse;
+      const data = (res.data ?? res) as any;
+      all.push(...(data.results ?? []));
+      if (!data.next) break;
+    }
+    return all;
   }
 
   /** Public: list full version history */
@@ -507,8 +514,18 @@ export class Prompt extends APIKeyAuth {
 
   /** Internal draft-status helper */
   private async _currentVersionIsDraft(): Promise<boolean> {
-    const history = await this._fetchTemplateVersionHistory();
-    return history.some((e) => e.template_version === this.template?.version && e.is_draft === true);
+    if (!this.template?.id || !this.template.version) {
+      throw new SDKException('Template must be created before fetching history.');
+    }
+    // One filtered lookup (server-side `template_version`), not a walk of the whole history.
+    const entry = await findVersionEntry(
+      (config) => this.request(config) as Promise<any>,
+      this.baseUrl,
+      String(this.template.id),
+      String(this.template.version),
+      60000, // same 60 second timeout the history read always had; the client default is far shorter
+    );
+    return entry?.is_draft === true;
   }
 
   /** Apply selected fields from another PromptTemplate to current */
@@ -601,17 +618,21 @@ export class Prompt extends APIKeyAuth {
 
     // If a label was queued during draft, assign it now post-commit
     const labelToAssign = label || this._pendingLabel;
+    let labelFailure: PromptLabelAssignmentFailed | undefined;
     if (labelToAssign && this.template?.id && this.template.version) {
       try {
         await this.labels().assign(labelToAssign);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(`Failed to assign label '${labelToAssign}' after commit: ${err.message}`);
+        labelFailure = new PromptLabelAssignmentFailed(labelToAssign, this.template.version, err);
       } finally {
         this._pendingLabel = undefined;
       }
     }
 
+    // The commit went through; do not report plain success while the label is missing.
+    if (labelFailure) throw labelFailure;
     return true;
   }
 
@@ -629,11 +650,33 @@ export class Prompt extends APIKeyAuth {
 
     if (template) this._applyTemplateUpdates(template);
 
+    let labelFailure: PromptLabelAssignmentFailed | undefined;
     if (await this._currentVersionIsDraft()) {
-      await this.commitCurrentVersion(commit_message, set_default);
+      try {
+        await this.commitCurrentVersion(commit_message, set_default);
+      } catch (err) {
+        // The commit went through; keep going so the next draft is still opened.
+        if (!(err instanceof PromptLabelAssignmentFailed)) throw err;
+        labelFailure = err;
+      }
     }
 
-    await this._createNewDraft();
+    try {
+      await this._createNewDraft();
+    } catch (draftError) {
+      if (!labelFailure) throw draftError;
+      // Keep the label failure visible: raise it with the draft error attached.
+      throw new PromptLabelAssignmentFailed(
+        labelFailure.label,
+        labelFailure.version,
+        labelFailure.cause,
+        false,
+        draftError as Error,
+      );
+    }
+    if (labelFailure) {
+      throw new PromptLabelAssignmentFailed(labelFailure.label, labelFailure.version, labelFailure.cause, true);
+    }
     return this;
   }
 
