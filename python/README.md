@@ -262,14 +262,14 @@ template = PromptTemplate(
 
 # Create and version the template
 client = Prompt(template)
-await client.open()  # Draft v1
-await client.commitCurrentVersion("Initial version", set_as_default=True)
+client.create()  # Draft v1
+client.commit_current_version("Initial version", set_default=True)
 
-# Assign deployment labels
-await client.labels().assign("Production", "v1")
+# Assign a deployment label to the committed version
+client.assign_label("Production", version="v1")
 
-# Compile with variables
-compiled = client.compile({"customer_name": "Bob", "issue_type": "refund"})
+# Compile with variables (keyword arguments)
+compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
 
@@ -281,14 +281,13 @@ import random
 from openai import OpenAI  # pip install openai
 from fi.prompt import Prompt
 
-# Fetch different variants
-variant_a = await Prompt.getTemplateByName("customer_support", label="variant-a")
-variant_b = await Prompt.getTemplateByName("customer_support", label="variant-b")
+# Fetch different variants (each call returns a Prompt)
+variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
+variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
 # Randomly select and use
 selected = random.choice([variant_a, variant_b])
-client = Prompt(selected)
-compiled = client.compile({"customer_name": "Alice", "issue_type": "refund"})
+compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
 openai = OpenAI(api_key="your_key")
