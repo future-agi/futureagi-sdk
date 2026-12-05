@@ -9,9 +9,11 @@ import uuid
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from fi.gateway._client import AsyncAgentCC, AgentCC
 from fi.gateway._exceptions import APITimeoutError, BadGatewayError
+from fi.gateway.types import BatchCancelResponse
 
 # --- Response fixtures ---
 
@@ -130,6 +132,7 @@ class TestBatches:
         retrieved = client.batches.retrieve(created.batch_id)
         assert retrieved.batch_id == created.batch_id and retrieved.status == "processing"
         cancelled = client.batches.cancel(created.batch_id)
+        assert isinstance(cancelled, BatchCancelResponse)
         assert cancelled.batch_id == created.batch_id and cancelled.status == "cancelled"
         assert gateway.batches[created.batch_id]["status"] == "cancelled"
         assert gateway.paths == [
@@ -137,6 +140,18 @@ class TestBatches:
             f"GET /-/batches/{created.batch_id}",
             f"POST /-/batches/{created.batch_id}/cancel",
         ]
+
+    @respx.mock
+    def test_create_and_retrieve_require_total(self) -> None:
+        base = "https://gateway.test"
+        body = {"batch_id": "batch-1", "status": "processing"}
+        respx.post(f"{base}/-/batches").respond(202, json=body)
+        respx.get(f"{base}/-/batches/batch-1").respond(200, json=body)
+        client = AgentCC(api_key=ADMIN_TOKEN, base_url=base)
+        with pytest.raises(ValidationError, match="total"):
+            client.batches.create(requests=BATCH_REQUESTS)
+        with pytest.raises(ValidationError, match="total"):
+            client.batches.retrieve("batch-1")
 
     @pytest.mark.parametrize("first, error", [("stored-502", BadGatewayError), ("stored-timeout", APITimeoutError)])
     def test_create_whose_answer_is_lost_starts_one_batch(self, first: str, error: type) -> None:
@@ -161,6 +176,7 @@ class TestAsyncBatches:
         retrieved = await client.batches.retrieve(created.batch_id)
         assert retrieved.batch_id == created.batch_id and retrieved.status == "processing"
         cancelled = await client.batches.cancel(created.batch_id)
+        assert isinstance(cancelled, BatchCancelResponse)
         assert cancelled.batch_id == created.batch_id and cancelled.status == "cancelled"
         assert gateway.batches[created.batch_id]["status"] == "cancelled"
         assert gateway.paths == [

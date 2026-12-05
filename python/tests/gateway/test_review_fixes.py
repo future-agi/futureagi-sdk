@@ -7,6 +7,7 @@ import io
 import json
 import logging
 from typing import Any
+from unittest.mock import ANY, Mock
 
 import httpx
 import pytest
@@ -290,6 +291,25 @@ def test_upload_from_a_file_without_seekable_is_resent_with_the_same_bytes(is_as
     result = _upload(gateway, is_async, _NoSeekable(b"{}\n"), max_retries=2)
     assert gateway.sent == [b"{}\n", b"{}\n"]
     assert gateway.stored == {result.id: b"{}\n"}
+
+
+class _InPlaceSeekOnly(_NoSeekable):
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence != io.SEEK_SET or offset != self.tell():
+            raise io.UnsupportedOperation("only in-place seeks supported")
+        return offset
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_upload_rewind_failure_preserves_rate_limit_error(is_async: bool) -> None:
+    gateway = _FileGateway("unstored-429")
+    callback = Mock(spec=["on_error", "on_retry"])
+    with pytest.raises(RateLimitError) as exc:
+        _upload(gateway, is_async, _InPlaceSeekOnly(b"{}\n"), max_retries=1, callbacks=[callback])
+    assert exc.value.status_code == 429
+    callback.on_retry.assert_not_called()
+    callback.on_error.assert_called_once_with(ANY, exc.value)
+    assert gateway.sent == [b"{}\n"]
 
 
 class _AudioGateway:

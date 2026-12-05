@@ -173,9 +173,14 @@ def _file_marks(options: RequestOptions) -> list[tuple[Any, int]] | None:
     return marks
 
 
-def _rewind(marks: list[tuple[Any, int]]) -> None:
-    for content, position in marks:
-        content.seek(position)
+def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
+    try:
+        for content, position in marks:
+            content.seek(position)
+    except Exception:
+        # A reader can pass the initial seek check but refuse to go back after it was read.
+        return False
+    return True
 
 
 class BaseClient(ABC):
@@ -317,18 +322,15 @@ class BaseClient(ABC):
         return status_code in RETRYABLE_STATUS_CODES
 
     @staticmethod
-    def _may_resend(options: RequestOptions, exc: Exception, marks: list[tuple[Any, int]] | None) -> bool:
-        """Whether a failed attempt may be sent again at all, whatever the retry budget. Not when an
-        upload's file cannot be rewound (the next attempt would send what is left of it). A request
-        that is not idempotent only when the server did not act on it: a 429, or a connection that
-        never opened. After a timeout or any other error it may already have."""
-        if marks is None:
-            return False
-        if options.idempotent:
-            return True
-        if isinstance(exc, APIStatusError):
-            return exc.status_code == 429
-        return isinstance(exc, APIConnectionError) and not isinstance(exc, APITimeoutError)
+    def _prepare_resend(options: RequestOptions, exc: Exception, marks: list[tuple[Any, int]] | None) -> bool:
+        """Rewind the upload only if the request is safe to send again."""
+        if not options.idempotent:
+            # After other failures the server may already have acted on the request.
+            rate_limited = isinstance(exc, APIStatusError) and exc.status_code == 429
+            never_connected = isinstance(exc, APIConnectionError) and not isinstance(exc, APITimeoutError)
+            if not (rate_limited or never_connected):
+                return False
+        return marks is not None and _try_rewind(marks)
 
     def _calculate_delay(self, attempt: int, response_headers: dict[str, str] | None = None) -> float:
         rc = self._retry_config
@@ -488,8 +490,6 @@ class SyncBaseClient(BaseClient):
         self._dispatch_callback("on_request_start", cb)
 
         for attempt in range(loop_max + 1):
-            if attempt and marks:
-                _rewind(marks)
             try:
                 result = self._request(options, response_cls, agentcc_params)
                 if self._callbacks:
@@ -498,7 +498,9 @@ class SyncBaseClient(BaseClient):
                 return result
             except APIStatusError as exc:
                 last_exc = exc
-                if self._may_resend(options, exc, marks) and self._should_retry(exc.status_code, attempt, max_retries):
+                if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
+                    options, exc, marks
+                ):
                     resp_headers = (
                         dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                     )
@@ -513,7 +515,7 @@ class SyncBaseClient(BaseClient):
                 effective_max = (
                     self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                 )
-                if self._may_resend(options, exc, marks) and attempt < effective_max:
+                if attempt < effective_max and self._prepare_resend(options, exc, marks):
                     delay = self._calculate_delay(attempt)
                     self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
                     time.sleep(delay)
@@ -527,7 +529,7 @@ class SyncBaseClient(BaseClient):
                     if self._retry_policy is not None
                     else max_retries
                 )
-                if self._may_resend(options, exc, marks) and attempt < effective_max:
+                if attempt < effective_max and self._prepare_resend(options, exc, marks):
                     delay = self._calculate_delay(attempt)
                     self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
                     time.sleep(delay)
@@ -535,7 +537,6 @@ class SyncBaseClient(BaseClient):
                 self._dispatch_callback("on_error", cb, exc)
                 raise
 
-        # Should not reach here, but just in case
         if last_exc is not None:
             self._dispatch_callback("on_error", cb, last_exc)
             raise last_exc
@@ -821,8 +822,6 @@ class AsyncBaseClient(BaseClient):
         self._dispatch_callback("on_request_start", cb)
 
         for attempt in range(loop_max + 1):
-            if attempt and marks:
-                _rewind(marks)
             try:
                 result = await self._request(options, response_cls, agentcc_params)
                 if self._callbacks:
@@ -831,7 +830,9 @@ class AsyncBaseClient(BaseClient):
                 return result
             except APIStatusError as exc:
                 last_exc = exc
-                if self._may_resend(options, exc, marks) and self._should_retry(exc.status_code, attempt, max_retries):
+                if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
+                    options, exc, marks
+                ):
                     resp_headers = (
                         dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                     )
@@ -846,7 +847,7 @@ class AsyncBaseClient(BaseClient):
                 effective_max = (
                     self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                 )
-                if self._may_resend(options, exc, marks) and attempt < effective_max:
+                if attempt < effective_max and self._prepare_resend(options, exc, marks):
                     delay = self._calculate_delay(attempt)
                     self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
                     await anyio.sleep(delay)
@@ -860,7 +861,7 @@ class AsyncBaseClient(BaseClient):
                     if self._retry_policy is not None
                     else max_retries
                 )
-                if self._may_resend(options, exc, marks) and attempt < effective_max:
+                if attempt < effective_max and self._prepare_resend(options, exc, marks):
                     delay = self._calculate_delay(attempt)
                     self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
                     await anyio.sleep(delay)
