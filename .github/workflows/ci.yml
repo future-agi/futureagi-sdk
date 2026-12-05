@@ -45,7 +45,33 @@ jobs:
         # fi/platform/resources/{base,__init__}.py, their TypeScript twins)
         # differs from what the contract and catalog produce, or when a
         # resource scaffold is missing.
+        id: regen
         run: python sdkgen/generate.py --check
+      - name: Write the regenerated code as a patch
+        # Only for drift (a catalog error fails the regeneration too, so no patch is written).
+        # The patch holds exactly what `python sdkgen/generate.py` writes at this commit, so a
+        # change made where the generator cannot run applies it with `git apply` unedited.
+        id: generated_patch
+        if: ${{ failure() && steps.regen.outcome == 'failure' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python sdkgen/generate.py
+          # The whole tree: the generator writes python/, typescript/ and docs/sdk-reference/.
+          git add --intent-to-add --all
+          git diff --binary > "$RUNNER_TEMP/generated-code.patch"
+          test -s "$RUNNER_TEMP/generated-code.patch"
+          echo "$HEAD_SHA" > "$RUNNER_TEMP/generated-code.sha"
+          echo "::notice::Generated code is stale at $HEAD_SHA. Artifact generated-code-patch holds the regenerated files; apply with: git apply generated-code.patch"
+      - name: Upload the regenerated code patch
+        if: ${{ failure() && steps.generated_patch.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-code-patch
+          path: |
+            ${{ runner.temp }}/generated-code.patch
+            ${{ runner.temp }}/generated-code.sha
+          if-no-files-found: error
       - name: Non-Skills operations match their SDK baseline
         run: python sdkgen/check_skills_baseline.py
       - name: Pick the product revision to pair with
@@ -323,6 +349,84 @@ jobs:
           python-version: '3.12'
       - name: Verify release-only approval and main-only publication gates
         run: python -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
+  contract-sync:
+    # On request only: a pull request whose head commit carries a `Contract-Sync: full` or
+    # `Contract-Sync: scoped` trailer gets the contract sync run here against product dev, and
+    # the result uploaded as the contract-sync-patch artifact, for changes made where the sync
+    # scripts cannot run. `full` runs sync_contract.py on product dev's swagger.json; `scoped`
+    # runs sync_scoped_contract.py with that head commit as the SDK baseline (so put it on the
+    # commit that holds the full sync). Both then run generate.py. Not part of CI Pass.
+    name: Contract sync patch (on request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0  # sync_scoped_contract.py reads the baseline slice from git
+          persist-credentials: false
+      - name: Read the sync request
+        id: request
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mode="$(git log -1 --format='%(trailers:key=Contract-Sync,valueonly,separator=%x20)' "$HEAD_SHA" | tr -d '[:space:]')"
+          case "$mode" in
+            '') echo "mode=" >> "$GITHUB_OUTPUT"; echo "No Contract-Sync trailer on $HEAD_SHA; nothing to do."; exit 0 ;;
+            full|scoped) ;;
+            *) echo "::error::Contract-Sync must be 'full' or 'scoped', not '$mode'"; exit 1 ;;
+          esac
+          product="$(git ls-remote https://github.com/future-agi/future-agi refs/heads/dev | cut -f1)"
+          [ "${#product}" = 40 ] || { echo "::error::could not resolve future-agi dev"; exit 1; }
+          { echo "mode=$mode"; echo "product=$product"; echo "baseline=$HEAD_SHA"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        if: steps.request.outputs.mode != ''
+        with:
+          python-version: "3.12"
+      - name: Install the generator's dependencies
+        if: steps.request.outputs.mode != ''
+        run: python -m pip install --quiet pyyaml ruff
+      - name: Check out product dev at the resolved commit
+        if: steps.request.outputs.mode != ''
+        uses: actions/checkout@v4
+        with:
+          repository: future-agi/future-agi
+          ref: ${{ steps.request.outputs.product }}
+          path: future-agi
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Run the sync and the generator, and write the result as a patch
+        if: steps.request.outputs.mode != ''
+        env:
+          MODE: ${{ steps.request.outputs.mode }}
+          PRODUCT: ${{ steps.request.outputs.product }}
+          BASELINE: ${{ steps.request.outputs.baseline }}
+        run: |
+          if [ "$MODE" = full ]; then
+            python sdkgen/sync_contract.py future-agi/api_contracts/openapi/swagger.json
+          else
+            python sdkgen/sync_scoped_contract.py future-agi "$PRODUCT" "$BASELINE"
+          fi
+          python sdkgen/generate.py
+          git add --intent-to-add --all -- . ':(exclude)future-agi'
+          git diff --binary -- . ':(exclude)future-agi' > "$RUNNER_TEMP/contract-sync.patch"
+          printf 'mode=%s\nproduct_commit=%s\nsdk_baseline=%s\n' "$MODE" "$PRODUCT" "$BASELINE" > "$RUNNER_TEMP/contract-sync.txt"
+          if [ -s "$RUNNER_TEMP/contract-sync.patch" ]; then
+            echo "::notice::Contract sync ($MODE) at product $PRODUCT changes files; artifact contract-sync-patch holds them; apply with: git apply contract-sync.patch"
+          else
+            echo "::notice::Contract sync ($MODE) at product $PRODUCT changes nothing."
+          fi
+      - name: Upload the contract sync patch
+        if: steps.request.outputs.mode != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-sync-patch
+          path: |
+            ${{ runner.temp }}/contract-sync.patch
+            ${{ runner.temp }}/contract-sync.txt
+          if-no-files-found: error
 
   ci-pass:
     name: CI Pass

@@ -73,7 +73,9 @@ Changes from upstream:
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
   - redaction left `messages[].tool_calls[].function.arguments` (and `function_call.arguments`)
-    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`).
+    in the copy callbacks get; they are `[REDACTED]` too (`callbacks.base.redact_body`);
+  - redaction skipped the `requests` list of `batches.create`, so callbacks and `RequestRecorder`
+    files kept every batch prompt; each entry is redacted like a single request body now.
 - request headers and base URLs checked against the AgentCC gateway source (regression tests in
   `tests/gateway/test_header_contract.py`; the rules are in `_header_contract.py`):
   - parameters whose header the gateway never reads are still accepted (no signature changes) but

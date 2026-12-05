@@ -1,6 +1,8 @@
 import hashlib as _hashlib
+import json
 import os
 import re
+import shutil
 from typing import Any, Dict, List, Optional, Union
 import time
 import logging
@@ -908,55 +910,132 @@ class Dataset(APIKeyAuth):
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset ID must be available in configuration to download.")
 
-        if not file_path:
+        temp_path = None
+        if not file_path and load_to_pandas:
+            # A private file for this call only, removed once it has been read.
+            temp_path = get_tempfile_path(
+                DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
+            )
+            file_path = temp_path
+        elif not file_path:
             file_path = f"{name}.csv"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
+        try:
+            self._write_dataset_pages(file_path)
+            if load_to_pandas:
+                return self._read_downloaded_file(file_path)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+        return file_path
+
+    def _write_dataset_pages(self, file_path: str) -> None:
+        """Write every page of the dataset to ``file_path``.
+
+        The pages are staged in a private temporary file (mode 0600, removed on
+        every path), and ``file_path`` is opened only after the last page has
+        arrived and been written there: a download that fails part way, or
+        fails to serialise, leaves an existing file exactly as it was. The
+        staged bytes are then copied into ``file_path`` in place, so its mode,
+        owner, links and symlinks stay as a direct write would leave them. That
+        final local copy is not atomic: a crash during it can leave the target
+        partly written.
+
+        CSV pages are written in the first page's column order; a page with a
+        different set of columns raises ``DatasetError``. JSON and Excel pages
+        are collected and written once.
+        """
+        # The same dispatch as DatasetTable.to_file: by the end of the path.
+        extension = next(
+            (suffix for suffix in (".json", ".csv", ".xlsx", ".xls") if file_path.endswith(suffix)),
+            None,
+        )
+        if extension is None:
+            raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
+        # Only the extension of the caller's path is used, never its directory.
+        staged = get_tempfile_path(DATASET_TEMP_FILE_PREFIX, extension)
+        columns: Optional[List[str]] = None
+        records: List[Dict[str, Any]] = []
+        frames: List[pd.DataFrame] = []
+        try:
+            with tqdm(desc="Downloading dataset") as pbar:
+                while True:
+                    pbar.set_postfix({"page": params["current_page_index"] + 1})
+                    dataset_table = self.request_with_retry(
+                        config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
+                        response_handler=DatasetResponseHandler,
+                    )
+                    page = dataset_table.to_df()
+                    if extension == ".csv":
+                        # CSV rows are matched to the header by position, so
+                        # later pages take page 1's column order.
+                        if columns is None:
+                            columns = list(page.columns)
+                        elif set(page.columns) != set(columns):
+                            raise DatasetError(
+                                f"Page {params['current_page_index'] + 1} of the dataset has "
+                                "different columns from page 1; the download was stopped and "
+                                f"'{file_path}' was not changed."
+                            )
+                        else:
+                            page = page[columns]
+                        first = params["current_page_index"] == 0
+                        page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
+                    elif extension == ".json":
+                        records.extend(page.to_dict(orient="records"))
+                    else:
+                        frames.append(page)
+                    params["current_page_index"] += 1
+                    total_pages = (
+                        dataset_table.metadata.get("total_pages")
+                        or dataset_table.metadata.get("totalPages")
+                    )
+                    if (
+                        total_pages == params["current_page_index"]
+                    ):
+                        pbar.update(1)
+                        break
+            if extension == ".json":
+                with open(staged, "w") as f:
+                    json.dump(records, f)
+            elif extension in (".xlsx", ".xls"):
+                pd.concat(frames, ignore_index=True).to_excel(staged, index=False)
+            with open(staged, "rb") as source, open(file_path, "wb") as target:
+                shutil.copyfileobj(source, target)
+        finally:
+            if os.path.exists(staged):
+                os.remove(staged)
 
-        with tqdm(desc="Downloading dataset") as pbar:
-            while True:
-                pbar.set_postfix({"page": params["current_page_index"] + 1})
-                dataset_table = self.request_with_retry(
-                    config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
-                    response_handler=DatasetResponseHandler,
+    def _read_downloaded_file(self, file_path: str) -> pd.DataFrame:
+        """Load a downloaded dataset file into a DataFrame."""
+        if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
+            return pd.DataFrame()
+
+        if file_path.endswith(".csv"):
+            try:
+                return pd.read_csv(file_path)
+            except pd.errors.EmptyDataError:
+                return pd.DataFrame()
+            except Exception as e:
+                raise DatasetError(
+                    f"Error reading CSV file '{file_path}' with pandas: {e}"
                 )
-                dataset_table.to_file(file_path)
-                params["current_page_index"] += 1
-                total_pages = (
-                    dataset_table.metadata.get("total_pages")
-                    or dataset_table.metadata.get("totalPages")
+        elif file_path.endswith(".json"):
+            try:
+                # to_json writes one JSON array of row objects, not JSON Lines.
+                return pd.read_json(file_path)
+            except pd.errors.EmptyDataError:
+                return pd.DataFrame()
+            except Exception as e:
+                raise DatasetError(
+                    f"Error reading JSON file '{file_path}' with pandas: {e}"
                 )
-                if (
-                    total_pages == params["current_page_index"]
-                ):
-                    pbar.update(1)
-                    break
-
-        if load_to_pandas:
-            if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
-                 return pd.DataFrame() 
-
-            if file_path.endswith(".csv"):
-                try:
-                    return pd.read_csv(file_path)
-                except pd.errors.EmptyDataError:
-                    return pd.DataFrame()
-                except Exception as e:
-                    raise DatasetError(f"Error reading CSV file '{file_path}' with pandas: {e}")
-            elif file_path.endswith(".json"):
-                try:
-                    return pd.read_json(file_path, lines=True)
-                except pd.errors.EmptyDataError:
-                    return pd.DataFrame()
-                except ValueError as e: 
-                    raise DatasetError(f"Error reading JSON file '{file_path}' with pandas: {e}")
-                except Exception as e:
-                    raise DatasetError(f"Error reading JSON file '{file_path}' with pandas: {e}")
-            else:
-                raise DatasetValidationError(f"Unsupported file format for pandas loading: {file_path}")
-        return file_path
+        raise DatasetValidationError(
+            f"Unsupported file format for pandas loading: {file_path}"
+        )
 
     def _delete(self) -> None:
         """Internal method to delete dataset"""
