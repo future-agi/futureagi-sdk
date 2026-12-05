@@ -181,3 +181,33 @@ def test_async_runs_and_builder_jobs_send_an_idempotency_key_given_or_new():
     keys = [request.headers.get("idempotency-key") for request in sent]
     assert keys[0] == "run-1" and keys[2] == "job-1"
     assert keys[1] and keys[3] and len(set(keys)) == 4
+
+
+# The product dropped these MCP tools, but their routes still exist; the SDK keeps each
+# method on its route as an SDK-only operation.
+KEPT_SDK_ONLY = {
+    "simulation.scenarios.list": ("GET", "/simulate/scenarios/"),
+    "simulation.scenarios.get": ("GET", "/simulate/scenarios/{scenario_id}/"),
+    "simulation.scenarios.create": ("POST", "/simulate/scenarios/create/"),
+    "simulation.scenarios.update": ("PUT", "/simulate/scenarios/{scenario_id}/edit/"),
+    "simulation.tests.list": ("GET", "/simulate/run-tests/"),
+    "simulation.tests.get": ("GET", "/simulate/run-tests/{run_test_id}/"),
+    "simulation.tests.create": ("POST", "/simulate/run-tests/create/"),
+    "simulation.tests.run": ("POST", "/simulate/run-tests/{run_test_id}/execute/"),
+    "simulation.executions.get": ("GET", "/simulate/test-executions/{test_execution_id}/"),
+    "simulation.executions.analytics": ("GET", "/simulate/test-executions/{test_execution_id}/analytics/"),
+    "agents.versions.create": ("POST", "/simulate/agent-definitions/{agent_id}/versions/create/"),
+}
+
+
+def test_methods_whose_mcp_tool_was_retired_keep_their_routes():
+    from fi.platform import _operations
+
+    catalog = yaml.safe_load((Path(__file__).resolve().parents[3] / "sdkgen/catalog/operations.yaml").read_text())
+    entries = {e["id"]: e for e in catalog["operations"]}
+    generated = {op.id: op for op in vars(_operations).values() if isinstance(op, _operations.Operation)}
+    for op_id, (method, route) in KEPT_SDK_ONLY.items():
+        entry = entries[op_id]
+        assert (entry["operation"]["method"], entry["operation"]["path"]) == (method, route), op_id
+        assert entry["surfaces"].get("sdk") is not None and entry["surfaces"].get("mcp") is False, op_id
+        assert (generated[op_id].method, generated[op_id].path) == (method, route), op_id

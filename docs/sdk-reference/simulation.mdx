@@ -5112,6 +5112,7 @@ client.simulation.epochs.launch(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -5133,6 +5134,7 @@ export interface SimulationEpochsLaunchParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
 }
 ```
 
@@ -5151,6 +5153,7 @@ export interface SimulationEpochsLaunchParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
 
 #### Returns
 
@@ -6450,6 +6453,7 @@ client.simulation.issue_epochs.run(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
     diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -6470,6 +6474,7 @@ export interface SimulationIssueEpochsRunParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
   diagnosis_override?: string | null;
 }
 ```
@@ -6490,6 +6495,7 @@ export interface SimulationIssueEpochsRunParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
 <ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns

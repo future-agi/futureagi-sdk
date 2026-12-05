@@ -116,8 +116,6 @@ MCP_TOOLS = {
 DESTRUCTIVE = {"remove_environment_design_source", "discard_environment_design"}
 OPEN_WORLD = {
     "approve_environment_design",
-    "retry_environment_design_source",
-    "remove_environment_design_source",
     "approve_scratch_design",
     "retry_environment_build",
 }

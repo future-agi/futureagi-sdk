@@ -436,6 +436,7 @@ class AgentFixFailure(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
     code: Optional[str] = Field(default=None)
     message: Optional[str] = Field(default=None)
+    conflicting_files: Optional[List[Optional[str]]] = Field(default=None)
 
 
 class AgentFixFlakyProtected(_Model):
@@ -596,6 +597,7 @@ class AgentFixLaunchBlocked(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
     code: Optional[str] = Field(default=None)
     message: Optional[str] = Field(default=None)
+    conflicting_files: Optional[List[Optional[str]]] = Field(default=None)
     cluster_id: Optional[str] = Field(default=None)
 
 
@@ -729,12 +731,36 @@ class AgentFixPullRequest(_Model):
     pull_request_url: Optional[str] = Field(default=None)
 
 
+class AgentFixRecheckPreview(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['estimated_credits', 'reuses_baseline', 'scenario_count', 'steps'])
+    reuses_baseline: Optional[bool] = Field(default=None)
+    baseline_run_id: Optional[str] = Field(default=None)
+    baseline_run_number: Optional[int] = Field(default=None)
+    steps: Optional[int] = Field(default=None)
+    scenario_count: Optional[int] = Field(default=None)
+    estimated_credits: Optional[float] = Field(default=None)
+    target_agent_version: Optional[AgentFixCheckedVersion] = Field(default=None)
+
+
+class AgentFixRecheckSpec(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['source_candidate_id', 'source_fix_run_id', 'target_agent_version_id'])
+    source_fix_run_id: Optional[str] = Field(default=None)
+    source_fix_run_number: Optional[int] = Field(default=None)
+    source_candidate_id: Optional[str] = Field(default=None)
+    target_agent_version_id: Optional[str] = Field(default=None)
+    target_version_number: Optional[int] = Field(default=None)
+    reused_baseline_run_id: Optional[str] = Field(default=None)
+    rebased_candidate_version_id: Optional[str] = Field(default=None)
+    rebased_base_commit: Optional[str] = Field(default=None)
+
+
 class AgentFixReport(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['summary'])
     ending: Optional[str] = Field(default=None)
     summary: Optional[str] = Field(default=None)
     winner_candidate_id: Optional[str] = Field(default=None)
     flaky_protected: Optional[List[Optional[AgentFixFlakyProtected]]] = Field(default=None)
+    stopped_at_budget: Optional[AgentFixStoppedAtBudget] = Field(default=None)
 
 
 class AgentFixRequest(_Model):
@@ -758,6 +784,9 @@ class AgentFixRequest(_Model):
     measured_automatically: Optional[bool] = Field(default=None)
     outside_candidate: Optional[AgentFixOutsideCandidate] = Field(default=None)
     verify_change: Optional[AgentFixVerifyChangeSpec] = Field(default=None)
+    recheck: Optional[AgentFixRecheckSpec] = Field(default=None)
+    continued_from_budget_credits: Optional[float] = Field(default=None)
+    lineage_budget_credits: Optional[float] = Field(default=None)
     diagnosis_override: Optional[str] = Field(default=None)
 
 
@@ -786,6 +815,16 @@ class AgentFixRun(_Model):
     failure: Optional[AgentFixFailure] = Field(default=None)
     retried_from_id: Optional[str] = Field(default=None)
     retryable: Optional[bool] = Field(default=None)
+    continuable: Optional[bool] = Field(default=None)
+    lineage_spent_credits: Optional[float] = Field(default=None)
+    lineage_budget_credits: Optional[float] = Field(default=None)
+    estimated_seconds_remaining: Optional[int] = Field(default=None)
+    notify_me: Optional[bool] = Field(default=None)
+    agent_moved_on: Optional[bool] = Field(default=None)
+    current_agent_version: Optional[AgentFixCheckedVersion] = Field(default=None)
+    closed_as: Optional[str] = Field(default=None)  # one of: superseded, dismissed
+    closed_at: Optional[str] = Field(default=None)
+    closed_by: Optional[HarnessVersionPerson] = Field(default=None)
     attempt_of_id: Optional[str] = Field(default=None)
     counted: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
@@ -824,6 +863,16 @@ class AgentFixRunDetail(_Model):
     failure: Optional[AgentFixFailure] = Field(default=None)
     retried_from_id: Optional[str] = Field(default=None)
     retryable: Optional[bool] = Field(default=None)
+    continuable: Optional[bool] = Field(default=None)
+    lineage_spent_credits: Optional[float] = Field(default=None)
+    lineage_budget_credits: Optional[float] = Field(default=None)
+    estimated_seconds_remaining: Optional[int] = Field(default=None)
+    notify_me: Optional[bool] = Field(default=None)
+    agent_moved_on: Optional[bool] = Field(default=None)
+    current_agent_version: Optional[AgentFixCheckedVersion] = Field(default=None)
+    closed_as: Optional[str] = Field(default=None)  # one of: superseded, dismissed
+    closed_at: Optional[str] = Field(default=None)
+    closed_by: Optional[HarnessVersionPerson] = Field(default=None)
     attempt_of_id: Optional[str] = Field(default=None)
     counted: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
@@ -839,12 +888,19 @@ class AgentFixRunDetail(_Model):
     eval_grading: Optional[str] = Field(default=None)  # one of: none, pending, done, incomplete
     flaky_protected_text: Optional[List[Optional[str]]] = Field(default=None)
     scenario_names: Optional[Any] = Field(default=None)
+    recheck_preview: Optional[AgentFixRecheckPreview] = Field(default=None)
 
 
 class AgentFixShipReadiness(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['path'])
     path: Optional[str] = Field(default=None)  # one of: pull_request, make_default
     blocked: Optional[AgentFixFailure] = Field(default=None)
+
+
+class AgentFixStoppedAtBudget(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['of', 'tried'])
+    tried: Optional[int] = Field(default=None)
+    of: Optional[int] = Field(default=None)
 
 
 class AgentFixVerdict(_Model):
@@ -8028,11 +8084,14 @@ AgentFixOutsideCandidate.model_rebuild()
 AgentFixOverride.model_rebuild()
 AgentFixPlan.model_rebuild()
 AgentFixPullRequest.model_rebuild()
+AgentFixRecheckPreview.model_rebuild()
+AgentFixRecheckSpec.model_rebuild()
 AgentFixReport.model_rebuild()
 AgentFixRequest.model_rebuild()
 AgentFixRun.model_rebuild()
 AgentFixRunDetail.model_rebuild()
 AgentFixShipReadiness.model_rebuild()
+AgentFixStoppedAtBudget.model_rebuild()
 AgentFixVerdict.model_rebuild()
 AgentFixVerdictTier.model_rebuild()
 AgentFixVerdictTierPart.model_rebuild()
@@ -8759,11 +8818,14 @@ __all__ = [
     'AgentFixOverride',
     'AgentFixPlan',
     'AgentFixPullRequest',
+    'AgentFixRecheckPreview',
+    'AgentFixRecheckSpec',
     'AgentFixReport',
     'AgentFixRequest',
     'AgentFixRun',
     'AgentFixRunDetail',
     'AgentFixShipReadiness',
+    'AgentFixStoppedAtBudget',
     'AgentFixVerdict',
     'AgentFixVerdictTier',
     'AgentFixVerdictTierPart',
