@@ -262,32 +262,32 @@ template = PromptTemplate(
 
 # Create and version the template
 client = Prompt(template)
-await client.open()  # Draft v1
-await client.commitCurrentVersion("Initial version", set_as_default=True)
+client.create()  # Draft v1
+client.commit_current_version("Initial version", set_default=True)
 
-# Assign deployment labels
-await client.labels().assign("Production", "v1")
+# Assign a deployment label to the committed version
+client.assign_label("Production", version="v1")
 
-# Compile with variables
-compiled = client.compile({"customer_name": "Bob", "issue_type": "refund"})
+# Compile with variables (keyword arguments)
+compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
 
 **A/B Testing Example:**
 
 ```python
-import OpenAI from "openai"
+import random
+
+from openai import OpenAI  # pip install openai
 from fi.prompt import Prompt
 
-# Fetch different variants
-variant_a = await Prompt.getTemplateByName("customer_support", label="variant-a")
-variant_b = await Prompt.getTemplateByName("customer_support", label="variant-b")
+# Fetch different variants (each call returns a Prompt)
+variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
+variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
 # Randomly select and use
-import random
 selected = random.choice([variant_a, variant_b])
-client = Prompt(selected)
-compiled = client.compile({"customer_name": "Alice", "issue_type": "refund"})
+compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
 openai = OpenAI(api_key="your_key")
@@ -310,20 +310,20 @@ kb_client = KnowledgeBase(
 # Create a knowledge base with documents
 kb = kb_client.create_kb(
     name="product_docs",
-    file_paths=["manual.pdf", "faq.txt", "guide.md"]
+    file_paths=["manual.pdf", "faq.txt", "guide.docx"]
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.file_names)}")
+print(f"  Files uploaded: {len(kb.kb.files)}")
 
-# Update with more files
+# Update with more files (knowledge bases are addressed by name)
 updated_kb = kb_client.update_kb(
-    kb_id=kb.kb.id,
+    kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
-# Delete specific files
-kb_client.delete_files_from_kb(file_ids=["file_id_here"])
+# Delete specific files by file name
+kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])
