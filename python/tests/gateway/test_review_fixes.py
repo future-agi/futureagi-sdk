@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import logging
+from typing import Any
 
 import httpx
 import pytest
@@ -14,10 +15,13 @@ import respx
 from fi.gateway import AgentCC, AgentCCError, AsyncAgentCC, Gateway
 from fi.gateway._exceptions import (
     APIStatusError,
+    APITimeoutError,
     BadGatewayError,
     NotFoundError,
     RateLimitError,
+    ServiceUnavailableError,
 )
+from fi.gateway._retry_policy import RetryPolicy
 from fi.gateway._streaming import AsyncSSEParser, SSEParser
 from fi.gateway.callbacks.base import CallbackRequest, CallbackResponse
 from fi.gateway.callbacks.json_logger import JSONLoggingCallbackHandler
@@ -143,18 +147,189 @@ def test_speech_sends_metadata_as_json() -> None:
 
 
 @respx.mock
-def test_files_create_is_multipart_and_retried() -> None:
+def test_files_create_is_multipart_and_not_resent_after_a_5xx() -> None:
     route = respx.post(f"{BASE}/v1/files").mock(
         side_effect=[
             httpx.Response(503, json={"error": {"message": "busy"}}),
             httpx.Response(200, json={"id": "file-1", "object": "file", "bytes": 3, "created_at": 1, "filename": "a.jsonl", "purpose": "batch"}),
         ]
     )
-    result = _gw(max_retries=1).files.create(file=("a.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
-    assert result.id == "file-1" and route.call_count == 2
+    with pytest.raises(ServiceUnavailableError):  # the gateway may have stored it before answering
+        _gw(max_retries=1).files.create(file=("a.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
+    assert route.call_count == 1
     request = route.calls.last.request
     assert request.headers["content-type"].startswith("multipart/form-data")
     assert b'name="purpose"' in request.content and b'filename="a.jsonl"' in request.content
+
+
+# --- uploads that fail part way ----------------------------------------------
+
+FILE_FIELDS = {"object": "file", "created_at": 1, "filename": "qa.jsonl", "purpose": "batch"}
+POLICIES = [None, RetryPolicy(RateLimitErrorRetries=2, BadGatewayRetries=2, ServiceUnavailableRetries=2, TimeoutRetries=2)]
+
+
+def _file_part(request: httpx.Request) -> bytes:
+    """The bytes sent in the multipart part named "file"."""
+    boundary = request.headers["content-type"].split("boundary=", 1)[1].encode()
+    for part in request.read().split(b"--" + boundary):
+        head, _, body = part.partition(b"\r\n\r\n")
+        if b'name="file"' in head:
+            return body[: -len(b"\r\n")]
+    raise AssertionError("the upload has no file part")
+
+
+class _FileGateway:
+    """A file store that, like the gateway, keeps every upload it receives under a new ID. `first`
+    is how the first attempt ends: "stored-502" and "stored-timeout" store the file and lose the
+    answer, "unstored-503" and "unstored-429" read the upload and refuse it, "unreached" fails to
+    connect. Later attempts are stored and answered."""
+
+    def __init__(self, first: str) -> None:
+        self.first = first
+        self.sent: list[bytes] = []
+        self.stored: dict[str, bytes] = {}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append(_file_part(request))
+        first = self.first if len(self.sent) == 1 else None
+        if first == "unreached":
+            raise httpx.ConnectError("connection refused", request=request)
+        if first in ("unstored-503", "unstored-429"):
+            return httpx.Response(int(first[-3:]), json={"error": {"message": "try again"}}, headers={"retry-after": "0"})
+        file_id = f"file-{len(self.stored) + 1}"
+        self.stored[file_id] = self.sent[-1]
+        if first == "stored-502":
+            return httpx.Response(502, json={"error": {"message": "upstream reset"}})
+        if first == "stored-timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, json={"id": file_id, "bytes": len(self.sent[-1]), **FILE_FIELDS})
+
+
+class _Pipe:
+    """Bytes that can be read once, with no seek and no file descriptor, like a pipe."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    def read(self, size: int = -1) -> bytes:
+        size = len(self._data) if size is None or size < 0 else size
+        chunk, self._data = self._data[:size], self._data[size:]
+        return chunk
+
+
+def _upload(gateway: _FileGateway, is_async: bool, file: Any, **kw: Any) -> Any:
+    """files.create through AgentCC or AsyncAgentCC, answered by `gateway` in the process."""
+    if not is_async:
+        http = httpx.Client(transport=httpx.MockTransport(gateway))
+        return _gw(http_client=http, **kw).files.create(file=("qa.jsonl", file), purpose="batch")
+
+    async def run() -> Any:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(gateway))
+        client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, **kw)
+        return await client.files.create(file=("qa.jsonl", file), purpose="batch")
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize("first, error", [("stored-502", BadGatewayError), ("stored-timeout", APITimeoutError)])
+def test_upload_whose_answer_is_lost_creates_one_file(first: str, error: type, policy: Any, is_async: bool) -> None:
+    gateway = _FileGateway(first)
+    try:
+        result = _upload(gateway, is_async, io.BytesIO(b"{}\n"), max_retries=2, retry_policy=policy)
+    except error:
+        pass
+    else:
+        assert result.id == "file-1"
+    assert list(gateway.stored.values()) == [b"{}\n"]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize("first, error", [("unstored-503", ServiceUnavailableError), ("unstored-429", RateLimitError)])
+def test_upload_from_a_stream_that_cannot_rewind_is_not_resent_empty(first: str, error: type, policy: Any, is_async: bool) -> None:
+    gateway = _FileGateway(first)
+    try:
+        result = _upload(gateway, is_async, _Pipe(b"{}\n"), max_retries=2, retry_policy=policy)
+    except error:
+        assert gateway.stored == {}
+    else:
+        assert gateway.stored == {result.id: b"{}\n"}
+    assert gateway.sent[0] == b"{}\n"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("first", ["unstored-429", "unreached"])
+def test_upload_the_gateway_did_not_act_on_is_resent_with_the_same_bytes(first: str, is_async: bool) -> None:
+    gateway = _FileGateway(first)
+    result = _upload(gateway, is_async, io.BytesIO(b"{}\n"), max_retries=2)
+    assert gateway.sent == [b"{}\n", b"{}\n"]
+    assert gateway.stored == {result.id: b"{}\n"}
+
+
+class _NoSeekable:
+    """A file with seek and tell but no seekable(), like SpooledTemporaryFile before Python 3.11."""
+
+    def __init__(self, data: bytes) -> None:
+        self._file = io.BytesIO(data)
+
+    def read(self, *args: Any) -> bytes:
+        return self._file.read(*args)
+
+    def seek(self, *args: Any) -> int:
+        return self._file.seek(*args)
+
+    def tell(self) -> int:
+        return self._file.tell()
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_upload_from_a_file_without_seekable_is_resent_with_the_same_bytes(is_async: bool) -> None:
+    gateway = _FileGateway("unstored-429")
+    result = _upload(gateway, is_async, _NoSeekable(b"{}\n"), max_retries=2)
+    assert gateway.sent == [b"{}\n", b"{}\n"]
+    assert gateway.stored == {result.id: b"{}\n"}
+
+
+class _AudioGateway:
+    """Audio endpoints that read the upload and refuse the first one with a 503."""
+
+    def __init__(self) -> None:
+        self.sent: list[bytes] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append(_file_part(request))
+        if len(self.sent) == 1:
+            return httpx.Response(503, json={"error": {"message": "try again"}}, headers={"retry-after": "0"})
+        return httpx.Response(200, json={"text": "ok"})
+
+
+def _audio(gateway: _AudioGateway, is_async: bool, endpoint: str, file: Any, **kw: Any) -> Any:
+    """audio.<endpoint>.create through AgentCC or AsyncAgentCC, answered by `gateway` in the process."""
+    if not is_async:
+        http = httpx.Client(transport=httpx.MockTransport(gateway))
+        return getattr(_gw(http_client=http, **kw).audio, endpoint).create(file=("qa.wav", file), model="whisper-1")
+
+    async def run() -> Any:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(gateway))
+        client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, **kw)
+        return await getattr(client.audio, endpoint).create(file=("qa.wav", file), model="whisper-1")
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize("endpoint", ["transcriptions", "translations"])
+def test_audio_from_a_stream_that_cannot_rewind_is_not_resent_empty(endpoint: str, policy: Any, is_async: bool) -> None:
+    gateway = _AudioGateway()
+    try:
+        _audio(gateway, is_async, endpoint, _Pipe(b"{}\n"), max_retries=2, retry_policy=policy)
+    except ServiceUnavailableError:
+        assert gateway.sent == [b"{}\n"]
+    else:
+        assert gateway.sent[0] == b"{}\n" and all(sent == b"{}\n" for sent in gateway.sent)
 
 
 @respx.mock
