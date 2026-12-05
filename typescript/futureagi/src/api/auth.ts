@@ -644,6 +644,7 @@ export abstract class ResponseHandler<T = any, U = any> {
 export interface HttpClientConfig {
     baseUrl?: string;
     defaultHeaders?: Record<string, string>;
+    /** Request timeout in milliseconds (default 200 000, i.e. 200 s). */
     timeout?: number;
     maxQueue?: number;
     maxWorkers?: number;
@@ -840,7 +841,7 @@ export class HttpClient {
     }
 
     /**
-     * Get the default timeout
+     * Get the default request timeout, in milliseconds
      */
     get defaultTimeout(): number {
         return this._defaultTimeout;

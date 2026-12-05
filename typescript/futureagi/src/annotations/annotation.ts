@@ -48,7 +48,7 @@ export class Annotation extends APIKeyAuth {
      * 
      * @param records Array of annotation records
      * @param options.projectName Project name for label scoping
-     * @param options.timeout Request timeout
+     * @param options.timeout Request timeout in milliseconds
      * 
      * @example
      * ```typescript
