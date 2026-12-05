@@ -5237,6 +5237,7 @@ for await (const item of client.simulation.epochs.list()) {
 client.simulation.epochs.list(
     *,
     environment_id: str | None | NotGiven = NOT_GIVEN,
+    agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     state: str | None | NotGiven = NOT_GIVEN,
@@ -5251,6 +5252,8 @@ client.simulation.epochs.list(params: SimulationEpochsListParams = {}, options?:
 export interface SimulationEpochsListParams {
   /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
   environment_id?: string | null;
+  /** The agent whose epochs to list; left out, the epochs of every agent in the workspace. */
+  agent_definition_id?: string | null;
   /** Only the epochs whose environment's name or agent's name holds it. */
   search?: string | null;
   limit?: number | null;
@@ -5265,6 +5268,9 @@ export interface SimulationEpochsListParams {
 
 <ParamField query="environment_id" type="string" optional>
   The environment whose epochs to list; left out, the epochs of every environment in the workspace.
+</ParamField>
+<ParamField query="agent_definition_id" type="string" optional>
+  The agent whose epochs to list; left out, the epochs of every agent in the workspace.
 </ParamField>
 <ParamField query="search" type="string" optional>
   Only the epochs whose environment's name or agent's name holds it.

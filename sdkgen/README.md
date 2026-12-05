@@ -463,8 +463,8 @@ product commit; the sync refreshes SQL, Epoch and Skills and changes no other op
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=b83e5c731e2e801ba0776f2cdedb952a44382e4c
-sdk_baseline=a3e9e0d2f9ef95a60a4135b77fc77dd4123e7114
+product_commit=807f85d9ece9ccd0da3fca04d88580358051d7b8
+sdk_baseline=d2dc1eb895354d4585f29d46fafdfdc57fd148b0
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
 python sdkgen/generate.py
