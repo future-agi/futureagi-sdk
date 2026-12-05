@@ -354,17 +354,74 @@ def check_skill_frontmatter(raw: bytes) -> None:
         )
 
 
+# An inline !`command` on one line. Between the "!" and the backtick it allows
+# space, tab and the Unicode spaces U+00A0, U+1680, U+2000-U+200A, U+202F,
+# U+205F and U+3000, spelled out as escapes so the futureagi CLI's shellSubst
+# reads exactly the same set.
+_SHELL_SUBST = re.compile(
+    r"![ \t\U000000a0\U00001680\U00002000-\U0000200a\U0000202f\U0000205f\U00003000]*`"
+)
+# The text Claude Code runs as a multi-line command wherever it appears, not
+# only at the start of a line. Any SKILL.md that contains it is refused for
+# Claude Code, so prose that only shows the syntax (in a heading, a table, an
+# HTML comment) is refused on purpose. It matches the futureagi CLI's
+# shellFenceMark.
+_SHELL_FENCE_MARK = "```!"
+# The indent, blockquote or list markers and the opener of a code fence. Only
+# the opener is matched by the regex; the rest of the line is checked in
+# _is_shell_fence_line, so a long run of backticks is read in linear time.
+_SHELL_FENCE_OPEN = re.compile(r"(?:[ \t>]|[-+*][ \t]|[0-9]{1,9}[.)][ \t])*(`{3,}|~{3,})")
+
+
+def _is_shell_fence_line(line: str) -> bool:
+    """Whether a line opens a code fence with "!" in its info string.
+
+    The second layer after the literal ```! check. To be safe, a "!" anywhere
+    in the info string counts, so no whitespace class is needed (a U+00A0
+    before the "!" is refused too), and a fence such as "```js // hi!" is
+    refused on purpose. A backtick fence's info string has no backtick, so
+    "```x``` then!" (an inline code span) is not a fence. Any indent,
+    blockquote or list marker may come before the fence. A "~~~!" fence is
+    refused too, although the host does not run it. It matches the futureagi
+    CLI's shellFence, ^prefix(?:`{3,}[^`]*!|~{3,}.*!).
+    """
+    opener = _SHELL_FENCE_OPEN.match(line)
+    if opener is None:
+        return False
+    rest = line[opener.end() :]
+    if "!" not in rest:
+        return False
+    return opener[1][0] == "~" or "`" not in rest[: rest.index("!")]
+
+
+def _has_shell_fence(text: str) -> bool:
+    """Whether a line of text opens a code fence with "!" in its info string.
+
+    Lines are split as str.splitlines does, so any line break a Markdown
+    reader may use starts a line here too. It matches the futureagi CLI's
+    hasShellFence.
+    """
+    return any(_is_shell_fence_line(line) for line in text.splitlines())
+
+
 def check_skill_content(raw: bytes, profile: Profile) -> None:
     """Validate the complete skill against the destination's text-only policy.
 
     Preview opt-in qualifies discovery only, never executable host extensions.
     Inspect raw text, including code fences: Markdown is not an execution boundary
-    for the host's shell-substitution preprocessing. A substitution opens on
-    one line: a "!" that ends a line is not joined to a later backtick.
+    for the host's shell-substitution preprocessing. An inline substitution opens
+    on one line: a "!" that ends a line is not joined to a later backtick. The
+    host runs ```! anywhere in the text as a multi-line substitution, so any
+    ```! is refused, even in prose that only shows the syntax; a fence line
+    with "!" in its info string (including ~~~!, which the host does not run)
+    is refused as a second layer.
     """
     check_skill_frontmatter(raw)
-    if profile.id == "claude-code" and re.search(
-        r"![^\S\r\n]*`", raw.decode("utf-8")
+    text = raw.decode("utf-8")
+    if profile.id == "claude-code" and (
+        _SHELL_SUBST.search(text)
+        or _SHELL_FENCE_MARK in text
+        or _has_shell_fence(text)
     ):
         raise InstallationError(
             "runtime_incompatible",
