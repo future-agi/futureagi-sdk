@@ -1,7 +1,9 @@
 import time
+import warnings
 from typing import Dict, List, Optional, Union
 
 from requests import Response
+from requests.exceptions import HTTPError
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.api.types import HttpMethod, RequestConfig
@@ -9,7 +11,12 @@ from fi.utils.constants import (
     MAX_FUTURE_YEARS_FROM_CURRENT_TIME,
     MAX_PAST_YEARS_FROM_CURRENT_TIME,
 )
-from fi.utils.errors import InvalidSupportedType, InvalidValueType, MissingRequiredKey
+from fi.utils.errors import (
+    EndpointRemovedError,
+    InvalidSupportedType,
+    InvalidValueType,
+    MissingRequiredKey,
+)
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
 from fi.utils.types import Environments, ModelTypes
@@ -266,6 +273,9 @@ class Client(APIKeyAuth):
     ) -> Response:
         """Log model predictions and conversations
 
+        .. deprecated::
+            The backend has no model-logging endpoint; send traces with traceAI (``fi_instrumentation``).
+
         Args:
             model_id: Model identifier
             model_type: Type of model (GENERATIVE_LLM or GENERATIVE_IMAGE)
@@ -284,8 +294,15 @@ class Client(APIKeyAuth):
             InvalidSupportedType: If model type is not supported
             MissingRequiredKey: If required conversation keys are missing
             ValueError: If timestamp is invalid
+            EndpointRemovedError: If the backend answers HTTP 404 (it has no endpoint for this call)
             Exception: If the API request fails
         """
+        warnings.warn(
+            "fi.client.Client.log() is deprecated: the Future AGI backend has no model-logging endpoint, "
+            "so it will be removed. Send traces with traceAI (fi_instrumentation) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._validate_params(
             model_id=model_id,
             model_type=model_type,
@@ -306,13 +323,22 @@ class Client(APIKeyAuth):
             "tags": tags,
         }
 
-        response = self.request(
-            config=RequestConfig(
-                method=HttpMethod.POST,
-                json=payload,
-                url=f"{self._base_url}/{Routes.log_model.value}",
-                timeout=timeout,
-            ),
-            response_handler=ClientResponseHandler,
-        )
+        try:
+            response = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.POST,
+                    json=payload,
+                    url=f"{self._base_url}/{Routes.log_model.value}",
+                    timeout=timeout,
+                ),
+                response_handler=ClientResponseHandler,
+            )
+        except HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                raise EndpointRemovedError(
+                    "fi.client.Client.log()",
+                    "Send traces with traceAI (fi_instrumentation) instead.",
+                    cause=e,
+                ) from e
+            raise
         return response
