@@ -25,6 +25,7 @@ from .adapters.codex import (
     managed_block,
     preserve_local,
     project_entrypoint,
+    require_utf8_local,
     split_managed,
 )
 from .journal import (
@@ -432,6 +433,9 @@ def plan_install(
                     prefix, _, suffix = split_managed(
                         before, bundle.identity.context_id
                     )
+                    # Checked separately: a split character must not pass as joined text.
+                    require_utf8_local(prefix)
+                    require_utf8_local(suffix)
                     content = prefix + content + suffix
                     if path == "AGENTS.md":
                         local = prefix + suffix
@@ -550,11 +554,15 @@ def plan_remove(*, project: str | Path) -> InstallPlan:
                         raise InstallationError(
                             "local_modifications", "Managed segment changed."
                         )
+                except InstallationError:
+                    preserved.append(file.destination)
+                else:
+                    # Outside the try: undecodable local text refuses, not preserves.
+                    require_utf8_local(prefix)
+                    require_utf8_local(suffix)
                     after = prefix + suffix
                     if not after and file.ownership == "managed":
                         after = None
-                except InstallationError:
-                    preserved.append(file.destination)
             changes.append(
                 Change(
                     path=file.destination,

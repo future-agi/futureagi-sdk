@@ -217,12 +217,25 @@ export function rawOperation(method: string, path: string, unwrap: string | null
   return { id: `raw:${method.toUpperCase()} ${path}`, method: method.toUpperCase(), path, unwrap, pagination: null, multipart, decode, autoUnwrap: unwrap !== null };
 }
 
+/**
+ * One path parameter as it goes into the URL: encoded, and refused when it would not stay a segment of its own.
+ * `where` names the call in the error (an operation id).
+ */
+export function pathSegment(where: string, name: string, value: unknown): string {
+  // An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+  if (!String(value ?? "").trim()) throw new TypeError(`${where}: ${name} is empty`);
+  const segment = encodeURIComponent(String(value));
+  // encodeURIComponent leaves "." as it is, and URL parsing removes a "." segment and resolves a ".." segment
+  // (also when written %2E) against the one before it, so the request would reach the parent route instead
+  // (a child's DELETE would go to its parent's DELETE).
+  if (/^(?:\.|%2e){1,2}$/i.test(segment)) throw new TypeError(`${where}: ${name} cannot be "." or ".."`);
+  return segment;
+}
+
 function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, options?: RequestOptions): string {
   let path = op.path;
   for (const [name, value] of Object.entries(args.path ?? {})) {
-    // An empty value drops a path segment, which reaches another route (often a list) instead of failing.
-    if (!String(value ?? "").trim()) throw new TypeError(`${op.id}: ${name} is empty`);
-    path = path.replace(`{${name}}`, encodeURIComponent(String(value)));
+    path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
