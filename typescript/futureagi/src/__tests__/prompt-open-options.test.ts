@@ -150,9 +150,9 @@ function foundTemplate(id: string, name: string): Record<string, unknown> {
   };
 }
 
-/** The label lookup finds the template. */
+/** The label lookup finds the template (wrapped as { status, result } as the backend sends it). */
 const lookupFinds = (name: string) => (method: string, path: string): Reply =>
-  method === "GET" && path === LABEL_ROUTE ? json(200, foundTemplate("tpl-found", name)) : json(404, { result: "not here" });
+  method === "GET" && path === LABEL_ROUTE ? json(200, { status: true, result: foundTemplate("tpl-found", name) }) : json(404, { result: "not here" });
 
 /** The label lookup answers that the label has no version, and the lookup by name finds the template. */
 const fallbackFinds = (name: string) => (method: string, path: string): Reply => {
@@ -384,6 +384,8 @@ describe("without the option, FI_ALLOW_INSECURE_HTTP=1 lets Prompt.open() reach 
       rejected: outcome.settled && outcome.rejected,
       errorText: outcome.settled && outcome.rejected ? String(outcome.error) : undefined,
       templateId: client.template?.id,
+      templateVersion: client.template?.version,
+      templateMessages: client.template?.messages,
       received: sinks.target.requests,
       targetCarriesKeys: sinks.target.count(keys) > 0,
       proxyConnections: sinks.proxy.connections,
@@ -395,6 +397,8 @@ describe("without the option, FI_ALLOW_INSECURE_HTTP=1 lets Prompt.open() reach 
       rejected: false,
       errorText: undefined,
       templateId: "tpl-found",
+      templateVersion: "v1",
+      templateMessages: [{ role: "user", content: "Hello {{who}}" }],
       received: [`GET ${LABEL_ROUTE}`],
       targetCarriesKeys: true,
       proxyConnections: 0,
