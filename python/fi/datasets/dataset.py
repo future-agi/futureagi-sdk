@@ -13,7 +13,7 @@ from requests import Response
 from requests.exceptions import ConnectionError, Timeout
 from tqdm import tqdm
 
-from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.api.auth import APIKeyAuth, ResponseHandler, _may_resend
 from fi.api.types import HttpMethod, RequestConfig
 from fi.datasets.types import (
     Cell,
@@ -1123,6 +1123,13 @@ class Dataset(APIKeyAuth):
             except (ConnectionError, Timeout) as e:
                 # Transport-level only. 5xx/parse errors must not re-send a
                 # non-idempotent POST (would duplicate server-side writes).
+                # A POST or PATCH is sent again only when the failure proves it
+                # reached no server (see fi.api.auth._may_resend): a connect
+                # failure on the first hop, before any response. After a read
+                # timeout, a reset, or a connect failure on a redirect hop, a
+                # server may already be running it.
+                if not _may_resend(config.method.value, e, config.url, config.params or {}):
+                    raise
                 last_exception = e
                 retries += 1
                 if retries >= max_retries:
