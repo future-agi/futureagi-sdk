@@ -191,6 +191,89 @@ class TestTrimMessages:
         result_full = trim_messages(messages, "gpt-4o", trim_ratio=1.0, max_tokens=500)
         assert len(result_half) <= len(result_full)
 
+    @staticmethod
+    def _call(call_id: str, size: int = 2000) -> dict[str, Any]:
+        return {
+            "id": call_id,
+            "type": "function",
+            "function": {"name": "lookup", "arguments": '{"q": "' + "x" * size + '"}'},
+        }
+
+    @staticmethod
+    def _assert_valid_tool_pairs(result: list[dict[str, Any]]) -> None:
+        non_system = [m for m in result if m["role"] != "system"]
+        assert not non_system or non_system[0]["role"] != "tool"
+        for i, m in enumerate(result):
+            if m["role"] == "tool":
+                earlier_ids = {
+                    c["id"] for e in result[:i] if e["role"] == "assistant" for c in e.get("tool_calls") or []
+                }
+                assert m["tool_call_id"] in earlier_ids
+            if m["role"] == "assistant" and m.get("tool_calls"):
+                reply_ids = {r["tool_call_id"] for r in result[i + 1 :] if r["role"] == "tool"}
+                assert {c["id"] for c in m["tool_calls"]} <= reply_ids
+
+    def test_tool_reply_is_not_kept_without_its_assistant_call(self) -> None:
+        """A short tool reply fits but its large assistant turn does not: both are dropped."""
+        from fi.gateway._tokens import token_counter, trim_messages
+
+        system = {"role": "system", "content": "s"}
+        user = {"role": "user", "content": "look up order"}
+        assistant = {"role": "assistant", "content": None, "tool_calls": [self._call("call_1")]}
+        reply = {"role": "tool", "tool_call_id": "call_1", "content": "ok"}
+        messages = [system, user, assistant, reply]
+
+        remaining = 200 - token_counter("gpt-4o", messages=[system])
+        # Precondition: the reply fits alone, the assistant turn does not.
+        assert token_counter("gpt-4o", messages=[reply]) <= remaining
+        assert token_counter("gpt-4o", messages=[assistant]) > remaining
+
+        result = trim_messages(messages, "gpt-4o", max_tokens=200, trim_ratio=1.0)
+        assert result == [system]
+        self._assert_valid_tool_pairs(result)
+
+    def test_tool_group_kept_whole_when_it_fits(self) -> None:
+        from fi.gateway._tokens import trim_messages
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "old " * 400},
+            {"role": "user", "content": "look up order"},
+            {"role": "assistant", "content": None, "tool_calls": [self._call("call_1", 20)]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+        ]
+        result = trim_messages(messages, "gpt-4o", max_tokens=200, trim_ratio=1.0)
+        assert result == [messages[0], messages[2], messages[3], messages[4]]
+        self._assert_valid_tool_pairs(result)
+
+    def test_parallel_tool_calls_stay_together(self) -> None:
+        """All replies of one assistant turn are kept or dropped with it, in order."""
+        from fi.gateway._tokens import token_counter, trim_messages
+
+        system = {"role": "system", "content": "s"}
+        calls = [self._call("call_a", 20), self._call("call_b", 20), self._call("call_c", 20)]
+        group = [
+            {"role": "assistant", "content": None, "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "call_a", "content": "A"},
+            {"role": "tool", "tool_call_id": "call_b", "content": "B"},
+            {"role": "tool", "tool_call_id": "call_c", "content": "C"},
+        ]
+        older = {"role": "user", "content": "old " * 400}
+        question = {"role": "user", "content": "look up three orders"}
+        messages = [system, older, question, *group]
+
+        # Fits: the whole group is kept in order.
+        result = trim_messages(messages, "gpt-4o", max_tokens=200, trim_ratio=1.0)
+        assert result == [system, question, *group]
+        self._assert_valid_tool_pairs(result)
+
+        # Budget between the last reply alone and the whole group: the group is dropped as a unit.
+        budget = token_counter("gpt-4o", messages=[system]) + token_counter("gpt-4o", messages=group) - 1
+        assert token_counter("gpt-4o", messages=[group[-1]]) <= budget - token_counter("gpt-4o", messages=[system])
+        result = trim_messages(messages, "gpt-4o", max_tokens=budget, trim_ratio=1.0)
+        assert result == [system]
+        self._assert_valid_tool_pairs(result)
+
     def test_unknown_model_without_max_tokens_raises(self) -> None:
         """Should raise ValueError for unknown model when max_tokens not given."""
         from fi.gateway._tokens import trim_messages
