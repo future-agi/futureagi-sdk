@@ -157,7 +157,8 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
     # The versioned agent and environment tools then retire 11 legacy simulation tools and
     # name 21 operations the SDK already had: 193. Product 2a48ae5756 adds the 25 remaining
-    # versioned agent and environment tools: 218 in all, the product's whole MCP catalog.
+    # versioned agent and environment tools: 218. The design review, scratch design, build retry,
+    # scenario tag and agent code tools add 25 more: 243 in all, the product's whole MCP catalog.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -168,7 +169,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 218
+    assert len(names) == 243
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
@@ -449,6 +450,17 @@ def test_a_contract_fix_the_contract_no_longer_needs_fails_the_build(
     contract["definitions"]["CreateScore"]["properties"]["value"]["x-json-value"] = True
     with pytest.raises(generate.CatalogError, match="body_fields.value is stale"):
         generate.load(contract, CATALOG)
+
+
+def test_a_query_fix_with_as_renames_a_contract_parameter():
+    fix = {"query": {"version_id": {"type": "string", "as": "preflight_version_id"}}, "note": "n"}
+    ops = generate.load(copy.deepcopy(CONTRACT), _with("agents.build_preflight", contract_fix=fix))
+    op = next(o for o in ops if o.id == "agents.build_preflight")
+    query = [p for p in op.params if p.location == "query"]
+    assert [(p.name, p.arg_name) for p in query] == [("version_id", "preflight_version_id")]
+    same = {"query": {"version_id": {"type": "string", "as": None}}, "note": "n"}
+    with pytest.raises(generate.CatalogError, match="query.version_id is stale"):
+        generate.load(copy.deepcopy(CONTRACT), _with("agents.build_preflight", contract_fix=same))
 
 
 def test_models_list_their_required_fields_for_strict_mode():

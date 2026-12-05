@@ -879,6 +879,15 @@ def test_agents_and_simulation(client, request):
     allow(lambda: client.agents.scans.get(unknown), *refused)
     allow(lambda: client.agents.scans.create(kind="archive", archive_artifact_id=unknown), *refused)
     allow(lambda: client.agents.connect(kind="archive", name=_name("connect"), archive_artifact_id=unknown), *refused)
+    allow(lambda: client.agents.connected(connector="vapi", assistant_id=unknown), *refused)
+    allow(lambda: client.agents.connect_availability(), *refused)
+    allow(lambda: client.agents.versions.compatibility(agent_id, version_id, environment_id=unknown), *refused)
+    code = client.agents.versions.code
+    allow(lambda: code.tree(agent_id, version_id), *refused)
+    allow(lambda: code.file(agent_id, version_id, path="main.py"), *refused)
+    allow(lambda: code.changes(agent_id, version_id), *refused)
+    allow(lambda: code.compare(agent_id, version_id), *refused)
+    allow(lambda: code.patches(agent_id, version_id, path=["main.py"]), *refused)
 
     ds = client.datasets.create(new_dataset_name=_name("scenario-src"))
     request.addfinalizer(lambda: allow(lambda: client.datasets.delete(dataset_ids=[ds.dataset_id]), 400, 404))
@@ -1045,6 +1054,23 @@ def test_simulation_environments_and_jobs(client):
         lambda: client.simulation.executions.run_analytics(other),
         lambda: client.simulation.executions.reliability(other),
         lambda: client.simulation.executions.trial_routes(other, scenario_key="refund-flow"),
+        lambda: environments.design_review.get(env),
+        lambda: environments.design_review.edit(env, op="remove", kind="table", item_id="orders"),
+        lambda: environments.design_review.undo_edit(env, "0" * 32),
+        lambda: environments.design_review.impact(env, kind="table", item_id="orders"),
+        lambda: environments.design_review.approve(env, revision="0" * 64),
+        lambda: environments.design_review.retry_source(env),
+        lambda: environments.design_review.remove_source(env, key="doc-1"),
+        lambda: environments.design_review.discard(env),
+        lambda: environments.scratch_design.get(env),
+        lambda: environments.scratch_design.edit(env, op="remove", section="tools", index=0),
+        lambda: environments.scratch_design.undo_edit(env, "0" * 32),
+        lambda: environments.scratch_design.impact(env, section="tools", index=0),
+        lambda: environments.scratch_design.approve(env, revision="0" * 64),
+        lambda: environments.retry_build(env),
+        lambda: environments.scenario_tags.list(env),
+        lambda: environments.scenario_tags.change(env, scenario_keys=["refund-flow"], add=["smoke"]),
+        lambda: environments.scenario_tags.set(env, "refund-flow", tags=["smoke"]),
     ):
         allow(call, *refused)
     allow(lambda: client.simulation.executions.call_traces(other, call_execution_id=env), 404, 503)

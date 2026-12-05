@@ -55,6 +55,14 @@ export interface AgentsConnectParams {
   env_values?: Record<string, unknown> | null;
 }
 
+export interface AgentsConnectedParams {
+  connector: "vapi" | "retell" | "retell_chat" | "livekit";
+  assistant_id?: string | null;
+  agent_name?: string | null;
+  livekit_url?: string | null;
+  phone_number?: string | null;
+}
+
 export interface AgentsCreateParams {
   /** Agent name */
   agent_name: string;
@@ -221,6 +229,10 @@ export interface AgentsVersionsChangeParams {
   remove_names?: Array<string> | null;
 }
 
+export interface AgentsVersionsCompatibilityParams {
+  environment_id: string;
+}
+
 export interface AgentsVersionsCreateParams {
   /** Agent name */
   agent_name?: string | null;
@@ -273,6 +285,23 @@ export interface AgentsVersionsCreateParams {
 
 export interface AgentsVersionsListParams {
   limit?: number | null;
+}
+
+export interface AgentsVersionsCodeChangesParams {
+  against?: string | null;
+}
+
+export interface AgentsVersionsCodeCompareParams {
+  against?: string | null;
+}
+
+export interface AgentsVersionsCodeFileParams {
+  path: string;
+}
+
+export interface AgentsVersionsCodePatchesParams {
+  path: Array<string>;
+  against?: string | null;
 }
 
 export interface AlertsLogsListParams {
@@ -1661,6 +1690,33 @@ export interface SimulationEnvironmentsActorsValidateParams {
   share_actions?: Array<string> | null;
 }
 
+export interface SimulationEnvironmentsDesignReviewApproveParams {
+  /** Revision */
+  revision: string;
+  sources?: Record<string, unknown> | null;
+}
+
+export interface SimulationEnvironmentsDesignReviewEditParams {
+  /** Op */
+  op: "remove" | "edit";
+  /** Kind */
+  kind: "table" | "tool" | "rule" | "use_case";
+  /** Id */
+  id: string;
+  /** Text */
+  text?: string | null;
+}
+
+export interface SimulationEnvironmentsDesignReviewImpactParams {
+  kind: "table" | "tool";
+  id: string;
+}
+
+export interface SimulationEnvironmentsDesignReviewRemoveSourceParams {
+  /** Key */
+  key: string;
+}
+
 export interface SimulationEnvironmentsDraftsDecideParams {
   /** Expected revisions */
   expected_revisions: Record<string, unknown>;
@@ -1832,6 +1888,16 @@ export interface SimulationEnvironmentsRunsRegradeParams {
   enable_tool_evaluation?: boolean | null;
 }
 
+export interface SimulationEnvironmentsScenarioTagsChangeParams {
+  scenario_keys: Array<string>;
+  add?: Array<string> | null;
+  remove?: Array<string> | null;
+}
+
+export interface SimulationEnvironmentsScenarioTagsSetParams {
+  tags: Array<string>;
+}
+
 export interface SimulationEnvironmentsScenariosArchiveParams {
   /** Reason */
   reason?: string | null;
@@ -1865,6 +1931,27 @@ export interface SimulationEnvironmentsScenariosValidateParams {
 
 export interface SimulationEnvironmentsScenariosValidationStatusParams {
   job_id: string;
+}
+
+export interface SimulationEnvironmentsScratchDesignApproveParams {
+  /** Revision */
+  revision: string;
+}
+
+export interface SimulationEnvironmentsScratchDesignEditParams {
+  /** Op */
+  op: "remove" | "edit";
+  /** Section */
+  section: "records" | "tools" | "rules" | "people" | "use_cases";
+  /** Index */
+  index: number;
+  /** Text */
+  text?: string | null;
+}
+
+export interface SimulationEnvironmentsScratchDesignImpactParams {
+  section: "records" | "tools";
+  index: number;
 }
 
 export interface SimulationEnvironmentsVersionsCreateAgentParams {
@@ -1931,6 +2018,8 @@ export interface SimulationEpochsLaunchOptionsParams {
 export interface SimulationEpochsListParams {
   /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
   environment_id?: string | null;
+  /** The agent whose epochs to list; left out, the epochs of every agent in the workspace. */
+  agent_definition_id?: string | null;
   /** Only the epochs whose environment's name or agent's name holds it. */
   search?: string | null;
   limit?: number | null;
@@ -2754,6 +2843,57 @@ export interface UsageOverviewParams {
 }
 
 /**
+ * `client.agents.versions.code`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class AgentsVersionsCodeResource extends Resource {
+
+  /**
+   * List the files added, removed or modified in an agent version since another version (against), by default the version before it.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/
+   */
+  changes(agentId: string, versionId: string, params: AgentsVersionsCodeChangesParams = {}, options?: RequestOptions): Promise<models.AgentCodeChangesResponse> {
+    return this._t.call<models.AgentCodeChangesResponse>(ops.OP_AGENTS_VERSIONS_CODE_CHANGES, { path: { agent_id: agentId, version_id: versionId }, query: { against: params.against } }, options);
+  }
+
+  /**
+   * Summarise the code difference between an agent version and another version (against), by default the version before it; returns each changed file with its added and removed line counts, and whether the code or the environment values changed.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/
+   */
+  compare(agentId: string, versionId: string, params: AgentsVersionsCodeCompareParams = {}, options?: RequestOptions): Promise<models.AgentCodeCompareResponse> {
+    return this._t.call<models.AgentCodeCompareResponse>(ops.OP_AGENTS_VERSIONS_CODE_COMPARE, { path: { agent_id: agentId, version_id: versionId }, query: { against: params.against } }, options);
+  }
+
+  /**
+   * Read one file of an agent version's stored code by its path; returns its size, kind, language and, for a text file up to 1 MiB, its content.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/
+   */
+  file(agentId: string, versionId: string, params: AgentsVersionsCodeFileParams, options?: RequestOptions): Promise<models.AgentCodeFileResponse> {
+    return this._t.call<models.AgentCodeFileResponse>(ops.OP_AGENTS_VERSIONS_CODE_FILE, { path: { agent_id: agentId, version_id: versionId }, query: { path: params.path } }, options);
+  }
+
+  /**
+   * Get the line-by-line patches of up to 25 changed files (path, repeated) between an agent version and another version (against), by default the version before it.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/
+   */
+  patches(agentId: string, versionId: string, params: AgentsVersionsCodePatchesParams, options?: RequestOptions): Promise<models.AgentCodePatchesResponse> {
+    return this._t.call<models.AgentCodePatchesResponse>(ops.OP_AGENTS_VERSIONS_CODE_PATCHES, { path: { agent_id: agentId, version_id: versionId }, query: { path: params.path, against: params.against } }, options);
+  }
+
+  /**
+   * List the files in an agent version's stored code, under the folder the agent lives in; truncated is true past 5000 files.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/
+   */
+  tree(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentCodeTreeResponse> {
+    return this._t.call<models.AgentCodeTreeResponse>(ops.OP_AGENTS_VERSIONS_CODE_TREE, { path: { agent_id: agentId, version_id: versionId }, query: {} }, options);
+  }
+}
+
+/**
  * `client.simulation.environments.actors`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationEnvironmentsActorsResource extends Resource {
@@ -2828,6 +2968,84 @@ export class SimulationEnvironmentsActorsResource extends Resource {
    */
   validate(id: string, params: SimulationEnvironmentsActorsValidateParams, options?: RequestOptions): Promise<models.HarnessActorValidation> {
     return this._t.call<models.HarnessActorValidation>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_VALIDATE, { path: { id: id }, query: {}, body: { op: params.op, actor_id: params.actor_id, changes: params.changes, id: params.id, share_actions: params.share_actions } }, options);
+  }
+}
+
+/**
+ * `client.simulation.environments.designReview`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationEnvironmentsDesignReviewResource extends Resource {
+
+  /**
+   * Approve the design at the revision read and start the build from it, edits included, optionally accepting picked sources. Refused with 409 when the design changed since that revision or is closed.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-review/approve/
+   */
+  approve(id: string, params: SimulationEnvironmentsDesignReviewApproveParams, options?: RequestOptions): Promise<models.DesignReview> {
+    return this._t.call<models.DesignReview>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_APPROVE, { path: { id: id }, query: {}, body: { revision: params.revision, sources: params.sources } }, options);
+  }
+
+  /**
+   * Discard the design and delete the environment with it.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-review/discard/
+   */
+  discard(id: string, options?: RequestOptions): Promise<models.DesignReview> {
+    return this._t.call<models.DesignReview>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_DISCARD, { path: { id: id }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Remove a table, tool, rule or use case from the design, or edit a rule's text (op remove or edit, kind, item_id, text). Returns the design with the edit.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-review/edits/
+   */
+  edit(id: string, params: SimulationEnvironmentsDesignReviewEditParams, options?: RequestOptions): Promise<models.DesignReview> {
+    return this._t.call<models.DesignReview>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_EDIT, { path: { id: id }, query: {}, body: { op: params.op, kind: params.kind, id: params.id, text: params.text } }, options);
+  }
+
+  /**
+   * Read the design an agent-built environment waits on before its build (tables, tools, rules, use cases, brief, actors and the edits made), with its status and the revision to approve.
+   *
+   * GET /simulate/api/harness-environments/{id}/design-review/
+   */
+  get(id: string, options?: RequestOptions): Promise<models.DesignReview> {
+    return this._t.call<models.DesignReview>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_GET, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
+   * Show what removing a table or tool (kind, item_id) from the design would touch, the tools and rules that use it.
+   *
+   * GET /simulate/api/harness-environments/{id}/design-review/impact/
+   */
+  impact(id: string, params: SimulationEnvironmentsDesignReviewImpactParams, options?: RequestOptions): Promise<models.DesignImpact> {
+    return this._t.call<models.DesignImpact>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_IMPACT, { path: { id: id }, query: { kind: params.kind, id: params.id } }, options);
+  }
+
+  /**
+   * Drop one item (key) from the build's sources and read what is left; with none left the design is reviewed from the agent alone and the source review id is null.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-review/sources/remove/
+   */
+  removeSource(id: string, params: SimulationEnvironmentsDesignReviewRemoveSourceParams, options?: RequestOptions): Promise<models.DesignSources> {
+    return this._t.call<models.DesignSources>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_REMOVE_SOURCE, { path: { id: id }, query: {}, body: { key: params.key } }, options);
+  }
+
+  /**
+   * Read the build's sources again after a read that left nothing to review. Returns the new source review id.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-review/sources/retry/
+   */
+  retrySource(id: string, options?: RequestOptions): Promise<models.DesignSources> {
+    return this._t.call<models.DesignSources>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_RETRY_SOURCE, { path: { id: id }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Take back one edit made to the design. Returns the design without it.
+   *
+   * DELETE /simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/
+   */
+  undoEdit(id: string, editId: string, options?: RequestOptions): Promise<models.DesignReview> {
+    return this._t.call<models.DesignReview>(ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_UNDO_EDIT, { path: { id: id, edit_id: editId }, query: {}, body: {} }, options);
   }
 }
 
@@ -3102,6 +3320,39 @@ export class SimulationEnvironmentsRunsResource extends Resource {
 }
 
 /**
+ * `client.simulation.environments.scenarioTags`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationEnvironmentsScenarioTagsResource extends Resource {
+
+  /**
+   * Add and remove tags on many scenarios at once (scenario_keys, add, remove). Returns each scenario's tags and every tag the environment carries after the change.
+   *
+   * POST /simulate/api/harness-environments/{environment_id}/scenario-tags/change/
+   */
+  change(environmentId: string, params: SimulationEnvironmentsScenarioTagsChangeParams, options?: RequestOptions): Promise<models.HarnessScenarioTagsChangeResult> {
+    return this._t.call<models.HarnessScenarioTagsChangeResult>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_CHANGE, { path: { environment_id: environmentId }, query: {}, body: { scenario_keys: params.scenario_keys, add: params.add, remove: params.remove } }, options);
+  }
+
+  /**
+   * List every tag the environment's scenarios carry.
+   *
+   * GET /simulate/api/harness-environments/{environment_id}/scenario-tags/
+   */
+  list(environmentId: string, options?: RequestOptions): Promise<models.HarnessEnvironmentTags> {
+    return this._t.call<models.HarnessEnvironmentTags>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_LIST, { path: { environment_id: environmentId }, query: {} }, options);
+  }
+
+  /**
+   * Replace one scenario's tags; an empty list clears them.
+   *
+   * PUT /simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/
+   */
+  set(environmentId: string, scenarioKey: string, params: SimulationEnvironmentsScenarioTagsSetParams, options?: RequestOptions): Promise<models.HarnessScenarioTagsResult> {
+    return this._t.call<models.HarnessScenarioTagsResult>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIO_TAGS_SET, { path: { environment_id: environmentId, scenario_key: scenarioKey }, query: {}, body: { tags: params.tags } }, options);
+  }
+}
+
+/**
  * `client.simulation.environments.scenarios`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationEnvironmentsScenariosResource extends Resource {
@@ -3185,6 +3436,57 @@ export class SimulationEnvironmentsScenariosResource extends Resource {
    */
   validationStatus(id: string, params: SimulationEnvironmentsScenariosValidationStatusParams, options?: RequestOptions): Promise<models.HarnessScenarioValidationStatus> {
     return this._t.call<models.HarnessScenarioValidationStatus>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_VALIDATION_STATUS, { path: { id: id }, query: { job_id: params.job_id } }, options);
+  }
+}
+
+/**
+ * `client.simulation.environments.scratchDesign`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationEnvironmentsScratchDesignResource extends Resource {
+
+  /**
+   * Approve a scratch design at the revision read; the builder goes on with the edits made. Refused with 409 when the design changed since that revision, was already approved, or the builder is not asking for approval yet.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-edits/approve/
+   */
+  approve(id: string, params: SimulationEnvironmentsScratchDesignApproveParams, options?: RequestOptions): Promise<models.ScratchDesignEdits> {
+    return this._t.call<models.ScratchDesignEdits>(ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_APPROVE, { path: { id: id }, query: {}, body: { revision: params.revision } }, options);
+  }
+
+  /**
+   * Remove an item of a scratch design (section records, tools, rules, people or use_cases, and its index), or edit a rule's text. Returns the edits.
+   *
+   * POST /simulate/api/harness-environments/{id}/design-edits/edits/
+   */
+  edit(id: string, params: SimulationEnvironmentsScratchDesignEditParams, options?: RequestOptions): Promise<models.ScratchDesignEdits> {
+    return this._t.call<models.ScratchDesignEdits>(ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_EDIT, { path: { id: id }, query: {}, body: { op: params.op, section: params.section, index: params.index, text: params.text } }, options);
+  }
+
+  /**
+   * Read the edits made to a design built from scratch while the builder waits for its approval, with its status and the revision to approve.
+   *
+   * GET /simulate/api/harness-environments/{id}/design-edits/
+   */
+  get(id: string, options?: RequestOptions): Promise<models.ScratchDesignEdits> {
+    return this._t.call<models.ScratchDesignEdits>(ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_GET, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
+   * Show what removing a record or tool of a scratch design (section and index) would touch, the tools and rules that use it.
+   *
+   * GET /simulate/api/harness-environments/{id}/design-edits/impact/
+   */
+  impact(id: string, params: SimulationEnvironmentsScratchDesignImpactParams, options?: RequestOptions): Promise<models.ScratchDesignImpact> {
+    return this._t.call<models.ScratchDesignImpact>(ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_IMPACT, { path: { id: id }, query: { section: params.section, index: params.index } }, options);
+  }
+
+  /**
+   * Take back one edit made to a scratch design. Returns the edits without it.
+   *
+   * DELETE /simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/
+   */
+  undoEdit(id: string, editId: string, options?: RequestOptions): Promise<models.ScratchDesignEdits> {
+    return this._t.call<models.ScratchDesignEdits>(ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_UNDO_EDIT, { path: { id: id, edit_id: editId }, query: {}, body: {} }, options);
   }
 }
 
@@ -3426,6 +3728,12 @@ export class AgentsScansResource extends Resource {
  * `client.agents.versions`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class AgentsVersionsResource extends Resource {
+  code: AgentsVersionsCodeResource;
+
+  constructor(transport: Transport) {
+    super(transport);
+    this.code = new AgentsVersionsCodeResource(transport);
+  }
 
   /**
    * Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
@@ -3434,6 +3742,15 @@ export class AgentsVersionsResource extends Resource {
    */
   change(agentId: string, params: AgentsVersionsChangeParams, options?: RequestOptions): Promise<models.AgentVersionChangeResponse> {
     return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, secret_values: params.secret_values, remove_names: params.remove_names } }, options);
+  }
+
+  /**
+   * Compare an agent version with the version an environment was built from; returns whether the environment still fits, and the tools, services, rules, prompt and model that changed.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/
+   */
+  compatibility(agentId: string, versionId: string, params: AgentsVersionsCompatibilityParams, options?: RequestOptions): Promise<models.AgentVersionCompatibilityResponse> {
+    return this._t.call<models.AgentVersionCompatibilityResponse>(ops.OP_AGENTS_VERSIONS_COMPATIBILITY, { path: { agent_id: agentId, version_id: versionId }, query: { environment_id: params.environment_id } }, options);
   }
 
   /**
@@ -4233,25 +4550,31 @@ export class SimulationCallsResource extends Resource {
  */
 export class SimulationEnvironmentsResource extends Resource {
   actors: SimulationEnvironmentsActorsResource;
+  designReview: SimulationEnvironmentsDesignReviewResource;
   drafts: SimulationEnvironmentsDraftsResource;
   evaluations: SimulationEnvironmentsEvaluationsResource;
   evidenceImports: SimulationEnvironmentsEvidenceImportsResource;
   nudges: SimulationEnvironmentsNudgesResource;
   readiness: SimulationEnvironmentsReadinessResource;
   runs: SimulationEnvironmentsRunsResource;
+  scenarioTags: SimulationEnvironmentsScenarioTagsResource;
   scenarios: SimulationEnvironmentsScenariosResource;
+  scratchDesign: SimulationEnvironmentsScratchDesignResource;
   versions: SimulationEnvironmentsVersionsResource;
 
   constructor(transport: Transport) {
     super(transport);
     this.actors = new SimulationEnvironmentsActorsResource(transport);
+    this.designReview = new SimulationEnvironmentsDesignReviewResource(transport);
     this.drafts = new SimulationEnvironmentsDraftsResource(transport);
     this.evaluations = new SimulationEnvironmentsEvaluationsResource(transport);
     this.evidenceImports = new SimulationEnvironmentsEvidenceImportsResource(transport);
     this.nudges = new SimulationEnvironmentsNudgesResource(transport);
     this.readiness = new SimulationEnvironmentsReadinessResource(transport);
     this.runs = new SimulationEnvironmentsRunsResource(transport);
+    this.scenarioTags = new SimulationEnvironmentsScenarioTagsResource(transport);
     this.scenarios = new SimulationEnvironmentsScenariosResource(transport);
+    this.scratchDesign = new SimulationEnvironmentsScratchDesignResource(transport);
     this.versions = new SimulationEnvironmentsVersionsResource(transport);
   }
 
@@ -4289,6 +4612,15 @@ export class SimulationEnvironmentsResource extends Resource {
    */
   rename(id: string, params: SimulationEnvironmentsRenameParams, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
     return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_RENAME, { path: { id: id }, query: {}, body: { name: params.name } }, options);
+  }
+
+  /**
+   * Start a stopped build again from its approved design; a build that already froze its world and scenarios resumes at the release checks. Returns the state and where it resumes (start or checks).
+   *
+   * POST /simulate/api/harness-environments/{id}/build/retry/
+   */
+  retryBuild(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentBuildRetry> {
+    return this._t.call<models.HarnessEnvironmentBuildRetry>(ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, { path: { id: id }, query: {}, body: {} }, options);
   }
 
   /**
@@ -4381,7 +4713,7 @@ export class SimulationEpochsResource extends Resource {
    * GET /simulate/api/agent-fix-runs/
    */
   list(params: SimulationEpochsListParams = {}, options?: RequestOptions): Pager<models.AgentFixRun> {
-    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, search: params.search, limit: params.limit, state: params.state } }, options);
+    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, agent_definition_id: params.agent_definition_id, search: params.search, limit: params.limit, state: params.state } }, options);
   }
 
   /**
@@ -4890,6 +5222,24 @@ export class AgentsResource extends Resource {
    */
   connect(params: AgentsConnectParams, options?: RequestOptions): Promise<models.AgentConnectResponse> {
     return this._t.call<models.AgentConnectResponse>(ops.OP_AGENTS_CONNECT, { path: {}, query: {}, body: { kind: params.kind, name: params.name, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, repository: params.repository, ref: params.ref, visibility: params.visibility, installation_id: params.installation_id, repository_id: params.repository_id, archive_artifact_id: params.archive_artifact_id, commit_sha: params.commit_sha, subfolder: params.subfolder, entry: params.entry, env_values: params.env_values } }, options);
+  }
+
+  /**
+   * Whether connecting an agent from code reads it in a sandbox on this deployment (reading_enabled).
+   *
+   * GET /simulate/agents/connect/availability/
+   */
+  connectAvailability(options?: RequestOptions): Promise<models.AgentConnectAvailabilityResponse> {
+    return this._t.call<models.AgentConnectAvailabilityResponse>(ops.OP_AGENTS_CONNECT_AVAILABILITY, { path: {}, query: {} }, options);
+  }
+
+  /**
+   * Find the connected agent a Vapi, Retell or LiveKit build would run on, by connector and the provider's assistant id, or the LiveKit agent name and URL. Returns its id, name and the names of its stored keys, or nulls when none is connected.
+   *
+   * GET /simulate/agents/connected/
+   */
+  connected(params: AgentsConnectedParams, options?: RequestOptions): Promise<models.ConnectedAgentResponse> {
+    return this._t.call<models.ConnectedAgentResponse>(ops.OP_AGENTS_CONNECTED, { path: {}, query: { connector: params.connector, assistant_id: params.assistant_id, agent_name: params.agent_name, livekit_url: params.livekit_url, phone_number: params.phone_number } }, options);
   }
 
   /**
