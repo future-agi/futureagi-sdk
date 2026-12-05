@@ -28,6 +28,7 @@ from fi.gateway._constants import (
     __version__,
 )
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
+from fi.gateway._header_contract import guardrail_policy_headers, request_timeout_headers
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
@@ -72,6 +73,12 @@ class RequestOptions:
     files: dict[str, Any] | None = None  # multipart upload; `body` then goes as form fields
     timeout: httpx.Timeout | None = None
     max_retries: int | None = None
+
+    def __post_init__(self) -> None:
+        # `extra_headers` may be any mapping or (name, value) pairs. Read them once, here: an iterator
+        # would be used up by the first attempt and its headers missing from every retry.
+        if not isinstance(self.headers, dict):
+            self.headers = dict(self.headers or {})
 
 
 def _callback_response(result: Any) -> Any:
@@ -234,10 +241,18 @@ class BaseClient(ABC):
         if self._config is not None and hasattr(self._config, "to_headers"):
             _put_headers(headers, self._config.to_headers())
 
-        # 6. Per-request AgentCC params
+        # 6. Per-request AgentCC params. guardrail_policy is sent only as a guardrail mode and
+        # request_timeout only as whole milliseconds of at least 1; any other value is not sent and
+        # logs a warning once.
         if agentcc_params:
             for key, value in agentcc_params.items():
                 if value is NOT_GIVEN or value is None:
+                    continue
+                if key == "guardrail_policy":
+                    _put_headers(headers, guardrail_policy_headers(value, "guardrail_policy"))
+                    continue
+                if key == "request_timeout":
+                    _put_headers(headers, request_timeout_headers(value, "request_timeout"))
                     continue
                 header_name = AGENTCC_PARAM_TO_HEADER.get(key)
                 if header_name:

@@ -136,7 +136,9 @@ class AgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context that auto-sets session headers on all requests.
+        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+
+        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
 
         Usage::
 
@@ -307,12 +309,16 @@ class AgentCC:
         trace_id: Any = NOT_GIVEN,
         drop_params: Any = NOT_GIVEN,
     ) -> AgentCC:
-        """Return a new client with merged configuration, sharing the connection pool."""
+        """Return a new client with merged configuration, sharing the connection pool.
+
+        ``extra_headers`` replace the parent's ``default_headers`` whatever the case of the name, as
+        on a request: ``{"cache-control": ...}`` replaces a ``Cache-Control`` default."""
+        from fi.gateway._base_client import _put_header, _put_headers
+
         new_headers = dict(self._default_headers or {})
-        if extra_headers:
-            new_headers.update(extra_headers)
+        _put_headers(new_headers, extra_headers)
         if trace_id is not NOT_GIVEN and trace_id is not None:
-            new_headers[AGENTCC_PARAM_TO_HEADER["trace_id"]] = str(trace_id)
+            _put_header(new_headers, AGENTCC_PARAM_TO_HEADER["trace_id"], str(trace_id))
 
         new_query = dict(self._default_query or {})
         if extra_query:
@@ -489,7 +495,9 @@ class AsyncAgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context that auto-sets session headers on all requests.
+        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+
+        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
 
         Usage::
 
@@ -660,11 +668,13 @@ class AsyncAgentCC:
         trace_id: Any = NOT_GIVEN,
         drop_params: Any = NOT_GIVEN,
     ) -> AsyncAgentCC:
+        """See `AgentCC.with_options`."""
+        from fi.gateway._base_client import _put_header, _put_headers
+
         new_headers = dict(self._default_headers or {})
-        if extra_headers:
-            new_headers.update(extra_headers)
+        _put_headers(new_headers, extra_headers)
         if trace_id is not NOT_GIVEN and trace_id is not None:
-            new_headers[AGENTCC_PARAM_TO_HEADER["trace_id"]] = str(trace_id)
+            _put_header(new_headers, AGENTCC_PARAM_TO_HEADER["trace_id"], str(trace_id))
 
         new_query = dict(self._default_query or {})
         if extra_query:

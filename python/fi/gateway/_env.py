@@ -21,10 +21,15 @@ def clean_base_url(url: str) -> str:
     """Resources add ``/v1/...`` themselves, so an OpenAI-style ``.../v1`` base URL
     (the control plane and the agentcc README both show one) would call ``/v1/v1/...``.
 
-    Trailing slashes and then one trailing ``/v1`` are removed; any other path is kept
+    Surrounding whitespace is removed, and so is a query string or fragment (from the first ``?``
+    or ``#``): the resource path is appended to the base URL, so it would land after them. Then
+    trailing slashes and one trailing ``/v1`` are removed; any other path is kept
     (``https://h/proxy/v1`` -> ``https://h/proxy``). The match is case-sensitive, like the
     gateway's routes, so ``/V1`` is kept."""
-    url = (url or "").rstrip("/")
+    url = (url or "").strip()
+    for mark in ("?", "#"):
+        url = url.partition(mark)[0]
+    url = url.rstrip("/")
     return url[: -len("/v1")] if url.endswith("/v1") else url
 
 
