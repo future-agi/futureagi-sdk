@@ -310,20 +310,20 @@ kb_client = KnowledgeBase(
 # Create a knowledge base with documents
 kb = kb_client.create_kb(
     name="product_docs",
-    file_paths=["manual.pdf", "faq.txt", "guide.md"]
+    file_paths=["manual.pdf", "faq.txt", "guide.docx"]
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.file_names)}")
+print(f"  Files uploaded: {len(kb.kb.files)}")
 
-# Update with more files
+# Update with more files (knowledge bases are addressed by name)
 updated_kb = kb_client.update_kb(
-    kb_id=kb.kb.id,
+    kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
-# Delete specific files
-kb_client.delete_files_from_kb(file_ids=["file_id_here"])
+# Delete specific files by file name
+kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])

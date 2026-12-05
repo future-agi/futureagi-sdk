@@ -1,6 +1,6 @@
 """The PyPI long description (python/README.md) must hold runnable Python.
 
-Every ```python fence must parse as Python, and the Prompt Workbench examples must call methods
+Every ```python fence must parse as Python, and the Prompt Workbench and Knowledge Base examples must call methods
 that exist with the arguments the published signatures accept. The README is the package's PyPI page
 (pyproject.toml `readme`), so an example that only works in another language or against an older signature ships
 broken to every user who copies it.
@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from fi.kb.client import KnowledgeBase
 from fi.prompt import Prompt
 
 README = Path(__file__).resolve().parents[1] / "README.md"
@@ -68,6 +69,10 @@ def _bind(func, call, skip_self=True):
         (Prompt, "commit_current_version", {"client"}),
         (Prompt, "assign_label", {"client"}),
         (Prompt, "compile", {"client", "selected"}),
+        (KnowledgeBase, "create_kb", {"kb_client"}),
+        (KnowledgeBase, "update_kb", {"kb_client"}),
+        (KnowledgeBase, "delete_files_from_kb", {"kb_client"}),
+        (KnowledgeBase, "delete_kb", {"kb_client"}),
     ],
 )
 def test_readme_calls_match_published_signatures(owner, attr, receivers):
@@ -82,6 +87,22 @@ def test_get_template_by_name_is_called_with_its_python_name():
     assert calls
     for call in calls:
         _bind(Prompt.get_template_by_name.__func__, call)
+
+
+# KnowledgeBase uploads accept these extensions only (fi/kb/client.py raises UnsupportedFileType otherwise).
+KB_FILE_TYPES = {"pdf", "docx", "txt", "rtf"}
+
+
+@pytest.mark.parametrize("attr", ["create_kb", "update_kb"])
+def test_readme_kb_example_files_are_supported_types(attr):
+    calls = _calls(attr, {"kb_client"})
+    assert calls
+    for call in calls:
+        for kw in call.keywords:
+            if kw.arg == "file_paths" and isinstance(kw.value, ast.List):
+                for elt in kw.value.elts:
+                    assert isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    assert elt.value.rsplit(".", 1)[-1].lower() in KB_FILE_TYPES, elt.value
 
 
 @pytest.mark.parametrize("js_name", ["open", "commitCurrentVersion", "getTemplateByName", "labels"])
