@@ -1,4 +1,5 @@
 import { APIKeyAuth, ResponseHandler } from './auth';
+import { handwrittenUserAgent } from './user-agent';
 import { AUTH_ENVVAR_NAME, get_base_url } from '../utils/constants';
 import { ModelProvider, ApiKey, RequestConfig, HttpMethod } from './types';
 import { Routes } from '../utils/routes';
@@ -82,13 +83,15 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         fiApiKey?: string,
         fiSecretKey?: string,
         fiBaseUrl?: string,
-        options: { allowInsecureHttp?: boolean } = {}
+        options: { allowInsecureHttp?: boolean; defaultHeaders?: Record<string, string>; userAgent?: string } = {}
     ) {
         super({
             fiApiKey,
             fiSecretKey,
             fiBaseUrl,
             allowInsecureHttp: options.allowInsecureHttp,
+            defaultHeaders: options.defaultHeaders,
+            userAgent: options.userAgent ?? handwrittenUserAgent(),
         });
         this.apiKey = apiKey;
     }
@@ -165,13 +168,19 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         fiSecretKey?: string;
         fiBaseUrl?: string;
         allowInsecureHttp?: boolean;
+        defaultHeaders?: Record<string, string>;
+        userAgent?: string;
     } = {}): ProviderAPIKeyClient {
         return new ProviderAPIKeyClient(
             apiKey,
             options.fiApiKey,
             options.fiSecretKey,
             options.fiBaseUrl,
-            { allowInsecureHttp: options.allowInsecureHttp }
+            {
+                allowInsecureHttp: options.allowInsecureHttp,
+                defaultHeaders: options.defaultHeaders,
+                userAgent: options.userAgent,
+            }
         );
     }
 
@@ -183,6 +192,8 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         fiSecretKey?: string;
         fiBaseUrl?: string;
         allowInsecureHttp?: boolean;
+        defaultHeaders?: Record<string, string>;
+        userAgent?: string;
     } = {}): Promise<ApiKey> {
         const instance = this._getInstance(apiKey, options);
         await instance.set();
@@ -197,6 +208,8 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         fiSecretKey?: string;
         fiBaseUrl?: string;
         allowInsecureHttp?: boolean;
+        defaultHeaders?: Record<string, string>;
+        userAgent?: string;
     } = {}): Promise<ApiKey | undefined> {
         const apiKey: ApiKey = { provider };
         const instance = this._getInstance(apiKey, options);
@@ -211,6 +224,8 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         fiSecretKey?: string;
         fiBaseUrl?: string;
         allowInsecureHttp?: boolean;
+        defaultHeaders?: Record<string, string>;
+        userAgent?: string;
     } = {}): Promise<ApiKey[]> {
         // The apiKey object is required for the constructor, but not used in this method.
         const instance = this._getInstance({} as ApiKey, options);
@@ -236,7 +251,7 @@ class APIKeyManager extends APIKeyAuth {
     private _initialized = false;
 
     private constructor(options: { allowInsecureHttp?: boolean } = {}) {
-        super({ allowInsecureHttp: options.allowInsecureHttp });
+        super({ allowInsecureHttp: options.allowInsecureHttp, userAgent: handwrittenUserAgent() });
         managerOptIn.set(this, options.allowInsecureHttp);
         const fiApiKey = this.getFiApiKey();
         const fiSecretKey = this.getFiSecretKey();

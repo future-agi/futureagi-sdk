@@ -1,4 +1,5 @@
 import { APIKeyAuth, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { RequestConfig, HttpMethod } from '../api/types';
 import { Routes } from '../utils/routes';
 import {
@@ -117,6 +118,8 @@ export class KnowledgeBase extends APIKeyAuth {
             fiBaseUrl: options.fiBaseUrl,
             timeout: options.timeout,
             allowInsecureHttp: options.allowInsecureHttp,
+            defaultHeaders: options.defaultHeaders,
+            userAgent: options.userAgent ?? handwrittenUserAgent(),
         });
 
         this.kb = undefined;

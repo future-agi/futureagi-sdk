@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import FormData from 'form-data';
 import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { DEFAULT_SETTINGS } from '../utils/constants';
@@ -207,7 +208,7 @@ export class Dataset extends APIKeyAuth {
     private _datasetConfig: DatasetConfig | null = null;
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
-        super(config);
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
         
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()
