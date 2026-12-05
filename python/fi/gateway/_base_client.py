@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from abc import ABC
@@ -102,6 +103,20 @@ def _track_session(session: Any, result: Any) -> None:
     meta = getattr(result, "agentcc", None)
     usage = getattr(result, "usage", None)
     session.track_request(cost=getattr(meta, "cost", None) or 0.0, tokens=getattr(usage, "total_tokens", None) or 0)
+
+
+def _track_client_cost(base: Any, result: Any) -> None:
+    """Add a finished request's ``x-agentcc-cost`` to the owning client's ``current_cost``. A
+    missing, unparseable, non-finite, zero or negative cost adds nothing."""
+    owner = getattr(base, "_owner", None)
+    if owner is None:
+        return
+    cost = getattr(getattr(result, "agentcc", None), "cost", None)
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        return
+    if not math.isfinite(cost) or cost <= 0:
+        return
+    owner._track_cost(float(cost))
 
 
 _REDACTED = "[REDACTED]"
@@ -344,6 +359,14 @@ class BaseClient(ABC):
 
         return result
 
+    def _process_raw_response(self, response: httpx.Response) -> bytes:
+        """Account for the response cost before discarding its headers."""
+        from fi.gateway.types.agentcc_metadata import AgentCCMetadata
+
+        meta = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
+        _track_client_cost(self, SimpleNamespace(agentcc=meta))
+        return response.content
+
     def _process_error(self, response: httpx.Response) -> None:
         """Raise the appropriate exception for an error response."""
         exc = APIStatusError.from_response(response)
@@ -451,6 +474,7 @@ class SyncBaseClient(BaseClient):
                 if self._callbacks:
                     self._dispatch_callback("on_request_end", cb, _callback_response(result))
                 _track_session(session, result)
+                _track_client_cost(self, result)
                 return result
             except APIStatusError as exc:
                 last_exc = exc
@@ -530,7 +554,7 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return response.content
+        return self._process_raw_response(response)
 
     def _request_raw_with_retry(
         self,
@@ -676,6 +700,9 @@ class SyncBaseClient(BaseClient):
                     "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
                 )
             _track_session(session, _stream_result(stream))
+            # The cost comes from the response headers, which the gateway sends before it prices a
+            # streamed request: a stream usually has no x-agentcc-cost and then adds nothing here.
+            _track_client_cost(self, stream)
 
         stream = Stream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
         self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
@@ -781,6 +808,7 @@ class AsyncBaseClient(BaseClient):
                 if self._callbacks:
                     self._dispatch_callback("on_request_end", cb, _callback_response(result))
                 _track_session(session, result)
+                _track_client_cost(self, result)
                 return result
             except APIStatusError as exc:
                 last_exc = exc
@@ -859,7 +887,7 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return response.content
+        return self._process_raw_response(response)
 
     async def _request_raw_with_retry(
         self,
@@ -1000,6 +1028,9 @@ class AsyncBaseClient(BaseClient):
                     "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
                 )
             _track_session(session, _stream_result(stream))
+            # The cost comes from the response headers, which the gateway sends before it prices a
+            # streamed request: a stream usually has no x-agentcc-cost and then adds nothing here.
+            _track_client_cost(self, stream)
 
         stream = AsyncStream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
         self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
