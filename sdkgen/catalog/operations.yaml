@@ -13,9 +13,9 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 184 tools of the
-# product commit recorded in contracts/swagger.json x-contract-sources.skills and .epoch. Check with
-# `sdkgen/check_mcp_parity.py --ref <that commit>` (its default is BACKEND_VERSION).
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 218 product tools, once
+# the product's versioned agent and environment MCP tools land. Check with
+# `sdkgen/check_mcp_parity.py --ref <product ref>` (its default is BACKEND_VERSION).
 
 version: 1
 operations:
@@ -733,7 +733,6 @@ operations:
 - id: agents.list
   description: List agent definitions in the current workspace.
   operation: {method: GET, path: /simulate/agent-definitions/}
-  contract_fix: {page_items: results, note: "contract says a bare array; server returns a DRF page {count, next, results}"}
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
   surfaces:
     sdk: {}
@@ -754,13 +753,7 @@ operations:
   description: List simulation scenarios in the current workspace.
   operation: {method: GET, path: /simulate/scenarios/}
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
-  surfaces:
-    sdk: {}
-    mcp:
-      name: list_scenarios
-      group: agents
-      access: read
-      max_page_size: {limit: 100}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.executions.list
   description: List simulation test executions.
@@ -779,35 +772,23 @@ operations:
   description: Return a simulation test execution by its identifier.
   operation: {method: GET, path: '/simulate/test-executions/{test_execution_id}/'}
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
-  surfaces:
-    sdk: {}
-    mcp:
-      name: get_test_execution
-      group: agents
-      access: read
-      max_page_size: {limit: 100}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.tests.run
   description: Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker
-    infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
+    infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
   operation: {method: POST, path: '/simulate/run-tests/{run_test_id}/execute/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: run_simulation, group: agents, access: write, open_world: true}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.scenarios.get
   description: Return a simulation scenario by its identifier.
   operation: {method: GET, path: '/simulate/scenarios/{scenario_id}/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: get_scenario, group: simulation, access: read}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.executions.analytics
   description: Return aggregated analytics for a simulation test execution.
   operation: {method: GET, path: '/simulate/test-executions/{test_execution_id}/analytics/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: get_test_execution_analytics, group: simulation, access: read}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: agents.create
   description: Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the
@@ -819,7 +800,7 @@ operations:
 
 - id: agents.update
   description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off.
-    To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.
+    To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
   operation: {method: PUT, path: '/simulate/agent-definitions/{agent_id}/edit/'}
   surfaces:
     sdk: {}
@@ -829,55 +810,39 @@ operations:
   description: Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version
     when creating a simulation test; existing tests may remain pinned to an older version.
   operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/create/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: create_agent_version, group: simulation, access: write}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.scenarios.create
   description: Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage
-    charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
+    charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
   operation: {method: POST, path: /simulate/scenarios/create/}
   contract_fix:
     untyped: true
     note: 'the contract''s 202 ScenarioCreateResponse is now readable by the generator, but this method shipped in 0.7.0 returning the raw dict; typing it would break callers that index it, so it waits for a release that may break'
-  surfaces:
-    sdk: {}
-    mcp: {name: create_scenario, group: simulation, access: write, open_world: true}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.scenarios.update
   description: Edit supported scenario fields such as name, description, graph or prompt. This is not a dataset-row editor or a simulation execution.
   operation: {method: PUT, path: '/simulate/scenarios/{scenario_id}/edit/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: update_scenario, group: simulation, access: write}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.tests.list
   description: List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect
     runs.
   operation: {method: GET, path: /simulate/run-tests/}
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
-  surfaces:
-    sdk: {}
-    mcp:
-      name: list_simulation_tests
-      group: simulation
-      access: read
-      max_page_size: {limit: 100}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.tests.get
   description: Read a saved simulation test configuration, its agent/version and scenarios.
   operation: {method: GET, path: '/simulate/run-tests/{run_test_id}/'}
-  surfaces:
-    sdk: {}
-    mcp: {name: get_simulation_test, group: simulation, access: read}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: simulation.tests.create
   description: Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does
-    not execute it; pass the returned test ID to run_simulation.
+    not execute it; pass the returned test ID to simulation.tests.run.
   operation: {method: POST, path: /simulate/run-tests/create/}
-  surfaces:
-    sdk: {}
-    mcp: {name: create_simulation_test, group: simulation, access: write}
+  surfaces: {sdk: {}, mcp: false}
 
 - id: gateway.list
   description: List configured AI gateways.
@@ -1478,7 +1443,7 @@ operations:
     untyped: true
     note: 'contract says a bare array with no paging params; server returns a DRF page {count, next, results} and is_active/is_latest are booleans, not strings'
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_agent_versions, group: simulation, access: read}}
 
 - id: agents.versions.get
   description: Return one version of an agent definition.
@@ -1486,17 +1451,67 @@ operations:
   contract_fix:
     untyped: true
     note: contract types is_active/is_latest as strings; the server returns booleans
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: get_agent_version, group: simulation, access: read}}
 
 - id: agents.versions.get_definition
   description: Return the agent document stored with an agent version (404 when the version has none).
   operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/agent/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: get_agent_reading, group: simulation, access: read}}
 
 - id: agents.runs.list
   description: List recent simulation runs of an agent across its environments.
   operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/runs/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_agent_runs, group: simulation, access: read}}
+
+- id: agents.connect
+  description: Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values; agents.scans.get gives subfolder and entry. The code is read in a sandbox, which may incur usage charges. Connecting the same repository and folder again returns the agent already there.
+  operation: {method: POST, path: /simulate/agents/connect/}
+  surfaces: {sdk: {}, mcp: {name: connect_agent, group: simulation, access: write, open_world: true}}
+
+- id: agents.scans.create
+  description: Find the agents in a GitHub repository (kind github, repository and optionally ref; a private one needs installation_id) or an uploaded folder (kind archive, archive_artifact_id) before agents.connect. The source is read in a sandbox, which may incur usage charges. Returns the scan's id; poll agents.scans.get.
+  operation: {method: POST, path: /simulate/agents/scan/, response_status: 202}
+  surfaces: {sdk: {}, mcp: {name: scan_agent_source, group: simulation, access: write, open_world: true}}
+
+- id: agents.scans.get
+  description: Return a scan, pending or running, then the agents it found (name, subfolder, entry, framework, confidence and the env_names its code reads), none, or why it failed.
+  operation: {method: GET, path: '/simulate/agents/scan/{scan_id}/'}
+  surfaces: {sdk: {}, mcp: {name: get_agent_scan, group: simulation, access: read}}
+
+- id: agents.build_preflight
+  description: Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked. Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/build-preflight/'}
+  surfaces: {sdk: {}, mcp: {name: get_build_preflight, group: simulation, access: read}}
+
+- id: agents.confirm_found_check
+  description: Confirm what the first reading found about a connected agent, after reviewing it with agents.versions.get_definition. A connected agent is built or run only once this is confirmed.
+  operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/found-check/'}
+  surfaces: {sdk: {}, mcp: {name: confirm_agent_found_check, group: simulation, access: write}}
+
+- id: agents.versions.change
+  description: Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
+  operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/change/'}
+  surfaces: {sdk: {}, mcp: {name: change_agent_version, group: simulation, access: write, open_world: true}}
+
+- id: agents.versions.values
+  description: List the names of a version's values (never a value), each with whether the reading requires it, whether the test environment makes it itself and whether it is a voice provider's key, and the required names it has no value for.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/'}
+  surfaces: {sdk: {}, mcp: {name: get_agent_version_values, group: simulation, access: read}}
+
+- id: agents.versions.retry
+  description: Check again an agent version whose check failed, which may incur usage charges. Refused for a version that has no check. Poll agents.versions.get.
+  operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/', response_status: 202}
+  surfaces: {sdk: {}, mcp: {name: retry_agent_version, group: simulation, access: write, open_world: true}}
+
+- id: agents.versions.discard
+  description: Set an agent version aside so it is never built or made production, and stop its check. The production version cannot be discarded; make another production first.
+  operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/'}
+  surfaces: {sdk: {}, mcp: {name: discard_agent_version, group: simulation, access: destructive}}
+
+- id: agents.versions.set_production
+  description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
+  operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/'}
+  surfaces: {sdk: {}, mcp: {name: set_production_version, group: simulation, access: write}}
 
 - id: simulation.environments.list
   description: List simulation environments in the current workspace, optionally for one agent definition.
@@ -1527,6 +1542,16 @@ operations:
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/run/', response_status: 202}
   surfaces: {sdk: {idempotency_key: true}, mcp: {name: run_environment, group: simulation, access: write, open_world: true}}
 
+- id: simulation.environments.set_agent_policy
+  description: Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/agent-policy/'}
+  surfaces: {sdk: {}, mcp: {name: set_environment_agent_policy, group: simulation, access: write}}
+
+- id: simulation.environments.compare_runs
+  description: Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/compare-runs/'}
+  surfaces: {sdk: {}, mcp: {name: compare_environment_runs, group: simulation, access: read, max_page_size: {page_size: 100}}}
+
 - id: simulation.environments.versions.list
   description: List an environment's saved agent, environment and suite versions, and which of each is the default.
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/versions/'}
@@ -1535,27 +1560,47 @@ operations:
 - id: simulation.environments.versions.suite_members
   description: List the scenarios in a saved suite version.
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_suite_version_members, group: simulation, access: read}}
 
 - id: simulation.environments.versions.create_agent
   description: Make an environment's next agent version from an uploaded folder (archive_artifact_id from simulation.jobs.upload_sources, alone), a prompt or agent_payload settings; it is checked next, then made the default. The server refuses an empty body.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/agent/', response_status: 202}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: create_environment_agent_version, group: simulation, access: write, open_world: true}}
 
 - id: simulation.environments.versions.retry_agent
   description: Check again an environment's agent version whose check failed or is stuck pending (422 otherwise); returns every version.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/agent/{version_id}/retry/', response_status: 202}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: retry_environment_agent_version, group: simulation, access: write, open_world: true}}
 
 - id: simulation.environments.versions.set_default
   description: Make an agent, environment or suite version (piece) the environment's default; expected_default_id is the default you saw (null for none), and a newer one returns 409. Returns every version.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: set_environment_default_version, group: simulation, access: write}}
 
 - id: simulation.environments.versions.diff
   description: Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`.
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: get_environment_version_diff, group: simulation, access: read}}
+
+- id: simulation.environments.versions.discard_agent
+  description: Set an agent version of the environment aside so no run picks it. Returns every version.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/agent/{version_id}/discard/'}
+  surfaces: {sdk: {}, mcp: {name: discard_environment_agent_version, group: simulation, access: destructive}}
+
+- id: simulation.environments.versions.lock_preview
+  description: Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/versions/lock-preview/'}
+  surfaces: {sdk: {}, mcp: {name: preview_environment_lock, group: simulation, access: read}}
+
+- id: simulation.environments.versions.lock
+  description: Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from versions.lock_preview) with train and test splits, so scores stay comparable. Returns every version and the locked-version history.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/lock/'}
+  surfaces: {sdk: {}, mcp: {name: lock_environment_versions, group: simulation, access: write}}
+
+- id: simulation.environments.versions.unlock
+  description: Unlock a locked version (locked_version_id), as a workspace admin or owner. Its versions, splits and scores stay. Returns every version and the locked-version history.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/versions/unlock/'}
+  surfaces: {sdk: {}, mcp: {name: unlock_environment_version, group: simulation, access: write}}
 
 - id: simulation.environments.actors.list
   description: List an environment's actors (the people, systems and tools the agent works with) and its actor limits, as the next run would use them, the draft's when there is one.
@@ -1646,6 +1691,16 @@ operations:
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/scenarios/{key}/revisions/'}
   surfaces: {sdk: {}, mcp: {name: list_scenario_revisions, group: simulation, access: read}}
 
+- id: simulation.environments.scenarios.starting_records
+  description: Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/'}
+  surfaces: {sdk: {}, mcp: {name: get_scenario_starting_records, group: simulation, access: read}}
+
+- id: simulation.environments.scenarios.rework_starting_record
+  description: Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from scenarios.records) in place of the starting record at path. The builder calls models, so it may incur usage charges; its rework goes to the environment's unsaved changes.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/', response_status: 202}
+  surfaces: {sdk: {}, mcp: {name: rework_scenario_starting_record, group: simulation, access: write, open_world: true}}
+
 - id: simulation.environments.readiness.get
   description: Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/capabilities/'}
@@ -1691,20 +1746,30 @@ operations:
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/drafts/validate/'}
   surfaces: {sdk: {}, mcp: {name: validate_environment_drafts, group: simulation, access: write, open_world: true}}
 
+- id: simulation.environments.drafts.decide
+  description: Accept or reject the changes drafts.review lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. Pass expected_revisions, per piece the revision the review read. Returns the review.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/drafts/review/decisions/'}
+  surfaces: {sdk: {}, mcp: {name: decide_environment_draft_changes, group: simulation, access: write}}
+
+- id: simulation.environments.drafts.discard
+  description: Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.
+  operation: {method: DELETE, path: '/simulate/api/harness-environments/{id}/drafts/{piece}/'}
+  surfaces: {sdk: {}, mcp: {name: discard_environment_draft, group: simulation, access: destructive}}
+
 - id: simulation.environments.nudges.list
   description: List an environment's rebuild offers, newest first (at most 100), optionally filtered by comma-separated states (pending, answered_no, queued, running, applied, no_change, replaced, failed).
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/nudges/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_environment_nudges, group: simulation, access: read}}
 
 - id: simulation.environments.nudges.answer
   description: Answer a rebuild offer; answer yes queues a rebuild (pending or failed nudges), no skips a pending one. Returns the nudge.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: answer_environment_nudge, group: simulation, access: write, open_world: true}}
 
 - id: simulation.environments.nudges.stop
   description: Stop a queued or running rebuild; it can be answered again later. Returns the nudge.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: stop_environment_nudge, group: simulation, access: write}}
 
 - id: simulation.environments.evaluations.available
   description: List the catalogue evals an environment can still add (its modality, minus those selected); 409 until the environment finishes building.
@@ -1732,20 +1797,20 @@ operations:
 - id: simulation.environments.runs.add_evaluation
   description: Add an eval by name from inside a finished run and grade that run's finished calls that have no verdict for it; returns the queued and skipped counts. Spends judge credits.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/', response_status: 202}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: add_run_evaluation, group: simulation, access: write, open_world: true}}
 
 - id: simulation.environments.runs.regrade
   description: Grade a completed run's calls again with the environment's evals (eval_config_ids), replacing their previous scores; the calls are not rerun. Spends judge credits.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/', response_status: 202}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: rerun_run_evaluations, group: simulation, access: write, open_world: true}}
 
 - id: simulation.jobs.create
-  description: Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. Send the same Idempotency-Key header (options headers) with the same body to get the same job back.
+  description: Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. idempotency_key is sent as the Idempotency-Key header the job needs (a new one when left out); the same key with the same body gets the same job back.
   operation: {method: POST, path: /simulate/api/harness-jobs/}
   contract_fix:
     untyped: true
     note: contract types stage_outputs[].data as an object; the server also returns arrays
-  surfaces: {sdk: {}, mcp: {name: create_environment_build, group: simulation, access: write, open_world: true}}
+  surfaces: {sdk: {idempotency_key: true}, mcp: {name: create_environment_build, group: simulation, access: write, open_world: true}}
 
 - id: simulation.jobs.get
   description: Return a harness job's state, stage, events, scenarios and consumption (a builder job, or a run's job).
@@ -1753,12 +1818,12 @@ operations:
   contract_fix:
     untyped: true
     note: contract types stage_outputs[].data as an object; the server also returns arrays
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: get_environment_build, group: simulation, access: read}}
 
 - id: simulation.jobs.preflight
   description: Check a builder job body without creating a job; missing credentials show as failed checks.
   operation: {method: POST, path: /simulate/api/harness-jobs/preflight/}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: preflight_environment_build, group: simulation, access: write, open_world: true}}
 
 - id: simulation.jobs.send_message
   description: Send a message to a builder job's chat (a question's answer needs kind user_response or approval, and reply_to); client_request_id deduplicates a resend.
@@ -1787,7 +1852,7 @@ operations:
   contract_fix:
     untyped: true
     note: contract types stage_outputs[].data as an object; the server also returns arrays
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: cancel_environment_build, group: simulation, access: destructive}}
 
 - id: simulation.jobs.set_secret_values
   description: Make an environment's next agent version from credential values (environment_values) and files staged with simulation.jobs.upload_secret_file; it is checked next, then made the default.
@@ -1813,9 +1878,8 @@ operations:
   description: List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
   operation: {method: GET, path: '/simulate/api/harness-jobs/{id}/scenarios/'}
   contract_fix:
-    query: {page: integer, limit: integer, search: string, ordering: string, group_by: string, lifecycle: string}
     untyped: true
-    note: contract declares neither the view's query parameters nor its response
+    note: released returning plain JSON; the contract's HarnessScenarioListResponse can type it in a breaking release
   surfaces: {sdk: {}, mcp: {name: list_harness_scenarios, group: simulation, access: read, max_page_size: {limit: 100}}}
 
 - id: simulation.jobs.scenarios.amend
@@ -1824,7 +1888,12 @@ operations:
   contract_fix:
     untyped: true
     note: 'contract documents the request body as the response; the server returns {receipts, draft}'
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: amend_environment_scenarios, group: simulation, access: write}}
+
+- id: simulation.jobs.scenarios.coverage
+  description: Return the environment's scenario coverage grid over the whole suite. id is the environment's ID. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-jobs/{id}/scenarios/coverage/'}
+  surfaces: {sdk: {}, mcp: {name: get_scenario_coverage, group: simulation, access: read}}
 
 - id: simulation.tests.list_executions
   description: List the runs (test executions) of a run test, such as an environment run's run_test_id, 10 per page by default.
@@ -1833,7 +1902,7 @@ operations:
     query: {page: integer, limit: integer, status: string, search: string}
     note: contract declares none of the view's query parameters
   pagination: {page_param: page, size_param: limit, first_page: 1, items: results, next: next}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_environment_runs, group: simulation, access: read}}
 
 - id: simulation.tests.add_eval_configs
   description: 'Add evals with your own mapping to a run test, such as an environment run''s run_test_id ({evaluations_config: [{template_id, name, mapping, config, model}]}).'
@@ -1847,12 +1916,32 @@ operations:
     untyped: true
     note: contract types evaluations[].value (a JSONField) as an object; the server also returns strings and numbers
   pagination: {page_param: page, size_param: page_size, first_page: 1, items: results, total_pages: total_pages}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_run_calls, group: simulation, access: read, max_page_size: {page_size: 100}}}
 
 - id: simulation.executions.rerun_calls
   description: Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only).
   operation: {method: POST, path: '/simulate/test-executions/{test_execution_id}/rerun-calls/'}
   surfaces: {sdk: {}, mcp: false}
+
+- id: simulation.executions.run_analytics
+  description: Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. test_execution_id is the run's ID.
+  operation: {method: GET, path: '/simulate/v3/test-executions/{test_execution_id}/analytics/'}
+  surfaces: {sdk: {}, mcp: {name: get_run_analytics, group: simulation, access: read}}
+
+- id: simulation.executions.reliability
+  description: Return a run's reliability alone, as the run header shows it. test_execution_id is the run's ID.
+  operation: {method: GET, path: '/simulate/v3/test-executions/{test_execution_id}/reliability/'}
+  surfaces: {sdk: {}, mcp: {name: get_run_reliability, group: simulation, access: read}}
+
+- id: simulation.executions.trial_routes
+  description: Line up one scenario's trials in a run (scenario_key, the source_scenario_key executions.list_calls gives) by who asked whom, and the first step where they went different ways. tool_calls adds a column per tool; compare puts two trial numbers side by side, as 3,1.
+  operation: {method: GET, path: '/simulate/v3/test-executions/{test_execution_id}/trial-routes/'}
+  surfaces: {sdk: {}, mcp: {name: get_run_trial_routes, group: simulation, access: read}}
+
+- id: simulation.executions.call_traces
+  description: Return the traces the agent sent for one call (call_execution_id) of a run. test_execution_id is the run's ID.
+  operation: {method: GET, path: '/simulate/v3/test-executions/{test_execution_id}/traces/'}
+  surfaces: {sdk: {}, mcp: {name: get_run_call_traces, group: simulation, access: read}}
 
 - id: simulation.calls.get
   description: Return one call (trial) of a run with its input, transcript, tool calls, checks and rerun snapshots.
