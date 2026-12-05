@@ -2,6 +2,7 @@ import httpx
 import pytest
 from fi.context.snapshot import ResolutionExpiredError
 from fi.platform._errors import PermissionDeniedError
+from fi.telemetry._identity import LocalModificationError
 
 
 @pytest.mark.parametrize("error,kind", [
@@ -9,6 +10,7 @@ from fi.platform._errors import PermissionDeniedError
     (PermissionDeniedError("private authorization detail", response=httpx.Response(403), body={}), "authorization"),
     (FileNotFoundError("private local path"), "not_found"),
     (RuntimeError("private exception text"), "other"),
+    (LocalModificationError("private local path"), "local_modification"),
 ])
 def test_errors_preserve_application_exception_without_identity(tracing, make_snapshot, error, kind, caplog):
     tracer, exporter, _ = tracing

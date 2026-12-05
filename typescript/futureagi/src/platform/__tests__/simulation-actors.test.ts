@@ -3,7 +3,7 @@
 import { Client } from "../client";
 import type { FetchLike } from "../transport";
 
-const BASE = "http://backend.test";
+const BASE = "https://backend.test";
 const ENV = "11111111-1111-4111-8111-11111111111a";
 const H = `/simulate/api/harness-environments/${ENV}/`;
 const ACTORS = { status: true, result: { actors: [], limits: {}, revision: 3 } };

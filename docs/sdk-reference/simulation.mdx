@@ -1,6 +1,6 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.get, simulation.environments.list, simulation.environments.rename, simulation.environments.run and 100 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.compare_runs, simulation.environments.get, simulation.environments.list, simulation.environments.rename and 116 more."
 ---
 
 `client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.secrets`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -13,11 +13,13 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 |---|---|
 | [`simulation.calls.get`](#simulationcallsget) | Return one call (trial) of a run with its input, transcript, tool calls, checks and rerun snapshots. |
 | [`simulation.calls.workers`](#simulationcallsworkers) | For one trial (call) of a multi-agent app, return which of the app's participants (workers) did what, read from the traces the app sent. |
+| [`simulation.environments.compare_runs`](#simulationenvironmentscompare_runs) | Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. |
 | [`simulation.environments.get`](#simulationenvironmentsget) | Return a simulation environment with its contract, world, scenarios and evaluations. |
 | [`simulation.environments.list`](#simulationenvironmentslist) | List simulation environments in the current workspace, optionally for one agent definition. |
 | [`simulation.environments.rename`](#simulationenvironmentsrename) | Rename a simulation environment (the only editable field); returns the environment. |
 | [`simulation.environments.run`](#simulationenvironmentsrun) | Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. |
 | [`simulation.environments.run_plan`](#simulationenvironmentsrun_plan) | Resolve the agent, environment and suite versions a run would pin, with warnings. |
+| [`simulation.environments.set_agent_policy`](#simulationenvironmentsset_agent_policy) | Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). |
 | [`simulation.environments.actors.accept_unresolved`](#simulationenvironmentsactorsaccept_unresolved) | Accept the cast as written for one policy point the builder could not model (policy, exactly as actors.list returns it under unresolved), in the environment's draft. |
 | [`simulation.environments.actors.create`](#simulationenvironmentsactorscreate) | Add one actor to the environment's draft; runs keep the saved version until simulation.environments.drafts.save saves the draft; new_id asks for the actor's id. |
 | [`simulation.environments.actors.delete`](#simulationenvironmentsactorsdelete) | Take one actor out of the environment's draft; refused while a scenario includes it. |
@@ -26,6 +28,8 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.actors.set_limits`](#simulationenvironmentsactorsset_limits) | Replace the environment's actor limits in its draft (each a positive number, or None for no limit) and its actors' model; a limit left out takes the channel's default. |
 | [`simulation.environments.actors.update`](#simulationenvironmentsactorsupdate) | Replace one actor in the environment's draft, as a whole record (actor) or as changes to it (changes); its id never changes. |
 | [`simulation.environments.actors.validate`](#simulationenvironmentsactorsvalidate) | Check a create, replace or removal (op) of one actor without writing anything; returns its problems, the actions it would share that share_actions does not confirm, and the id a create would get (new_id asks for one). |
+| [`simulation.environments.drafts.decide`](#simulationenvironmentsdraftsdecide) | Accept or reject the changes drafts.review lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. |
+| [`simulation.environments.drafts.discard`](#simulationenvironmentsdraftsdiscard) | Throw away the unsaved changes of one piece of the environment (piece environment or suite). |
 | [`simulation.environments.drafts.list`](#simulationenvironmentsdraftslist) | Return an environment's unsaved environment and suite drafts (with parent_id and revision for a save) and the drafts a rebuild set aside. |
 | [`simulation.environments.drafts.review`](#simulationenvironmentsdraftsreview) | Return every change the open drafts make, with the decision on each, and the review_digest that drafts.validate needs. |
 | [`simulation.environments.drafts.save`](#simulationenvironmentsdraftssave) | Save the named drafts together as new default versions (each needs expected_parent_id), or the candidates drafts.validate built once its validation is ready; where drafts.list says validation_required, a plain save is refused. |
@@ -54,17 +58,23 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.scenarios.records`](#simulationenvironmentsscenariosrecords) | Return the seeded rows of one table of the world, to pick a real record for a scenario (key) whose starting record is missing. |
 | [`simulation.environments.scenarios.restore`](#simulationenvironmentsscenariosrestore) | Bring an archived scenario (key) back, at once when the saved suite still holds it, otherwise as a draft to save. |
 | [`simulation.environments.scenarios.revisions`](#simulationenvironmentsscenariosrevisions) | List each distinct content of one scenario (key) across the environment's saved suite versions, newest first. |
+| [`simulation.environments.scenarios.rework_starting_record`](#simulationenvironmentsscenariosrework_starting_record) | Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from scenarios.records) in place of the starting record at path. |
 | [`simulation.environments.scenarios.running_validation`](#simulationenvironmentsscenariosrunning_validation) | Return the validation still running for the environment's default versions, if any, and how many scenarios a validation of those not yet proved would prove. |
+| [`simulation.environments.scenarios.starting_records`](#simulationenvironmentsscenariosstarting_records) | Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. |
 | [`simulation.environments.scenarios.validate`](#simulationenvironmentsscenariosvalidate) | Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. |
 | [`simulation.environments.scenarios.validation_status`](#simulationenvironmentsscenariosvalidation_status) | Return where one scenario validation (job_id) got to, and whether it recorded its proofs. |
 | [`simulation.environments.secrets.compare`](#simulationenvironmentssecretscompare) | Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints. |
 | [`simulation.environments.versions.create_agent`](#simulationenvironmentsversionscreate_agent) | Make an environment's next agent version from an uploaded folder (archive_artifact_id from simulation.jobs.upload_sources, alone), a prompt or agent_payload settings; it is checked next, then made the default. |
 | [`simulation.environments.versions.diff`](#simulationenvironmentsversionsdiff) | Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`. |
+| [`simulation.environments.versions.discard_agent`](#simulationenvironmentsversionsdiscard_agent) | Set an agent version of the environment aside so no run picks it. |
 | [`simulation.environments.versions.list`](#simulationenvironmentsversionslist) | List an environment's saved agent, environment and suite versions, and which of each is the default. |
+| [`simulation.environments.versions.lock`](#simulationenvironmentsversionslock) | Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from versions.lock_preview) with train and test splits, so scores stay comparable. |
+| [`simulation.environments.versions.lock_preview`](#simulationenvironmentsversionslock_preview) | Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. |
 | [`simulation.environments.versions.retry_agent`](#simulationenvironmentsversionsretry_agent) | Check again an environment's agent version whose check failed or is stuck pending (422 otherwise); returns every version. |
 | [`simulation.environments.versions.set_default`](#simulationenvironmentsversionsset_default) | Make an agent, environment or suite version (piece) the environment's default; expected_default_id is the default you saw (null for none), and a newer one returns 409. |
 | [`simulation.environments.versions.source_changes`](#simulationenvironmentsversionssource_changes) | Return the rules and files an environment version changed that scenarios cite, with the scenarios citing each. |
 | [`simulation.environments.versions.suite_members`](#simulationenvironmentsversionssuite_members) | List the scenarios in a saved suite version. |
+| [`simulation.environments.versions.unlock`](#simulationenvironmentsversionsunlock) | Unlock a locked version (locked_version_id), as a workspace admin or owner. |
 | [`simulation.epochs.attempt_verdict`](#simulationepochsattempt_verdict) | Return the verdict on a fix your coding agent submitted, by the attempt's Epoch ID. |
 | [`simulation.epochs.coding_agent_brief`](#simulationepochscoding_agent_brief) | Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. |
 | [`simulation.epochs.get`](#simulationepochsget) | Return one Epoch, with its state and step, the limits it holds to, its candidates, and its result once it has ended. |
@@ -73,14 +83,19 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.epochs.list`](#simulationepochslist) | List the Epochs of one environment, newest first, with each Epoch's state and limits. |
 | [`simulation.epochs.retry`](#simulationepochsretry) | Start a failed Epoch again as a new Epoch with the same request. |
 | [`simulation.epochs.stop`](#simulationepochsstop) | Stop a running Epoch. |
+| [`simulation.epochs.submit_attempt`](#simulationepochssubmit_attempt) | Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. |
 | [`simulation.epochs.candidates.make_default`](#simulationepochscandidatesmake_default) | Make an Epoch's winning candidate the environment's default agent version, so later runs use it. |
 | [`simulation.epochs.candidates.open_pull_request`](#simulationepochscandidatesopen_pull_request) | Open a pull request with an Epoch's winning candidate on a GitHub agent's repository. |
 | [`simulation.epochs.candidates.patch`](#simulationepochscandidatespatch) | Return an Epoch candidate's change as a git patch on the base agent version, to apply by hand. |
 | [`simulation.executions.analytics`](#simulationexecutionsanalytics) | Return aggregated analytics for a simulation test execution. |
+| [`simulation.executions.call_traces`](#simulationexecutionscall_traces) | Return the traces the agent sent for one call (call_execution_id) of a run. |
 | [`simulation.executions.get`](#simulationexecutionsget) | Return a simulation test execution by its identifier. |
 | [`simulation.executions.list`](#simulationexecutionslist) | List simulation test executions. |
 | [`simulation.executions.list_calls`](#simulationexecutionslist_calls) | List a run's calls (a test execution's results) with the run's pinned versions and outcome summary, 50 per page by default. |
+| [`simulation.executions.reliability`](#simulationexecutionsreliability) | Return a run's reliability alone, as the run header shows it. |
 | [`simulation.executions.rerun_calls`](#simulationexecutionsrerun_calls) | Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only). |
+| [`simulation.executions.run_analytics`](#simulationexecutionsrun_analytics) | Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. |
+| [`simulation.executions.trial_routes`](#simulationexecutionstrial_routes) | Line up one scenario's trials in a run (scenario_key, the source_scenario_key executions.list_calls gives) by who asked whom, and the first step where they went different ways. |
 | [`simulation.executions.insights.get`](#simulationexecutionsinsightsget) | Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. |
 | [`simulation.executions.insights.start`](#simulationexecutionsinsightsstart) | Start Debug failures on a finished run (test execution), one analysis job per call. |
 | [`simulation.issue_epochs.get`](#simulationissue_epochsget) | Return one Epoch from an issue, with its phase, the drafts to review, the launch form's defaults, its baseline run, and its Epoch once that has started. |
@@ -101,6 +116,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.jobs.upload_secret_file`](#simulationjobsupload_secret_file) | Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files. |
 | [`simulation.jobs.upload_sources`](#simulationjobsupload_sources) | Upload an agent's source files (one `paths` entry per file, the file's path inside the folder) for simulation.jobs.create or simulation.environments.versions.create_agent; returns the source_id to pass on. |
 | [`simulation.jobs.scenarios.amend`](#simulationjobsscenariosamend) | Drop or edit an environment's authored scenarios, or set a scenario's persona (as a draft where versioning applies); one receipt per change. |
+| [`simulation.jobs.scenarios.coverage`](#simulationjobsscenarioscoverage) | Return the environment's scenario coverage grid over the whole suite. |
 | [`simulation.jobs.scenarios.list`](#simulationjobsscenarioslist) | List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written). |
 | [`simulation.personas.create`](#simulationpersonascreate) | Create a workspace persona; a name already used by a system or workspace persona returns 400. |
 | [`simulation.personas.duplicate`](#simulationpersonasduplicate) | Copy a system or workspace persona into the workspace under a new name; a name already used by a workspace persona returns 400. |
@@ -131,6 +147,8 @@ TypeScript: `client.simulation.calls`.
 Return one call (trial) of a run with its input, transcript, tool calls, checks and rerun snapshots.
 
 <ApiEndpoint method="GET" path="/simulate/v3/call-executions/{call_execution_id}/" />
+
+**MCP tool**: `get_call_execution`
 
 <CodeGroup>
 
@@ -176,6 +194,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 For one trial (call) of a multi-agent app, return which of the app's participants (workers) did what, read from the traces the app sent. While the traces are still being collected it returns only pending and next_read_at (read again then); it returns None when the trial handed nothing to another agent.
 
 <ApiEndpoint method="GET" path="/simulate/v3/call-executions/{call_execution_id}/workers/" />
+
+**MCP tool**: `get_call_workers`
 
 <CodeGroup>
 
@@ -229,11 +249,87 @@ export interface SimulationCallsWorkersParams {
 
 TypeScript: `client.simulation.environments`.
 
+### simulation.environments.compare_runs
+
+Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/compare-runs/" />
+
+**MCP tool**: `compare_environment_runs`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.compare_runs("your-id", runs="your-runs")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.compareRuns("your-id", { runs: "your-runs" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.compare_runs(
+    id: str,
+    *,
+    runs: str,
+    search: str | None | NotGiven = NOT_GIVEN,
+    filters: str | None | NotGiven = NOT_GIVEN,
+    ordering: Literal['movement', 'scenario'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
+    page: int | None | NotGiven = NOT_GIVEN,
+    page_size: int | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessCompareRuns
+```
+
+```typescript TypeScript
+client.simulation.environments.compareRuns(id: string, params: SimulationEnvironmentsCompareRunsParams, options?: RequestOptions): Promise<models.HarnessCompareRuns>
+
+export interface SimulationEnvironmentsCompareRunsParams {
+  /** 2-8 comma-separated run ids; the first is the baseline. */
+  runs: string;
+  search?: string | null;
+  filters?: string | null;
+  ordering?: "movement" | "scenario" | null;
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  page?: number | null;
+  page_size?: number | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField query="runs" type="string" required>
+  2-8 comma-separated run ids; the first is the baseline.
+</ParamField>
+<ParamField query="search" type="string" optional />
+<ParamField query="filters" type="string" optional />
+<ParamField query="ordering" type="string" optional enum={["movement", "scenario"]} />
+<ParamField query="group_by" type="string" optional enum={["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
+<ParamField query="page" type="integer" optional />
+<ParamField query="page_size" type="integer" optional />
+
+#### Returns
+
+[`HarnessCompareRuns`](/docs/sdk/reference/simulation-models#harnesscompareruns).
+
 ### simulation.environments.get
 
 Return a simulation environment with its contract, world, scenarios and evaluations.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/" />
+
+**MCP tool**: `get_harness_environment`
 
 <CodeGroup>
 
@@ -253,13 +349,19 @@ const result = await client.simulation.environments.get("your-id");
 client.simulation.environments.get(
     id: str,
     *,
+    contract_version: Literal[1, 2] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessEnvironmentDetail
 ```
 
 ```typescript TypeScript
-client.simulation.environments.get(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+client.simulation.environments.get(id: string, params: SimulationEnvironmentsGetParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail>
+
+export interface SimulationEnvironmentsGetParams {
+  /** Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema. */
+  contract_version?: 1 | 2 | null;
+}
 ```
 
 </Expandable>
@@ -268,6 +370,9 @@ client.simulation.environments.get(id: string, options?: RequestOptions): Promis
 
 <ParamField path="id" type="string" required>
   Positional argument `id`.
+</ParamField>
+<ParamField query="contract_version" type="integer" optional enum={["1", "2"]}>
+  Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.
 </ParamField>
 
 #### Returns
@@ -280,7 +385,7 @@ List simulation environments in the current workspace, optionally for one agent 
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_harness_environments`
 
 <CodeGroup>
 
@@ -304,6 +409,10 @@ client.simulation.environments.list(
     *,
     limit: int | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
+    project_id: str | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
+    status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.HarnessEnvironment]
@@ -315,6 +424,11 @@ client.simulation.environments.list(params: SimulationEnvironmentsListParams = {
 export interface SimulationEnvironmentsListParams {
   limit?: number | null;
   agent_definition_id?: string | null;
+  /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
+  project_id?: string | null;
+  search?: string | null;
+  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
+  agent_type?: "voice" | "chat" | null;
 }
 ```
 
@@ -324,6 +438,12 @@ export interface SimulationEnvironmentsListParams {
 
 <ParamField query="limit" type="integer" optional />
 <ParamField query="agent_definition_id" type="string" optional />
+<ParamField query="project_id" type="string" optional>
+  Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project.
+</ParamField>
+<ParamField query="search" type="string" optional />
+<ParamField query="status" type="string" optional enum={["reading", "awaiting_approval", "building", "running", "completed", "failed"]} />
+<ParamField query="agent_type" type="string" optional enum={["voice", "chat"]} />
 
 The pager sends `page` itself; pass `limit` to change the page size.
 
@@ -389,6 +509,8 @@ Start one run of an environment for the chosen scenario keys (scenario_ids) and 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/run/" />
 
+**MCP tool**: `run_environment`
+
 <CodeGroup>
 
 ```python Python
@@ -408,6 +530,8 @@ client.simulation.environments.run(
     id: str,
     *,
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     seed: str | None | NotGiven = NOT_GIVEN,
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
@@ -425,6 +549,8 @@ client.simulation.environments.run(id: string, params: SimulationEnvironmentsRun
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
+  split?: "train" | "test" | null;
   trials?: number | null;
   seed?: string | null;
   agent_version_id?: string | null;
@@ -443,6 +569,8 @@ export interface SimulationEnvironmentsRunParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
+<ParamField body="split" type="string" optional enum={["train", "test"]} />
 <ParamField body="trials" type="integer" optional />
 <ParamField body="seed" type="string" optional />
 <ParamField body="agent_version_id" type="string" optional />
@@ -458,6 +586,8 @@ export interface SimulationEnvironmentsRunParams {
 Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/run-plan/" />
+
+**MCP tool**: `get_environment_run_plan`
 
 <CodeGroup>
 
@@ -481,6 +611,8 @@ client.simulation.environments.run_plan(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     scenario_keys: str | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN,
+    split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessRunPlan
@@ -495,6 +627,10 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split. */
+  exclude_scenario_keys?: string | null;
+  /** The split of the locked version the run would run; absent previews the scenarios selected. */
+  split?: "train" | "test" | null;
 }
 ```
 
@@ -511,10 +647,73 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="scenario_keys" type="string" optional>
   The scenarios the run would select, comma-separated; absent or blank selects every scenario.
 </ParamField>
+<ParamField query="exclude_scenario_keys" type="string" optional>
+  The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.
+</ParamField>
+<ParamField query="split" type="string" optional enum={["train", "test"]}>
+  The split of the locked version the run would run; absent previews the scenarios selected.
+</ParamField>
 
 #### Returns
 
 [`HarnessRunPlan`](/docs/sdk/reference/simulation-models#harnessrunplan).
+
+### simulation.environments.set_agent_policy
+
+Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/agent-policy/" />
+
+**MCP tool**: `set_environment_agent_policy`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.set_agent_policy("your-id", policy="follow")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.setAgentPolicy("your-id", { policy: "follow" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.set_agent_policy(
+    id: str,
+    *,
+    policy: Literal['follow', 'pinned'],
+    version_id: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessAgentPolicyResponse
+```
+
+```typescript TypeScript
+client.simulation.environments.setAgentPolicy(id: string, params: SimulationEnvironmentsSetAgentPolicyParams, options?: RequestOptions): Promise<models.HarnessAgentPolicyResponse>
+
+export interface SimulationEnvironmentsSetAgentPolicyParams {
+  policy: "follow" | "pinned";
+  version_id?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="policy" type="string" required enum={["follow", "pinned"]} />
+<ParamField body="version_id" type="string" optional />
+
+#### Returns
+
+[`HarnessAgentPolicyResponse`](/docs/sdk/reference/simulation-models#harnessagentpolicyresponse).
 
 ## client.simulation.environments.actors
 
@@ -525,6 +724,8 @@ TypeScript: `client.simulation.environments.actors`.
 Accept the cast as written for one policy point the builder could not model (policy, exactly as actors.list returns it under unresolved), in the environment's draft. Returns every actor.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actor-unresolved/accept/" />
+
+**MCP tool**: `accept_environment_actor_unresolved`
 
 <CodeGroup>
 
@@ -581,6 +782,8 @@ Add one actor to the environment's draft; runs keep the saved version until simu
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actors/" />
 
+**MCP tool**: `create_environment_actor`
+
 <CodeGroup>
 
 ```python Python
@@ -607,11 +810,11 @@ client.simulation.environments.actors.create(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsCreateParams {
   actor?: Record<string, unknown> | null;
@@ -637,13 +840,15 @@ export interface SimulationEnvironmentsActorsCreateParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.delete
 
 Take one actor out of the environment's draft; refused while a scenario includes it. expected_revision refuses a draft that changed since you read it. Returns every actor.
 
 <ApiEndpoint method="DELETE" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
+
+**MCP tool**: `delete_environment_actor`
 
 <CodeGroup>
 
@@ -668,11 +873,11 @@ client.simulation.environments.actors.delete(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsDeleteParams {
   expected_revision?: number | null;
@@ -693,13 +898,15 @@ export interface SimulationEnvironmentsActorsDeleteParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.get
 
 Return what one actor sees and may do, optionally in one scenario (scenario_key), and what it never sees.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
+
+**MCP tool**: `get_environment_actor`
 
 <CodeGroup>
 
@@ -756,6 +963,8 @@ List an environment's actors (the people, systems and tools the agent works with
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/actors/" />
 
+**MCP tool**: `list_environment_actors`
+
 <CodeGroup>
 
 ```python Python
@@ -800,6 +1009,8 @@ client.simulation.environments.actors.list(id: string, options?: RequestOptions)
 Replace the environment's actor limits in its draft (each a positive number, or None for no limit) and its actors' model; a limit left out takes the channel's default. Returns every actor.
 
 <ApiEndpoint method="PUT" path="/simulate/api/harness-environments/{id}/actor-limits/" />
+
+**MCP tool**: `set_environment_actor_limits`
 
 <CodeGroup>
 
@@ -856,6 +1067,8 @@ Replace one actor in the environment's draft, as a whole record (actor) or as ch
 
 <ApiEndpoint method="PUT" path="/simulate/api/harness-environments/{id}/actors/{actor_id}/" />
 
+**MCP tool**: `update_environment_actor`
+
 <CodeGroup>
 
 ```python Python
@@ -883,11 +1096,11 @@ client.simulation.environments.actors.update(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessActorList
+) -> models.HarnessActorWritten
 ```
 
 ```typescript TypeScript
-client.simulation.environments.actors.update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList>
+client.simulation.environments.actors.update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten>
 
 export interface SimulationEnvironmentsActorsUpdateParams {
   actor?: Record<string, unknown> | null;
@@ -916,13 +1129,15 @@ export interface SimulationEnvironmentsActorsUpdateParams {
 
 #### Returns
 
-[`HarnessActorList`](/docs/sdk/reference/simulation-models#harnessactorlist).
+[`HarnessActorWritten`](/docs/sdk/reference/simulation-models#harnessactorwritten).
 
 ### simulation.environments.actors.validate
 
 Check a create, replace or removal (op) of one actor without writing anything; returns its problems, the actions it would share that share_actions does not confirm, and the id a create would get (new_id asks for one).
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/actor-validation/" />
+
+**MCP tool**: `validate_environment_actor`
 
 <CodeGroup>
 
@@ -986,11 +1201,129 @@ export interface SimulationEnvironmentsActorsValidateParams {
 
 TypeScript: `client.simulation.environments.drafts`.
 
+### simulation.environments.drafts.decide
+
+Accept or reject the changes drafts.review lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. Pass expected_revisions, per piece the revision the review read. Returns the review.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/drafts/review/decisions/" />
+
+**MCP tool**: `decide_environment_draft_changes`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.drafts.decide(
+    "your-id",
+    expected_revisions={},
+    decisions=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.drafts.decide("your-id", {
+  expected_revisions: {},
+  decisions: [],
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.drafts.decide(
+    id: str,
+    *,
+    expected_revisions: dict[str, Any],
+    decisions: list[dict[str, Any]],
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessDraftReview
+```
+
+```typescript TypeScript
+client.simulation.environments.drafts.decide(id: string, params: SimulationEnvironmentsDraftsDecideParams, options?: RequestOptions): Promise<models.HarnessDraftReview>
+
+export interface SimulationEnvironmentsDraftsDecideParams {
+  expected_revisions: Record<string, unknown>;
+  decisions: Array<Record<string, unknown>>;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="expected_revisions" type="object" required />
+<ParamField body="decisions" type="object[]" required />
+
+#### Returns
+
+[`HarnessDraftReview`](/docs/sdk/reference/simulation-models#harnessdraftreview).
+
+### simulation.environments.drafts.discard
+
+Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.
+
+<ApiEndpoint method="DELETE" path="/simulate/api/harness-environments/{id}/drafts/{piece}/" />
+
+**MCP tool**: `discard_environment_draft`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.drafts.discard("your-id", "your-piece")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.drafts.discard("your-id", "your-piece");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.drafts.discard(
+    id: str,
+    piece: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> Any
+```
+
+```typescript TypeScript
+client.simulation.environments.drafts.discard(id: string, piece: string, options?: RequestOptions): Promise<unknown>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="piece" type="string" required>
+  Positional argument `piece`.
+</ParamField>
+
+#### Returns
+
+The decoded response. The contract does not describe its shape, so it is untyped.
+
 ### simulation.environments.drafts.list
 
 Return an environment's unsaved environment and suite drafts (with parent_id and revision for a save) and the drafts a rebuild set aside.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/drafts/" />
+
+**MCP tool**: `list_environment_drafts`
 
 <CodeGroup>
 
@@ -1037,6 +1370,8 @@ Return every change the open drafts make, with the decision on each, and the rev
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/drafts/review/" />
 
+**MCP tool**: `review_environment_drafts`
+
 <CodeGroup>
 
 ```python Python
@@ -1081,6 +1416,8 @@ client.simulation.environments.drafts.review(id: string, options?: RequestOption
 Save the named drafts together as new default versions (each needs expected_parent_id), or the candidates drafts.validate built once its validation is ready; where drafts.list says validation_required, a plain save is refused. The body's idempotency_key replays an earlier save.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/drafts/save/" />
+
+**MCP tool**: `save_environment_drafts`
 
 <CodeGroup>
 
@@ -1145,6 +1482,8 @@ export interface SimulationEnvironmentsDraftsSaveParams {
 Build candidate versions from the reviewed drafts and validate them; send expected_revisions (per piece, the draft revision from drafts.list) and the review_digest from drafts.review. It runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. Follow validation in drafts.list. While it is validating, read it again; on ready or check_unavailable, save the candidates with drafts.save; on retry, outdated or superseded, validate again; failed means the agent failed the check; unavailable means this environment cannot validate, so save the drafts themselves.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/drafts/validate/" />
+
+**MCP tool**: `validate_environment_drafts`
 
 <CodeGroup>
 
@@ -1224,6 +1563,8 @@ client.simulation.environments.evaluations.add(
     id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1235,6 +1576,8 @@ client.simulation.environments.evaluations.add(id: string, params: SimulationEnv
 
 export interface SimulationEnvironmentsEvaluationsAddParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -1246,6 +1589,8 @@ export interface SimulationEnvironmentsEvaluationsAddParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 
@@ -1529,10 +1874,16 @@ client.simulation.environments.evidence_imports.create(
     source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'],
     project_id: str | None | NotGiven = NOT_GIVEN,
     ids: list[str] | None | NotGiven = NOT_GIVEN,
+    selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     dataset_id: str | None | NotGiven = NOT_GIVEN,
+    selected_all_rows: bool | None | NotGiven = NOT_GIVEN,
     columns: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     transcripts: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     production: bool | None | NotGiven = NOT_GIVEN,
+    goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN,
+    starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN,
+    suite: str | None | NotGiven = NOT_GIVEN,
+    tags: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1546,10 +1897,16 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   source_kind: "session" | "call" | "trace" | "transcript" | "dataset";
   project_id?: string | null;
   ids?: Array<string> | null;
+  selection?: Record<string, unknown> | null;
   dataset_id?: string | null;
+  selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   production?: boolean | null;
+  goal?: "reproduce" | "preserve" | "variants" | null;
+  starting_data?: "synthetic" | "conversation" | "blocked" | null;
+  suite?: string | null;
+  tags?: Array<string> | null;
 }
 ```
 
@@ -1563,10 +1920,16 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
 <ParamField body="source_kind" type="string" required enum={["session", "call", "trace", "transcript", "dataset"]} />
 <ParamField body="project_id" type="string" optional />
 <ParamField body="ids" type="string[]" optional />
+<ParamField body="selection" type="object" optional />
 <ParamField body="dataset_id" type="string" optional />
+<ParamField body="selected_all_rows" type="boolean" optional />
 <ParamField body="columns" type="object" optional />
 <ParamField body="transcripts" type="object[]" optional />
 <ParamField body="production" type="boolean" optional />
+<ParamField body="goal" type="string" optional enum={["reproduce", "preserve", "variants"]} />
+<ParamField body="starting_data" type="string" optional enum={["synthetic", "conversation", "blocked"]} />
+<ParamField body="suite" type="string" optional />
+<ParamField body="tags" type="string[]" optional />
 
 #### Returns
 
@@ -1635,15 +1998,11 @@ Ask the environment's builder to draft a scenario for each waiting case of an ev
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.evidence_imports.draft(
-    "your-id",
-    "your-import-id",
-    case_ids=[],
-)
+result = client.simulation.environments.evidence_imports.draft("your-id", "your-import-id")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.evidenceImports.draft("your-id", "your-import-id", { case_ids: [] });
+const result = await client.simulation.environments.evidenceImports.draft("your-id", "your-import-id");
 ```
 
 </CodeGroup>
@@ -1655,19 +2014,21 @@ client.simulation.environments.evidence_imports.draft(
     id: str,
     import_id: str,
     *,
-    case_ids: list[str],
+    case_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    all_pending: bool | None | NotGiven = NOT_GIVEN,
     shows: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.EvidenceImport
+) -> models.EvidenceImportReview
 ```
 
 ```typescript TypeScript
-client.simulation.environments.evidenceImports.draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams, options?: RequestOptions): Promise<models.EvidenceImport>
+client.simulation.environments.evidenceImports.draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams = {}, options?: RequestOptions): Promise<models.EvidenceImportReview>
 
 export interface SimulationEnvironmentsEvidenceImportsDraftParams {
-  case_ids: Array<string>;
+  case_ids?: Array<string> | null;
+  all_pending?: boolean | null;
   shows?: Record<string, unknown> | null;
 }
 ```
@@ -1682,12 +2043,13 @@ export interface SimulationEnvironmentsEvidenceImportsDraftParams {
 <ParamField path="import_id" type="string" required>
   Positional argument `import_id`.
 </ParamField>
-<ParamField body="case_ids" type="string[]" required />
+<ParamField body="case_ids" type="string[]" optional />
+<ParamField body="all_pending" type="boolean" optional />
 <ParamField body="shows" type="object" optional />
 
 #### Returns
 
-[`EvidenceImport`](/docs/sdk/reference/simulation-models#evidenceimport).
+[`EvidenceImportReview`](/docs/sdk/reference/simulation-models#evidenceimportreview).
 
 ### simulation.environments.evidence_imports.get
 
@@ -1797,6 +2159,8 @@ Answer a rebuild offer; answer yes queues a rebuild (pending or failed nudges), 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/" />
 
+**MCP tool**: `answer_environment_nudge`
+
 <CodeGroup>
 
 ```python Python
@@ -1857,6 +2221,8 @@ List an environment's rebuild offers, newest first (at most 100), optionally fil
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/nudges/" />
 
+**MCP tool**: `list_environment_nudges`
+
 <CodeGroup>
 
 ```python Python
@@ -1910,6 +2276,8 @@ A list of [`HarnessNudge`](/docs/sdk/reference/simulation-models#harnessnudge).
 Stop a queued or running rebuild; it can be answered again later. Returns the nudge.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/" />
+
+**MCP tool**: `stop_environment_nudge`
 
 <CodeGroup>
 
@@ -1965,6 +2333,8 @@ List one page, by scenario number, of the selected scenarios in one readiness bu
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/cases/" />
 
+**MCP tool**: `list_environment_readiness_cases`
+
 <CodeGroup>
 
 ```python Python
@@ -1987,6 +2357,7 @@ client.simulation.environments.readiness.cases(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     bucket: Literal['eligible', 'blocked', 'stale', 'untested'] | None | NotGiven = NOT_GIVEN,
     row: Literal['start', 'message', 'continuity', 'streaming', 'tool_discovery', 'tool_routing', 'state', 'audio', 'files', 'browser', 'children', 'hidden_material', 'reset', 'resume', 'cancel', 'cost'] | None | NotGiven = NOT_GIVEN,
@@ -2005,6 +2376,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
   bucket?: "eligible" | "blocked" | "stale" | "untested" | null;
   row?: "start" | "message" | "continuity" | "streaming" | "tool_discovery" | "tool_routing" | "state" | "audio" | "files" | "browser" | "children" | "hidden_material" | "reset" | "resume" | "cancel" | "cost" | null;
@@ -2026,6 +2399,9 @@ export interface SimulationEnvironmentsReadinessCasesParams {
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
 </ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+</ParamField>
 <ParamField query="trials" type="integer" optional />
 <ParamField query="bucket" type="string" optional enum={["eligible", "blocked", "stale", "untested"]} />
 <ParamField query="row" type="string" optional enum={["start", "message", "continuity", "streaming", "tool_discovery", "tool_routing", "state", "audio", "files", "browser", "children", "hidden_material", "reset", "resume", "cancel", "cost"]} />
@@ -2042,6 +2418,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
 Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/" />
+
+**MCP tool**: `get_environment_readiness`
 
 <CodeGroup>
 
@@ -2065,6 +2443,7 @@ client.simulation.environments.readiness.get(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     keys: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_keys: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2080,6 +2459,8 @@ export interface SimulationEnvironmentsReadinessGetParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2097,6 +2478,9 @@ export interface SimulationEnvironmentsReadinessGetParams {
 <ParamField query="keys" type="string[]" optional>
   Scenario keys; more than 200 go in the POST body as scenario_ids.
 </ParamField>
+<ParamField query="exclude_keys" type="string[]" optional>
+  Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+</ParamField>
 <ParamField query="trials" type="integer" optional />
 
 #### Returns
@@ -2109,14 +2493,16 @@ Return the same run readiness report as readiness.get for a selection of scenari
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/capabilities/" />
 
+**MCP tool**: `get_environment_readiness_for_scenarios`
+
 <CodeGroup>
 
 ```python Python
-result = client.simulation.environments.readiness.get_for_scenarios("your-id", scenario_ids=[])
+result = client.simulation.environments.readiness.get_for_scenarios("your-id")
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.environments.readiness.getForScenarios("your-id", { scenario_ids: [] });
+const result = await client.simulation.environments.readiness.getForScenarios("your-id");
 ```
 
 </CodeGroup>
@@ -2127,10 +2513,11 @@ const result = await client.simulation.environments.readiness.getForScenarios("y
 client.simulation.environments.readiness.get_for_scenarios(
     id: str,
     *,
-    scenario_ids: list[str],
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    exclude_scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -2139,13 +2526,14 @@ client.simulation.environments.readiness.get_for_scenarios(
 ```
 
 ```typescript TypeScript
-client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
+client.simulation.environments.readiness.getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport>
 
 export interface SimulationEnvironmentsReadinessGetForScenariosParams {
-  scenario_ids: Array<string>;
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
+  scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   trials?: number | null;
 }
 ```
@@ -2157,10 +2545,11 @@ export interface SimulationEnvironmentsReadinessGetForScenariosParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="scenario_ids" type="string[]" required />
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
+<ParamField body="scenario_ids" type="string[]" optional />
+<ParamField body="exclude_scenario_ids" type="string[]" optional />
 <ParamField body="trials" type="integer" optional />
 
 #### Returns
@@ -2172,6 +2561,8 @@ export interface SimulationEnvironmentsReadinessGetForScenariosParams {
 List the version pairings certified on an environment, newest first, with the exact agent, environment and suite versions of each; pass the returned cursor for the next page.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/capabilities/history/" />
+
+**MCP tool**: `list_certified_pairings`
 
 <CodeGroup>
 
@@ -2226,6 +2617,8 @@ export interface SimulationEnvironmentsReadinessHistoryParams {
 Validate a pairing of versions again (absent ones are the defaults) without a run; moves no default. A pairing not yet certified runs its check in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/capabilities/recheck/" />
+
+**MCP tool**: `recheck_environment_readiness`
 
 <CodeGroup>
 
@@ -2289,6 +2682,8 @@ Add an eval by name from inside a finished run and grade that run's finished cal
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/" />
 
+**MCP tool**: `add_run_evaluation`
+
 <CodeGroup>
 
 ```python Python
@@ -2313,6 +2708,8 @@ client.simulation.environments.runs.add_evaluation(
     execution_id: str,
     *,
     name: str,
+    required: bool | None | NotGiven = NOT_GIVEN,
+    pass_threshold: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2324,6 +2721,8 @@ client.simulation.environments.runs.addEvaluation(id: string, executionId: strin
 
 export interface SimulationEnvironmentsRunsAddEvaluationParams {
   name: string;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 ```
 
@@ -2338,6 +2737,8 @@ export interface SimulationEnvironmentsRunsAddEvaluationParams {
   Positional argument `execution_id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="required" type="boolean" optional />
+<ParamField body="pass_threshold" type="number" optional />
 
 #### Returns
 
@@ -2348,6 +2749,8 @@ export interface SimulationEnvironmentsRunsAddEvaluationParams {
 Grade a completed run's calls again with the environment's evals (eval_config_ids), replacing their previous scores; the calls are not rerun. Spends judge credits.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/" />
+
+**MCP tool**: `rerun_run_evaluations`
 
 <CodeGroup>
 
@@ -2416,6 +2819,8 @@ Take one scenario (key) out of future runs, with an optional reason; its identit
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/{key}/archive/" />
 
+**MCP tool**: `archive_environment_scenario`
+
 <CodeGroup>
 
 ```python Python
@@ -2471,6 +2876,8 @@ export interface SimulationEnvironmentsScenariosArchiveParams {
 Return the seeded rows of one table of the world, to pick a real record for a scenario (key) whose starting record is missing. Writes nothing.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/{key}/records/" />
+
+**MCP tool**: `get_scenario_records`
 
 <CodeGroup>
 
@@ -2531,6 +2938,8 @@ Bring an archived scenario (key) back, at once when the saved suite still holds 
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/{key}/restore/" />
 
+**MCP tool**: `restore_environment_scenario`
+
 <CodeGroup>
 
 ```python Python
@@ -2581,6 +2990,8 @@ List each distinct content of one scenario (key) across the environment's saved 
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/{key}/revisions/" />
 
+**MCP tool**: `list_scenario_revisions`
+
 <CodeGroup>
 
 ```python Python
@@ -2624,11 +3035,87 @@ client.simulation.environments.scenarios.revisions(id: string, key: string, opti
 
 [`HarnessScenarioRevisions`](/docs/sdk/reference/simulation-models#harnessscenariorevisions).
 
+### simulation.environments.scenarios.rework_starting_record
+
+Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from scenarios.records) in place of the starting record at path. The builder calls models, so it may incur usage charges; its rework goes to the environment's unsaved changes.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/" />
+
+**MCP tool**: `rework_scenario_starting_record`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scenarios.rework_starting_record(
+    "your-id",
+    "your-scenario-key",
+    path=[],
+    table="your-table",
+    key="your-key",
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scenarios.reworkStartingRecord("your-id", "your-scenario-key", {
+  path: [],
+  table: "your-table",
+  key: "your-key",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scenarios.rework_starting_record(
+    id: str,
+    scenario_key: str,
+    *,
+    path: list[str],
+    table: str,
+    key: str,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessStartingRecordRework
+```
+
+```typescript TypeScript
+client.simulation.environments.scenarios.reworkStartingRecord(id: string, scenarioKey: string, params: SimulationEnvironmentsScenariosReworkStartingRecordParams, options?: RequestOptions): Promise<models.HarnessStartingRecordRework>
+
+export interface SimulationEnvironmentsScenariosReworkStartingRecordParams {
+  path: Array<string>;
+  table: string;
+  key: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="scenario_key" type="string" required>
+  Positional argument `scenario_key`.
+</ParamField>
+<ParamField body="path" type="string[]" required />
+<ParamField body="table" type="string" required />
+<ParamField body="key" type="string" required />
+
+#### Returns
+
+[`HarnessStartingRecordRework`](/docs/sdk/reference/simulation-models#harnessstartingrecordrework).
+
 ### simulation.environments.scenarios.running_validation
 
 Return the validation still running for the environment's default versions, if any, and how many scenarios a validation of those not yet proved would prove.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/validate/running/" />
+
+**MCP tool**: `get_running_scenario_validation`
 
 <CodeGroup>
 
@@ -2669,11 +3156,64 @@ client.simulation.environments.scenarios.runningValidation(id: string, options?:
 
 [`HarnessScenarioRunningValidation`](/docs/sdk/reference/simulation-models#harnessscenariorunningvalidation).
 
+### simulation.environments.scenarios.starting_records
+
+Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. Writes nothing.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/" />
+
+**MCP tool**: `get_scenario_starting_records`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.scenarios.starting_records("your-id", "your-scenario-key")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.scenarios.startingRecords("your-id", "your-scenario-key");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.scenarios.starting_records(
+    id: str,
+    scenario_key: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessStartingRecords
+```
+
+```typescript TypeScript
+client.simulation.environments.scenarios.startingRecords(id: string, scenarioKey: string, options?: RequestOptions): Promise<models.HarnessStartingRecords>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="scenario_key" type="string" required>
+  Positional argument `scenario_key`.
+</ParamField>
+
+#### Returns
+
+[`HarnessStartingRecords`](/docs/sdk/reference/simulation-models#harnessstartingrecords).
+
 ### simulation.environments.scenarios.validate
 
 Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. Returns a job_id to follow with validation_status.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/scenarios/validate/" />
+
+**MCP tool**: `validate_environment_scenarios`
 
 <CodeGroup>
 
@@ -2741,6 +3281,8 @@ export interface SimulationEnvironmentsScenariosValidateParams {
 Return where one scenario validation (job_id) got to, and whether it recorded its proofs.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/scenarios/validate/" />
+
+**MCP tool**: `get_scenario_validation`
 
 <CodeGroup>
 
@@ -2853,6 +3395,8 @@ Make an environment's next agent version from an uploaded folder (archive_artifa
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/agent/" />
 
+**MCP tool**: `create_environment_agent_version`
+
 <CodeGroup>
 
 ```python Python
@@ -2874,6 +3418,7 @@ client.simulation.environments.versions.create_agent(
     archive_artifact_id: str | None | NotGiven = NOT_GIVEN,
     prompt: str | None | NotGiven = NOT_GIVEN,
     agent_payload: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    make_default: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -2887,6 +3432,7 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
   archive_artifact_id?: string | null;
   prompt?: string | null;
   agent_payload?: Record<string, unknown> | null;
+  make_default?: boolean | null;
 }
 ```
 
@@ -2900,6 +3446,7 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
 <ParamField body="archive_artifact_id" type="string" optional />
 <ParamField body="prompt" type="string" optional />
 <ParamField body="agent_payload" type="object" optional />
+<ParamField body="make_default" type="boolean" optional />
 
 #### Returns
 
@@ -2910,6 +3457,8 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
 Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/" />
+
+**MCP tool**: `get_environment_version_diff`
 
 <CodeGroup>
 
@@ -2968,11 +3517,65 @@ export interface SimulationEnvironmentsVersionsDiffParams {
 
 [`HarnessVersionDiff`](/docs/sdk/reference/simulation-models#harnessversiondiff).
 
+### simulation.environments.versions.discard_agent
+
+Set an agent version of the environment aside so no run picks it. Returns every version.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/agent/{version_id}/discard/" />
+
+**MCP tool**: `discard_environment_agent_version`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.versions.discard_agent("your-id", "your-version-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.versions.discardAgent("your-id", "your-version-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.versions.discard_agent(
+    id: str,
+    version_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessVersions
+```
+
+```typescript TypeScript
+client.simulation.environments.versions.discardAgent(id: string, versionId: string, options?: RequestOptions): Promise<models.HarnessVersions>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField path="version_id" type="string" required>
+  Positional argument `version_id`.
+</ParamField>
+
+#### Returns
+
+[`HarnessVersions`](/docs/sdk/reference/simulation-models#harnessversions).
+
 ### simulation.environments.versions.list
 
 List an environment's saved agent, environment and suite versions, and which of each is the default.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/" />
+
+**MCP tool**: `list_environment_versions`
 
 <CodeGroup>
 
@@ -3013,11 +3616,124 @@ client.simulation.environments.versions.list(id: string, options?: RequestOption
 
 [`HarnessVersions`](/docs/sdk/reference/simulation-models#harnessversions).
 
+### simulation.environments.versions.lock
+
+Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from versions.lock_preview) with train and test splits, so scores stay comparable. Returns every version and the locked-version history.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/lock/" />
+
+**MCP tool**: `lock_environment_versions`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.versions.lock(
+    "your-id",
+    environment_version_id="your-environment-version-id",
+    suite_version_id="your-suite-version-id",
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.versions.lock("your-id", {
+  environment_version_id: "your-environment-version-id",
+  suite_version_id: "your-suite-version-id",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.versions.lock(
+    id: str,
+    *,
+    environment_version_id: str,
+    suite_version_id: str,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessVersions
+```
+
+```typescript TypeScript
+client.simulation.environments.versions.lock(id: string, params: SimulationEnvironmentsVersionsLockParams, options?: RequestOptions): Promise<models.HarnessVersions>
+
+export interface SimulationEnvironmentsVersionsLockParams {
+  environment_version_id: string;
+  suite_version_id: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="environment_version_id" type="string" required />
+<ParamField body="suite_version_id" type="string" required />
+
+#### Returns
+
+[`HarnessVersions`](/docs/sdk/reference/simulation-models#harnessversions).
+
+### simulation.environments.versions.lock_preview
+
+Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. Writes nothing.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/lock-preview/" />
+
+**MCP tool**: `preview_environment_lock`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.versions.lock_preview("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.versions.lockPreview("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.versions.lock_preview(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessLockPreview
+```
+
+```typescript TypeScript
+client.simulation.environments.versions.lockPreview(id: string, options?: RequestOptions): Promise<models.HarnessLockPreview>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+[`HarnessLockPreview`](/docs/sdk/reference/simulation-models#harnesslockpreview).
+
 ### simulation.environments.versions.retry_agent
 
 Check again an environment's agent version whose check failed or is stuck pending (422 otherwise); returns every version.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/agent/{version_id}/retry/" />
+
+**MCP tool**: `retry_environment_agent_version`
 
 <CodeGroup>
 
@@ -3068,6 +3784,8 @@ client.simulation.environments.versions.retryAgent(id: string, versionId: string
 Make an agent, environment or suite version (piece) the environment's default; expected_default_id is the default you saw (null for none), and a newer one returns 409. Returns every version.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/" />
+
+**MCP tool**: `set_environment_default_version`
 
 <CodeGroup>
 
@@ -3134,6 +3852,8 @@ Return the rules and files an environment version changed that scenarios cite, w
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/" />
 
+**MCP tool**: `get_environment_source_changes`
+
 <CodeGroup>
 
 ```python Python
@@ -3183,6 +3903,8 @@ List the scenarios in a saved suite version.
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/" />
 
+**MCP tool**: `list_suite_version_members`
+
 <CodeGroup>
 
 ```python Python
@@ -3225,6 +3947,60 @@ client.simulation.environments.versions.suiteMembers(id: string, versionId: stri
 #### Returns
 
 A list of [`HarnessSuiteMember`](/docs/sdk/reference/simulation-models#harnesssuitemember).
+
+### simulation.environments.versions.unlock
+
+Unlock a locked version (locked_version_id), as a workspace admin or owner. Its versions, splits and scores stay. Returns every version and the locked-version history.
+
+<ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/versions/unlock/" />
+
+**MCP tool**: `unlock_environment_version`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.environments.versions.unlock("your-id", locked_version_id="your-locked-version-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.environments.versions.unlock("your-id", { locked_version_id: "your-locked-version-id" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.environments.versions.unlock(
+    id: str,
+    *,
+    locked_version_id: str,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.HarnessVersions
+```
+
+```typescript TypeScript
+client.simulation.environments.versions.unlock(id: string, params: SimulationEnvironmentsVersionsUnlockParams, options?: RequestOptions): Promise<models.HarnessVersions>
+
+export interface SimulationEnvironmentsVersionsUnlockParams {
+  locked_version_id: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+<ParamField body="locked_version_id" type="string" required />
+
+#### Returns
+
+[`HarnessVersions`](/docs/sdk/reference/simulation-models#harnessversions).
 
 ## client.simulation.epochs
 
@@ -3279,7 +4055,7 @@ client.simulation.epochs.attemptVerdict(id: string, options?: RequestOptions): P
 
 ### simulation.epochs.coding_agent_brief
 
-Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
 
 <ApiEndpoint method="GET" path="/simulate/api/agent-fix-runs/coding-agent-brief/" />
 
@@ -3419,6 +4195,7 @@ client.simulation.epochs.launch(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -3440,6 +4217,7 @@ export interface SimulationEpochsLaunchParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
 }
 ```
 
@@ -3458,6 +4236,7 @@ export interface SimulationEpochsLaunchParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
 
 #### Returns
 
@@ -3523,12 +4302,12 @@ List the Epochs of one environment, newest first, with each Epoch's state and li
 <CodeGroup>
 
 ```python Python
-for item in client.simulation.epochs.list(environment_id="your-environment-id"):
+for item in client.simulation.epochs.list():
     print(item)
 ```
 
 ```typescript TypeScript
-for await (const item of client.simulation.epochs.list({ environment_id: "your-environment-id" })) {
+for await (const item of client.simulation.epochs.list()) {
   console.log(item);
 }
 ```
@@ -3540,7 +4319,9 @@ for await (const item of client.simulation.epochs.list({ environment_id: "your-e
 ```python Python
 client.simulation.epochs.list(
     *,
-    environment_id: str,
+    environment_id: str | None | NotGiven = NOT_GIVEN,
+    agent_definition_id: str | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     state: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -3549,10 +4330,15 @@ client.simulation.epochs.list(
 ```
 
 ```typescript TypeScript
-client.simulation.epochs.list(params: SimulationEpochsListParams, options?: RequestOptions): Pager<models.AgentFixRun>
+client.simulation.epochs.list(params: SimulationEpochsListParams = {}, options?: RequestOptions): Pager<models.AgentFixRun>
 
 export interface SimulationEpochsListParams {
-  environment_id: string;
+  /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
+  environment_id?: string | null;
+  /** The agent whose epochs to list; left out, the epochs of every agent in the workspace. */
+  agent_definition_id?: string | null;
+  /** Only the epochs whose environment's name or agent's name holds it. */
+  search?: string | null;
   limit?: number | null;
   /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
   state?: string | null;
@@ -3563,7 +4349,15 @@ export interface SimulationEpochsListParams {
 
 #### Parameters
 
-<ParamField query="environment_id" type="string" required />
+<ParamField query="environment_id" type="string" optional>
+  The environment whose epochs to list; left out, the epochs of every environment in the workspace.
+</ParamField>
+<ParamField query="agent_definition_id" type="string" optional>
+  The agent whose epochs to list; left out, the epochs of every agent in the workspace.
+</ParamField>
+<ParamField query="search" type="string" optional>
+  Only the epochs whose environment's name or agent's name holds it.
+</ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="state" type="string" optional>
   Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
@@ -3666,6 +4460,74 @@ client.simulation.epochs.stop(id: string, options?: RequestOptions): Promise<mod
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
+
+#### Returns
+
+[`AgentFixRun`](/docs/sdk/reference/simulation-models#agentfixrun).
+
+### simulation.epochs.submit_attempt
+
+Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+
+<ApiEndpoint method="POST" path="/simulate/api/agent-fix-runs/coding-agent-attempts/changes/" />
+
+**MCP tool**: `submit_epoch_attempt`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.epochs.submit_attempt(source_run_id="your-source-run-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.epochs.submitAttempt({ source_run_id: "your-source-run-id" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.epochs.submit_attempt(
+    *,
+    source_run_id: str,
+    summary: str | None | NotGiven = NOT_GIVEN,
+    base_commit: str | None | NotGiven = NOT_GIVEN,
+    locked_paths: list[str] | None | NotGiven = NOT_GIVEN,
+    budget_credits: int | None | NotGiven = NOT_GIVEN,
+    files: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    deleted_paths: list[str] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.AgentFixRun
+```
+
+```typescript TypeScript
+client.simulation.epochs.submitAttempt(params: SimulationEpochsSubmitAttemptParams, options?: RequestOptions): Promise<models.AgentFixRun>
+
+export interface SimulationEpochsSubmitAttemptParams {
+  source_run_id: string;
+  summary?: string | null;
+  base_commit?: string | null;
+  locked_paths?: Array<string> | null;
+  budget_credits?: number | null;
+  files?: Array<Record<string, unknown>> | null;
+  deleted_paths?: Array<string> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="source_run_id" type="string" required />
+<ParamField body="summary" type="string" optional />
+<ParamField body="base_commit" type="string" optional />
+<ParamField body="locked_paths" type="string[]" optional />
+<ParamField body="budget_credits" type="integer" optional />
+<ParamField body="files" type="object[]" optional />
+<ParamField body="deleted_paths" type="string[]" optional />
 
 #### Returns
 
@@ -3852,8 +4714,6 @@ Return aggregated analytics for a simulation test execution.
 
 <ApiEndpoint method="GET" path="/simulate/test-executions/{test_execution_id}/analytics/" />
 
-**MCP tool**: `get_test_execution_analytics`
-
 <CodeGroup>
 
 ```python Python
@@ -3893,13 +4753,66 @@ client.simulation.executions.analytics(testExecutionId: string, options?: Reques
 
 [`TestExecutionAnalytics`](/docs/sdk/reference/simulation-models#testexecutionanalytics).
 
+### simulation.executions.call_traces
+
+Return the traces the agent sent for one call (call_execution_id) of a run. test_execution_id is the run's ID.
+
+<ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/traces/" />
+
+**MCP tool**: `get_run_call_traces`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.executions.call_traces("your-test-execution-id", call_execution_id="your-call-execution-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.executions.callTraces("your-test-execution-id", { call_execution_id: "your-call-execution-id" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.executions.call_traces(
+    test_execution_id: str,
+    *,
+    call_execution_id: str,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RunTracesV3Response
+```
+
+```typescript TypeScript
+client.simulation.executions.callTraces(testExecutionId: string, params: SimulationExecutionsCallTracesParams, options?: RequestOptions): Promise<models.RunTracesV3Response>
+
+export interface SimulationExecutionsCallTracesParams {
+  call_execution_id: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="test_execution_id" type="string" required>
+  Positional argument `test_execution_id`.
+</ParamField>
+<ParamField query="call_execution_id" type="string" required />
+
+#### Returns
+
+[`RunTracesV3Response`](/docs/sdk/reference/simulation-models#runtracesv3response).
+
 ### simulation.executions.get
 
 Return a simulation test execution by its identifier.
 
 <ApiEndpoint method="GET" path="/simulate/test-executions/{test_execution_id}/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `get_test_execution`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -4029,7 +4942,7 @@ List a run's calls (a test execution's results) with the run's pinned versions a
 
 <ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/calls/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_run_calls`
 
 <CodeGroup>
 
@@ -4056,7 +4969,7 @@ client.simulation.executions.list_calls(
     filters: str | None | NotGiven = NOT_GIVEN,
     ordering: Literal['started_at', '-started_at', 'duration_seconds', '-duration_seconds', 'latency_ms', '-latency_ms', 'turn_count', '-turn_count', 'tokens', '-tokens', 'cost_cents', '-cost_cents', 'scenario', '-scenario', 'goal', '-goal', 'outcome', '-outcome'] | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
-    group_by: Literal['goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
     group_key: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4071,7 +4984,7 @@ export interface SimulationExecutionsListCallsParams {
   filters?: string | null;
   ordering?: "started_at" | "-started_at" | "duration_seconds" | "-duration_seconds" | "latency_ms" | "-latency_ms" | "turn_count" | "-turn_count" | "tokens" | "-tokens" | "cost_cents" | "-cost_cents" | "scenario" | "-scenario" | "goal" | "-goal" | "outcome" | "-outcome" | null;
   page_size?: number | null;
-  group_by?: "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
   group_key?: string | null;
 }
 ```
@@ -4087,7 +5000,7 @@ export interface SimulationExecutionsListCallsParams {
 <ParamField query="filters" type="string" optional />
 <ParamField query="ordering" type="string" optional enum={["started_at", "-started_at", "duration_seconds", "-duration_seconds", "latency_ms", "-latency_ms", "turn_count", "-turn_count", "tokens", "-tokens", "cost_cents", "-cost_cents", "scenario", "-scenario", "goal", "-goal", "outcome", "-outcome"]} />
 <ParamField query="page_size" type="integer" optional />
-<ParamField query="group_by" type="string" optional enum={["goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
+<ParamField query="group_by" type="string" optional enum={["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
 <ParamField query="group_key" type="string" optional />
 
 The pager sends `page` itself; pass `page_size` to change the page size.
@@ -4095,6 +5008,53 @@ The pager sends `page` itself; pass `page_size` to change the page size.
 #### Returns
 
 The decoded response. The contract does not describe its shape, so it is untyped.
+
+### simulation.executions.reliability
+
+Return a run's reliability alone, as the run header shows it. test_execution_id is the run's ID.
+
+<ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/reliability/" />
+
+**MCP tool**: `get_run_reliability`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.executions.reliability("your-test-execution-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.executions.reliability("your-test-execution-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.executions.reliability(
+    test_execution_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.Reliability
+```
+
+```typescript TypeScript
+client.simulation.executions.reliability(testExecutionId: string, options?: RequestOptions): Promise<models.Reliability>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="test_execution_id" type="string" required>
+  Positional argument `test_execution_id`.
+</ParamField>
+
+#### Returns
+
+[`Reliability`](/docs/sdk/reference/simulation-models#reliability).
 
 ### simulation.executions.rerun_calls
 
@@ -4123,6 +5083,7 @@ client.simulation.executions.rerun_calls(
     rerun_type: Literal['eval_only', 'call_and_eval'],
     call_execution_ids: list[str] | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
+    unfinished_only: bool | None | NotGiven = NOT_GIVEN,
     environment_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -4137,6 +5098,7 @@ export interface SimulationExecutionsRerunCallsParams {
   rerun_type: "eval_only" | "call_and_eval";
   call_execution_ids?: Array<string> | null;
   select_all?: boolean | null;
+  unfinished_only?: boolean | null;
   environment_values?: Record<string, unknown> | null;
 }
 ```
@@ -4151,11 +5113,127 @@ export interface SimulationExecutionsRerunCallsParams {
 <ParamField body="rerun_type" type="string" required enum={["eval_only", "call_and_eval"]} />
 <ParamField body="call_execution_ids" type="string[]" optional />
 <ParamField body="select_all" type="boolean" optional />
+<ParamField body="unfinished_only" type="boolean" optional />
 <ParamField body="environment_values" type="object" optional />
 
 #### Returns
 
 [`RerunCallsResponse`](/docs/sdk/reference/simulation-models#reruncallsresponse).
+
+### simulation.executions.run_analytics
+
+Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. test_execution_id is the run's ID.
+
+<ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/analytics/" />
+
+**MCP tool**: `get_run_analytics`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.executions.run_analytics("your-test-execution-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.executions.runAnalytics("your-test-execution-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.executions.run_analytics(
+    test_execution_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RunAnalyticsV3Response
+```
+
+```typescript TypeScript
+client.simulation.executions.runAnalytics(testExecutionId: string, options?: RequestOptions): Promise<models.RunAnalyticsV3Response>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="test_execution_id" type="string" required>
+  Positional argument `test_execution_id`.
+</ParamField>
+
+#### Returns
+
+[`RunAnalyticsV3Response`](/docs/sdk/reference/simulation-models#runanalyticsv3response).
+
+### simulation.executions.trial_routes
+
+Line up one scenario's trials in a run (scenario_key, the source_scenario_key executions.list_calls gives) by who asked whom, and the first step where they went different ways. tool_calls adds a column per tool; compare puts two trial numbers side by side, as 3,1.
+
+<ApiEndpoint method="GET" path="/simulate/v3/test-executions/{test_execution_id}/trial-routes/" />
+
+**MCP tool**: `get_run_trial_routes`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.executions.trial_routes("your-test-execution-id", scenario_key="your-scenario-key")
+```
+
+```typescript TypeScript
+const result = await client.simulation.executions.trialRoutes("your-test-execution-id", { scenario_key: "your-scenario-key" });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.executions.trial_routes(
+    test_execution_id: str,
+    *,
+    scenario_key: str,
+    tool_calls: bool | None | NotGiven = NOT_GIVEN,
+    compare: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.TrialRoutesResponse
+```
+
+```typescript TypeScript
+client.simulation.executions.trialRoutes(testExecutionId: string, params: SimulationExecutionsTrialRoutesParams, options?: RequestOptions): Promise<models.TrialRoutesResponse>
+
+export interface SimulationExecutionsTrialRoutesParams {
+  /** The scenario whose trials to line up: the key the run's calls list serves as `source_scenario_key`. */
+  scenario_key: string;
+  /** Also a column for each tool called, by who called it and the tool. */
+  tool_calls?: boolean | null;
+  /** Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way. */
+  compare?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="test_execution_id" type="string" required>
+  Positional argument `test_execution_id`.
+</ParamField>
+<ParamField query="scenario_key" type="string" required>
+  The scenario whose trials to line up: the key the run's calls list serves as `source_scenario_key`.
+</ParamField>
+<ParamField query="tool_calls" type="boolean" optional>
+  Also a column for each tool called, by who called it and the tool.
+</ParamField>
+<ParamField query="compare" type="string" optional>
+  Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.
+</ParamField>
+
+#### Returns
+
+[`TrialRoutesResponse`](/docs/sdk/reference/simulation-models#trialroutesresponse).
 
 ## client.simulation.executions.insights
 
@@ -4464,6 +5542,8 @@ client.simulation.issue_epochs.run(
     reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_margin_pct: int | None | NotGiven = NOT_GIVEN,
     cost_limit_usd: float | None | NotGiven = NOT_GIVEN,
+    notify_me: bool | None | NotGiven = NOT_GIVEN,
+    diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4483,6 +5563,8 @@ export interface SimulationIssueEpochsRunParams {
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;
+  notify_me?: boolean | null;
+  diagnosis_override?: string | null;
 }
 ```
 
@@ -4502,6 +5584,8 @@ export interface SimulationIssueEpochsRunParams {
 <ParamField body="reply_latency_margin_pct" type="integer" optional />
 <ParamField body="cost_margin_pct" type="integer" optional />
 <ParamField body="cost_limit_usd" type="number" optional />
+<ParamField body="notify_me" type="boolean" optional />
+<ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns
 
@@ -4546,6 +5630,7 @@ client.simulation.issue_epochs.start(
     project_id: str,
     environment_id: str,
     member_ids: list[str],
+    diagnosis_override: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4560,6 +5645,7 @@ export interface SimulationIssueEpochsStartParams {
   project_id: string;
   environment_id: string;
   member_ids: Array<string>;
+  diagnosis_override?: string | null;
 }
 ```
 
@@ -4571,6 +5657,7 @@ export interface SimulationIssueEpochsStartParams {
 <ParamField body="project_id" type="string" required />
 <ParamField body="environment_id" type="string" required />
 <ParamField body="member_ids" type="string[]" required />
+<ParamField body="diagnosis_override" type="string" optional />
 
 #### Returns
 
@@ -4695,6 +5782,8 @@ Request cancellation of a harness job (a build or a run). Completed work is kept
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/{id}/cancel/" />
 
+**MCP tool**: `cancel_environment_build`
+
 <CodeGroup>
 
 ```python Python
@@ -4743,9 +5832,11 @@ The decoded response. The contract does not describe its shape, so it is untyped
 
 ### simulation.jobs.create
 
-Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. Send the same Idempotency-Key header (options headers) with the same body to get the same job back.
+Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. idempotency_key is sent as the Idempotency-Key header the job needs (a new one when left out); the same key with the same body gets the same job back.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/" />
+
+**MCP tool**: `create_environment_build`
 
 <CodeGroup>
 
@@ -4769,6 +5860,8 @@ client.simulation.jobs.create(
     *,
     agent: dict[str, Any],
     artifacts: dict[str, Any],
+    test_focus: str | None | NotGiven = NOT_GIVEN,
+    source_selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN,
     run_id: str | None | NotGiven = NOT_GIVEN,
     source: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -4780,6 +5873,7 @@ client.simulation.jobs.create(
     platform_run_id: str | None | NotGiven = NOT_GIVEN,
     metadata: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     credential_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -4792,6 +5886,8 @@ client.simulation.jobs.create(params: SimulationJobsCreateParams, options?: Requ
 export interface SimulationJobsCreateParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   schema_version?: "futureagi.harness-job.v1" | null;
   run_id?: string | null;
   source?: Record<string, unknown> | null;
@@ -4803,6 +5899,8 @@ export interface SimulationJobsCreateParams {
   platform_run_id?: string | null;
   metadata?: Record<string, unknown> | null;
   credential_values?: Record<string, unknown> | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 ```
 
@@ -4812,6 +5910,8 @@ export interface SimulationJobsCreateParams {
 
 <ParamField body="agent" type="object" required />
 <ParamField body="artifacts" type="object" required />
+<ParamField body="test_focus" type="string" optional />
+<ParamField body="source_selection" type="object" optional />
 <ParamField body="schema_version" type="string" optional enum={["futureagi.harness-job.v1"]} />
 <ParamField body="run_id" type="string" optional />
 <ParamField body="source" type="object" optional />
@@ -4892,6 +5992,8 @@ Return a harness job's state, stage, events, scenarios and consumption (a builde
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-jobs/{id}/" />
 
+**MCP tool**: `get_environment_build`
+
 <CodeGroup>
 
 ```python Python
@@ -4910,13 +6012,19 @@ const result = await client.simulation.jobs.get("your-id");
 client.simulation.jobs.get(
     id: str,
     *,
+    events_after: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
 ```
 
 ```typescript TypeScript
-client.simulation.jobs.get(id: string, options?: RequestOptions): Promise<unknown>
+client.simulation.jobs.get(id: string, params: SimulationJobsGetParams = {}, options?: RequestOptions): Promise<unknown>
+
+export interface SimulationJobsGetParams {
+  /** Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole. */
+  events_after?: number | null;
+}
 ```
 
 </Expandable>
@@ -4925,6 +6033,9 @@ client.simulation.jobs.get(id: string, options?: RequestOptions): Promise<unknow
 
 <ParamField path="id" type="string" required>
   Positional argument `id`.
+</ParamField>
+<ParamField query="events_after" type="integer" optional>
+  Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole.
 </ParamField>
 
 #### Returns
@@ -4936,6 +6047,8 @@ The decoded response. The contract does not describe its shape, so it is untyped
 Check a builder job body without creating a job; missing credentials show as failed checks.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/preflight/" />
+
+**MCP tool**: `preflight_environment_build`
 
 <CodeGroup>
 
@@ -4959,6 +6072,8 @@ client.simulation.jobs.preflight(
     *,
     agent: dict[str, Any],
     artifacts: dict[str, Any],
+    test_focus: str | None | NotGiven = NOT_GIVEN,
+    source_selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN,
     run_id: str | None | NotGiven = NOT_GIVEN,
     source: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -4982,6 +6097,8 @@ client.simulation.jobs.preflight(params: SimulationJobsPreflightParams, options?
 export interface SimulationJobsPreflightParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   schema_version?: "futureagi.harness-job.v1" | null;
   run_id?: string | null;
   source?: Record<string, unknown> | null;
@@ -5002,6 +6119,8 @@ export interface SimulationJobsPreflightParams {
 
 <ParamField body="agent" type="object" required />
 <ParamField body="artifacts" type="object" required />
+<ParamField body="test_focus" type="string" optional />
+<ParamField body="source_selection" type="object" optional />
 <ParamField body="schema_version" type="string" optional enum={["futureagi.harness-job.v1"]} />
 <ParamField body="run_id" type="string" optional />
 <ParamField body="source" type="object" optional />
@@ -5051,6 +6170,7 @@ client.simulation.jobs.send_message(
     *,
     content: str,
     client_request_id: str,
+    source_review_id: str | None | NotGiven = NOT_GIVEN,
     kind: Literal['user_message', 'user_response', 'approval', 'interrupt', 'cancel_operation'] | None | NotGiven = NOT_GIVEN,
     reply_to: str | None | NotGiven = NOT_GIVEN,
     payload: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -5066,6 +6186,7 @@ client.simulation.jobs.sendMessage(id: string, params: SimulationJobsSendMessage
 export interface SimulationJobsSendMessageParams {
   content: string;
   client_request_id: string;
+  source_review_id?: string | null;
   kind?: "user_message" | "user_response" | "approval" | "interrupt" | "cancel_operation" | null;
   reply_to?: string | null;
   payload?: Record<string, unknown> | null;
@@ -5081,6 +6202,7 @@ export interface SimulationJobsSendMessageParams {
 </ParamField>
 <ParamField body="content" type="string" required />
 <ParamField body="client_request_id" type="string" required />
+<ParamField body="source_review_id" type="string" optional />
 <ParamField body="kind" type="string" optional enum={["user_message", "user_response", "approval", "interrupt", "cancel_operation"]} />
 <ParamField body="reply_to" type="string" optional />
 <ParamField body="payload" type="object" optional />
@@ -5272,14 +6394,11 @@ Upload an agent's source files (one `paths` entry per file, the file's path insi
 <CodeGroup>
 
 ```python Python
-result = client.simulation.jobs.upload_sources(files=["path/to/file"], paths=[])
+result = client.simulation.jobs.upload_sources()
 ```
 
 ```typescript TypeScript
-const result = await client.simulation.jobs.uploadSources({
-  files: ["path/to/file"],
-  paths: [],
-});
+const result = await client.simulation.jobs.uploadSources();
 ```
 
 </CodeGroup>
@@ -5289,8 +6408,9 @@ const result = await client.simulation.jobs.uploadSources({
 ```python Python
 client.simulation.jobs.upload_sources(
     *,
-    files: list[FileInput],
-    paths: list[str],
+    archive: FileInput | None | NotGiven = NOT_GIVEN,
+    files: list[FileInput] | None | NotGiven = NOT_GIVEN,
+    paths: list[str] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -5299,13 +6419,15 @@ client.simulation.jobs.upload_sources(
 ```
 
 ```typescript TypeScript
-client.simulation.jobs.uploadSources(params: SimulationJobsUploadSourcesParams, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse>
+client.simulation.jobs.uploadSources(params: SimulationJobsUploadSourcesParams = {}, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse>
 
 export interface SimulationJobsUploadSourcesParams {
+  /** One source ZIP, instead of files and paths. */
+  archive?: FileInput;
   /** Repeat this field once for every source file. */
-  files: Array<FileInput>;
+  files?: Array<FileInput>;
   /** Repeat in file order with each repository-relative path. */
-  paths: Array<string>;
+  paths?: Array<string> | null;
   name?: string | null;
 }
 ```
@@ -5314,10 +6436,13 @@ export interface SimulationJobsUploadSourcesParams {
 
 #### Parameters
 
-<ParamField body="files" type="file[]" required>
+<ParamField body="archive" type="file" optional>
+  One source ZIP, instead of files and paths.
+</ParamField>
+<ParamField body="files" type="file[]" optional>
   Repeat this field once for every source file.
 </ParamField>
-<ParamField body="paths" type="string[]" required>
+<ParamField body="paths" type="string[]" optional>
   Repeat in file order with each repository-relative path.
 </ParamField>
 <ParamField body="name" type="string" optional />
@@ -5335,6 +6460,8 @@ TypeScript: `client.simulation.jobs.scenarios`.
 Drop or edit an environment's authored scenarios, or set a scenario's persona (as a draft where versioning applies); one receipt per change.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/{id}/scenarios/amend/" />
+
+**MCP tool**: `amend_environment_scenarios`
 
 <CodeGroup>
 
@@ -5385,11 +6512,60 @@ export interface SimulationJobsScenariosAmendParams {
 
 The decoded response. The contract does not describe its shape, so it is untyped.
 
+### simulation.jobs.scenarios.coverage
+
+Return the environment's scenario coverage grid over the whole suite. id is the environment's ID. Writes nothing.
+
+<ApiEndpoint method="GET" path="/simulate/api/harness-jobs/{id}/scenarios/coverage/" />
+
+**MCP tool**: `get_scenario_coverage`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.jobs.scenarios.coverage("your-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.jobs.scenarios.coverage("your-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.jobs.scenarios.coverage(
+    id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> Any
+```
+
+```typescript TypeScript
+client.simulation.jobs.scenarios.coverage(id: string, options?: RequestOptions): Promise<unknown>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="id" type="string" required>
+  Positional argument `id`.
+</ParamField>
+
+#### Returns
+
+The decoded response. The contract does not describe its shape, so it is untyped.
+
 ### simulation.jobs.scenarios.list
 
 List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
 
 <ApiEndpoint method="GET" path="/simulate/api/harness-jobs/{id}/scenarios/" />
+
+**MCP tool**: `list_harness_scenarios`
 
 <CodeGroup>
 
@@ -5415,6 +6591,47 @@ client.simulation.jobs.scenarios.list(
     ordering: str | None | NotGiven = NOT_GIVEN,
     group_by: str | None | NotGiven = NOT_GIVEN,
     lifecycle: str | None | NotGiven = NOT_GIVEN,
+    agent_version_id: str | None | NotGiven = NOT_GIVEN,
+    environment_version_id: str | None | NotGiven = NOT_GIVEN,
+    suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    name: list[str] | None | NotGiven = NOT_GIVEN,
+    name_not: list[str] | None | NotGiven = NOT_GIVEN,
+    use_case: list[str] | None | NotGiven = NOT_GIVEN,
+    use_case_not: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_name: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_name_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_accent: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_accent_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_languages: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_languages_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_age_group: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_age_group_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_gender: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_gender_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_location: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_location_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_personality: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_personality_not: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_communication_style: list[str] | None | NotGiven = NOT_GIVEN,
+    persona_communication_style_not: list[str] | None | NotGiven = NOT_GIVEN,
+    background_noise: list[str] | None | NotGiven = NOT_GIVEN,
+    background_noise_not: list[str] | None | NotGiven = NOT_GIVEN,
+    actors: list[str] | None | NotGiven = NOT_GIVEN,
+    actors_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_intensity: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_overlay_intensity_not: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_task: list[str] | None | NotGiven = NOT_GIVEN,
+    coverage_task_not: list[str] | None | NotGiven = NOT_GIVEN,
+    sub_goals: list[str] | None | NotGiven = NOT_GIVEN,
+    sub_goals_not: list[str] | None | NotGiven = NOT_GIVEN,
+    keywords: list[str] | None | NotGiven = NOT_GIVEN,
+    keywords_not: list[str] | None | NotGiven = NOT_GIVEN,
+    status: list[str] | None | NotGiven = NOT_GIVEN,
+    status_not: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
@@ -5424,12 +6641,100 @@ client.simulation.jobs.scenarios.list(
 client.simulation.jobs.scenarios.list(id: string, params: SimulationJobsScenariosListParams = {}, options?: RequestOptions): Promise<unknown>
 
 export interface SimulationJobsScenariosListParams {
+  /** A page number from 1, or last for the last page. */
   page?: number | null;
+  /** Scenarios per page; any other value takes the default. */
   limit?: number | null;
+  /** Every word must match. */
   search?: string | null;
+  /** number, name or use_case; prefix - to reverse. */
   ordering?: string | null;
+  /** goal (the default), sub_goal, accent, age, attack or task; empty for a flat list. */
   group_by?: string | null;
+  /** Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written. */
   lifecycle?: string | null;
+  /** Absent or empty: the environment's default. */
+  agent_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  environment_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  suite_version_id?: string | null;
+  /** Only scenarios whose Scenario is one of these values. */
+  name?: Array<string> | null;
+  /** Only scenarios whose Scenario is not one of these values. */
+  name_not?: Array<string> | null;
+  /** Only scenarios whose Use case is one of these values. */
+  use_case?: Array<string> | null;
+  /** Only scenarios whose Use case is not one of these values. */
+  use_case_not?: Array<string> | null;
+  /** Only scenarios whose Situation is one of these values. */
+  instruction?: Array<string> | null;
+  /** Only scenarios whose Situation is not one of these values. */
+  instruction_not?: Array<string> | null;
+  /** Only scenarios whose Name is one of these values. */
+  "persona.name"?: Array<string> | null;
+  /** Only scenarios whose Name is not one of these values. */
+  "persona.name_not"?: Array<string> | null;
+  /** Only scenarios whose Accent is one of these values. */
+  "persona.accent"?: Array<string> | null;
+  /** Only scenarios whose Accent is not one of these values. */
+  "persona.accent_not"?: Array<string> | null;
+  /** Only scenarios whose Language is one of these values. */
+  "persona.languages"?: Array<string> | null;
+  /** Only scenarios whose Language is not one of these values. */
+  "persona.languages_not"?: Array<string> | null;
+  /** Only scenarios whose Age is one of these values. */
+  "persona.age_group"?: Array<string> | null;
+  /** Only scenarios whose Age is not one of these values. */
+  "persona.age_group_not"?: Array<string> | null;
+  /** Only scenarios whose Gender is one of these values. */
+  "persona.gender"?: Array<string> | null;
+  /** Only scenarios whose Gender is not one of these values. */
+  "persona.gender_not"?: Array<string> | null;
+  /** Only scenarios whose Location is one of these values. */
+  "persona.location"?: Array<string> | null;
+  /** Only scenarios whose Location is not one of these values. */
+  "persona.location_not"?: Array<string> | null;
+  /** Only scenarios whose Personality is one of these values. */
+  "persona.personality"?: Array<string> | null;
+  /** Only scenarios whose Personality is not one of these values. */
+  "persona.personality_not"?: Array<string> | null;
+  /** Only scenarios whose Style is one of these values. */
+  "persona.communication_style"?: Array<string> | null;
+  /** Only scenarios whose Style is not one of these values. */
+  "persona.communication_style_not"?: Array<string> | null;
+  /** Only scenarios whose Background is one of these values. */
+  background_noise?: Array<string> | null;
+  /** Only scenarios whose Background is not one of these values. */
+  background_noise_not?: Array<string> | null;
+  /** Only scenarios whose Actors is one of these values. */
+  actors?: Array<string> | null;
+  /** Only scenarios whose Actors is not one of these values. */
+  actors_not?: Array<string> | null;
+  /** Only scenarios whose Attack is one of these values. */
+  "coverage.overlay"?: Array<string> | null;
+  /** Only scenarios whose Attack is not one of these values. */
+  "coverage.overlay_not"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is one of these values. */
+  "coverage.overlay_intensity"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is not one of these values. */
+  "coverage.overlay_intensity_not"?: Array<string> | null;
+  /** Only scenarios whose Task is one of these values. */
+  "coverage.task"?: Array<string> | null;
+  /** Only scenarios whose Task is not one of these values. */
+  "coverage.task_not"?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is one of these values. */
+  sub_goals?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is not one of these values. */
+  sub_goals_not?: Array<string> | null;
+  /** Only scenarios whose Keywords is one of these values. */
+  keywords?: Array<string> | null;
+  /** Only scenarios whose Keywords is not one of these values. */
+  keywords_not?: Array<string> | null;
+  /** Only scenarios whose Status is one of these values. */
+  status?: Array<string> | null;
+  /** Only scenarios whose Status is not one of these values. */
+  status_not?: Array<string> | null;
 }
 ```
 
@@ -5440,12 +6745,147 @@ export interface SimulationJobsScenariosListParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField query="page" type="integer" optional />
-<ParamField query="limit" type="integer" optional />
-<ParamField query="search" type="string" optional />
-<ParamField query="ordering" type="string" optional />
-<ParamField query="group_by" type="string" optional />
-<ParamField query="lifecycle" type="string" optional />
+<ParamField query="page" type="integer" optional>
+  A page number from 1, or last for the last page.
+</ParamField>
+<ParamField query="limit" type="integer" optional>
+  Scenarios per page; any other value takes the default.
+</ParamField>
+<ParamField query="search" type="string" optional>
+  Every word must match.
+</ParamField>
+<ParamField query="ordering" type="string" optional>
+  number, name or use_case; prefix - to reverse.
+</ParamField>
+<ParamField query="group_by" type="string" optional>
+  goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.
+</ParamField>
+<ParamField query="lifecycle" type="string" optional>
+  Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.
+</ParamField>
+<ParamField query="agent_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="environment_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="suite_version_id" type="string" optional>
+  Absent or empty: the environment's default.
+</ParamField>
+<ParamField query="name" type="string[]" optional>
+  Only scenarios whose Scenario is one of these values.
+</ParamField>
+<ParamField query="name_not" type="string[]" optional>
+  Only scenarios whose Scenario is not one of these values.
+</ParamField>
+<ParamField query="use_case" type="string[]" optional>
+  Only scenarios whose Use case is one of these values.
+</ParamField>
+<ParamField query="use_case_not" type="string[]" optional>
+  Only scenarios whose Use case is not one of these values.
+</ParamField>
+<ParamField query="instruction" type="string[]" optional>
+  Only scenarios whose Situation is one of these values.
+</ParamField>
+<ParamField query="instruction_not" type="string[]" optional>
+  Only scenarios whose Situation is not one of these values.
+</ParamField>
+<ParamField query="persona.name" type="string[]" optional>
+  Only scenarios whose Name is one of these values.
+</ParamField>
+<ParamField query="persona.name_not" type="string[]" optional>
+  Only scenarios whose Name is not one of these values.
+</ParamField>
+<ParamField query="persona.accent" type="string[]" optional>
+  Only scenarios whose Accent is one of these values.
+</ParamField>
+<ParamField query="persona.accent_not" type="string[]" optional>
+  Only scenarios whose Accent is not one of these values.
+</ParamField>
+<ParamField query="persona.languages" type="string[]" optional>
+  Only scenarios whose Language is one of these values.
+</ParamField>
+<ParamField query="persona.languages_not" type="string[]" optional>
+  Only scenarios whose Language is not one of these values.
+</ParamField>
+<ParamField query="persona.age_group" type="string[]" optional>
+  Only scenarios whose Age is one of these values.
+</ParamField>
+<ParamField query="persona.age_group_not" type="string[]" optional>
+  Only scenarios whose Age is not one of these values.
+</ParamField>
+<ParamField query="persona.gender" type="string[]" optional>
+  Only scenarios whose Gender is one of these values.
+</ParamField>
+<ParamField query="persona.gender_not" type="string[]" optional>
+  Only scenarios whose Gender is not one of these values.
+</ParamField>
+<ParamField query="persona.location" type="string[]" optional>
+  Only scenarios whose Location is one of these values.
+</ParamField>
+<ParamField query="persona.location_not" type="string[]" optional>
+  Only scenarios whose Location is not one of these values.
+</ParamField>
+<ParamField query="persona.personality" type="string[]" optional>
+  Only scenarios whose Personality is one of these values.
+</ParamField>
+<ParamField query="persona.personality_not" type="string[]" optional>
+  Only scenarios whose Personality is not one of these values.
+</ParamField>
+<ParamField query="persona.communication_style" type="string[]" optional>
+  Only scenarios whose Style is one of these values.
+</ParamField>
+<ParamField query="persona.communication_style_not" type="string[]" optional>
+  Only scenarios whose Style is not one of these values.
+</ParamField>
+<ParamField query="background_noise" type="string[]" optional>
+  Only scenarios whose Background is one of these values.
+</ParamField>
+<ParamField query="background_noise_not" type="string[]" optional>
+  Only scenarios whose Background is not one of these values.
+</ParamField>
+<ParamField query="actors" type="string[]" optional>
+  Only scenarios whose Actors is one of these values.
+</ParamField>
+<ParamField query="actors_not" type="string[]" optional>
+  Only scenarios whose Actors is not one of these values.
+</ParamField>
+<ParamField query="coverage.overlay" type="string[]" optional>
+  Only scenarios whose Attack is one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_not" type="string[]" optional>
+  Only scenarios whose Attack is not one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_intensity" type="string[]" optional>
+  Only scenarios whose Attack intensity is one of these values.
+</ParamField>
+<ParamField query="coverage.overlay_intensity_not" type="string[]" optional>
+  Only scenarios whose Attack intensity is not one of these values.
+</ParamField>
+<ParamField query="coverage.task" type="string[]" optional>
+  Only scenarios whose Task is one of these values.
+</ParamField>
+<ParamField query="coverage.task_not" type="string[]" optional>
+  Only scenarios whose Task is not one of these values.
+</ParamField>
+<ParamField query="sub_goals" type="string[]" optional>
+  Only scenarios whose Sub-goal is one of these values.
+</ParamField>
+<ParamField query="sub_goals_not" type="string[]" optional>
+  Only scenarios whose Sub-goal is not one of these values.
+</ParamField>
+<ParamField query="keywords" type="string[]" optional>
+  Only scenarios whose Keywords is one of these values.
+</ParamField>
+<ParamField query="keywords_not" type="string[]" optional>
+  Only scenarios whose Keywords is not one of these values.
+</ParamField>
+<ParamField query="status" type="string[]" optional>
+  Only scenarios whose Status is one of these values.
+</ParamField>
+<ParamField query="status_not" type="string[]" optional>
+  Only scenarios whose Status is not one of these values.
+</ParamField>
 
 #### Returns
 
@@ -5883,11 +7323,9 @@ TypeScript: `client.simulation.scenarios`.
 
 ### simulation.scenarios.create
 
-Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
+Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
 
 <ApiEndpoint method="POST" path="/simulate/scenarios/create/" />
-
-**MCP tool**: `create_scenario`
 
 <CodeGroup>
 
@@ -6021,8 +7459,6 @@ Return a simulation scenario by its identifier.
 
 <ApiEndpoint method="GET" path="/simulate/scenarios/{scenario_id}/" />
 
-**MCP tool**: `get_scenario`
-
 <CodeGroup>
 
 ```python Python
@@ -6068,7 +7504,7 @@ List simulation scenarios in the current workspace.
 
 <ApiEndpoint method="GET" path="/simulate/scenarios/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_scenarios`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -6130,8 +7566,6 @@ A pager of [`ScenarioResponse`](/docs/sdk/reference/simulation-models#scenariore
 Edit supported scenario fields such as name, description, graph or prompt. This is not a dataset-row editor or a simulation execution.
 
 <ApiEndpoint method="PUT" path="/simulate/scenarios/{scenario_id}/edit/" />
-
-**MCP tool**: `update_scenario`
 
 <CodeGroup>
 
@@ -6246,11 +7680,9 @@ export interface SimulationTestsAddEvalConfigsParams {
 
 ### simulation.tests.create
 
-Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.
+Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to simulation.tests.run.
 
 <ApiEndpoint method="POST" path="/simulate/run-tests/create/" />
-
-**MCP tool**: `create_simulation_test`
 
 <CodeGroup>
 
@@ -6335,8 +7767,6 @@ Read a saved simulation test configuration, its agent/version and scenarios.
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/{run_test_id}/" />
 
-**MCP tool**: `get_simulation_test`
-
 <CodeGroup>
 
 ```python Python
@@ -6382,7 +7812,7 @@ List saved simulation test configurations. A test configuration is distinct from
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_simulation_tests`
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
 
 <CodeGroup>
 
@@ -6405,7 +7835,7 @@ for await (const item of client.simulation.tests.list()) {
 client.simulation.tests.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
-    simulation_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN,
+    simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN,
     prompt_template_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     summary: bool | None | NotGiven = NOT_GIVEN,
@@ -6419,7 +7849,7 @@ client.simulation.tests.list(params: SimulationTestsListParams = {}, options?: R
 
 export interface SimulationTestsListParams {
   search?: string | null;
-  simulation_type?: "agent_definition" | "prompt" | null;
+  simulation_type?: "" | "agent_definition" | "prompt" | null;
   prompt_template_id?: string | null;
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
@@ -6432,7 +7862,7 @@ export interface SimulationTestsListParams {
 #### Parameters
 
 <ParamField query="search" type="string" optional />
-<ParamField query="simulation_type" type="string" optional enum={["agent_definition", "prompt"]} />
+<ParamField query="simulation_type" type="string" optional enum={["", "agent_definition", "prompt"]} />
 <ParamField query="prompt_template_id" type="string" optional />
 <ParamField query="limit" type="integer" optional />
 <ParamField query="summary" type="boolean" optional>
@@ -6451,7 +7881,7 @@ List the runs (test executions) of a run test, such as an environment run's run_
 
 <ApiEndpoint method="GET" path="/simulate/run-tests/{run_test_id}/executions/" />
 
-**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination))
+**Paginated**: returns a pager ([how pagination works](/docs/sdk/reference#pagination)) · **MCP tool**: `list_environment_runs`
 
 <CodeGroup>
 
@@ -6511,11 +7941,9 @@ A pager of [`TestExecutionItemResponse`](/docs/sdk/reference/simulation-models#t
 
 ### simulation.tests.run
 
-Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
+Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
 
 <ApiEndpoint method="POST" path="/simulate/run-tests/{run_test_id}/execute/" />
-
-**MCP tool**: `run_simulation`
 
 <CodeGroup>
 

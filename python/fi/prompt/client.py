@@ -1,6 +1,10 @@
+import hashlib as _hashlib
+import re
 import time
 import threading
 from typing import Dict, Optional
+
+import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.api.types import HttpMethod, RequestConfig
@@ -11,6 +15,7 @@ from fi.utils.logging import logger
 from fi.utils.routes import Routes
 from fi.prompt.cache import prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
+from fi.utils import _http_guard as _guard
 
 
 class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
@@ -120,13 +125,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
         if response.status_code == 403:
             raise InvalidAuthError()
         if response.status_code == 404:
-            # Attempt to extract 'name' query param for better message
-            import urllib.parse as _up
-
-            parsed = _up.urlparse(response.request.url)
-            qs = _up.parse_qs(parsed.query)
-            name_param = qs.get("name", [None])[0]
-            raise TemplateNotFound(name_param or "unknown")
+            raise TemplateNotFound(_template_name_param(response))
         if response.status_code == 400:
             detail = None
             try:
@@ -142,12 +141,66 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
             if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
                  raise TemplateNotFound(f"Label '{detail.get('label')}'")
 
+            # The server reports a deleted template, or a version it does not
+            # have, as HTTP 400 with these words rather than 404. They are
+            # definite answers, so a cached copy must not outlive them. The
+            # "Failed to retrieve template" prefix alone is not: that route
+            # puts it on every error it catches.
+            if isinstance(detail, dict):
+                text = " ".join(
+                    value for value in (detail.get("result"), detail.get("message"), detail.get("detail"))
+                    if isinstance(value, str)
+                )
+                if "No PromptTemplate matches the given query" in text:
+                    raise TemplateNotFound(_template_name_param(response))
+                if _MISSING_VERSION.search(text):
+                    raise TemplateNotFound(_template_name_param(response))
+
             raise SDKException(
                 detail.get("message", "Bad request – please verify request body.")
                 if isinstance(detail, dict) else "Bad request – please verify request body."
             )
         else:
             response.raise_for_status()
+
+
+# "No version 'v2' found for this template" (and "... for template 'x'").
+_MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
+
+
+def _template_name_param(response) -> str:
+    """The request's 'name' query parameter, for a not-found message."""
+    import urllib.parse as _up
+
+    qs = _up.parse_qs(_up.urlparse(response.request.url).query)
+    return qs.get("name", [None])[0] or "unknown"
+
+
+def _status_of(exc: BaseException) -> Optional[int]:
+    response = getattr(exc, "response", None) if isinstance(exc, _requests.exceptions.HTTPError) else None
+    return getattr(response, "status_code", None)
+
+
+def _template_access_denied(exc: BaseException) -> bool:
+    """The server answered that this caller may not have the template, or that it does not exist."""
+    return isinstance(exc, (InvalidAuthError, TemplateNotFound)) or _status_of(exc) in (401, 403, 404)
+
+
+def _template_fetch_transient(exc: BaseException) -> bool:
+    """A failure that says nothing about the template: no answer, a rate limit or a server error."""
+    if isinstance(exc, (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout)):
+        return True
+    status = _status_of(exc)
+    return status is not None and (status == 429 or status >= 500)
+
+
+def _template_cache_scope(client: APIKeyAuth) -> str:
+    """The part of a template cache key that ties it to one client: its base URL, its effective plain http opt-in
+    and a digest of its keys (the raw keys are not kept in the cache)."""
+    headers = client._default_headers
+    keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
+    opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
+    return f"{client._base_url}|{opted_in}|{_hashlib.sha256(keys.encode('utf-8')).hexdigest()}"
 
 
 class Prompt(APIKeyAuth, LabelManagementMixin):
@@ -214,6 +267,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        *,
+        allow_insecure_http: Optional[bool] = None,
     ) -> Dict:
         """Return the raw JSON payload from GET /model-hub/prompt-templates/.
         """
@@ -222,6 +277,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
+            allow_insecure_http=allow_insecure_http,
         )
 
         response = auth_client.request(
@@ -449,6 +505,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        *,
+        allow_insecure_http: Optional[bool] = None,
     ) -> bool:
         """Delete a template by its exact name.
         """
@@ -457,6 +515,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
+            allow_insecure_http=allow_insecure_http,
         )
 
         try:
@@ -567,6 +626,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        *,
+        allow_insecure_http: Optional[bool] = None,
     ) -> "Prompt":
         """
         Retrieve a prompt template by its exact name.
@@ -576,26 +637,29 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         'production' label, and if that fails, it will fall back to the server's
         default version resolution (e.g., the latest committed version).
         """
-        cache_key = prompt_cache.make_key(name, version=version, label=label)
+        client = APIKeyAuth(
+            fi_api_key=fi_api_key,
+            fi_secret_key=fi_secret_key,
+            fi_base_url=fi_base_url,
+            allow_insecure_http=allow_insecure_http,
+        )
+        # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
+        cache_key = f"{prompt_cache.make_key(name, version=version, label=label)}|scope:{_template_cache_scope(client)}"
 
         fresh = prompt_cache.get(cache_key)
         if fresh is not None:
+            client.close()
             return cls(
                 template=fresh,
                 fi_api_key=fi_api_key,
                 fi_secret_key=fi_secret_key,
                 fi_base_url=fi_base_url,
+                allow_insecure_http=allow_insecure_http,
             )
 
         stale = prompt_cache.get_stale(cache_key)
         # Note: Async refresh logic is not applied here to simplify the fallback flow.
         # If stale data is present, it will be used only if the live fetch fails.
-
-        client = APIKeyAuth(
-            fi_api_key=fi_api_key,
-            fi_secret_key=fi_secret_key,
-            fi_base_url=fi_base_url,
-        )
 
         try:
             template = None
@@ -631,6 +695,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                         ),
                         response_handler=PromptResponseHandler,
                     )
+                except InvalidAuthError:
+                    # A denial is not a missing label: never fall back past it.
+                    raise
                 except (TemplateNotFound, SDKException):
                     logger.info(
                         "Template with label 'production' not found for '%s'. Falling back to default.",
@@ -654,10 +721,18 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 fi_api_key=fi_api_key,
                 fi_secret_key=fi_secret_key,
                 fi_base_url=fi_base_url,
+                allow_insecure_http=allow_insecure_http,
             )
 
         except Exception as exc:
-            if stale:
+            if _template_access_denied(exc):
+                # 401/403: this caller lost access; 404: the template is gone.
+                # Drop the cached copy so no later call serves it either.
+                prompt_cache.discard(cache_key)
+                raise
+            # A stale copy covers only a fetch that got no usable answer
+            # (connection error, timeout, 429, 5xx), never a refusal.
+            if stale is not None and _template_fetch_transient(exc):
                 logger.warning(
                     "Using stale cached template '%s' due to fetch failure: %s",
                     name,
@@ -668,6 +743,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     fi_api_key=fi_api_key,
                     fi_secret_key=fi_secret_key,
                     fi_base_url=fi_base_url,
+                    allow_insecure_http=allow_insecure_http,
                 )
             raise
         finally:

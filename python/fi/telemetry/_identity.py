@@ -65,8 +65,14 @@ def linked_attrs(snapshot, path):
     return None
 
 
+class LocalModificationError(Exception):
+    """The installed skill's files no longer match the version that was installed."""
+
+
 def error_type(error):
     from fi.context.snapshot import ResolutionExpiredError, SnapshotIntegrityError
+    if isinstance(error, LocalModificationError):
+        return "local_modification"
     if isinstance(error, ResolutionExpiredError):
         return "lease"
     if isinstance(error, SnapshotIntegrityError):

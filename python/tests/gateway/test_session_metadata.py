@@ -73,7 +73,8 @@ class TestSession:
         assert session._steps == []
 
     def test_session_to_headers(self) -> None:
-        """to_headers() returns all expected headers."""
+        """to_headers() sends the session id only: the gateway reads no session name, path or
+        x-agentcc-metadata-{key} header. Name, path and metadata stay on the session."""
         session = Session(
             session_id="sess-123",
             name="my-session",
@@ -82,11 +83,10 @@ class TestSession:
         session.step("search")
 
         headers = session.to_headers()
-        assert headers["x-agentcc-session-id"] == "sess-123"
-        assert headers["x-agentcc-session-name"] == "my-session"
-        assert headers["x-agentcc-session-path"] == "/search"
-        assert headers["x-agentcc-metadata-env"] == "prod"
-        assert headers["x-agentcc-metadata-version"] == "2"
+        assert headers == {"x-agentcc-session-id": "sess-123"}
+        assert session.name == "my-session"
+        assert session.path == "/search"
+        assert session.metadata == {"env": "prod", "version": "2"}
 
     def test_session_to_headers_minimal(self) -> None:
         """to_headers() only includes session_id when name is None and path is /."""
@@ -111,15 +111,14 @@ class TestSession:
         assert session.total_tokens == 300
         assert session.request_count == 2
 
-    def test_session_metadata_in_headers(self) -> None:
-        """Metadata keys are converted to x-agentcc-metadata-{key} headers."""
+    def test_session_metadata_not_in_headers(self) -> None:
+        """Session metadata is not sent as x-agentcc-metadata-{key} headers (the gateway reads none)."""
         session = Session(
             session_id="s1",
             metadata={"team": "backend", "priority": "high"},
         )
         headers = session.to_headers()
-        assert headers["x-agentcc-metadata-team"] == "backend"
-        assert headers["x-agentcc-metadata-priority"] == "high"
+        assert headers == {"x-agentcc-session-id": "s1"}
 
 
 # ===== SessionContext tests =====
@@ -168,12 +167,12 @@ class TestSessionContext:
 
         request = route.calls[0].request
         assert request.headers["x-agentcc-session-id"] == "sess-auto"
-        assert request.headers["x-agentcc-session-name"] == "auto-test"
-        assert request.headers["x-agentcc-session-path"] == "/search"
+        assert "x-agentcc-session-name" not in request.headers
+        assert "x-agentcc-session-path" not in request.headers
 
     @respx.mock
     def test_session_context_nested_steps(self) -> None:
-        """Multiple steps build the path correctly within a session context."""
+        """Multiple steps build the path within a session context; the path is not sent."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -187,8 +186,10 @@ class TestSessionContext:
                 messages=[{"role": "user", "content": "Hi"}],
             )
 
+        assert sess.path == "/research/summarize"
         request = route.calls[0].request
-        assert request.headers["x-agentcc-session-path"] == "/research/summarize"
+        assert request.headers["x-agentcc-session-id"] == "nest"
+        assert "x-agentcc-session-path" not in request.headers
 
     @pytest.mark.anyio
     async def test_session_context_async(self) -> None:
@@ -208,8 +209,8 @@ class TestSessionContext:
 
 class TestProperties:
     @respx.mock
-    def test_properties_sent_as_headers(self) -> None:
-        """Each property is sent as x-agentcc-property-{key}: {value}."""
+    def test_properties_not_sent(self) -> None:
+        """properties is accepted, but no x-agentcc-property-* header is sent (the gateway reads none)."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -221,11 +222,11 @@ class TestProperties:
         )
 
         request = route.calls[0].request
-        assert request.headers["x-agentcc-property-environment"] == "staging"
+        assert "x-agentcc-property-environment" not in request.headers
 
     @respx.mock
     def test_properties_multiple_keys(self) -> None:
-        """Multiple properties are all sent as separate headers."""
+        """Several properties: none is sent."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -237,9 +238,7 @@ class TestProperties:
         )
 
         request = route.calls[0].request
-        assert request.headers["x-agentcc-property-env"] == "prod"
-        assert request.headers["x-agentcc-property-team"] == "backend"
-        assert request.headers["x-agentcc-property-version"] == "v2"
+        assert [k for k in request.headers if k.startswith("x-agentcc-property-")] == []
 
     @respx.mock
     def test_properties_none_skipped(self) -> None:
@@ -263,8 +262,8 @@ class TestProperties:
 
 class TestUserId:
     @respx.mock
-    def test_user_id_sent_as_header(self) -> None:
-        """user_id is sent as x-agentcc-user-id header."""
+    def test_user_id_not_sent(self) -> None:
+        """user_id is accepted, but no x-agentcc-user-id header is sent (the gateway reads none)."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -276,11 +275,12 @@ class TestUserId:
         )
 
         request = route.calls[0].request
-        assert request.headers["x-agentcc-user-id"] == "user-42"
+        assert "x-agentcc-user-id" not in request.headers
+        assert "user" not in json.loads(request.content)  # not copied into the body either
 
     @respx.mock
     def test_user_id_separate_from_openai_user(self) -> None:
-        """user_id goes in headers, OpenAI's user goes in the body."""
+        """OpenAI's user goes in the body (the field the gateway reads); user_id is not sent."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -293,8 +293,7 @@ class TestUserId:
         )
 
         request = route.calls[0].request
-        # user_id goes as header
-        assert request.headers["x-agentcc-user-id"] == "agentcc-user-xyz"
+        assert "x-agentcc-user-id" not in request.headers
         # OpenAI user goes in body
         body = json.loads(request.content)
         assert body["user"] == "openai-user-abc"
@@ -305,8 +304,8 @@ class TestUserId:
 
 class TestRequestId:
     @respx.mock
-    def test_request_id_sent_as_header(self) -> None:
-        """request_id is sent as x-agentcc-request-id header."""
+    def test_request_id_not_sent(self) -> None:
+        """request_id is accepted, but not sent: the gateway assigns its own request id."""
         route = respx.post("http://gateway.test/v1/chat/completions").respond(
             200, json=GATEWAY_RESPONSE, headers=GATEWAY_HEADERS,
         )
@@ -318,7 +317,7 @@ class TestRequestId:
         )
 
         request = route.calls[0].request
-        assert request.headers["x-agentcc-request-id"] == "req-custom-123"
+        assert "x-agentcc-request-id" not in request.headers
 
     @respx.mock
     def test_request_id_none_not_sent(self) -> None:

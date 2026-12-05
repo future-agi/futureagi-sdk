@@ -44,13 +44,18 @@ const result = await client.projects.get("your-id");
 client.projects.get(
     id: str,
     *,
+    include_has_traces: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.ProjectDetailResult
 ```
 
 ```typescript TypeScript
-client.projects.get(id: string, options?: RequestOptions): Promise<models.ProjectDetailResult>
+client.projects.get(id: string, params: ProjectsGetParams = {}, options?: RequestOptions): Promise<models.ProjectDetailResult>
+
+export interface ProjectsGetParams {
+  include_has_traces?: boolean | null;
+}
 ```
 
 </Expandable>
@@ -60,6 +65,7 @@ client.projects.get(id: string, options?: RequestOptions): Promise<models.Projec
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
+<ParamField query="include_has_traces" type="boolean" optional />
 
 #### Returns
 

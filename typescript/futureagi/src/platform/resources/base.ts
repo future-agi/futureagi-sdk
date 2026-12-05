@@ -16,6 +16,45 @@ import { withIdempotencyKey } from "../transport";
 
 import { operationOptions } from "../transport";
 
+export interface AgentsBuildPreflightParams {
+  version_id?: string | null;
+}
+
+export interface AgentsConnectParams {
+  /** Kind */
+  kind: "github" | "archive";
+  /** Name */
+  name: string;
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
+  /** Repository */
+  repository?: string | null;
+  /** Ref */
+  ref?: string | null;
+  /** Visibility */
+  visibility?: "public" | "private" | null;
+  /** Installation id */
+  installation_id?: string | null;
+  /** Repository id */
+  repository_id?: number | null;
+  /** Archive artifact id */
+  archive_artifact_id?: string | null;
+  /** Commit sha */
+  commit_sha?: string | null;
+  /** Subfolder */
+  subfolder?: string | null;
+  /** Entry */
+  entry?: string | null;
+  /** Env values */
+  env_values?: Record<string, unknown> | null;
+}
+
 export interface AgentsCreateParams {
   /** Agent name */
   agent_name: string;
@@ -23,6 +62,14 @@ export interface AgentsCreateParams {
   agent_type: "voice" | "text";
   /** Commit message */
   commit_message: string;
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
   /** Inbound */
   inbound?: boolean | null;
   /** Target speaks first */
@@ -72,12 +119,25 @@ export interface AgentsCreateParams {
 
 export interface AgentsListParams {
   search?: string | null;
-  agent_type?: "voice" | "text" | null;
+  agent_type?: Array<"voice" | "text"> | null;
+  source?: Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  environments?: Array<"with" | "without"> | null;
+  observe?: Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
   limit?: number | null;
 }
 
 export interface AgentsUpdateParams {
+  /** Production project id */
+  production_project_id?: string | null;
+  /** Production project name */
+  production_project_name?: string | null;
+  /** Reserve project */
+  reserve_project?: boolean | null;
+  /** Confirm move */
+  confirm_move?: boolean | null;
+  /** Source version id */
+  source_version_id?: string | null;
   /** Observability enabled */
   observability_enabled?: boolean | null;
   /** Agent name */
@@ -131,6 +191,36 @@ export interface AgentsRunsListParams {
   limit?: number | null;
 }
 
+export interface AgentsScansCreateParams {
+  /** Kind */
+  kind: "github" | "archive";
+  /** Repository */
+  repository?: string | null;
+  /** Ref */
+  ref?: string | null;
+  /** Visibility */
+  visibility?: "public" | "private" | null;
+  /** Installation id */
+  installation_id?: string | null;
+  /** Repository id */
+  repository_id?: number | null;
+  /** Archive artifact id */
+  archive_artifact_id?: string | null;
+}
+
+export interface AgentsVersionsChangeParams {
+  /** Kind */
+  kind: "sync" | "upload" | "credentials" | "manual";
+  /** Archive artifact id */
+  archive_artifact_id?: string | null;
+  /** Prompt */
+  prompt?: string | null;
+  settings?: Record<string, unknown> | null;
+  /** Secret values */
+  secret_values?: Record<string, unknown> | null;
+  remove_names?: Array<string> | null;
+}
+
 export interface AgentsVersionsCreateParams {
   /** Agent name */
   agent_name?: string | null;
@@ -173,6 +263,8 @@ export interface AgentsVersionsCreateParams {
   livekit_config_json?: Record<string, unknown> | null;
   /** Livekit max concurrency */
   livekit_max_concurrency?: number | null;
+  /** Source version id */
+  source_version_id?: string | null;
   /** Commit message */
   commit_message?: string | null;
   /** Observability enabled */
@@ -494,9 +586,13 @@ export interface DashboardsMetricsListParams {
   per_eval_config?: boolean | null;
   exclude_custom_attributes?: boolean | null;
   search?: string | null;
-  category?: "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | null;
-  role?: "metric" | "dimension" | null;
-  source?: "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
+  category?: "" | "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | "derived_metric" | "metric" | null;
+  /** Unified cursor catalog context. Native user metrics require explicit users; source=users alone does not admit them. Trace fields stay disabled. */
+  context?: "sessions" | "spans" | "traces" | "users" | "task_sessions" | "task_spans" | "task_traces" | "task" | "tasks" | null;
+  /** Filter by the active definition's source grain, before projection. */
+  level?: "span" | "trace" | "conversation" | "user" | null;
+  role?: "" | "metric" | "dimension" | null;
+  source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
   cursor_mode?: boolean | null;
@@ -711,7 +807,7 @@ export interface ErrorClustersGetParams {
 export interface ErrorClustersListParams {
   project_id?: string | null;
   search?: string | null;
-  status?: "escalating" | "for_review" | "acknowledged" | "resolved" | null;
+  status?: "escalating" | "for_review" | "reopened" | "acknowledged" | "resolved" | null;
   severity?: "critical" | "high" | "medium" | "low" | null;
   fix_layer?: string | null;
   source?: "scanner" | "eval" | null;
@@ -832,6 +928,7 @@ export interface EvalsTasksCreateParams {
   evals: Array<string>;
   /** Filters */
   filters?: Record<string, unknown> | null;
+  sampling_policy?: Record<string, unknown> | null;
   /** Last run */
   last_run?: string | null;
   /** Spans limit */
@@ -840,10 +937,6 @@ export interface EvalsTasksCreateParams {
   row_type?: "spans" | "traces" | "sessions" | "voiceCalls" | null;
   /** Status */
   status?: "pending" | "running" | "completed" | "failed" | "paused" | "deleted" | null;
-  /** Start time */
-  start_time?: string | null;
-  /** End time */
-  end_time?: string | null;
   /** Evals details */
   evals_details?: Record<string, unknown> | null;
   /** Failed spans */
@@ -872,6 +965,7 @@ export interface EvalsTasksUpdateParams {
   edit_type: "edit_rerun" | "fresh_run";
   /** Eval task id */
   eval_task_id: string;
+  sampling_policy?: Record<string, unknown> | null;
   /** Name */
   name?: string | null;
   /** Filters */
@@ -890,6 +984,12 @@ export interface EvalsTasksUpdateParams {
 }
 
 export interface EvalsTemplatesCreateParams {
+  /** Jev mapping */
+  jev_mapping?: Record<string, unknown> | null;
+  /** Multi choice */
+  multi_choice?: boolean | null;
+  /** Input data types */
+  input_data_types?: Record<string, unknown> | null;
   /** Name */
   name?: string | null;
   /** Is draft */
@@ -949,6 +1049,10 @@ export interface EvalsTemplatesListParams {
 }
 
 export interface EvalsTemplatesUpdateParams {
+  /** Jev mapping */
+  jev_mapping?: Record<string, unknown> | null;
+  /** Input data types */
+  input_data_types?: Record<string, unknown> | null;
   /** Name */
   name?: string | null;
   /** Eval type */
@@ -1133,6 +1237,17 @@ export interface KnowledgeBasesUpdateParams {
   chunk_size?: number | null;
 }
 
+export interface ModelsListParams {
+  name?: string | null;
+  search?: string | null;
+  model_type?: string | null;
+  exclude_providers?: Array<string> | null;
+  /** 1-based page number. The URL also accepts `last`. */
+  page?: number | null;
+  /** Number of results per page. Invalid or non-positive values use the default page size of 10. */
+  limit?: number | null;
+}
+
 export interface OptimizationsCreateParams {
   /** Name */
   name: string;
@@ -1152,6 +1267,10 @@ export interface OptimizationsListParams {
   column_id?: string | null;
   develop_id?: string | null;
   limit?: number | null;
+}
+
+export interface ProjectsGetParams {
+  include_has_traces?: boolean | null;
 }
 
 export interface ProjectsListParams {
@@ -1419,9 +1538,30 @@ export interface SimulationCallsWorkersParams {
   attempt?: string | null;
 }
 
+export interface SimulationEnvironmentsCompareRunsParams {
+  /** 2-8 comma-separated run ids; the first is the baseline. */
+  runs: string;
+  search?: string | null;
+  filters?: string | null;
+  ordering?: "movement" | "scenario" | null;
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  page?: number | null;
+  page_size?: number | null;
+}
+
+export interface SimulationEnvironmentsGetParams {
+  /** Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema. */
+  contract_version?: 1 | 2 | null;
+}
+
 export interface SimulationEnvironmentsListParams {
   limit?: number | null;
   agent_definition_id?: string | null;
+  /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
+  project_id?: string | null;
+  search?: string | null;
+  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
+  agent_type?: "voice" | "chat" | null;
 }
 
 export interface SimulationEnvironmentsRenameParams {
@@ -1431,6 +1571,9 @@ export interface SimulationEnvironmentsRenameParams {
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
+  /** Split */
+  split?: "train" | "test" | null;
   /** Trials */
   trials?: number | null;
   /** Seed */
@@ -1451,6 +1594,17 @@ export interface SimulationEnvironmentsRunPlanParams {
   suite_version_id?: string | null;
   /** The scenarios the run would select, comma-separated; absent or blank selects every scenario. */
   scenario_keys?: string | null;
+  /** The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split. */
+  exclude_scenario_keys?: string | null;
+  /** The split of the locked version the run would run; absent previews the scenarios selected. */
+  split?: "train" | "test" | null;
+}
+
+export interface SimulationEnvironmentsSetAgentPolicyParams {
+  /** Policy */
+  policy: "follow" | "pinned";
+  /** Version id */
+  version_id?: string | null;
 }
 
 export interface SimulationEnvironmentsActorsAcceptUnresolvedParams {
@@ -1507,6 +1661,12 @@ export interface SimulationEnvironmentsActorsValidateParams {
   share_actions?: Array<string> | null;
 }
 
+export interface SimulationEnvironmentsDraftsDecideParams {
+  /** Expected revisions */
+  expected_revisions: Record<string, unknown>;
+  decisions: Array<Record<string, unknown>>;
+}
+
 export interface SimulationEnvironmentsDraftsSaveParams {
   /** Idempotency key */
   idempotency_key: string;
@@ -1528,6 +1688,10 @@ export interface SimulationEnvironmentsDraftsValidateParams {
 export interface SimulationEnvironmentsEvaluationsAddParams {
   /** Name */
   name: string;
+  /** Required */
+  required?: boolean | null;
+  /** Pass threshold */
+  pass_threshold?: number | null;
 }
 
 export interface SimulationEnvironmentsEvaluationsSetToolCallParams {
@@ -1564,16 +1728,28 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   /** Project id */
   project_id?: string | null;
   ids?: Array<string> | null;
+  selection?: Record<string, unknown> | null;
   /** Dataset id */
   dataset_id?: string | null;
+  /** Selected all rows */
+  selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   /** Production */
   production?: boolean | null;
+  /** Goal */
+  goal?: "reproduce" | "preserve" | "variants" | null;
+  /** Starting data */
+  starting_data?: "synthetic" | "conversation" | "blocked" | null;
+  /** Suite */
+  suite?: string | null;
+  tags?: Array<string> | null;
 }
 
 export interface SimulationEnvironmentsEvidenceImportsDraftParams {
-  case_ids: Array<string>;
+  case_ids?: Array<string> | null;
+  /** All pending */
+  all_pending?: boolean | null;
   /** Shows */
   shows?: Record<string, unknown> | null;
 }
@@ -1594,6 +1770,8 @@ export interface SimulationEnvironmentsReadinessCasesParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
   bucket?: "eligible" | "blocked" | "stale" | "untested" | null;
   row?: "start" | "message" | "continuity" | "streaming" | "tool_discovery" | "tool_routing" | "state" | "audio" | "files" | "browser" | "children" | "hidden_material" | "reset" | "resume" | "cancel" | "cost" | null;
@@ -1607,17 +1785,20 @@ export interface SimulationEnvironmentsReadinessGetParams {
   suite_version_id?: string | null;
   /** Scenario keys; more than 200 go in the POST body as scenario_ids. */
   keys?: Array<string> | null;
+  /** Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys. */
+  exclude_keys?: Array<string> | null;
   trials?: number | null;
 }
 
 export interface SimulationEnvironmentsReadinessGetForScenariosParams {
-  scenario_ids: Array<string>;
   /** Agent version id */
   agent_version_id?: string | null;
   /** Environment version id */
   environment_version_id?: string | null;
   /** Suite version id */
   suite_version_id?: string | null;
+  scenario_ids?: Array<string> | null;
+  exclude_scenario_ids?: Array<string> | null;
   /** Trials */
   trials?: number | null;
 }
@@ -1639,6 +1820,10 @@ export interface SimulationEnvironmentsReadinessRecheckParams {
 export interface SimulationEnvironmentsRunsAddEvaluationParams {
   /** Name */
   name: string;
+  /** Required */
+  required?: boolean | null;
+  /** Pass threshold */
+  pass_threshold?: number | null;
 }
 
 export interface SimulationEnvironmentsRunsRegradeParams {
@@ -1654,6 +1839,14 @@ export interface SimulationEnvironmentsScenariosArchiveParams {
 
 export interface SimulationEnvironmentsScenariosRecordsParams {
   table: string;
+}
+
+export interface SimulationEnvironmentsScenariosReworkStartingRecordParams {
+  path: Array<string>;
+  /** Table */
+  table: string;
+  /** Key */
+  key: string;
 }
 
 export interface SimulationEnvironmentsScenariosValidateParams {
@@ -1685,15 +1878,29 @@ export interface SimulationEnvironmentsVersionsCreateAgentParams {
   /** Prompt */
   prompt?: string | null;
   agent_payload?: Record<string, unknown> | null;
+  /** Make default */
+  make_default?: boolean | null;
 }
 
 export interface SimulationEnvironmentsVersionsDiffParams {
   against?: string | null;
 }
 
+export interface SimulationEnvironmentsVersionsLockParams {
+  /** Environment version id */
+  environment_version_id: string;
+  /** Suite version id */
+  suite_version_id: string;
+}
+
 export interface SimulationEnvironmentsVersionsSetDefaultParams {
   /** Expected default id */
   expected_default_id: string | null;
+}
+
+export interface SimulationEnvironmentsVersionsUnlockParams {
+  /** Locked version id */
+  locked_version_id: string;
 }
 
 export interface SimulationEpochsCodingAgentBriefParams {
@@ -1718,6 +1925,8 @@ export interface SimulationEpochsLaunchParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Notify me */
+  notify_me?: boolean | null;
 }
 
 export interface SimulationEpochsLaunchOptionsParams {
@@ -1725,10 +1934,29 @@ export interface SimulationEpochsLaunchOptionsParams {
 }
 
 export interface SimulationEpochsListParams {
-  environment_id: string;
+  /** The environment whose epochs to list; left out, the epochs of every environment in the workspace. */
+  environment_id?: string | null;
+  /** The agent whose epochs to list; left out, the epochs of every agent in the workspace. */
+  agent_definition_id?: string | null;
+  /** Only the epochs whose environment's name or agent's name holds it. */
+  search?: string | null;
   limit?: number | null;
   /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
   state?: string | null;
+}
+
+export interface SimulationEpochsSubmitAttemptParams {
+  /** Source run id */
+  source_run_id: string;
+  /** Summary */
+  summary?: string | null;
+  /** Base commit */
+  base_commit?: string | null;
+  locked_paths?: Array<string> | null;
+  /** Budget credits */
+  budget_credits?: number | null;
+  files?: Array<Record<string, unknown>> | null;
+  deleted_paths?: Array<string> | null;
 }
 
 export interface SimulationEpochsCandidatesMakeDefaultParams {
@@ -1739,6 +1967,10 @@ export interface SimulationEpochsCandidatesMakeDefaultParams {
 export interface SimulationEpochsCandidatesOpenPullRequestParams {
   /** Override reason */
   override_reason?: string | null;
+}
+
+export interface SimulationExecutionsCallTracesParams {
+  call_execution_id: string;
 }
 
 export interface SimulationExecutionsGetParams {
@@ -1760,7 +1992,7 @@ export interface SimulationExecutionsListCallsParams {
   filters?: string | null;
   ordering?: "started_at" | "-started_at" | "duration_seconds" | "-duration_seconds" | "latency_ms" | "-latency_ms" | "turn_count" | "-turn_count" | "tokens" | "-tokens" | "cost_cents" | "-cost_cents" | "scenario" | "-scenario" | "goal" | "-goal" | "outcome" | "-outcome" | null;
   page_size?: number | null;
-  group_by?: "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
   group_key?: string | null;
 }
 
@@ -1770,8 +2002,19 @@ export interface SimulationExecutionsRerunCallsParams {
   call_execution_ids?: Array<string> | null;
   /** Select all */
   select_all?: boolean | null;
+  /** Unfinished only */
+  unfinished_only?: boolean | null;
   /** Environment values */
   environment_values?: Record<string, unknown> | null;
+}
+
+export interface SimulationExecutionsTrialRoutesParams {
+  /** The scenario whose trials to line up: the key the run's calls list serves as `source_scenario_key`. */
+  scenario_key: string;
+  /** Also a column for each tool called, by who called it and the tool. */
+  tool_calls?: boolean | null;
+  /** Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way. */
+  compare?: string | null;
 }
 
 export interface SimulationIssueEpochsListParams {
@@ -1801,6 +2044,10 @@ export interface SimulationIssueEpochsRunParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Notify me */
+  notify_me?: boolean | null;
+  /** Diagnosis override */
+  diagnosis_override?: string | null;
 }
 
 export interface SimulationIssueEpochsStartParams {
@@ -1811,6 +2058,8 @@ export interface SimulationIssueEpochsStartParams {
   /** Environment id */
   environment_id: string;
   member_ids: Array<string>;
+  /** Diagnosis override */
+  diagnosis_override?: string | null;
 }
 
 export interface SimulationJobsAdjustParams {
@@ -1832,6 +2081,9 @@ export interface SimulationJobsCancelParams {
 export interface SimulationJobsCreateParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  /** Test focus */
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   /** Schema version */
   schema_version?: "futureagi.harness-job.v1" | null;
   /** Run id */
@@ -1850,6 +2102,8 @@ export interface SimulationJobsCreateParams {
   metadata?: Record<string, unknown> | null;
   /** Credential values */
   credential_values?: Record<string, unknown> | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 
 export interface SimulationJobsExtendParams {
@@ -1861,9 +2115,17 @@ export interface SimulationJobsExtendParams {
   client_request_id?: string | null;
 }
 
+export interface SimulationJobsGetParams {
+  /** Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole. */
+  events_after?: number | null;
+}
+
 export interface SimulationJobsPreflightParams {
   agent: Record<string, unknown>;
   artifacts: Record<string, unknown>;
+  /** Test focus */
+  test_focus?: string | null;
+  source_selection?: Record<string, unknown> | null;
   /** Schema version */
   schema_version?: "futureagi.harness-job.v1" | null;
   /** Run id */
@@ -1889,6 +2151,8 @@ export interface SimulationJobsSendMessageParams {
   content: string;
   /** Client request id */
   client_request_id: string;
+  /** Source review id */
+  source_review_id?: string | null;
   /** Kind */
   kind?: "user_message" | "user_response" | "approval" | "interrupt" | "cancel_operation" | null;
   /** Reply to */
@@ -1918,10 +2182,12 @@ export interface SimulationJobsUploadSecretFileParams {
 }
 
 export interface SimulationJobsUploadSourcesParams {
+  /** One source ZIP, instead of files and paths. */
+  archive?: FileInput;
   /** Repeat this field once for every source file. */
-  files: Array<FileInput>;
+  files?: Array<FileInput>;
   /** Repeat in file order with each repository-relative path. */
-  paths: Array<string>;
+  paths?: Array<string> | null;
   name?: string | null;
 }
 
@@ -1932,12 +2198,100 @@ export interface SimulationJobsScenariosAmendParams {
 }
 
 export interface SimulationJobsScenariosListParams {
+  /** A page number from 1, or last for the last page. */
   page?: number | null;
+  /** Scenarios per page; any other value takes the default. */
   limit?: number | null;
+  /** Every word must match. */
   search?: string | null;
+  /** number, name or use_case; prefix - to reverse. */
   ordering?: string | null;
+  /** goal (the default), sub_goal, accent, age, attack or task; empty for a flat list. */
   group_by?: string | null;
+  /** Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written. */
   lifecycle?: string | null;
+  /** Absent or empty: the environment's default. */
+  agent_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  environment_version_id?: string | null;
+  /** Absent or empty: the environment's default. */
+  suite_version_id?: string | null;
+  /** Only scenarios whose Scenario is one of these values. */
+  name?: Array<string> | null;
+  /** Only scenarios whose Scenario is not one of these values. */
+  name_not?: Array<string> | null;
+  /** Only scenarios whose Use case is one of these values. */
+  use_case?: Array<string> | null;
+  /** Only scenarios whose Use case is not one of these values. */
+  use_case_not?: Array<string> | null;
+  /** Only scenarios whose Situation is one of these values. */
+  instruction?: Array<string> | null;
+  /** Only scenarios whose Situation is not one of these values. */
+  instruction_not?: Array<string> | null;
+  /** Only scenarios whose Name is one of these values. */
+  "persona.name"?: Array<string> | null;
+  /** Only scenarios whose Name is not one of these values. */
+  "persona.name_not"?: Array<string> | null;
+  /** Only scenarios whose Accent is one of these values. */
+  "persona.accent"?: Array<string> | null;
+  /** Only scenarios whose Accent is not one of these values. */
+  "persona.accent_not"?: Array<string> | null;
+  /** Only scenarios whose Language is one of these values. */
+  "persona.languages"?: Array<string> | null;
+  /** Only scenarios whose Language is not one of these values. */
+  "persona.languages_not"?: Array<string> | null;
+  /** Only scenarios whose Age is one of these values. */
+  "persona.age_group"?: Array<string> | null;
+  /** Only scenarios whose Age is not one of these values. */
+  "persona.age_group_not"?: Array<string> | null;
+  /** Only scenarios whose Gender is one of these values. */
+  "persona.gender"?: Array<string> | null;
+  /** Only scenarios whose Gender is not one of these values. */
+  "persona.gender_not"?: Array<string> | null;
+  /** Only scenarios whose Location is one of these values. */
+  "persona.location"?: Array<string> | null;
+  /** Only scenarios whose Location is not one of these values. */
+  "persona.location_not"?: Array<string> | null;
+  /** Only scenarios whose Personality is one of these values. */
+  "persona.personality"?: Array<string> | null;
+  /** Only scenarios whose Personality is not one of these values. */
+  "persona.personality_not"?: Array<string> | null;
+  /** Only scenarios whose Style is one of these values. */
+  "persona.communication_style"?: Array<string> | null;
+  /** Only scenarios whose Style is not one of these values. */
+  "persona.communication_style_not"?: Array<string> | null;
+  /** Only scenarios whose Background is one of these values. */
+  background_noise?: Array<string> | null;
+  /** Only scenarios whose Background is not one of these values. */
+  background_noise_not?: Array<string> | null;
+  /** Only scenarios whose Actors is one of these values. */
+  actors?: Array<string> | null;
+  /** Only scenarios whose Actors is not one of these values. */
+  actors_not?: Array<string> | null;
+  /** Only scenarios whose Attack is one of these values. */
+  "coverage.overlay"?: Array<string> | null;
+  /** Only scenarios whose Attack is not one of these values. */
+  "coverage.overlay_not"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is one of these values. */
+  "coverage.overlay_intensity"?: Array<string> | null;
+  /** Only scenarios whose Attack intensity is not one of these values. */
+  "coverage.overlay_intensity_not"?: Array<string> | null;
+  /** Only scenarios whose Task is one of these values. */
+  "coverage.task"?: Array<string> | null;
+  /** Only scenarios whose Task is not one of these values. */
+  "coverage.task_not"?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is one of these values. */
+  sub_goals?: Array<string> | null;
+  /** Only scenarios whose Sub-goal is not one of these values. */
+  sub_goals_not?: Array<string> | null;
+  /** Only scenarios whose Keywords is one of these values. */
+  keywords?: Array<string> | null;
+  /** Only scenarios whose Keywords is not one of these values. */
+  keywords_not?: Array<string> | null;
+  /** Only scenarios whose Status is one of these values. */
+  status?: Array<string> | null;
+  /** Only scenarios whose Status is not one of these values. */
+  status_not?: Array<string> | null;
 }
 
 export interface SimulationPersonasCreateParams {
@@ -2155,7 +2509,7 @@ export interface SimulationTestsCreateParams {
 
 export interface SimulationTestsListParams {
   search?: string | null;
-  simulation_type?: "agent_definition" | "prompt" | null;
+  simulation_type?: "" | "agent_definition" | "prompt" | null;
   prompt_template_id?: string | null;
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
@@ -2212,6 +2566,12 @@ export interface SkillsListParams {
   label?: string | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
+  frontmatter_key?: string | null;
+  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  frontmatter_value?: string | null;
 }
 
 export interface SkillsListVersionsParams {
@@ -2358,6 +2718,7 @@ export interface TracesGetParams {
 }
 
 export interface TracesListParams {
+  include_skill_links?: boolean | null;
   sort_params?: string | null;
   project_id?: string | null;
   project_version_id?: string | null;
@@ -2374,6 +2735,8 @@ export interface TracesListParams {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean | null;
   interval?: string | null;
+  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
+  simulation_filter?: "exclude" | "include" | "only" | null;
 }
 
 export interface TracesPropertiesListParams {
@@ -2383,9 +2746,13 @@ export interface TracesPropertiesListParams {
   per_eval_config?: boolean | null;
   exclude_custom_attributes?: boolean | null;
   search?: string | null;
-  category?: "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | null;
-  role?: "metric" | "dimension" | null;
-  source?: "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
+  category?: "" | "system_metric" | "eval_metric" | "annotation_metric" | "custom_attribute" | "custom_column" | "derived_metric" | "metric" | null;
+  /** Unified cursor catalog context. Native user metrics require explicit users; source=users alone does not admit them. Trace fields stay disabled. */
+  context?: "sessions" | "spans" | "traces" | "users" | "task_sessions" | "task_spans" | "task_traces" | "task" | "tasks" | null;
+  /** Filter by the active definition's source grain, before projection. */
+  level?: "span" | "trace" | "conversation" | "user" | null;
+  role?: "" | "metric" | "dimension" | null;
+  source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
   cursor_mode?: boolean | null;
@@ -2417,8 +2784,8 @@ export class SimulationEnvironmentsActorsResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/actors/
    */
-  create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList> {
-    return this._t.call<models.HarnessActorList>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_CREATE, { path: { id: id }, query: {}, body: { actor: params.actor, changes: params.changes, id: params.id, expected_revision: params.expected_revision, share_actions: params.share_actions } }, options);
+  create(id: string, params: SimulationEnvironmentsActorsCreateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten> {
+    return this._t.call<models.HarnessActorWritten>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_CREATE, { path: { id: id }, query: {}, body: { actor: params.actor, changes: params.changes, id: params.id, expected_revision: params.expected_revision, share_actions: params.share_actions } }, options);
   }
 
   /**
@@ -2426,8 +2793,8 @@ export class SimulationEnvironmentsActorsResource extends Resource {
    *
    * DELETE /simulate/api/harness-environments/{id}/actors/{actor_id}/
    */
-  delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorList> {
-    return this._t.call<models.HarnessActorList>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_DELETE, { path: { id: id, actor_id: actorId }, query: { expected_revision: params.expected_revision }, body: {} }, options);
+  delete(id: string, actorId: string, params: SimulationEnvironmentsActorsDeleteParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten> {
+    return this._t.call<models.HarnessActorWritten>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_DELETE, { path: { id: id, actor_id: actorId }, query: { expected_revision: params.expected_revision }, body: {} }, options);
   }
 
   /**
@@ -2462,8 +2829,8 @@ export class SimulationEnvironmentsActorsResource extends Resource {
    *
    * PUT /simulate/api/harness-environments/{id}/actors/{actor_id}/
    */
-  update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorList> {
-    return this._t.call<models.HarnessActorList>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_UPDATE, { path: { id: id, actor_id: actorId }, query: {}, body: { actor: params.actor, changes: params.changes, id: params.id, expected_revision: params.expected_revision, share_actions: params.share_actions } }, options);
+  update(id: string, actorId: string, params: SimulationEnvironmentsActorsUpdateParams = {}, options?: RequestOptions): Promise<models.HarnessActorWritten> {
+    return this._t.call<models.HarnessActorWritten>(ops.OP_SIMULATION_ENVIRONMENTS_ACTORS_UPDATE, { path: { id: id, actor_id: actorId }, query: {}, body: { actor: params.actor, changes: params.changes, id: params.id, expected_revision: params.expected_revision, share_actions: params.share_actions } }, options);
   }
 
   /**
@@ -2480,6 +2847,24 @@ export class SimulationEnvironmentsActorsResource extends Resource {
  * `client.simulation.environments.drafts`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationEnvironmentsDraftsResource extends Resource {
+
+  /**
+   * Accept or reject the changes drafts.review lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. Pass expected_revisions, per piece the revision the review read. Returns the review.
+   *
+   * POST /simulate/api/harness-environments/{id}/drafts/review/decisions/
+   */
+  decide(id: string, params: SimulationEnvironmentsDraftsDecideParams, options?: RequestOptions): Promise<models.HarnessDraftReview> {
+    return this._t.call<models.HarnessDraftReview>(ops.OP_SIMULATION_ENVIRONMENTS_DRAFTS_DECIDE, { path: { id: id }, query: {}, body: { expected_revisions: params.expected_revisions, decisions: params.decisions } }, options);
+  }
+
+  /**
+   * Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.
+   *
+   * DELETE /simulate/api/harness-environments/{id}/drafts/{piece}/
+   */
+  discard(id: string, piece: string, options?: RequestOptions): Promise<unknown> {
+    return this._t.call<unknown>(ops.OP_SIMULATION_ENVIRONMENTS_DRAFTS_DISCARD, { path: { id: id, piece: piece }, query: {}, body: {} }, options);
+  }
 
   /**
    * Return an environment's unsaved environment and suite drafts (with parent_id and revision for a save) and the drafts a rebuild set aside.
@@ -2529,7 +2914,7 @@ export class SimulationEnvironmentsEvaluationsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evaluations/
    */
   add(id: string, params: SimulationEnvironmentsEvaluationsAddParams, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
-    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, { path: { id: id }, query: {}, body: { name: params.name } }, options);
+    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_EVALUATIONS_ADD, { path: { id: id }, query: {}, body: { name: params.name, required: params.required, pass_threshold: params.pass_threshold } }, options);
   }
 
   /**
@@ -2580,7 +2965,7 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evidence-imports/
    */
   create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, dataset_id: params.dataset_id, columns: params.columns, transcripts: params.transcripts, production: params.production } }, options);
+    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
   }
 
   /**
@@ -2597,8 +2982,8 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/
    */
-  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, shows: params.shows } }, options);
+  draft(id: string, importId: string, params: SimulationEnvironmentsEvidenceImportsDraftParams = {}, options?: RequestOptions): Promise<models.EvidenceImportReview> {
+    return this._t.call<models.EvidenceImportReview>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_DRAFT, { path: { id: id, import_id: importId }, query: {}, body: { case_ids: params.case_ids, all_pending: params.all_pending, shows: params.shows } }, options);
   }
 
   /**
@@ -2664,7 +3049,7 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/capabilities/cases/
    */
   cases(id: string, params: SimulationEnvironmentsReadinessCasesParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilityCasePage> {
-    return this._t.call<models.HarnessCapabilityCasePage>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, trials: params.trials, bucket: params.bucket, row: params.row, cursor: params.cursor } }, options);
+    return this._t.call<models.HarnessCapabilityCasePage>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_CASES, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, exclude_keys: params.exclude_keys, trials: params.trials, bucket: params.bucket, row: params.row, cursor: params.cursor } }, options);
   }
 
   /**
@@ -2673,7 +3058,7 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/capabilities/
    */
   get(id: string, params: SimulationEnvironmentsReadinessGetParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
-    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, trials: params.trials } }, options);
+    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, keys: params.keys, exclude_keys: params.exclude_keys, trials: params.trials } }, options);
   }
 
   /**
@@ -2681,8 +3066,8 @@ export class SimulationEnvironmentsReadinessResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/capabilities/
    */
-  getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
-    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, trials: params.trials } }, options);
+  getForScenarios(id: string, params: SimulationEnvironmentsReadinessGetForScenariosParams = {}, options?: RequestOptions): Promise<models.HarnessCapabilitySelectionReport> {
+    return this._t.call<models.HarnessCapabilitySelectionReport>(ops.OP_SIMULATION_ENVIRONMENTS_READINESS_GET_FOR_SCENARIOS, { path: { id: id }, query: {}, body: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, trials: params.trials } }, options);
   }
 
   /**
@@ -2715,7 +3100,7 @@ export class SimulationEnvironmentsRunsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/
    */
   addEvaluation(id: string, executionId: string, params: SimulationEnvironmentsRunsAddEvaluationParams, options?: RequestOptions): Promise<models.HarnessEnvironmentRunEvaluationQueued> {
-    return this._t.call<models.HarnessEnvironmentRunEvaluationQueued>(ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, { path: { id: id, execution_id: executionId }, query: {}, body: { name: params.name } }, options);
+    return this._t.call<models.HarnessEnvironmentRunEvaluationQueued>(ops.OP_SIMULATION_ENVIRONMENTS_RUNS_ADD_EVALUATION, { path: { id: id, execution_id: executionId }, query: {}, body: { name: params.name, required: params.required, pass_threshold: params.pass_threshold } }, options);
   }
 
   /**
@@ -2770,12 +3155,30 @@ export class SimulationEnvironmentsScenariosResource extends Resource {
   }
 
   /**
+   * Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from scenarios.records) in place of the starting record at path. The builder calls models, so it may incur usage charges; its rework goes to the environment's unsaved changes.
+   *
+   * POST /simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/
+   */
+  reworkStartingRecord(id: string, scenarioKey: string, params: SimulationEnvironmentsScenariosReworkStartingRecordParams, options?: RequestOptions): Promise<models.HarnessStartingRecordRework> {
+    return this._t.call<models.HarnessStartingRecordRework>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_REWORK_STARTING_RECORD, { path: { id: id, scenario_key: scenarioKey }, query: {}, body: { path: params.path, table: params.table, key: params.key } }, options);
+  }
+
+  /**
    * Return the validation still running for the environment's default versions, if any, and how many scenarios a validation of those not yet proved would prove.
    *
    * GET /simulate/api/harness-environments/{id}/scenarios/validate/running/
    */
   runningValidation(id: string, options?: RequestOptions): Promise<models.HarnessScenarioRunningValidation> {
     return this._t.call<models.HarnessScenarioRunningValidation>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_RUNNING_VALIDATION, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
+   * Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. Writes nothing.
+   *
+   * GET /simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/
+   */
+  startingRecords(id: string, scenarioKey: string, options?: RequestOptions): Promise<models.HarnessStartingRecords> {
+    return this._t.call<models.HarnessStartingRecords>(ops.OP_SIMULATION_ENVIRONMENTS_SCENARIOS_STARTING_RECORDS, { path: { id: id, scenario_key: scenarioKey }, query: {} }, options);
   }
 
   /**
@@ -2823,7 +3226,7 @@ export class SimulationEnvironmentsVersionsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/versions/agent/
    */
   createAgent(id: string, params: SimulationEnvironmentsVersionsCreateAgentParams = {}, options?: RequestOptions): Promise<models.HarnessAgentCredentialsResponse> {
-    return this._t.call<models.HarnessAgentCredentialsResponse>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_CREATE_AGENT, { path: { id: id }, query: {}, body: { archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, agent_payload: params.agent_payload } }, options);
+    return this._t.call<models.HarnessAgentCredentialsResponse>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_CREATE_AGENT, { path: { id: id }, query: {}, body: { archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, agent_payload: params.agent_payload, make_default: params.make_default } }, options);
   }
 
   /**
@@ -2836,12 +3239,39 @@ export class SimulationEnvironmentsVersionsResource extends Resource {
   }
 
   /**
+   * Set an agent version of the environment aside so no run picks it. Returns every version.
+   *
+   * POST /simulate/api/harness-environments/{id}/versions/agent/{version_id}/discard/
+   */
+  discardAgent(id: string, versionId: string, options?: RequestOptions): Promise<models.HarnessVersions> {
+    return this._t.call<models.HarnessVersions>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_DISCARD_AGENT, { path: { id: id, version_id: versionId }, query: {}, body: {} }, options);
+  }
+
+  /**
    * List an environment's saved agent, environment and suite versions, and which of each is the default.
    *
    * GET /simulate/api/harness-environments/{id}/versions/
    */
   list(id: string, options?: RequestOptions): Promise<models.HarnessVersions> {
     return this._t.call<models.HarnessVersions>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_LIST, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
+   * Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from versions.lock_preview) with train and test splits, so scores stay comparable. Returns every version and the locked-version history.
+   *
+   * POST /simulate/api/harness-environments/{id}/versions/lock/
+   */
+  lock(id: string, params: SimulationEnvironmentsVersionsLockParams, options?: RequestOptions): Promise<models.HarnessVersions> {
+    return this._t.call<models.HarnessVersions>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_LOCK, { path: { id: id }, query: {}, body: { environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, options);
+  }
+
+  /**
+   * Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. Writes nothing.
+   *
+   * GET /simulate/api/harness-environments/{id}/versions/lock-preview/
+   */
+  lockPreview(id: string, options?: RequestOptions): Promise<models.HarnessLockPreview> {
+    return this._t.call<models.HarnessLockPreview>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_LOCK_PREVIEW, { path: { id: id }, query: {} }, options);
   }
 
   /**
@@ -2878,6 +3308,15 @@ export class SimulationEnvironmentsVersionsResource extends Resource {
    */
   suiteMembers(id: string, versionId: string, options?: RequestOptions): Promise<Array<models.HarnessSuiteMember>> {
     return this._t.call<Array<models.HarnessSuiteMember>>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_SUITE_MEMBERS, { path: { id: id, version_id: versionId }, query: {} }, options);
+  }
+
+  /**
+   * Unlock a locked version (locked_version_id), as a workspace admin or owner. Its versions, splits and scores stay. Returns every version and the locked-version history.
+   *
+   * POST /simulate/api/harness-environments/{id}/versions/unlock/
+   */
+  unlock(id: string, params: SimulationEnvironmentsVersionsUnlockParams, options?: RequestOptions): Promise<models.HarnessVersions> {
+    return this._t.call<models.HarnessVersions>(ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_UNLOCK, { path: { id: id }, query: {}, body: { locked_version_id: params.locked_version_id } }, options);
   }
 }
 
@@ -2953,12 +3392,21 @@ export class SimulationJobsScenariosResource extends Resource {
   }
 
   /**
+   * Return the environment's scenario coverage grid over the whole suite. id is the environment's ID. Writes nothing.
+   *
+   * GET /simulate/api/harness-jobs/{id}/scenarios/coverage/
+   */
+  coverage(id: string, options?: RequestOptions): Promise<unknown> {
+    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_COVERAGE, { path: { id: id }, query: {} }, options);
+  }
+
+  /**
    * List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
    *
    * GET /simulate/api/harness-jobs/{id}/scenarios/
    */
   list(id: string, params: SimulationJobsScenariosListParams = {}, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, { path: { id: id }, query: { page: params.page, limit: params.limit, search: params.search, ordering: params.ordering, group_by: params.group_by, lifecycle: params.lifecycle } }, options);
+    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, { path: { id: id }, query: { page: params.page, limit: params.limit, search: params.search, ordering: params.ordering, group_by: params.group_by, lifecycle: params.lifecycle, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, name: params.name, name_not: params.name_not, use_case: params.use_case, use_case_not: params.use_case_not, instruction: params.instruction, instruction_not: params.instruction_not, "persona.name": params["persona.name"], "persona.name_not": params["persona.name_not"], "persona.accent": params["persona.accent"], "persona.accent_not": params["persona.accent_not"], "persona.languages": params["persona.languages"], "persona.languages_not": params["persona.languages_not"], "persona.age_group": params["persona.age_group"], "persona.age_group_not": params["persona.age_group_not"], "persona.gender": params["persona.gender"], "persona.gender_not": params["persona.gender_not"], "persona.location": params["persona.location"], "persona.location_not": params["persona.location_not"], "persona.personality": params["persona.personality"], "persona.personality_not": params["persona.personality_not"], "persona.communication_style": params["persona.communication_style"], "persona.communication_style_not": params["persona.communication_style_not"], background_noise: params.background_noise, background_noise_not: params.background_noise_not, actors: params.actors, actors_not: params.actors_not, "coverage.overlay": params["coverage.overlay"], "coverage.overlay_not": params["coverage.overlay_not"], "coverage.overlay_intensity": params["coverage.overlay_intensity"], "coverage.overlay_intensity_not": params["coverage.overlay_intensity_not"], "coverage.task": params["coverage.task"], "coverage.task_not": params["coverage.task_not"], sub_goals: params.sub_goals, sub_goals_not: params.sub_goals_not, keywords: params.keywords, keywords_not: params.keywords_not, status: params.status, status_not: params.status_not } }, options);
   }
 }
 
@@ -2978,9 +3426,42 @@ export class AgentsRunsResource extends Resource {
 }
 
 /**
+ * `client.agents.scans`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class AgentsScansResource extends Resource {
+
+  /**
+   * Find the agents in a GitHub repository (kind github, repository and optionally ref; a private one needs installation_id) or an uploaded folder (kind archive, archive_artifact_id) before agents.connect. The source is read in a sandbox, which may incur usage charges. Returns the scan's id; poll agents.scans.get.
+   *
+   * POST /simulate/agents/scan/
+   */
+  create(params: AgentsScansCreateParams, options?: RequestOptions): Promise<models.AgentScanStartedResponse> {
+    return this._t.call<models.AgentScanStartedResponse>(ops.OP_AGENTS_SCANS_CREATE, { path: {}, query: {}, body: { kind: params.kind, repository: params.repository, ref: params.ref, visibility: params.visibility, installation_id: params.installation_id, repository_id: params.repository_id, archive_artifact_id: params.archive_artifact_id } }, options);
+  }
+
+  /**
+   * Return a scan, pending or running, then the agents it found (name, subfolder, entry, framework, confidence and the env_names its code reads), none, or why it failed.
+   *
+   * GET /simulate/agents/scan/{scan_id}/
+   */
+  get(scanId: string, options?: RequestOptions): Promise<models.AgentScanResponse> {
+    return this._t.call<models.AgentScanResponse>(ops.OP_AGENTS_SCANS_GET, { path: { scan_id: scanId }, query: {} }, options);
+  }
+}
+
+/**
  * `client.agents.versions`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class AgentsVersionsResource extends Resource {
+
+  /**
+   * Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
+   *
+   * POST /simulate/agent-definitions/{agent_id}/versions/change/
+   */
+  change(agentId: string, params: AgentsVersionsChangeParams, options?: RequestOptions): Promise<models.AgentVersionChangeResponse> {
+    return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, secret_values: params.secret_values, remove_names: params.remove_names } }, options);
+  }
 
   /**
    * Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.
@@ -2988,7 +3469,16 @@ export class AgentsVersionsResource extends Resource {
    * POST /simulate/agent-definitions/{agent_id}/versions/create/
    */
   create(agentId: string, params: AgentsVersionsCreateParams = {}, options?: RequestOptions): Promise<models.AgentVersionCreateResponse> {
-    return this._t.call<models.AgentVersionCreateResponse>(ops.OP_AGENTS_VERSIONS_CREATE, { path: { agent_id: agentId }, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, commit_message: params.commit_message, observability_enabled: params.observability_enabled } }, options);
+    return this._t.call<models.AgentVersionCreateResponse>(ops.OP_AGENTS_VERSIONS_CREATE, { path: { agent_id: agentId }, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, source_version_id: params.source_version_id, commit_message: params.commit_message, observability_enabled: params.observability_enabled } }, options);
+  }
+
+  /**
+   * Set an agent version aside so it is never built or made production, and stop its check. The production version cannot be discarded; make another production first.
+   *
+   * POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/
+   */
+  discard(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentVersionActionResponse> {
+    return this._t.call<models.AgentVersionActionResponse>(ops.OP_AGENTS_VERSIONS_DISCARD, { path: { agent_id: agentId, version_id: versionId }, query: {}, body: {} }, options);
   }
 
   /**
@@ -3016,6 +3506,33 @@ export class AgentsVersionsResource extends Resource {
    */
   list(agentId: string, params: AgentsVersionsListParams = {}, options?: RequestOptions): Pager<unknown> {
     return this._t.paginate<unknown>(ops.OP_AGENTS_VERSIONS_LIST, { path: { agent_id: agentId }, query: { limit: params.limit } }, options);
+  }
+
+  /**
+   * Check again an agent version whose check failed, which may incur usage charges. Refused for a version that has no check. Poll agents.versions.get.
+   *
+   * POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/
+   */
+  retry(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentVersionActionResponse> {
+    return this._t.call<models.AgentVersionActionResponse>(ops.OP_AGENTS_VERSIONS_RETRY, { path: { agent_id: agentId, version_id: versionId }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
+   *
+   * POST /simulate/agent-definitions/{agent_id}/versions/{version_id}/production/
+   */
+  setProduction(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentVersionProductionResponse> {
+    return this._t.call<models.AgentVersionProductionResponse>(ops.OP_AGENTS_VERSIONS_SET_PRODUCTION, { path: { agent_id: agentId, version_id: versionId }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * List the names of a version's values (never a value), each with whether the reading requires it, whether the test environment makes it itself and whether it is a voice provider's key, and the required names it has no value for.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/versions/{version_id}/values/
+   */
+  values(agentId: string, versionId: string, options?: RequestOptions): Promise<models.AgentVersionValuesResponse> {
+    return this._t.call<models.AgentVersionValuesResponse>(ops.OP_AGENTS_VERSIONS_VALUES, { path: { agent_id: agentId, version_id: versionId }, query: {} }, options);
   }
 }
 
@@ -3198,7 +3715,7 @@ export class DashboardsMetricsResource extends Resource {
    * GET /tracer/dashboard/metrics/
    */
   list(params: DashboardsMetricsListParams = {}, options?: RequestOptions): Promise<models.DashboardMetricsCatalogResult> {
-    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_DASHBOARDS_METRICS_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
+    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_DASHBOARDS_METRICS_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
   }
 }
 
@@ -3461,7 +3978,7 @@ export class EvalsTasksResource extends Resource {
    * POST /tracer/eval-task/
    */
   create(params: EvalsTasksCreateParams, options?: RequestOptions): Promise<models.EvalTaskCreateResult> {
-    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, start_time: params.start_time, end_time: params.end_time, evals_details: params.evals_details, failed_spans: params.failed_spans } }, options);
+    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, sampling_policy: params.sampling_policy, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, evals_details: params.evals_details, failed_spans: params.failed_spans } }, options);
   }
 
   /**
@@ -3506,7 +4023,7 @@ export class EvalsTasksResource extends Resource {
    * PATCH /tracer/eval-task/update_eval_task/
    */
   update(params: EvalsTasksUpdateParams, options?: RequestOptions): Promise<models.EvalTaskUpdateResult> {
-    return this._t.call<models.EvalTaskUpdateResult>(ops.OP_EVALS_TASKS_UPDATE, { path: {}, query: {}, body: { edit_type: params.edit_type, eval_task_id: params.eval_task_id, name: params.name, filters: params.filters, sampling_rate: params.sampling_rate, spans_limit: params.spans_limit, run_type: params.run_type, row_type: params.row_type, status: params.status, evals: params.evals } }, options);
+    return this._t.call<models.EvalTaskUpdateResult>(ops.OP_EVALS_TASKS_UPDATE, { path: {}, query: {}, body: { edit_type: params.edit_type, eval_task_id: params.eval_task_id, sampling_policy: params.sampling_policy, name: params.name, filters: params.filters, sampling_rate: params.sampling_rate, spans_limit: params.spans_limit, run_type: params.run_type, row_type: params.row_type, status: params.status, evals: params.evals } }, options);
   }
 }
 
@@ -3521,7 +4038,7 @@ export class EvalsTemplatesResource extends Resource {
    * POST /model-hub/eval-templates/create-v2/
    */
   create(params: EvalsTemplatesCreateParams = {}, options?: RequestOptions): Promise<models.EvalTemplateCreateResponseResult> {
-    return this._t.call<models.EvalTemplateCreateResponseResult>(ops.OP_EVALS_TEMPLATES_CREATE, { path: {}, query: {}, body: { name: params.name, is_draft: params.is_draft, eval_type: params.eval_type, instructions: params.instructions, model: params.model, output_type: params.output_type, pass_threshold: params.pass_threshold, choice_scores: params.choice_scores, description: params.description, tags: params.tags, check_internet: params.check_internet, code: params.code, code_language: params.code_language, messages: params.messages, few_shot_examples: params.few_shot_examples, mode: params.mode, tools: params.tools, knowledge_bases: params.knowledge_bases, data_injection: params.data_injection, summary: params.summary, error_localizer_enabled: params.error_localizer_enabled, template_format: params.template_format } }, options);
+    return this._t.call<models.EvalTemplateCreateResponseResult>(ops.OP_EVALS_TEMPLATES_CREATE, { path: {}, query: {}, body: { jev_mapping: params.jev_mapping, multi_choice: params.multi_choice, input_data_types: params.input_data_types, name: params.name, is_draft: params.is_draft, eval_type: params.eval_type, instructions: params.instructions, model: params.model, output_type: params.output_type, pass_threshold: params.pass_threshold, choice_scores: params.choice_scores, description: params.description, tags: params.tags, check_internet: params.check_internet, code: params.code, code_language: params.code_language, messages: params.messages, few_shot_examples: params.few_shot_examples, mode: params.mode, tools: params.tools, knowledge_bases: params.knowledge_bases, data_injection: params.data_injection, summary: params.summary, error_localizer_enabled: params.error_localizer_enabled, template_format: params.template_format } }, options);
   }
 
   /**
@@ -3548,7 +4065,7 @@ export class EvalsTemplatesResource extends Resource {
    * PUT /model-hub/eval-templates/{template_id}/update/
    */
   update(templateId: string, params: EvalsTemplatesUpdateParams = {}, options?: RequestOptions): Promise<models.EvalTemplateUpdateResponseResult> {
-    return this._t.call<models.EvalTemplateUpdateResponseResult>(ops.OP_EVALS_TEMPLATES_UPDATE, { path: { template_id: templateId }, query: {}, body: { name: params.name, eval_type: params.eval_type, instructions: params.instructions, model: params.model, output_type: params.output_type, pass_threshold: params.pass_threshold, choice_scores: params.choice_scores, multi_choice: params.multi_choice, description: params.description, tags: params.tags, check_internet: params.check_internet, code: params.code, code_language: params.code_language, messages: params.messages, few_shot_examples: params.few_shot_examples, mode: params.mode, tools: params.tools, knowledge_bases: params.knowledge_bases, data_injection: params.data_injection, summary: params.summary, error_localizer_enabled: params.error_localizer_enabled, publish: params.publish, template_format: params.template_format } }, options);
+    return this._t.call<models.EvalTemplateUpdateResponseResult>(ops.OP_EVALS_TEMPLATES_UPDATE, { path: { template_id: templateId }, query: {}, body: { jev_mapping: params.jev_mapping, input_data_types: params.input_data_types, name: params.name, eval_type: params.eval_type, instructions: params.instructions, model: params.model, output_type: params.output_type, pass_threshold: params.pass_threshold, choice_scores: params.choice_scores, multi_choice: params.multi_choice, description: params.description, tags: params.tags, check_internet: params.check_internet, code: params.code, code_language: params.code_language, messages: params.messages, few_shot_examples: params.few_shot_examples, mode: params.mode, tools: params.tools, knowledge_bases: params.knowledge_bases, data_injection: params.data_injection, summary: params.summary, error_localizer_enabled: params.error_localizer_enabled, publish: params.publish, template_format: params.template_format } }, options);
   }
 }
 
@@ -3768,12 +4285,21 @@ export class SimulationEnvironmentsResource extends Resource {
   }
 
   /**
+   * Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
+   *
+   * GET /simulate/api/harness-environments/{id}/compare-runs/
+   */
+  compareRuns(id: string, params: SimulationEnvironmentsCompareRunsParams, options?: RequestOptions): Promise<models.HarnessCompareRuns> {
+    return this._t.call<models.HarnessCompareRuns>(ops.OP_SIMULATION_ENVIRONMENTS_COMPARE_RUNS, { path: { id: id }, query: { runs: params.runs, search: params.search, filters: params.filters, ordering: params.ordering, group_by: params.group_by, page: params.page, page_size: params.page_size } }, options);
+  }
+
+  /**
    * Return a simulation environment with its contract, world, scenarios and evaluations.
    *
    * GET /simulate/api/harness-environments/{id}/
    */
-  get(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
-    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_GET, { path: { id: id }, query: {} }, options);
+  get(id: string, params: SimulationEnvironmentsGetParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
+    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_GET, { path: { id: id }, query: { contract_version: params.contract_version } }, options);
   }
 
   /**
@@ -3782,7 +4308,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * GET /simulate/api/harness-environments/
    */
   list(params: SimulationEnvironmentsListParams = {}, options?: RequestOptions): Pager<models.HarnessEnvironment> {
-    return this._t.paginate<models.HarnessEnvironment>(ops.OP_SIMULATION_ENVIRONMENTS_LIST, { path: {}, query: { limit: params.limit, agent_definition_id: params.agent_definition_id } }, options);
+    return this._t.paginate<models.HarnessEnvironment>(ops.OP_SIMULATION_ENVIRONMENTS_LIST, { path: {}, query: { limit: params.limit, agent_definition_id: params.agent_definition_id, project_id: params.project_id, search: params.search, status: params.status, agent_type: params.agent_type } }, options);
   }
 
   /**
@@ -3800,7 +4326,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/run/
    */
   run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse> {
-    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -3809,7 +4335,16 @@ export class SimulationEnvironmentsResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/run-plan/
    */
   runPlan(id: string, params: SimulationEnvironmentsRunPlanParams = {}, options?: RequestOptions): Promise<models.HarnessRunPlan> {
-    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys } }, options);
+    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys, exclude_scenario_keys: params.exclude_scenario_keys, split: params.split } }, options);
+  }
+
+  /**
+   * Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).
+   *
+   * POST /simulate/api/harness-environments/{id}/agent-policy/
+   */
+  setAgentPolicy(id: string, params: SimulationEnvironmentsSetAgentPolicyParams, options?: RequestOptions): Promise<models.HarnessAgentPolicyResponse> {
+    return this._t.call<models.HarnessAgentPolicyResponse>(ops.OP_SIMULATION_ENVIRONMENTS_SET_AGENT_POLICY, { path: { id: id }, query: {}, body: { policy: params.policy, version_id: params.version_id } }, options);
   }
 }
 
@@ -3834,7 +4369,7 @@ export class SimulationEpochsResource extends Resource {
   }
 
   /**
-   * Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with `fagi epoch submit`, then read get_epoch_attempt_verdict.
+   * Return what your coding agent needs to fix a finished run itself, with source_run_id the run's test execution ID. It lists the failing cases, the agent's files, the rules for a change, the attempts left, and instructions to follow. Submit the change with submit_epoch_attempt, then read get_epoch_attempt_verdict.
    *
    * GET /simulate/api/agent-fix-runs/coding-agent-brief/
    */
@@ -3857,7 +4392,7 @@ export class SimulationEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-runs/
    */
   launch(params: SimulationEpochsLaunchParams, options?: RequestOptions): Promise<models.AgentFixRun> {
-    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd } }, options);
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me } }, options);
   }
 
   /**
@@ -3874,8 +4409,8 @@ export class SimulationEpochsResource extends Resource {
    *
    * GET /simulate/api/agent-fix-runs/
    */
-  list(params: SimulationEpochsListParams, options?: RequestOptions): Pager<models.AgentFixRun> {
-    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, limit: params.limit, state: params.state } }, options);
+  list(params: SimulationEpochsListParams = {}, options?: RequestOptions): Pager<models.AgentFixRun> {
+    return this._t.paginate<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LIST, { path: {}, query: { environment_id: params.environment_id, agent_definition_id: params.agent_definition_id, search: params.search, limit: params.limit, state: params.state } }, options);
   }
 
   /**
@@ -3894,6 +4429,15 @@ export class SimulationEpochsResource extends Resource {
    */
   stop(id: string, options?: RequestOptions): Promise<models.AgentFixRun> {
     return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_STOP, { path: { id: id }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Submit your coding agent's fix for a finished run, with source_run_id the run's test execution ID. Send each new or changed text file in full in files (path and content) and each deleted file in deleted_paths; send the exact files you tested. Future AGI checks the change as a short Epoch, which runs the agent on the run's cases and may incur usage charges. A binary or very large change needs `fagi epoch submit`. Then read get_epoch_attempt_verdict and compare its changed_files with `git diff --numstat`.
+   *
+   * POST /simulate/api/agent-fix-runs/coding-agent-attempts/changes/
+   */
+  submitAttempt(params: SimulationEpochsSubmitAttemptParams, options?: RequestOptions): Promise<models.AgentFixRun> {
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_SUBMIT_ATTEMPT, { path: {}, query: {}, body: { source_run_id: params.source_run_id, summary: params.summary, base_commit: params.base_commit, locked_paths: params.locked_paths, budget_credits: params.budget_credits, files: params.files, deleted_paths: params.deleted_paths } }, options);
   }
 }
 
@@ -3915,6 +4459,15 @@ export class SimulationExecutionsResource extends Resource {
    */
   analytics(testExecutionId: string, options?: RequestOptions): Promise<models.TestExecutionAnalytics> {
     return this._t.call<models.TestExecutionAnalytics>(ops.OP_SIMULATION_EXECUTIONS_ANALYTICS, { path: { test_execution_id: testExecutionId }, query: {} }, options);
+  }
+
+  /**
+   * Return the traces the agent sent for one call (call_execution_id) of a run. test_execution_id is the run's ID.
+   *
+   * GET /simulate/v3/test-executions/{test_execution_id}/traces/
+   */
+  callTraces(testExecutionId: string, params: SimulationExecutionsCallTracesParams, options?: RequestOptions): Promise<models.RunTracesV3Response> {
+    return this._t.call<models.RunTracesV3Response>(ops.OP_SIMULATION_EXECUTIONS_CALL_TRACES, { path: { test_execution_id: testExecutionId }, query: { call_execution_id: params.call_execution_id } }, options);
   }
 
   /**
@@ -3945,12 +4498,39 @@ export class SimulationExecutionsResource extends Resource {
   }
 
   /**
+   * Return a run's reliability alone, as the run header shows it. test_execution_id is the run's ID.
+   *
+   * GET /simulate/v3/test-executions/{test_execution_id}/reliability/
+   */
+  reliability(testExecutionId: string, options?: RequestOptions): Promise<models.Reliability> {
+    return this._t.call<models.Reliability>(ops.OP_SIMULATION_EXECUTIONS_RELIABILITY, { path: { test_execution_id: testExecutionId }, query: {} }, options);
+  }
+
+  /**
    * Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only).
    *
    * POST /simulate/test-executions/{test_execution_id}/rerun-calls/
    */
   rerunCalls(testExecutionId: string, params: SimulationExecutionsRerunCallsParams, options?: RequestOptions): Promise<models.RerunCallsResponse> {
-    return this._t.call<models.RerunCallsResponse>(ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, { path: { test_execution_id: testExecutionId }, query: {}, body: { rerun_type: params.rerun_type, call_execution_ids: params.call_execution_ids, select_all: params.select_all, environment_values: params.environment_values } }, options);
+    return this._t.call<models.RerunCallsResponse>(ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, { path: { test_execution_id: testExecutionId }, query: {}, body: { rerun_type: params.rerun_type, call_execution_ids: params.call_execution_ids, select_all: params.select_all, unfinished_only: params.unfinished_only, environment_values: params.environment_values } }, options);
+  }
+
+  /**
+   * Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. test_execution_id is the run's ID.
+   *
+   * GET /simulate/v3/test-executions/{test_execution_id}/analytics/
+   */
+  runAnalytics(testExecutionId: string, options?: RequestOptions): Promise<models.RunAnalyticsV3Response> {
+    return this._t.call<models.RunAnalyticsV3Response>(ops.OP_SIMULATION_EXECUTIONS_RUN_ANALYTICS, { path: { test_execution_id: testExecutionId }, query: {} }, options);
+  }
+
+  /**
+   * Line up one scenario's trials in a run (scenario_key, the source_scenario_key executions.list_calls gives) by who asked whom, and the first step where they went different ways. tool_calls adds a column per tool; compare puts two trial numbers side by side, as 3,1.
+   *
+   * GET /simulate/v3/test-executions/{test_execution_id}/trial-routes/
+   */
+  trialRoutes(testExecutionId: string, params: SimulationExecutionsTrialRoutesParams, options?: RequestOptions): Promise<models.TrialRoutesResponse> {
+    return this._t.call<models.TrialRoutesResponse>(ops.OP_SIMULATION_EXECUTIONS_TRIAL_ROUTES, { path: { test_execution_id: testExecutionId }, query: { scenario_key: params.scenario_key, tool_calls: params.tool_calls, compare: params.compare } }, options);
   }
 }
 
@@ -3992,7 +4572,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/{id}/run/
    */
   run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -4001,7 +4581,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/
    */
   start(params: SimulationIssueEpochsStartParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_START, { path: {}, query: {}, body: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id, member_ids: params.member_ids } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_START, { path: {}, query: {}, body: { cluster_id: params.cluster_id, project_id: params.project_id, environment_id: params.environment_id, member_ids: params.member_ids, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -4044,12 +4624,12 @@ export class SimulationJobsResource extends Resource {
   }
 
   /**
-   * Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. Send the same Idempotency-Key header (options headers) with the same body to get the same job back.
+   * Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. idempotency_key is sent as the Idempotency-Key header the job needs (a new one when left out); the same key with the same body gets the same job back.
    *
    * POST /simulate/api/harness-jobs/
    */
   create(params: SimulationJobsCreateParams, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_CREATE, { path: {}, query: {}, body: { agent: params.agent, artifacts: params.artifacts, schema_version: params.schema_version, run_id: params.run_id, source: params.source, scenario_count: params.scenario_count, seed: params.seed, runtime: params.runtime, security: params.security, retry: params.retry, platform_run_id: params.platform_run_id, metadata: params.metadata, credential_values: params.credential_values } }, options);
+    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_CREATE, { path: {}, query: {}, body: { agent: params.agent, artifacts: params.artifacts, test_focus: params.test_focus, source_selection: params.source_selection, schema_version: params.schema_version, run_id: params.run_id, source: params.source, scenario_count: params.scenario_count, seed: params.seed, runtime: params.runtime, security: params.security, retry: params.retry, platform_run_id: params.platform_run_id, metadata: params.metadata, credential_values: params.credential_values } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -4066,8 +4646,8 @@ export class SimulationJobsResource extends Resource {
    *
    * GET /simulate/api/harness-jobs/{id}/
    */
-  get(id: string, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_GET, { path: { id: id }, query: {} }, options);
+  get(id: string, params: SimulationJobsGetParams = {}, options?: RequestOptions): Promise<unknown> {
+    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_GET, { path: { id: id }, query: { events_after: params.events_after } }, options);
   }
 
   /**
@@ -4076,7 +4656,7 @@ export class SimulationJobsResource extends Resource {
    * POST /simulate/api/harness-jobs/preflight/
    */
   preflight(params: SimulationJobsPreflightParams, options?: RequestOptions): Promise<models.HarnessPreflightResponse> {
-    return this._t.call<models.HarnessPreflightResponse>(ops.OP_SIMULATION_JOBS_PREFLIGHT, { path: {}, query: {}, body: { agent: params.agent, artifacts: params.artifacts, schema_version: params.schema_version, run_id: params.run_id, source: params.source, scenario_count: params.scenario_count, seed: params.seed, runtime: params.runtime, security: params.security, retry: params.retry, platform_run_id: params.platform_run_id, metadata: params.metadata, credential_values: params.credential_values } }, options);
+    return this._t.call<models.HarnessPreflightResponse>(ops.OP_SIMULATION_JOBS_PREFLIGHT, { path: {}, query: {}, body: { agent: params.agent, artifacts: params.artifacts, test_focus: params.test_focus, source_selection: params.source_selection, schema_version: params.schema_version, run_id: params.run_id, source: params.source, scenario_count: params.scenario_count, seed: params.seed, runtime: params.runtime, security: params.security, retry: params.retry, platform_run_id: params.platform_run_id, metadata: params.metadata, credential_values: params.credential_values } }, options);
   }
 
   /**
@@ -4085,7 +4665,7 @@ export class SimulationJobsResource extends Resource {
    * POST /simulate/api/harness-jobs/{id}/conversation/messages/
    */
   sendMessage(id: string, params: SimulationJobsSendMessageParams, options?: RequestOptions): Promise<models.HarnessConversationRead> {
-    return this._t.call<models.HarnessConversationRead>(ops.OP_SIMULATION_JOBS_SEND_MESSAGE, { path: { id: id }, query: {}, body: { content: params.content, client_request_id: params.client_request_id, kind: params.kind, reply_to: params.reply_to, payload: params.payload } }, options);
+    return this._t.call<models.HarnessConversationRead>(ops.OP_SIMULATION_JOBS_SEND_MESSAGE, { path: { id: id }, query: {}, body: { content: params.content, client_request_id: params.client_request_id, source_review_id: params.source_review_id, kind: params.kind, reply_to: params.reply_to, payload: params.payload } }, options);
   }
 
   /**
@@ -4120,8 +4700,8 @@ export class SimulationJobsResource extends Resource {
    *
    * POST /simulate/api/harness-jobs/sources/
    */
-  uploadSources(params: SimulationJobsUploadSourcesParams, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse> {
-    return this._t.call<models.HarnessSourceUploadResponse>(ops.OP_SIMULATION_JOBS_UPLOAD_SOURCES, { path: {}, query: {}, body: { paths: params.paths, name: params.name }, files: { files: params.files } }, options);
+  uploadSources(params: SimulationJobsUploadSourcesParams = {}, options?: RequestOptions): Promise<models.HarnessSourceUploadResponse> {
+    return this._t.call<models.HarnessSourceUploadResponse>(ops.OP_SIMULATION_JOBS_UPLOAD_SOURCES, { path: {}, query: {}, body: { paths: params.paths, name: params.name }, files: { archive: params.archive, files: params.files } }, options);
   }
 }
 
@@ -4182,7 +4762,7 @@ export class SimulationPersonasResource extends Resource {
 export class SimulationScenariosResource extends Resource {
 
   /**
-   * Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.
+   * Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
    *
    * POST /simulate/scenarios/create/
    */
@@ -4233,7 +4813,7 @@ export class SimulationTestsResource extends Resource {
   }
 
   /**
-   * Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.
+   * Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to simulation.tests.run.
    *
    * POST /simulate/run-tests/create/
    */
@@ -4269,7 +4849,7 @@ export class SimulationTestsResource extends Resource {
   }
 
   /**
-   * Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.
+   * Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
    *
    * POST /simulate/run-tests/{run_test_id}/execute/
    */
@@ -4289,7 +4869,7 @@ export class TracesPropertiesResource extends Resource {
    * GET /tracer/dashboard/metrics/
    */
   list(params: TracesPropertiesListParams = {}, options?: RequestOptions): Promise<models.DashboardMetricsCatalogResult> {
-    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_TRACES_PROPERTIES_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
+    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_TRACES_PROPERTIES_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
   }
 }
 
@@ -4313,12 +4893,41 @@ export class AccountResource extends Resource {
  */
 export class AgentsResource extends Resource {
   runs: AgentsRunsResource;
+  scans: AgentsScansResource;
   versions: AgentsVersionsResource;
 
   constructor(transport: Transport) {
     super(transport);
     this.runs = new AgentsRunsResource(transport);
+    this.scans = new AgentsScansResource(transport);
     this.versions = new AgentsVersionsResource(transport);
+  }
+
+  /**
+   * Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked. Writes nothing.
+   *
+   * GET /simulate/agent-definitions/{agent_id}/build-preflight/
+   */
+  buildPreflight(agentId: string, params: AgentsBuildPreflightParams = {}, options?: RequestOptions): Promise<models.AgentBuildPreflightResponse> {
+    return this._t.call<models.AgentBuildPreflightResponse>(ops.OP_AGENTS_BUILD_PREFLIGHT, { path: { agent_id: agentId }, query: { version_id: params.version_id } }, options);
+  }
+
+  /**
+   * Confirm what the first reading found about a connected agent, after reviewing it with agents.versions.get_definition. A connected agent is built or run only once this is confirmed.
+   *
+   * POST /simulate/agent-definitions/{agent_id}/found-check/
+   */
+  confirmFoundCheck(agentId: string, options?: RequestOptions): Promise<models.AgentFoundCheckResponse> {
+    return this._t.call<models.AgentFoundCheckResponse>(ops.OP_AGENTS_CONFIRM_FOUND_CHECK, { path: { agent_id: agentId }, query: {}, body: {} }, options);
+  }
+
+  /**
+   * Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values; agents.scans.get gives subfolder and entry. The code is read in a sandbox, which may incur usage charges. Connecting the same repository and folder again returns the agent already there.
+   *
+   * POST /simulate/agents/connect/
+   */
+  connect(params: AgentsConnectParams, options?: RequestOptions): Promise<models.AgentConnectResponse> {
+    return this._t.call<models.AgentConnectResponse>(ops.OP_AGENTS_CONNECT, { path: {}, query: {}, body: { kind: params.kind, name: params.name, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, repository: params.repository, ref: params.ref, visibility: params.visibility, installation_id: params.installation_id, repository_id: params.repository_id, archive_artifact_id: params.archive_artifact_id, commit_sha: params.commit_sha, subfolder: params.subfolder, entry: params.entry, env_values: params.env_values } }, options);
   }
 
   /**
@@ -4327,7 +4936,7 @@ export class AgentsResource extends Resource {
    * POST /simulate/agent-definitions/create/
    */
   create(params: AgentsCreateParams, options?: RequestOptions): Promise<models.AgentDefinitionCreateResponse> {
-    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
   }
 
   /**
@@ -4345,16 +4954,16 @@ export class AgentsResource extends Resource {
    * GET /simulate/agent-definitions/
    */
   list(params: AgentsListParams = {}, options?: RequestOptions): Pager<models.AgentDefinitionListResponse> {
-    return this._t.paginate<models.AgentDefinitionListResponse>(ops.OP_AGENTS_LIST, { path: {}, query: { search: params.search, agent_type: params.agent_type, agent_definition_id: params.agent_definition_id, limit: params.limit } }, options);
+    return this._t.paginate<models.AgentDefinitionListResponse>(ops.OP_AGENTS_LIST, { path: {}, query: { search: params.search, agent_type: params.agent_type, source: params.source, environments: params.environments, observe: params.observe, agent_definition_id: params.agent_definition_id, limit: params.limit } }, options);
   }
 
   /**
-   * Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.
+   * Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call agents.versions.create, or supply the changes directly to agents.versions.create.
    *
    * PUT /simulate/agent-definitions/{agent_id}/edit/
    */
   update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse> {
-    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { observability_enabled: params.observability_enabled, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
   }
 }
 
@@ -5076,8 +5685,8 @@ export class ModelsResource extends Resource {
    *
    * GET /model-hub/api/models_list/
    */
-  list(options?: RequestOptions): Promise<models.ModelHubPaginatedResponse> {
-    return this._t.call<models.ModelHubPaginatedResponse>(ops.OP_MODELS_LIST, { path: {}, query: {} }, options);
+  list(params: ModelsListParams = {}, options?: RequestOptions): Promise<models.ModelListResponse> {
+    return this._t.call<models.ModelListResponse>(ops.OP_MODELS_LIST, { path: {}, query: { name: params.name, search: params.search, model_type: params.model_type, exclude_providers: params.exclude_providers, page: params.page, limit: params.limit } }, options);
   }
 }
 
@@ -5124,8 +5733,8 @@ export class ProjectsResource extends Resource {
    *
    * GET /tracer/project/{id}/
    */
-  get(id: string, options?: RequestOptions): Promise<models.ProjectDetailResult> {
-    return this._t.call<models.ProjectDetailResult>(ops.OP_PROJECTS_GET, { path: { id: id }, query: {} }, options);
+  get(id: string, params: ProjectsGetParams = {}, options?: RequestOptions): Promise<models.ProjectDetailResult> {
+    return this._t.call<models.ProjectDetailResult>(ops.OP_PROJECTS_GET, { path: { id: id }, query: { include_has_traces: params.include_has_traces } }, options);
   }
 
   /**
@@ -5454,7 +6063,7 @@ Both resource kinds share this read and the caller's workspace scope.
    * GET /model-hub/skills/
    */
   list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillSummary> {
-    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order } }, options);
+    return this._t.paginate<models.SkillsHubSkillSummary>(ops.OP_SKILLS_LIST, { path: {}, query: { page_size: params.page_size, search: params.search, tag: params.tag, label: params.label, sort: params.sort, order: params.order, frontmatter_key: params.frontmatter_key, frontmatter_op: params.frontmatter_op, frontmatter_value: params.frontmatter_value } }, options);
   }
 
   /**
@@ -5655,7 +6264,7 @@ export class TracesResource extends Resource {
    * GET /tracer/trace/list_traces_of_session/
    */
   list(params: TracesListParams = {}, options?: RequestOptions): Promise<models.TraceObserveListResult> {
-    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval } }, options);
+    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter } }, options);
   }
 }
 

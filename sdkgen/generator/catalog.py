@@ -462,6 +462,9 @@ def _load_one(spec: dict, entry: dict, seen_mcp: set[str]) -> Op:
     fix = entry.get("contract_fix")
 
     params = _apply_request_fix(op_id, fix, _contract_params(op_id, spec, method, item, contract_op))
+    sdk_surface = entry["surfaces"].get("sdk") if isinstance(entry.get("surfaces"), dict) else None
+    if isinstance(sdk_surface, dict) and sdk_surface.get("idempotency_key"):
+        params = [p for p in params if not (p.location == "header" and p.name.lower() == "idempotency-key")]
     for header in (p for p in params if p.location == "header"):
         if any(p is not header and (p.arg_name or re.sub(r"\W", "_", p.name)) == header.arg_name for p in params):
             raise CatalogError(f"{op_id}: operation header argument collides with another parameter")

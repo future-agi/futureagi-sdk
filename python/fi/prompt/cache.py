@@ -155,6 +155,11 @@ class PromptCache:
         with self._lock:
             self._store[key] = _CacheItem(template, ttl_sec)
 
+    def discard(self, key: str) -> None:
+        """Remove exactly ``key``, if cached."""
+        with self._lock:
+            self._store.pop(key, None)
+
     def invalidate(self, key_prefix: str):
         with self._lock:
             to_delete = [k for k in self._store if k.startswith(key_prefix)]

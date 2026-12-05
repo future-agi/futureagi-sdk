@@ -3,7 +3,7 @@
 import { Client } from "../client";
 import type { FetchLike } from "../transport";
 
-const BASE = "http://backend.test";
+const BASE = "https://backend.test";
 const CALL = "22222222-2222-4222-8222-22222222222b";
 const PATH = `/simulate/v3/call-executions/${CALL}/workers/`;
 

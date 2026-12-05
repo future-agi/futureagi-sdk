@@ -313,13 +313,16 @@ class DatasetTable(BaseModel):
                 df[col_name] = pd.to_datetime(df[col_name], errors="coerce")
         return df
 
-    def to_json(self, file_path: str) -> str:
-        """Convert dataset table to JSON string"""
+    def to_json(self, file_path: str, append: bool = True) -> str:
+        """Write the dataset table to a JSON file.
+
+        With ``append=False`` an existing file is replaced.
+        """
         df = self.to_df()
-        
+
         records = df.to_dict(orient="records")
-        
-        if os.path.exists(file_path):
+
+        if append and os.path.exists(file_path):
             try:
                 with open(file_path, 'r') as f:
                     existing_data = json.load(f)
@@ -337,30 +340,45 @@ class DatasetTable(BaseModel):
         
         return file_path
 
-    def to_csv(self, file_path: str) -> str:
-        """Convert dataset table to CSV string"""
+    def to_csv(self, file_path: str, append: bool = True) -> str:
+        """Write the dataset table to a CSV file.
+
+        Rows appended to a non-empty file are written without a second header
+        line. With ``append=False`` an existing file is replaced.
+        """
         df = self.to_df()
-        if file_path and os.path.exists(file_path):
-            df.to_csv(file_path, mode="a", index=False)
-        elif file_path and not os.path.exists(file_path):
+        if not file_path:
+            return file_path
+        if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0:
+            df.to_csv(file_path, mode="a", header=False, index=False)
+        else:
             df.to_csv(file_path, index=False)
         return file_path
 
-    def to_excel(self, file_path: str) -> str:
-        """Convert dataset table to Excel file"""
+    def to_excel(self, file_path: str, append: bool = True) -> str:
+        """Write the dataset table to an Excel file.
+
+        Appending reads the rows already in the file and writes them back
+        followed by this table's rows (``DataFrame.to_excel`` cannot append).
+        With ``append=False`` an existing file is replaced.
+        """
         df = self.to_df()
-        if file_path and os.path.exists(file_path):
-            df.to_excel(file_path, mode="a", index=False)
-        elif file_path and not os.path.exists(file_path):
-            df.to_excel(file_path, index=False)
+        if not file_path:
+            return file_path
+        if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0:
+            df = pd.concat([pd.read_excel(file_path), df], ignore_index=True)
+        df.to_excel(file_path, index=False)
         return file_path
 
-    def to_file(self, file_path: str) -> str:
-        """Convert dataset table to file"""
+    def to_file(self, file_path: str, append: bool = True) -> str:
+        """Write the dataset table to a file chosen by its extension.
+
+        With ``append=False`` an existing file is replaced.
+        """
         if file_path.endswith(".json"):
-            return self.to_json(file_path)
+            return self.to_json(file_path, append=append)
         elif file_path.endswith(".csv"):
-            return self.to_csv(file_path)
+            return self.to_csv(file_path, append=append)
         elif file_path.endswith(".xlsx") or file_path.endswith(".xls"):
-            return self.to_excel(file_path)
+            return self.to_excel(file_path, append=append)
         raise ValueError(f"Unsupported file format: {file_path}")

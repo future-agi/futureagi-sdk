@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import errno
+import io
 import json
 import os
 import stat
@@ -124,20 +125,30 @@ class SafeProject:
                             "destination_forbidden", "A destination is a symlink."
                         ) from exc
                     raise
-                with os.fdopen(fd, "rb") as stream:
-                    info = os.fstat(stream.fileno())
+                try:
+                    # Check the descriptor before wrapping it: fdopen refuses a
+                    # directory, and the descriptor must not leak either way.
+                    info = os.fstat(fd)
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                         raise InstallationError(
                             "destination_forbidden",
                             "A destination is not a single-link regular file.",
                         )
+                    # FileIO adopts the descriptor only once it is built; on failure the
+                    # descriptor is still ours to close, and closed exactly once.
+                    raw = io.FileIO(fd, "rb")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with raw:
                     if info.st_size > limit:
                         raise InstallationError(
                             "file_too_large",
                             "A local file exceeds its safe read limit.",
                             6,
                         )
-                    content = stream.read(limit + 1)
+                    with io.BufferedReader(raw) as stream:
+                        content = stream.read(limit + 1)
                     if len(content) > limit:
                         raise InstallationError(
                             "file_too_large",

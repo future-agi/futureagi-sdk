@@ -171,10 +171,12 @@ class TestGatewayConfigSerialization:
 
         cfg = GatewayConfig(cache=CacheConfig(ttl=300, namespace="prod", force_refresh=True))
         headers = cfg.to_headers()
-        assert "x-agentcc-config" in headers
-        assert headers["x-agentcc-cache-ttl"] == "300"
-        assert headers["x-agentcc-cache-namespace"] == "prod"
-        assert headers["x-agentcc-cache-force-refresh"] == "true"
+        # the gateway reads no x-agentcc-config; the TTL is a duration it can parse
+        assert headers == {
+            "x-agentcc-cache-ttl": "300s",
+            "x-agentcc-cache-namespace": "prod",
+            "x-agentcc-cache-force-refresh": "true",
+        }
 
     def test_gateway_config_to_headers_full(self) -> None:
         from fi.gateway._gateway_config import (
@@ -190,14 +192,12 @@ class TestGatewayConfigSerialization:
             cache=CacheConfig(ttl=600),
             guardrails=GuardrailConfig(input_guardrails=["pii-filter"]),
         )
-        headers = cfg.to_headers()
-        assert "x-agentcc-config" in headers
-        config_data = json.loads(headers["x-agentcc-config"])
+        config_data = cfg.to_dict()
         assert "fallback" in config_data
         assert "cache" in config_data
         assert "guardrails" in config_data
-        assert headers["x-agentcc-cache-ttl"] == "600"
-        assert headers["x-agentcc-guardrail-policy"] == "pii-filter"
+        # only the per-request part is sent: fallback and guardrail policy ids have no header
+        assert cfg.to_headers() == {"x-agentcc-cache-ttl": "600s"}
 
     def test_gateway_config_to_dict(self) -> None:
         from fi.gateway._gateway_config import CacheConfig, GatewayConfig
@@ -214,9 +214,8 @@ class TestGatewayConfigSerialization:
 
         cfg = GatewayConfig(cache=CacheConfig(enabled=True))
         headers = cfg.to_headers()
-        # x-agentcc-config should exist (because cache has non-None fields)
-        assert "x-agentcc-config" in headers
-        config_data = json.loads(headers["x-agentcc-config"])
+        assert headers == {}
+        config_data = cfg.to_dict()
         # ttl is None so it should not be in the serialised dict
         assert "ttl" not in config_data.get("cache", {})
         # namespace is None, so no individual header
@@ -244,9 +243,7 @@ class TestCreateHeaders:
 
         cfg = GatewayConfig(cache=CacheConfig(ttl=120))
         headers = create_headers(api_key="sk-test", config=cfg)
-        assert headers["Authorization"] == "Bearer sk-test"
-        assert "x-agentcc-config" in headers
-        assert headers["x-agentcc-cache-ttl"] == "120"
+        assert headers == {"Authorization": "Bearer sk-test", "x-agentcc-cache-ttl": "120s"}
 
     def test_create_headers_with_trace_and_session(self) -> None:
         from fi.gateway._gateway_config import create_headers
@@ -271,20 +268,21 @@ class TestCreateHeaders:
         assert meta["tier"] == "premium"
 
     def test_create_headers_with_properties(self) -> None:
+        """The gateway reads no x-agentcc-property-* header: accepted, not sent."""
         from fi.gateway._gateway_config import create_headers
 
         headers = create_headers(
             api_key="sk-test",
             properties={"team": "ml", "project": "chatbot"},
         )
-        assert headers["x-agentcc-property-team"] == "ml"
-        assert headers["x-agentcc-property-project"] == "chatbot"
+        assert headers == {"Authorization": "Bearer sk-test"}
 
     def test_create_headers_with_user_id(self) -> None:
+        """The gateway reads no x-agentcc-user-id header: accepted, not sent."""
         from fi.gateway._gateway_config import create_headers
 
         headers = create_headers(api_key="sk-test", user_id="user-42")
-        assert headers["x-agentcc-user-id"] == "user-42"
+        assert headers == {"Authorization": "Bearer sk-test"}
 
     def test_create_headers_with_cache_params(self) -> None:
         from fi.gateway._gateway_config import create_headers
@@ -294,7 +292,7 @@ class TestCreateHeaders:
             cache_namespace="staging",
             cache_force_refresh=True,
         )
-        assert headers["x-agentcc-cache-ttl"] == "600"
+        assert headers["x-agentcc-cache-ttl"] == "600s"
         assert headers["x-agentcc-cache-namespace"] == "staging"
         assert headers["x-agentcc-cache-force-refresh"] == "true"
 
@@ -317,17 +315,17 @@ class TestCreateHeaders:
             guardrail_policy="pg-1",
             properties={"org": "acme"},
         )
-        assert headers["Authorization"] == "Bearer sk-all"
-        assert headers["x-agentcc-trace-id"] == "t-1"
-        assert headers["x-agentcc-session-id"] == "s-1"
-        assert headers["x-agentcc-session-name"] == "my-session"
-        assert headers["x-agentcc-session-path"] == "/path/to/session"
-        assert "x-agentcc-metadata" in headers
-        assert headers["x-agentcc-user-id"] == "u-1"
-        assert headers["x-agentcc-property-org"] == "acme"
-        # Config headers override individual params for cache
-        assert headers["x-agentcc-cache-ttl"] == "300"
-        assert "x-agentcc-config" in headers
+        # Only headers the gateway reads are sent. Config headers override individual params for
+        # cache; "pg-1" is a policy id, not a guardrail mode, so no X-Guardrail-Policy is sent.
+        assert headers == {
+            "Authorization": "Bearer sk-all",
+            "x-agentcc-trace-id": "t-1",
+            "x-agentcc-session-id": "s-1",
+            "x-agentcc-metadata": '{"key":"value"}',
+            "x-agentcc-cache-ttl": "300s",
+            "x-agentcc-cache-namespace": "ns",
+            "x-agentcc-cache-force-refresh": "true",
+        }
 
 
 # ============================================================================
@@ -592,12 +590,12 @@ class TestRetryConfig:
         assert cfg.retry.max_retries == 3
 
     def test_retry_config_serializes_to_headers(self) -> None:
+        """Gateway retries are key/org configuration: nothing is sent; to_dict() keeps the values."""
         from fi.gateway._gateway_config import GatewayConfig, RetryConfig
 
         cfg = GatewayConfig(retry=RetryConfig(max_retries=4, backoff_factor=1.0))
-        headers = cfg.to_headers()
-        assert "x-agentcc-config" in headers
-        config_data = json.loads(headers["x-agentcc-config"])
+        assert cfg.to_headers() == {}
+        config_data = cfg.to_dict()
         assert "retry" in config_data
         assert config_data["retry"]["max_retries"] == 4
         assert config_data["retry"]["backoff_factor"] == 1.0
@@ -661,11 +659,9 @@ class TestTimeoutConfig:
 
         cfg = GatewayConfig(timeout=TimeoutConfig(connect=5.0))
         headers = cfg.to_headers()
-        assert "x-agentcc-request-timeout" not in headers
-        # But x-agentcc-config should still contain the timeout
-        assert "x-agentcc-config" in headers
-        config_data = json.loads(headers["x-agentcc-config"])
-        assert config_data["timeout"]["connect"] == 5.0
+        # timeout.connect has no per-request header: nothing is sent
+        assert headers == {}
+        assert cfg.to_dict()["timeout"]["connect"] == 5.0
 
     def test_timeout_config_to_dict(self) -> None:
         from fi.gateway._gateway_config import GatewayConfig, TimeoutConfig
@@ -734,9 +730,8 @@ class TestGuardrailCheck:
                 pipeline_mode="sequential",
             )
         )
-        headers = cfg.to_headers()
-        config_data = json.loads(headers["x-agentcc-config"])
-        guardrails = config_data["guardrails"]
+        assert cfg.to_headers() == {}  # guardrail checks are key/org configuration
+        guardrails = cfg.to_dict()["guardrails"]
         assert guardrails["pipeline_mode"] == "sequential"
         assert len(guardrails["checks"]) == 1
         assert guardrails["checks"][0]["name"] == "pii"
@@ -752,8 +747,9 @@ class TestCreateHeadersRequestId:
     def test_create_headers_with_request_id(self) -> None:
         from fi.gateway._gateway_config import create_headers
 
+        """The gateway assigns its own request id and reads none from the request: not sent."""
         headers = create_headers(api_key="sk-test", request_id="req-123")
-        assert headers["x-agentcc-request-id"] == "req-123"
+        assert "x-agentcc-request-id" not in headers
 
     def test_create_headers_without_request_id(self) -> None:
         from fi.gateway._gateway_config import create_headers
@@ -816,9 +812,8 @@ class TestGatewayConfigFull:
         assert cfg.retry is not None
         assert cfg.timeout is not None
 
-        # Serialize and check all sections present
-        headers = cfg.to_headers()
-        config_data = json.loads(headers["x-agentcc-config"])
+        # to_dict() keeps every section
+        config_data = cfg.to_dict()
         assert "fallback" in config_data
         assert "load_balance" in config_data
         assert "cache" in config_data
@@ -827,11 +822,12 @@ class TestGatewayConfigFull:
         assert "timeout" in config_data
         assert "mirror" in config_data
 
-        # Individual headers
-        assert headers["x-agentcc-cache-ttl"] == "300"
-        assert headers["x-agentcc-cache-namespace"] == "prod"
-        assert headers["x-agentcc-guardrail-policy"] == "pii-filter"
-        assert headers["x-agentcc-request-timeout"] == "60000"
+        # Only the headers the gateway reads are sent
+        assert cfg.to_headers() == {
+            "x-agentcc-cache-ttl": "300s",
+            "x-agentcc-cache-namespace": "prod",
+            "x-agentcc-request-timeout": "60000",
+        }
 
 
 # ============================================================================
@@ -844,9 +840,9 @@ class TestAgentCCGatewayUrl:
         from fi.gateway._constants import AGENTCC_GATEWAY_URL
 
         assert isinstance(AGENTCC_GATEWAY_URL, str)
-        assert len(AGENTCC_GATEWAY_URL) > 0
-        # When AGENTCC_BASE_URL is not set, should default to https://api.agentcc.ai/v1
-        # (It may already be set in the environment, so just check it is a string)
+        # It is read at import (the environment may set it) and ends in /v1, for OpenAI-style SDKs;
+        # the default and the precedence are pinned in test_header_contract.py.
+        assert AGENTCC_GATEWAY_URL.endswith("/v1")
 
 
 # ============================================================================

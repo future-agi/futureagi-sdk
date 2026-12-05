@@ -159,7 +159,7 @@ def test_strict_mode_accepts_the_null_nested_objects_the_helpers_read():
     handler, _ = _scripted({path: [_ok(pending)]})
     assert _strict(handler).simulation.wait_for_insights("te1").report is None
     version = {"id": "v2", "status": "draft", "is_default": False, "created_at": "2026-11-16T00:00:00Z", "created_by": None, "summary": "x", "preflight_status": "passed"}
-    handler, _ = _scripted({VERSIONS: [_ok({"agent": [version], "environment": [], "suite": []})]})
+    handler, _ = _scripted({VERSIONS: [_ok({"agent": [version], "environment": [], "suite": [], "locked_versions": []})]})
     assert _strict(handler).simulation.wait_for_agent_version("e1", "v2").created_by is None
     # Strict mode still rejects a missing scalar the contract requires.
     handler, _ = _scripted({path: [_ok({**pending, "status": None})]})

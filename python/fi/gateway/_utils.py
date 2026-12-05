@@ -49,11 +49,21 @@ def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 def serialize_agentcc_param(key: str, value: Any) -> str:
-    """Serialize a AgentCC parameter value to a header string."""
+    """Serialize a AgentCC parameter value to a header string, in the format the gateway parses.
+
+    ``cache_ttl``: a number is seconds and is sent as a duration (``300`` -> ``"300s"``); a string
+    such as ``"10m"`` is sent as given. ``request_timeout``: milliseconds, sent as a whole number.
+    """
+    from fi.gateway._header_contract import cache_ttl_value, request_timeout_value
+
     if key == "request_metadata" and isinstance(value, dict):
         return json.dumps(value, separators=(",", ":"))
     if key == "cache_force_refresh" and isinstance(value, bool):
         return "true" if value else "false"
+    if key == "cache_ttl":
+        return cache_ttl_value(value)
+    if key == "request_timeout":
+        return request_timeout_value(value)
     return str(value)
 
 
@@ -72,13 +82,14 @@ def return_raw_request(
         Dict with ``method``, ``url``, ``headers`` (redacted), and ``body``.
     """
     from fi.gateway._constants import NOT_GIVEN, __version__
+    from fi.gateway._env import clean_base_url
 
     body: dict[str, Any] = {"model": model, "messages": messages}
     body.update({k: v for k, v in kwargs.items() if v is not NOT_GIVEN})
 
     return {
         "method": "POST",
-        "url": f"{base_url.rstrip('/')}/v1/chat/completions",
+        "url": f"{clean_base_url(base_url)}/v1/chat/completions",
         "headers": {
             "Content-Type": "application/json",
             "User-Agent": f"agentcc-python/{__version__}",
@@ -86,6 +97,15 @@ def return_raw_request(
         },
         "body": body,
     }
+
+
+def _direct_kwargs(url: str, headers: Mapping[str, str]) -> dict[str, Any]:
+    """Extra ``httpx`` arguments for a request to ``url``: none, or the one that sends a keyed plain-http request
+    without a proxy. Raises when a keyed request to ``url`` is refused."""
+    from fi.gateway._exceptions import AgentCCError
+    from fi.utils._http_guard import carries_key, requires_direct
+
+    return {"trust_env": False} if requires_direct(url, carries_key(headers), None, AgentCCError) else {}
 
 
 def health_check(
@@ -98,17 +118,24 @@ def health_check(
 
     Args:
         model: If provided, send a minimal completion request to verify the model works.
-        api_key: API key. Falls back to ``AGENTCC_API_KEY`` env var.
-        base_url: Base URL. Falls back to ``AGENTCC_BASE_URL`` env var.
+        api_key: API key. Falls back to ``FI_GATEWAY_API_KEY``, then ``AGENTCC_API_KEY``.
+        base_url: Base URL. Falls back to ``FI_GATEWAY_URL``, then ``AGENTCC_BASE_URL``. A trailing
+            ``/v1`` is removed, as for the clients.
         timeout: Request timeout in seconds (default 10).
+
+    Without ``model`` it calls the gateway's ``/healthz``; with one, ``/v1/chat/completions``.
 
     Returns:
         Dict with ``status`` ('ok' or 'error'), ``latency_ms``, and optionally ``error``.
-    """
-    import os
 
-    resolved_key = api_key or os.environ.get("AGENTCC_API_KEY", "")
-    resolved_url = base_url or os.environ.get("AGENTCC_BASE_URL", "")
+    Raises:
+        AgentCCError: code ``insecure_http_origin``, when the key may not be sent to ``base_url`` over plain http;
+            ``FI_ALLOW_INSECURE_HTTP=1`` allows it.
+    """
+    from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+
+    resolved_key = api_key or env_api_key()
+    resolved_url = clean_base_url(base_url or env_base_url())
     if not resolved_url:
         return {"status": "error", "error": "base_url is required"}
 
@@ -116,19 +143,21 @@ def health_check(
     if resolved_key:
         headers["Authorization"] = f"Bearer {resolved_key}"
 
+    direct = _direct_kwargs(resolved_url, headers)
     try:
         start = time.monotonic()
         if model is None:
-            # Just check /health endpoint
+            # The gateway's liveness route (it has no /health)
             response = httpx.get(
-                f"{resolved_url.rstrip('/')}/health",
+                f"{resolved_url}/healthz",
                 headers=headers,
                 timeout=timeout,
+                **direct,
             )
         else:
             # Send a minimal completion request
             response = httpx.post(
-                f"{resolved_url.rstrip('/')}/v1/chat/completions",
+                f"{resolved_url}/v1/chat/completions",
                 headers={**headers, "Content-Type": "application/json"},
                 json={
                     "model": model,
@@ -136,6 +165,7 @@ def health_check(
                     "max_tokens": 1,
                 },
                 timeout=timeout,
+                **direct,
             )
         elapsed_ms = (time.monotonic() - start) * 1000
 
@@ -154,13 +184,21 @@ def health_check(
 def check_valid_key(api_key: str, base_url: str) -> bool:
     """Check if an API key is valid by hitting the gateway models endpoint.
 
-    Returns ``True`` if the key authenticates successfully, ``False`` otherwise.
+    Returns ``True`` if the key authenticates successfully, ``False`` otherwise. Raises ``AgentCCError`` (code
+    ``insecure_http_origin``) when the key may not be sent to ``base_url`` over plain http; ``FI_ALLOW_INSECURE_HTTP=1``
+    allows it. A trailing ``/v1`` on ``base_url`` is removed, as for the clients.
     """
+    from fi.gateway._env import clean_base_url
+
+    base_url = clean_base_url(base_url)
+    headers = {"Authorization": f"Bearer {api_key}"}
+    direct = _direct_kwargs(base_url, headers)
     try:
         response = httpx.get(
-            f"{base_url.rstrip('/')}/v1/models",
-            headers={"Authorization": f"Bearer {api_key}"},
+            f"{base_url}/v1/models",
+            headers=headers,
             timeout=10.0,
+            **direct,
         )
         return response.status_code == 200
     except Exception:
