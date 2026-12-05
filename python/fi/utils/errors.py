@@ -381,3 +381,58 @@ class TemplateNotFound(SDKException):
 
     def get_error_code(self) -> str:
         return "TEMPLATE_NOT_FOUND"
+
+
+class PromptLabelNotFound(SDKException):
+    """Raised when a template, version or label named in a prompt label operation does not exist.
+
+    ``kind`` is ``"template"``, ``"version"`` or ``"label"``; ``name`` is the name that was looked up.
+    No label change has been sent when this is raised.
+    """
+
+    def __init__(self, kind: str, name: str, message: Optional[str] = None, cause: Optional[Exception] = None) -> None:
+        self.kind = kind
+        self.name = name
+        super().__init__(message=message or f"No {kind} found with name: {name}", cause=cause)
+
+    def get_error_code(self) -> str:
+        return "PROMPT_LABEL_NOT_FOUND"
+
+
+class PromptLabelAssignmentFailed(SDKException):
+    """Raised when a version was committed but its label could not be applied.
+
+    The commit itself went through (``committed`` is True); only the label is missing.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        version: Optional[str],
+        cause: Optional[Exception] = None,
+        new_draft_open: bool = False,
+        draft_error: Optional[BaseException] = None,
+    ) -> None:
+        self.label = label
+        self.version = version
+        self.committed = True
+        self.new_draft_open = new_draft_open
+        # Why the label could not be applied. Kept as an attribute because a raise ``from`` another error (the
+        # draft error) replaces ``__cause__``.
+        self.label_error = cause
+        # Set when opening the next draft failed too (new_draft_open is then False).
+        self.draft_error = draft_error
+        message = f"Version '{version}' was committed, but label '{label}' could not be assigned to it: {cause}."
+        if new_draft_open:
+            message += (
+                f" A new draft is open. To apply the label, call assign_label('{label}', version='{version}')."
+            )
+        if draft_error is not None:
+            message += (
+                f" Opening a new draft also failed: {draft_error}."
+                f" To apply the label, call assign_label('{label}', version='{version}')."
+            )
+        super().__init__(message=message, cause=cause)
+
+    def get_error_code(self) -> str:
+        return "PROMPT_LABEL_ASSIGNMENT_FAILED"
