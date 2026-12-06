@@ -77,7 +77,8 @@ def test_the_committed_slice_pairs_and_the_record_names_the_commit_hashes_and_st
     assert record["scope_groups"] == ["epoch", "skills", "sql"]
     assert len(record["scope"]["sql"]) == N_SQL and all(i.startswith("sql.") for i in record["scope"]["sql"])
     assert len(record["scope"]["epoch"]) == N_EPOCH
-    assert len(record["scope"]["skills"]) == 24 and "contexts.manifest" in record["scope"]["skills"]
+    assert len(record["scope"]["skills"]) == 25 and "contexts.manifest" in record["scope"]["skills"]
+    assert "skills.limits" in record["scope"]["skills"]
     assert record["contract_sources"] == fixture.SPEC["x-contract-sources"]
     assert record["stack"] == {"image_digest": "sha256:" + "1" * 64}
     assert record["hashes"]["openapi_sha256"] == pc._sha256((path / pc.SWAGGER).read_bytes())
