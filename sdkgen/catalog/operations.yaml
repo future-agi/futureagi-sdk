@@ -78,6 +78,9 @@ operations:
 - id: contexts.inspect_snapshot
   operation: {method: GET, path: '/model-hub/skills/contexts/{context_id}/versions/{number}/inspection/'}
   surfaces: {sdk: {}, mcp: {name: get_agent_context_snapshot, group: skills, access: read}}
+- id: skills.limits
+  operation: {method: GET, path: '/model-hub/skills/limits/'}
+  surfaces: {sdk: {}, mcp: false}
 - id: skills.usage
   operation: {method: GET, path: '/model-hub/skills/usage/'}
   surfaces: {sdk: {}, mcp: {name: get_skill_usage, group: skills, access: read, max_page_size: {limit: 100}}}

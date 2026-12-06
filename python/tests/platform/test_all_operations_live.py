@@ -28,6 +28,7 @@ import fi.platform as fi
 import httpx
 import pytest
 import yaml
+from pydantic import BaseModel
 
 CATALOG = Path(__file__).resolve().parents[3] / "sdkgen" / "catalog" / "operations.yaml"
 
@@ -1524,6 +1525,17 @@ def _publish_context_fixture(client, name, files):
     return created["context_id"], published["version"]
 
 
+def test_skills_limits(client, requires_skills):
+    try:
+        limits = client.skills.limits()
+    except fi.NotFoundError:
+        # Older backends may have Skills but not this read. A declared GET must succeed.
+        paths = json.loads(Path(os.environ["FI_PAIRED_PRODUCT_CONTRACT"]).read_text())["paths"]
+        assert "get" not in paths.get("/model-hub/skills/limits/", {})
+    else:
+        assert isinstance(limits.model_dump() if isinstance(limits, BaseModel) else limits, dict)
+
+
 def test_skills_catalog_lifecycle(client, requires_skills):
     name = _name("skill")
     text = f"---\nname: {name}\ndescription: Use for SDK lifecycle validation.\n---\nRead the approved policy.\n"
@@ -1722,7 +1734,9 @@ def test_context_catalog_operations_succeeded(client, record_calls, skills_confi
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
                   if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
                   and entry["surfaces"].get("sdk") is not False]
-    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
+    # test_skills_limits checks the paired contract before accepting a missing route.
+    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])
+               and not (operation == "skills.limits" and record_calls.get(operation) == ["404"])]
     assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
 
 
