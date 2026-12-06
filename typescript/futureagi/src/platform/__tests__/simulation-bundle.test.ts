@@ -9,12 +9,12 @@ const bundle = {
 };
 
 function client(fetch: FetchLike): Client {
-  return new Client({ apiKey: "k", secretKey: "s", baseUrl: "http://backend.test", fetch });
+  return new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://backend.test", fetch });
 }
 
 test("uploadBundle sends the authoring archive as a multipart file and reads provenance", async () => {
   const fetch: FetchLike = async (url, init) => {
-    expect(url).toBe("http://backend.test/simulate/api/harness-jobs/bundles/");
+    expect(url).toBe("https://backend.test/simulate/api/harness-jobs/bundles/");
     expect(init.method).toBe("POST");
     const form = init.body as FormData;
     expect(form).toBeInstanceOf(FormData);
@@ -33,7 +33,7 @@ test("secrets.compare posts candidate values and returns only per-name statuses"
   const values = { NEW_KEY: "synthetic-0", SAME_KEY: "synthetic-1", CHANGED_KEY: "synthetic-2" };
   const statuses = { NEW_KEY: "new", SAME_KEY: "unchanged", CHANGED_KEY: "different" };
   const fetch: FetchLike = async (url, init) => {
-    expect(url).toBe("http://backend.test/simulate/api/harness-environments/env-1/secrets/compare/");
+    expect(url).toBe("https://backend.test/simulate/api/harness-environments/env-1/secrets/compare/");
     expect(init.method).toBe("POST");
     if (JSON.stringify(JSON.parse(init.body as string)) !== JSON.stringify({ values })) {
       throw new Error("Secret comparison request shape mismatch");
