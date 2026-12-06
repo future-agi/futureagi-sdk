@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
-from threading import Barrier, Event, Thread, current_thread
+from threading import Barrier, BrokenBarrierError, Event, Thread, current_thread
 
 import httpx
 import pytest
@@ -319,53 +320,92 @@ def test_ten_thousand_cents_fill_a_100_cap_exactly(user: str | None) -> None:
         assert budget.is_valid_user(user)
 
 
+@pytest.fixture
+def fast_thread_switches():
+    """Ask the interpreter to switch threads every microsecond instead of every ~5 ms, so a
+    thread can be preempted between the cap check and the hold inside one reserve() call."""
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        yield
+    finally:
+        sys.setswitchinterval(old)
+
+
+@pytest.mark.usefixtures("fast_thread_switches")
 @pytest.mark.parametrize("user", [None, "alice"], ids=["global-cap", "user-cap"])
 def test_twenty_workers_released_together_admit_exactly_five(user: str | None) -> None:
-    workers, cap, estimate = 20, 10.0, 2.0  # the cap holds exactly five estimates
-    budget = BudgetManager(max_budget=cap if user is None else None)
-    if user is not None:
-        budget.set_user_budget(user, cap)
-    start = Barrier(workers, timeout=10)
+    workers, rounds, cap, estimate = 20, 200, 10.0, 2.0  # the cap holds exactly five estimates
+    prefix = "Budget exceeded" if user is None else "User budget exceeded for 'alice'"
+    # The main thread is one party of `start` and `done`: it puts a fresh manager in place before
+    # each round and checks the round after every worker has settled.
+    start = Barrier(workers + 1, timeout=10)
     decided = Barrier(workers, timeout=10)
+    done = Barrier(workers + 1, timeout=10)
+    barriers = (start, decided, done)
+    current: list[BudgetManager] = []
     settled: list[float] = []
     refused: list[AgentCCError] = []
     errors: list[BaseException] = []
 
+    def fresh_budget() -> BudgetManager:
+        budget = BudgetManager(max_budget=cap if user is None else None)
+        if user is not None:
+            budget.set_user_budget(user, cap)
+        return budget
+
     def run(worker: int) -> None:
         try:
-            start.wait()
-            try:
-                hold = budget.reserve(estimate, user)
-            except AgentCCError as exc:
-                hold = None
-                refused.append(exc)
-            # No worker settles until every worker has been admitted or refused, so a charge
-            # below the estimate cannot free room for a sixth admission.
-            decided.wait()
-            if hold is not None:
-                actual = (worker % 5) * 0.5  # 0.0 to 2.0, never above the estimate
-                hold.settle(actual)
-                settled.append(actual)
+            for _ in range(rounds):
+                start.wait()
+                try:
+                    hold = current[0].reserve(estimate, user)
+                except AgentCCError as exc:
+                    hold = None
+                    refused.append(exc)
+                # No worker settles until every worker has been admitted or refused, so a charge
+                # below the estimate cannot free room for a sixth admission.
+                decided.wait()
+                if hold is not None:
+                    actual = (worker % 5) * 0.5  # 0.0 to 2.0, never above the estimate
+                    hold.settle(actual)
+                    settled.append(actual)
+                done.wait()
+        except BrokenBarrierError:
+            pass  # another party failed and broke the barriers; that failure is reported instead
         except BaseException as exc:
             errors.append(exc)
-            start.abort()
-            decided.abort()
+            for barrier in barriers:
+                barrier.abort()
 
     threads = [Thread(name=f"worker-{i}", target=run, args=(i,), daemon=True) for i in range(workers)]
     for thread in threads:
         thread.start()
+    failure: BaseException | None = None
+    try:
+        for round_no in range(rounds):
+            current[:] = [fresh_budget()]
+            settled.clear()
+            refused.clear()
+            start.wait()
+            done.wait()
+            budget = current[0]
+            assert (len(settled), len(refused)) == (5, 15), f"round {round_no}: admitted {len(settled)}"
+            assert all(str(exc).startswith(prefix) for exc in refused), (round_no, refused)
+            assert budget.get_current_spend(user) == sum(settled), round_no
+            _assert_no_holds(budget, cap, user)
+            assert budget.get_remaining_budget(user) == cap - sum(settled), round_no
+    except BaseException as exc:
+        failure = exc
+        for barrier in barriers:
+            barrier.abort()
     for thread in threads:
         thread.join(timeout=15)
         assert not thread.is_alive(), f"{thread.name} did not finish (possible budget deadlock)"
     for exc in errors:
         raise exc
-    assert len(settled) == 5
-    assert len(refused) == 15
-    prefix = "Budget exceeded" if user is None else "User budget exceeded for 'alice'"
-    assert all(str(exc).startswith(prefix) for exc in refused), refused
-    assert budget.get_current_spend(user) == sum(settled)
-    _assert_no_holds(budget, cap, user)
-    assert budget.get_remaining_budget(user) == cap - sum(settled)
+    if failure is not None:
+        raise failure
 
 
 class _NotSent(Exception):
