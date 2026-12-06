@@ -228,7 +228,23 @@ export interface AgentDefinitionResponse {
   livekit_max_concurrency?: unknown | null;
 }
 
+export interface AgentEpochConstraints {
+  surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
+  model?: AgentEpochModelConstraint | null;
+  budget_credits?: number | null;
+  max_minutes?: number | null;
+  cost_margin_pct?: number | null;
+  reply_latency_margin_pct?: number | null;
+}
+
+export interface AgentEpochModelConstraint {
+  mode?: string | null; // one of: locked, approved
+  approved?: Array<string | null> | null;
+}
+
 export interface AgentFixAgent {
+  id?: string | null;
   name?: string | null;
   kind?: string | null;
   version_id?: string | null;
@@ -418,11 +434,13 @@ export interface AgentFixIssueBaseline {
 
 export interface AgentFixIssueDefaults {
   surfaces?: Array<AgentFixLaunchSurface | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   budget_credits_max?: number | null;
   max_minutes_max?: number | null;
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
+  agent_constraints?: AgentEpochConstraints | null;
 }
 
 export interface AgentFixIssueDiagnosis {
@@ -541,6 +559,7 @@ export interface AgentFixLaunchBlocked {
 
 export interface AgentFixLaunchDefaults {
   surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   max_minutes?: number | null;
   allowed_models?: Array<string | null> | null;
@@ -581,6 +600,7 @@ export interface AgentFixLaunchOptions {
   ship?: AgentFixShipReadiness | null;
   held_back_from?: string | null; // one of: locked_version, sample
   locked_version_label?: string | null;
+  agent_constraints?: AgentEpochConstraints | null;
   must_pass_summary?: AgentFixMustPassSummary | null;
 }
 

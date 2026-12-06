@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "a44c35b1f54bf2f52de490dbc8aa308239003426",
-      "openapi_sha256": "eeec218dc433465847b42a806d20cf86f417425be82ec47f4e31095a580cf823",
-      "mcp_sha256": "60dd086cbd262fd02e41df7d1ea5165239681b5bde0ccd195c66c906a1387d33",
+      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
+      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
+      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
       "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "a44c35b1f54bf2f52de490dbc8aa308239003426",
-      "openapi_sha256": "eeec218dc433465847b42a806d20cf86f417425be82ec47f4e31095a580cf823",
-      "mcp_sha256": "60dd086cbd262fd02e41df7d1ea5165239681b5bde0ccd195c66c906a1387d33",
+      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
+      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
+      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
       "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "a44c35b1f54bf2f52de490dbc8aa308239003426",
-      "openapi_sha256": "eeec218dc433465847b42a806d20cf86f417425be82ec47f4e31095a580cf823",
-      "mcp_sha256": "60dd086cbd262fd02e41df7d1ea5165239681b5bde0ccd195c66c906a1387d33",
+      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
+      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
+      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
       "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
       "tools": [
         "get_agent_context",
@@ -108,8 +108,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "acbd85f0ae41359e5012c5e61eb87f55b1684f5e",
-      "slice_sha256": "2641f8820a4d7dcfd650f64ab84bf48dff2ef91675d7f9d9ca355c43d7ce4910",
+      "sdk_commit": "ad2b9566ef5fcf80d5b88e225d7390d9649e9ddf",
+      "slice_sha256": "928b37a6ce53a22af934f25c0987e7a73e482fd00076ab72daa7ea37b0f154b4",
       "openapi_sha256": "eeec218dc433465847b42a806d20cf86f417425be82ec47f4e31095a580cf823"
     }
   },
@@ -25042,6 +25042,95 @@
         }
       }
     },
+    "AgentEpochConstraints": {
+      "required": [
+        "surfaces",
+        "locked_paths",
+        "model",
+        "budget_credits",
+        "max_minutes",
+        "cost_margin_pct",
+        "reply_latency_margin_pct"
+      ],
+      "type": "object",
+      "properties": {
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "tools",
+              "settings",
+              "code"
+            ]
+          }
+        },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "model": {
+          "$ref": "#/definitions/AgentEpochModelConstraint"
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "type": "integer",
+          "maximum": 50000,
+          "minimum": 1
+        },
+        "max_minutes": {
+          "title": "Max minutes",
+          "type": "integer",
+          "maximum": 1440,
+          "minimum": 1,
+          "x-nullable": true
+        },
+        "cost_margin_pct": {
+          "title": "Cost margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "reply_latency_margin_pct": {
+          "title": "Reply latency margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        }
+      }
+    },
+    "AgentEpochModelConstraint": {
+      "required": [
+        "mode",
+        "approved"
+      ],
+      "type": "object",
+      "properties": {
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "locked",
+            "approved"
+          ]
+        },
+        "approved": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 50
+        }
+      }
+    },
     "AgentFixAgent": {
       "required": [
         "name",
@@ -25052,6 +25141,12 @@
       ],
       "type": "object",
       "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
         "name": {
           "title": "Name",
           "type": "string",
@@ -26073,6 +26168,14 @@
             "$ref": "#/definitions/AgentFixLaunchSurface"
           }
         },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
         "budget_credits": {
           "title": "Budget credits",
           "type": "integer"
@@ -26092,6 +26195,9 @@
         "cost_margin_pct": {
           "title": "Cost margin pct",
           "type": "integer"
+        },
+        "agent_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
         }
       }
     },
@@ -26846,6 +26952,14 @@
             ]
           }
         },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
         "budget_credits": {
           "title": "Budget credits",
           "type": "integer"
@@ -27028,6 +27142,9 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "agent_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
         },
         "must_pass_summary": {
           "$ref": "#/definitions/AgentFixMustPassSummary"

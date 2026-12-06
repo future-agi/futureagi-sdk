@@ -259,8 +259,26 @@ class AgentDefinitionResponse(_Model):
     livekit_max_concurrency: Optional[Any] = Field(default=None)
 
 
+class AgentEpochConstraints(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['budget_credits', 'cost_margin_pct', 'locked_paths', 'reply_latency_margin_pct', 'surfaces'])
+    surfaces: Optional[List[Optional[str]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
+    model: Optional[AgentEpochModelConstraint] = Field(default=None)
+    budget_credits: Optional[int] = Field(default=None)
+    max_minutes: Optional[int] = Field(default=None)
+    cost_margin_pct: Optional[int] = Field(default=None)
+    reply_latency_margin_pct: Optional[int] = Field(default=None)
+
+
+class AgentEpochModelConstraint(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['approved', 'mode'])
+    mode: Optional[str] = Field(default=None)  # one of: locked, approved
+    approved: Optional[List[Optional[str]]] = Field(default=None)
+
+
 class AgentFixAgent(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'name', 'version_id'])
+    id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)
     version_id: Optional[str] = Field(default=None)
@@ -470,11 +488,13 @@ class AgentFixIssueBaseline(_Model):
 class AgentFixIssueDefaults(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['budget_credits', 'budget_credits_max', 'cost_margin_pct', 'max_minutes_max', 'reply_latency_margin_pct', 'surfaces'])
     surfaces: Optional[List[Optional[AgentFixLaunchSurface]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
     budget_credits: Optional[int] = Field(default=None)
     budget_credits_max: Optional[int] = Field(default=None)
     max_minutes_max: Optional[int] = Field(default=None)
     reply_latency_margin_pct: Optional[int] = Field(default=None)
     cost_margin_pct: Optional[int] = Field(default=None)
+    agent_constraints: Optional[AgentEpochConstraints] = Field(default=None)
 
 
 class AgentFixIssueDiagnosis(_Model):
@@ -607,6 +627,7 @@ class AgentFixLaunchBlocked(_Model):
 class AgentFixLaunchDefaults(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_calls_unmeasured', 'agent_cost_metered', 'allowed_models', 'budget_credits', 'cost_margin_pct', 'max_minutes', 'reply_latency_margin_pct', 'surfaces'])
     surfaces: Optional[List[Optional[str]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
     budget_credits: Optional[int] = Field(default=None)
     max_minutes: Optional[int] = Field(default=None)
     allowed_models: Optional[List[Optional[str]]] = Field(default=None)
@@ -650,6 +671,7 @@ class AgentFixLaunchOptions(_Model):
     ship: Optional[AgentFixShipReadiness] = Field(default=None)
     held_back_from: Optional[str] = Field(default=None)  # one of: locked_version, sample
     locked_version_label: Optional[str] = Field(default=None)
+    agent_constraints: Optional[AgentEpochConstraints] = Field(default=None)
     must_pass_summary: Optional[AgentFixMustPassSummary] = Field(default=None)
 
 
@@ -8163,6 +8185,8 @@ AgentDefinitionDetailResponse.model_rebuild()
 AgentDefinitionEditResponse.model_rebuild()
 AgentDefinitionListResponse.model_rebuild()
 AgentDefinitionResponse.model_rebuild()
+AgentEpochConstraints.model_rebuild()
+AgentEpochModelConstraint.model_rebuild()
 AgentFixAgent.model_rebuild()
 AgentFixAttemptTier.model_rebuild()
 AgentFixAttemptVerdict.model_rebuild()
@@ -8908,6 +8932,8 @@ __all__ = [
     'AgentDefinitionEditResponse',
     'AgentDefinitionListResponse',
     'AgentDefinitionResponse',
+    'AgentEpochConstraints',
+    'AgentEpochModelConstraint',
     'AgentFixAgent',
     'AgentFixAttemptTier',
     'AgentFixAttemptVerdict',
