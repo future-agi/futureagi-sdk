@@ -589,7 +589,7 @@ def index_page(
         '<ParamField name="base_url / baseUrl" type="string" optional>\n  Defaults to `FI_BASE_URL`, then `https://api.futureagi.com`.\n</ParamField>\n'
         '<ParamField name="workspace_id / workspaceId" type="string" optional>\n  Defaults to `FI_WORKSPACE_ID`. Sent as `X-Workspace-Id`.\n</ParamField>\n'
         '<ParamField name="timeout" type="number" optional>\n  Per-request timeout: seconds in Python (default 60), milliseconds in TypeScript (default 60000).\n</ParamField>\n'
-        '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring `Retry-After` up to 30 seconds. '
+        '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring a `Retry-After` given in seconds, up to 30 (a date form is not read; the normal backoff applies). '
         'A POST or PATCH answered 429 raises `RateLimitError` at once, even with your own `Idempotency-Key`; only methods that send an idempotency key the server deduplicates '
         '(`simulation.environments.run`, `simulation.jobs.create`, `context_credentials.issue`) retry it with the same key. '
         'A POST or PATCH is not sent again on a redirect that would repeat its body (307 or 308, or 301 or 302 for a PATCH): the call raises `APIConnectionError` instead, even with an `Idempotency-Key`.\n</ParamField>\n'

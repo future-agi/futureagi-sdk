@@ -54,7 +54,7 @@ Python also ships `AsyncClient` with the same methods, awaited (`await client.da
   Per-request timeout: seconds in Python (default 60), milliseconds in TypeScript (default 60000).
 </ParamField>
 <ParamField name="max_retries / maxRetries" type="integer" optional>
-  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring `Retry-After` up to 30 seconds. A POST or PATCH answered 429 raises `RateLimitError` at once, even with your own `Idempotency-Key`; only methods that send an idempotency key the server deduplicates (`simulation.environments.run`, `simulation.jobs.create`, `context_credentials.issue`) retry it with the same key. A POST or PATCH is not sent again on a redirect that would repeat its body (307 or 308, or 301 or 302 for a PATCH): the call raises `APIConnectionError` instead, even with an `Idempotency-Key`.
+  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring a `Retry-After` given in seconds, up to 30 (a date form is not read; the normal backoff applies). A POST or PATCH answered 429 raises `RateLimitError` at once, even with your own `Idempotency-Key`; only methods that send an idempotency key the server deduplicates (`simulation.environments.run`, `simulation.jobs.create`, `context_credentials.issue`) retry it with the same key. A POST or PATCH is not sent again on a redirect that would repeat its body (307 or 308, or 301 or 302 for a PATCH): the call raises `APIConnectionError` instead, even with an `Idempotency-Key`.
 </ParamField>
 <ParamField name="default_headers / defaultHeaders" type="object" optional>
   Sent with every request.
