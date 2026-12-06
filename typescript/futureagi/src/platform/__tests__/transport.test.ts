@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError } from "../errors";
 import { OP_DATASETS_CREATE } from "../_operations";
-import type { FetchLike } from "../transport";
+import type { FetchLike, RequestOptions } from "../transport";
 
 const BASE = "https://backend.test";
 
@@ -131,6 +131,33 @@ describe("redirects", () => {
     const { fetch, calls } = fake(new Response(null, { status: 303, headers: { location: `${BASE}/done/` } }), json(200, { status: true, result: { message: "ok", dataset_id: "d1", dataset_name: "x" } }));
     await client(fetch).datasets.create({ new_dataset_name: "x" });
     expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/model-hub/develops/create-empty-dataset/`], ["GET", `${BASE}/done/`]]);
+    expect(calls[1].body).toBeUndefined();
+  });
+
+  // Redirects that keep the method, so following them would send the write's body a second time.
+  const bodyResending: Array<[string, number]> = [["POST", 307], ["POST", 308], ["PATCH", 307], ["PATCH", 308], ["PATCH", 301], ["PATCH", 302]];
+  const writeOptions: Array<[string, RequestOptions]> = [
+    ["no retries", { maxRetries: 0 }],
+    ["an Idempotency-Key header", { maxRetries: 2, headers: { "Idempotency-Key": "caller-chosen-key" } }],
+    ["no retries and an Idempotency-Key header", { maxRetries: 0, headers: { "Idempotency-Key": "caller-chosen-key" } }],
+  ];
+  const redirectOnce = (status: number) => fake(new Response(null, { status, headers: { location: "/moved/" } }), json(200, { status: true, result: { ok: true } }));
+
+  test.each(bodyResending.flatMap(([method, status]) => writeOptions.map(([name, options]) => [method, status, name, options] as [string, number, string, RequestOptions])))(
+    "a %s answered %i is not followed, so its body is not sent again (%s)",
+    async (method, status, _name, options) => {
+      const { fetch, calls } = redirectOnce(status);
+      const error = await client(fetch).request(method, "/x/", { body: { a: 1 } }, options).catch((e) => e);
+      expect(error).toBeInstanceOf(APIConnectionError);
+      expect(error.message).toContain(`was not followed: it would re-send the ${method} request body`);
+      expect(calls.map((c) => [c.method, c.url])).toEqual([[method, `${BASE}/x/`]]);
+    },
+  );
+
+  test.each([301, 302, 303])("a POST answered %i is still followed, as a GET without its body", async (status) => {
+    const { fetch, calls } = redirectOnce(status);
+    expect(await client(fetch).request("POST", "/x/", { body: { a: 1 } }, { maxRetries: 0 })).toEqual({ ok: true });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/x/`], ["GET", `${BASE}/moved/`]]);
     expect(calls[1].body).toBeUndefined();
   });
 

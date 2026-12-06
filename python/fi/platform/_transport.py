@@ -35,6 +35,8 @@ RETRY_ANY_METHOD = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+# A write that a redirect would send again with its body is not followed (see _follow_redirect).
+BODY_RESENDING_METHODS = {"POST", "PATCH"}
 MAX_REDIRECTS = 5
 
 
@@ -230,7 +232,10 @@ def _origin(url: str) -> str:
 def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tuple[str, str]:
     """(url, method) to follow a redirect with. Only a target on the client's own origin is
     followed: the credentials travel in custom headers (`X-Api-Key`, `X-Secret-Key`) that
-    neither httpx nor browsers strip on a cross-origin redirect, so one is refused instead."""
+    neither httpx nor browsers strip on a cross-origin redirect, so one is refused instead.
+    A redirect that would send a POST or PATCH again with its body (307/308, or 301/302 for a
+    PATCH) is refused too: the first request may already have been applied, and an
+    Idempotency-Key does not make a second send to another URL safe."""
     target = str(response.request.url.join(response.headers["location"]))
     if _origin(target) != _origin(base_url):
         raise APIConnectionError(
@@ -238,6 +243,10 @@ def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tu
         )
     if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
         method = "GET"  # the way browsers and httpx re-issue these
+    if method in BODY_RESENDING_METHODS:
+        raise APIConnectionError(
+            f"{response.status_code} redirect to {target} was not followed: it would re-send the {method} request body"
+        )
     return target, method
 
 

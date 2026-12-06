@@ -132,6 +132,68 @@ def test_303_is_followed_as_a_get_without_the_body():
     assert seen[1].content == b""
 
 
+# Redirects that keep the method, so following them would send the write's body a second time.
+BODY_RESENDING_REDIRECTS = [("POST", 307), ("POST", 308), ("PATCH", 307), ("PATCH", 308), ("PATCH", 301), ("PATCH", 302)]
+WRITE_OPTIONS = {
+    "no retries": fp.RequestOptions(max_retries=0),
+    "idempotency key header": fp.RequestOptions(headers={"Idempotency-Key": "caller-chosen-key"}),
+    "no retries and idempotency key header": fp.RequestOptions(max_retries=0, headers={"Idempotency-Key": "caller-chosen-key"}),
+}
+
+
+def _redirect_once(seen: list, status: int):
+    """Answers the first request with `status` to a path on the same origin, and every later one with 200."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        request.read()
+        if len(seen) == 1:
+            return httpx.Response(status, headers={"location": "/moved/"})
+        return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+
+    return handler
+
+
+async def _request_async(handler, method: str, options: fp.RequestOptions) -> object:
+    async def handler_async(request: httpx.Request) -> httpx.Response:
+        return handler(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler_async))
+    async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http) as client:
+        return await client.request(method, "/x/", body={"a": 1}, options=options)
+
+
+@pytest.mark.parametrize("options", list(WRITE_OPTIONS))
+@pytest.mark.parametrize("method,status", BODY_RESENDING_REDIRECTS)
+def test_redirect_that_would_resend_a_write_body_is_refused(method, status, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.APIConnectionError, match=f"was not followed: it would re-send the {method} request body"):
+        _client(_redirect_once(seen, status)).request(method, "/x/", body={"a": 1}, options=WRITE_OPTIONS[options])
+    assert [(r.method, str(r.url)) for r in seen] == [(method, f"{BASE}/x/")]
+
+
+@pytest.mark.parametrize("options", list(WRITE_OPTIONS))
+@pytest.mark.parametrize("method,status", BODY_RESENDING_REDIRECTS)
+def test_redirect_that_would_resend_a_write_body_is_refused_async(method, status, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.APIConnectionError, match=f"was not followed: it would re-send the {method} request body"):
+        asyncio.run(_request_async(_redirect_once(seen, status), method, WRITE_OPTIONS[options]))
+    assert [(r.method, str(r.url)) for r in seen] == [(method, f"{BASE}/x/")]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_post_redirect_that_becomes_a_get_is_still_followed(status):
+    seen: list[httpx.Request] = []
+    assert _client(_redirect_once(seen, status)).request("POST", "/x/", body={"a": 1}, options=WRITE_OPTIONS["no retries"]) == {"ok": True}
+    assert [(r.method, str(r.url)) for r in seen] == [("POST", f"{BASE}/x/"), ("GET", f"{BASE}/moved/")]
+    assert seen[1].content == b""
+
+    seen.clear()
+    assert asyncio.run(_request_async(_redirect_once(seen, status), "POST", WRITE_OPTIONS["no retries"])) == {"ok": True}
+    assert [(r.method, str(r.url)) for r in seen] == [("POST", f"{BASE}/x/"), ("GET", f"{BASE}/moved/")]
+    assert seen[1].content == b""
+
+
 def test_redirect_off_the_origin_is_refused_so_the_keys_never_travel():
     seen: list[str] = []
 

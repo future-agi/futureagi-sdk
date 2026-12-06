@@ -137,6 +137,8 @@ const RETRY_ANY_METHOD = new Set([429]);
 const RETRY_IDEMPOTENT = new Set([408, 500, 502, 503, 504]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+// A write that a redirect would send again with its body is not followed (see followRedirect).
+const BODY_RESENDING_METHODS = new Set(["POST", "PATCH"]);
 const MAX_REDIRECTS = 5;
 
 /** Later layers replace earlier ones whatever the letter case: `x-workspace-id` set per call replaces the
@@ -170,14 +172,20 @@ const originOf = (url: string) => new URL(url).origin.toLowerCase();
 
 /** Where to follow a redirect, when its target is on the client's own origin. The credentials travel in
  * custom headers (`X-Api-Key`, `X-Secret-Key`) that fetch does not strip on a cross-origin redirect the way
- * it strips `Authorization`, so a redirect that leaves the origin is refused instead of followed. */
+ * it strips `Authorization`, so a redirect that leaves the origin is refused instead of followed. A redirect that
+ * would send a POST or PATCH again with its body (307/308, or 301/302 for a PATCH) is refused too: the first request
+ * may already have been applied, and an Idempotency-Key does not make a second send to another URL safe. */
 function followRedirect(baseUrl: string, from: string, status: number, location: string, method: string): { url: string; method: string } {
   const target = new URL(location, from).toString();
   if (originOf(target) !== originOf(baseUrl)) {
     throw new APIConnectionError(`${status} redirect to ${target} was not followed: it leaves ${baseUrl} and the API keys would go with it`);
   }
   const asGet = status === 303 || ((status === 301 || status === 302) && method === "POST"); // the way browsers re-issue these
-  return { url: target, method: asGet ? "GET" : method };
+  const next = asGet ? "GET" : method;
+  if (BODY_RESENDING_METHODS.has(next)) {
+    throw new APIConnectionError(`${status} redirect to ${target} was not followed: it would re-send the ${next} request body`);
+  }
+  return { url: target, method: next };
 }
 
 /** Release a response we will not read, so its connection is free for the next attempt. Not awaited:
