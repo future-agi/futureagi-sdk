@@ -2,12 +2,30 @@
 
 from __future__ import annotations
 
-from threading import Event, Thread, current_thread
+import asyncio
+from pathlib import Path
+from threading import Barrier, Event, Thread, current_thread
 
+import httpx
 import pytest
+import respx
 
 from fi.gateway._budget import BudgetManager
-from fi.gateway._exceptions import AgentCCError
+from fi.gateway._exceptions import (
+    APIConnectionError,
+    APITimeoutError,
+    AgentCCError,
+    AuthenticationError,
+    GuardrailWarning,
+    InternalServerError,
+    RateLimitError,
+)
+
+
+def _assert_no_holds(budget: BudgetManager, cap: float, user: str | None = None) -> None:
+    """No hold is left: none in the manager, and the remaining budget is the cap less settled spend."""
+    assert not budget._holds
+    assert budget.get_remaining_budget(user) == cap - budget.get_current_spend(user)
 
 
 @pytest.mark.parametrize("user", [None, "alice"], ids=["global-cap", "user-cap"])
@@ -299,3 +317,263 @@ def test_ten_thousand_cents_fill_a_100_cap_exactly(user: str | None) -> None:
         budget.reserve(0.01, user)
     if user is not None:
         assert budget.is_valid_user(user)
+
+
+@pytest.mark.parametrize("user", [None, "alice"], ids=["global-cap", "user-cap"])
+def test_twenty_workers_released_together_admit_exactly_five(user: str | None) -> None:
+    workers, cap, estimate = 20, 10.0, 2.0  # the cap holds exactly five estimates
+    budget = BudgetManager(max_budget=cap if user is None else None)
+    if user is not None:
+        budget.set_user_budget(user, cap)
+    start = Barrier(workers, timeout=10)
+    decided = Barrier(workers, timeout=10)
+    settled: list[float] = []
+    refused: list[AgentCCError] = []
+    errors: list[BaseException] = []
+
+    def run(worker: int) -> None:
+        try:
+            start.wait()
+            try:
+                hold = budget.reserve(estimate, user)
+            except AgentCCError as exc:
+                hold = None
+                refused.append(exc)
+            # No worker settles until every worker has been admitted or refused, so a charge
+            # below the estimate cannot free room for a sixth admission.
+            decided.wait()
+            if hold is not None:
+                actual = (worker % 5) * 0.5  # 0.0 to 2.0, never above the estimate
+                hold.settle(actual)
+                settled.append(actual)
+        except BaseException as exc:
+            errors.append(exc)
+            start.abort()
+            decided.abort()
+
+    threads = [Thread(name=f"worker-{i}", target=run, args=(i,), daemon=True) for i in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+        assert not thread.is_alive(), f"{thread.name} did not finish (possible budget deadlock)"
+    for exc in errors:
+        raise exc
+    assert len(settled) == 5
+    assert len(refused) == 15
+    prefix = "Budget exceeded" if user is None else "User budget exceeded for 'alice'"
+    assert all(str(exc).startswith(prefix) for exc in refused), refused
+    assert budget.get_current_spend(user) == sum(settled)
+    _assert_no_holds(budget, cap, user)
+    assert budget.get_remaining_budget(user) == cap - sum(settled)
+
+
+class _NotSent(Exception):
+    """The request was refused before it was sent, so nothing was charged."""
+
+
+class _UpstreamError(Exception):
+    """The request failed after it may have been charged."""
+
+
+def _send_with_hold(
+    budget: BudgetManager, estimate: float, outcome: float | BaseException, user: str | None = None
+) -> None:
+    """Reserve, then settle or release as the README recipe does. ``outcome`` is the
+    charge the request reports, or the exception it raises."""
+    hold = budget.reserve(estimate, user)
+    try:
+        if isinstance(outcome, BaseException):
+            raise outcome
+        charge = outcome
+    except _NotSent:
+        hold.release()
+        raise
+    except BaseException:  # charge unknown, including on interruption or cancellation
+        hold.settle(estimate)
+        raise
+    else:
+        hold.settle(charge)
+
+
+def test_mixed_settle_release_error_and_cancel_leave_no_hold() -> None:
+    cap, user_cap, estimate = 10.0, 6.0, 1.0
+    budget = BudgetManager(max_budget=cap)
+    budget.set_user_budget("alice", user_cap)
+    steps: list[tuple[float | BaseException, float]] = [
+        (0.5, 0.5),  # completed, settled at the reported charge
+        (_NotSent("refused before sending"), 0.0),  # released
+        (_UpstreamError("charge unknown"), estimate),  # settled at the estimate
+        (asyncio.CancelledError(), estimate),
+        (KeyboardInterrupt(), estimate),
+        (3.0, 3.0),  # a charge above the estimate is recorded in full
+    ]
+    expected = 0.0
+    for outcome, charged in steps:
+        if isinstance(outcome, BaseException):
+            with pytest.raises(type(outcome)):
+                _send_with_hold(budget, estimate, outcome, "alice")
+        else:
+            _send_with_hold(budget, estimate, outcome, "alice")
+        expected += charged
+        assert budget.get_current_spend() == budget.get_current_spend("alice") == expected, outcome
+        _assert_no_holds(budget, cap)
+        _assert_no_holds(budget, user_cap, "alice")
+
+    # alice is now over her cap; a refused reservation leaves no hold either.
+    with pytest.raises(AgentCCError, match="User budget exceeded for 'alice'"):
+        _send_with_hold(budget, estimate, 0.5, "alice")
+    assert budget.get_current_spend("alice") == expected == 6.5
+    _assert_no_holds(budget, cap)
+    _assert_no_holds(budget, user_cap, "alice")
+    assert budget.get_remaining_budget("alice") == -0.5
+    assert budget.get_remaining_budget() == 3.5
+
+
+def test_asyncio_tasks_leave_no_hold_after_success_release_error_and_cancel() -> None:
+    cap, estimate, tasks_started = 10.0, 1.0, 14  # ten estimates fit; four tasks are refused
+    budget = BudgetManager(max_budget=cap)
+    settled: list[float] = []
+
+    async def scenario():
+        go, all_decided = asyncio.Event(), asyncio.Event()
+        admitted: list[asyncio.Task] = []
+        refused: list[AgentCCError] = []
+
+        def decided() -> None:
+            if len(admitted) + len(refused) == tasks_started:
+                all_decided.set()
+
+        async def request() -> str:
+            try:
+                hold = budget.reserve(estimate)
+            except AgentCCError as exc:
+                refused.append(exc)
+                decided()
+                return "refused"
+            # Behaviour follows admission order, not creation order.
+            kind = ("ok", "not-sent", "error", "cancel")[len(admitted) % 4]
+            admitted.append(asyncio.current_task())
+            decided()
+            try:
+                await go.wait()  # in flight, holding the estimate
+                if kind == "not-sent":
+                    raise _NotSent("refused before sending")
+                if kind == "error":
+                    raise _UpstreamError("charge unknown")
+            except _NotSent:
+                hold.release()
+                raise
+            except BaseException:  # charge unknown, including cancellation
+                hold.settle(estimate)
+                settled.append(estimate)
+                raise
+            else:
+                hold.settle(0.5)
+                settled.append(0.5)
+                return kind
+
+        tasks = [asyncio.ensure_future(request()) for _ in range(tasks_started)]
+        await asyncio.wait_for(all_decided.wait(), timeout=10)
+        assert len(admitted) == 10 and len(refused) == 4
+        assert all(str(exc).startswith("Budget exceeded") for exc in refused), refused
+        assert budget.get_remaining_budget() == 0.0
+        cancelled = admitted[3::4]  # every task in the "cancel" slot, while it is in flight
+        for task in cancelled:
+            task.cancel()
+        go.set()
+        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=10)
+        return admitted, dict(zip(tasks, results))
+
+    admitted, outcomes = asyncio.run(scenario())
+    expected_types = {"ok": str, "not-sent": _NotSent, "error": _UpstreamError, "cancel": asyncio.CancelledError}
+    for slot, task in enumerate(admitted):
+        kind = ("ok", "not-sent", "error", "cancel")[slot % 4]
+        assert isinstance(outcomes[task], expected_types[kind]), (slot, outcomes[task])
+    assert sorted(result for result in outcomes.values() if isinstance(result, str)) == ["ok"] * 3 + ["refused"] * 4
+    # Slots 0, 4, 8 settle 0.5; slots 2, 6 (error) and 3, 7 (cancelled) settle the estimate; 1, 5, 9 release.
+    assert sum(settled) == 5.5
+    assert budget.get_current_spend() == sum(settled)
+    _assert_no_holds(budget, cap)
+    budget.reserve(cap - sum(settled)).release()  # the released and settled holds really gave room back
+
+
+_README = Path(__file__).resolve().parents[2] / "README.md"
+_COMPLETION = {
+    "id": "chatcmpl-budget",
+    "object": "chat.completion",
+    "created": 1709000000,
+    "model": "gpt-4o-mini",
+    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hello!"}, "finish_reason": "stop"}],
+    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+}
+_GATEWAY_HEADERS = {"x-agentcc-request-id": "req-budget", "x-agentcc-provider": "openai"}
+
+
+def _readme_budget_recipe() -> str:
+    text = _README.read_text(encoding="utf-8")
+    heading = text.find("#### Budgeting for concurrent requests")
+    assert heading >= 0, "README budget section not found"
+    start = text.find("```python\n", heading)
+    end = text.find("\n```", start + 1)
+    assert 0 <= start < end, "README budget recipe not found"
+    assert "\n#" not in text[heading + 1 : start], "README budget recipe is not in the budget section"
+    return text[start + len("```python\n") : end + 1]
+
+
+@pytest.mark.parametrize(
+    ("effect", "raised", "charged"),
+    [
+        ((200, _COMPLETION, {**_GATEWAY_HEADERS, "x-agentcc-cost": "0.03"}), None, 0.03),
+        ((200, _COMPLETION, _GATEWAY_HEADERS), None, "estimate"),
+        ((200, _COMPLETION, {**_GATEWAY_HEADERS, "x-agentcc-cost": "n/a"}), None, "estimate"),
+        (
+            (
+                246,
+                {**_COMPLETION, "error": {"message": "Sensitive content detected"}},
+                {**_GATEWAY_HEADERS, "x-agentcc-cost": "0.02", "x-agentcc-guardrail-action": "warn"},
+            ),
+            GuardrailWarning,
+            0.02,
+        ),
+        (httpx.ReadTimeout, APITimeoutError, "estimate"),
+        (httpx.ConnectError, APIConnectionError, 0.0),
+        ((401, {"error": {"message": "Invalid key"}}, {}), AuthenticationError, 0.0),
+        ((429, {"error": {"message": "Rate limited"}}, {}), RateLimitError, 0.0),
+        ((500, {"error": {"message": "Internal error"}}, {}), InternalServerError, "estimate"),
+    ],
+    ids=[
+        "reported-cost",
+        "missing-cost",
+        "malformed-cost",
+        "guardrail-warning",
+        "timeout",
+        "connect-error",
+        "unauthorized",
+        "rate-limited",
+        "server-error",
+    ],
+)
+def test_readme_budget_recipe_settles_or_releases(monkeypatch, effect, raised, charged) -> None:
+    monkeypatch.setenv("FI_GATEWAY_API_KEY", "sk-test")
+    monkeypatch.setenv("FI_GATEWAY_URL", "https://gateway.test")
+    recipe = compile(_readme_budget_recipe(), str(_README), "exec")
+    namespace: dict = {"__name__": "readme_budget_recipe"}
+    with respx.mock:
+        route = respx.post("https://gateway.test/v1/chat/completions")
+        if isinstance(effect, tuple):
+            status, body, headers = effect
+            route.respond(status, json=body, headers=headers)
+        else:
+            route.mock(side_effect=effect)  # raised by the transport, as a network failure would be
+        if raised is None:
+            exec(recipe, namespace)
+        else:
+            with pytest.raises(raised) as excinfo:
+                exec(recipe, namespace)
+            assert type(excinfo.value) is raised
+        assert route.call_count == 1  # one attempt per reservation; respx resets the count on exit
+    budget = namespace["budget"]
+    expected = namespace["estimate"] if charged == "estimate" else charged
+    assert budget.get_current_spend() == expected
+    _assert_no_holds(budget, budget.max_budget)
