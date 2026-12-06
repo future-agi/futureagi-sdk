@@ -104,7 +104,8 @@ await client.request('GET', '/some/new/endpoint/', { query: { page: 1 } });     
 ```
 
 Errors are typed (`platform.NotFoundError`, `platform.BadRequestError`, ...) and carry the backend's `type`,
-`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Extend the client by
+`code` and `detail`; 429 and 5xx are retried only for calls that are safe to repeat (a POST or PATCH answered 429
+is retried only by methods whose idempotency key the server deduplicates). Extend the client by
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
 

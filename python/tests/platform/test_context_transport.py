@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import warnings
 
 import httpx
 import pytest
@@ -13,9 +14,11 @@ from fi.platform import (
     ApiKeyAuth,
     AsyncClient,
     AuthenticationError,
+    BetaWarning,
     Client,
     ContextAuth,
     PermissionDeniedError,
+    RateLimitError,
     RequestOptions,
 )
 from fi.platform._transport import NOT_GIVEN, operation_options
@@ -169,15 +172,44 @@ def test_denials_do_not_retry_or_reresolve_even_for_downloads(factory, status, c
     asyncio.run(run())
 
 
-def test_retry_retains_caller_operation_and_lease(factory):
+def test_retry_retains_the_lease(factory):
     async def run():
         seen = []
         client = factory(lambda r: seen.append(r) or (httpx.Response(429, headers={"retry-after": "0"}) if len(seen) == 1 else response({})), auth=ContextAuth(TOKEN))
-        await call(client, "POST", "/model-hub/skills/contexts/bindings/b/receipts/", body={"event_id": "event"},
-                   options=RequestOptions(resolution_id="lease", idempotency_key="original-key"))
+        await call(client, path=MANIFEST, options=RequestOptions(resolution_id="lease"))
+        assert len(seen) == 2
+        assert all(r.headers["x-context-resolution"] == "lease" for r in seen)
+
+    asyncio.run(run())
+
+
+def test_a_write_with_a_caller_key_is_not_replayed_on_429(factory):
+    """The caller's own Idempotency-Key does not make a 429 safe to retry: the endpoint may ignore it."""
+    async def run():
+        seen = []
+        client = factory(lambda r: seen.append(r) or httpx.Response(429, headers={"retry-after": "0"}), auth=ContextAuth(TOKEN))
+        with pytest.raises(RateLimitError):
+            await call(client, "POST", "/model-hub/skills/contexts/bindings/b/receipts/", body={"event_id": "event"},
+                       options=RequestOptions(resolution_id="lease", idempotency_key="original-key"))
+        assert len(seen) == 1
+
+    asyncio.run(run())
+
+
+def test_keyed_operation_replays_its_key_on_429(factory):
+    """context_credentials.issue declares an Idempotency-Key the server dedupes, so a 429 is retried with that key."""
+    async def run():
+        seen = []
+        client = factory(lambda r: seen.append(r) or (httpx.Response(429, headers={"retry-after": "0"}) if len(seen) == 1 else response({})), auth=ContextAuth(TOKEN))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", BetaWarning)
+            result = client.context_credentials.issue(purpose="consume", grants=[], binding_ids=[], expires_at="2026-11-07T01:15:00Z",
+                                                      idempotency_key="original-key", options=RequestOptions(max_retries=2))
+            if inspect.isawaitable(result):
+                await result
         assert len(seen) == 2
         assert seen[0].content == seen[1].content
-        assert all(r.headers["idempotency-key"] == "original-key" and r.headers["x-context-resolution"] == "lease" for r in seen)
+        assert all(r.headers["idempotency-key"] == "original-key" for r in seen)
 
     asyncio.run(run())
 
