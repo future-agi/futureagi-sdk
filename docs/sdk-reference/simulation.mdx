@@ -600,6 +600,7 @@ client.simulation.environments.run(
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    max_credits: int | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -619,6 +620,7 @@ export interface SimulationEnvironmentsRunParams {
   agent_version_id?: string | null;
   environment_version_id?: string | null;
   suite_version_id?: string | null;
+  max_credits?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -639,6 +641,7 @@ export interface SimulationEnvironmentsRunParams {
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
+<ParamField body="max_credits" type="integer" optional />
 
 #### Returns
 
@@ -676,6 +679,7 @@ client.simulation.environments.run_plan(
     scenario_keys: str | None | NotGiven = NOT_GIVEN,
     exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN,
     split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN,
+    trials: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.HarnessRunPlan
@@ -694,6 +698,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
+  trials?: number | null;
 }
 ```
 
@@ -716,6 +721,7 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="split" type="string" optional enum={["train", "test"]}>
   The split of the locked version the run would run; absent previews the scenarios selected.
 </ParamField>
+<ParamField query="trials" type="integer" optional />
 
 #### Returns
 
@@ -6001,6 +6007,7 @@ client.simulation.executions.rerun_calls(
     call_execution_ids: list[str] | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
     unfinished_only: bool | None | NotGiven = NOT_GIVEN,
+    max_credits: int | None | NotGiven = NOT_GIVEN,
     environment_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -6016,6 +6023,7 @@ export interface SimulationExecutionsRerunCallsParams {
   call_execution_ids?: Array<string> | null;
   select_all?: boolean | null;
   unfinished_only?: boolean | null;
+  max_credits?: number | null;
   environment_values?: Record<string, unknown> | null;
 }
 ```
@@ -6031,6 +6039,7 @@ export interface SimulationExecutionsRerunCallsParams {
 <ParamField body="call_execution_ids" type="string[]" optional />
 <ParamField body="select_all" type="boolean" optional />
 <ParamField body="unfinished_only" type="boolean" optional />
+<ParamField body="max_credits" type="integer" optional />
 <ParamField body="environment_values" type="object" optional />
 
 #### Returns
@@ -8848,6 +8857,7 @@ client.simulation.tests.run(
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     simulator_id: str | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
+    max_credits: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -8861,6 +8871,7 @@ export interface SimulationTestsRunParams {
   scenario_ids?: Array<string> | null;
   simulator_id?: string | null;
   select_all?: boolean | null;
+  max_credits?: number | null;
 }
 ```
 
@@ -8874,6 +8885,7 @@ export interface SimulationTestsRunParams {
 <ParamField body="scenario_ids" type="string[]" optional />
 <ParamField body="simulator_id" type="string" optional />
 <ParamField body="select_all" type="boolean" optional />
+<ParamField body="max_credits" type="integer" optional />
 
 #### Returns
 

@@ -220,7 +220,7 @@ export interface AgentsScansCreateParams {
 
 export interface AgentsVersionsChangeParams {
   /** Kind */
-  kind: "sync" | "upload" | "credentials" | "manual" | "move";
+  kind: "sync" | "upload" | "credentials" | "manual" | "skills" | "move";
   /** Archive artifact id */
   archive_artifact_id?: string | null;
   /** Prompt */
@@ -233,6 +233,9 @@ export interface AgentsVersionsChangeParams {
   /** Secret values */
   secret_values?: Record<string, unknown> | null;
   remove_names?: Array<string> | null;
+  files?: Array<Record<string, unknown>> | null;
+  attach?: Array<Record<string, unknown>> | null;
+  detach?: Array<string> | null;
 }
 
 export interface AgentsVersionsCompatibilityParams {
@@ -1619,6 +1622,8 @@ export interface SimulationEnvironmentsRunParams {
   environment_version_id?: string | null;
   /** Suite version id */
   suite_version_id?: string | null;
+  /** Max credits */
+  max_credits?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -1633,6 +1638,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
+  trials?: number | null;
 }
 
 export interface SimulationEnvironmentsSetAgentPolicyParams {
@@ -2092,6 +2098,8 @@ export interface SimulationExecutionsRerunCallsParams {
   select_all?: boolean | null;
   /** Unfinished only */
   unfinished_only?: boolean | null;
+  /** Max credits */
+  max_credits?: number | null;
   /** Environment values */
   environment_values?: Record<string, unknown> | null;
 }
@@ -2617,6 +2625,8 @@ export interface SimulationTestsRunParams {
   simulator_id?: string | null;
   /** Select all */
   select_all?: boolean | null;
+  /** Max credits */
+  max_credits?: number | null;
 }
 
 export interface SkillConsumptionCheckAccessParams {
@@ -2713,6 +2723,8 @@ export interface SkillsSetLabelParams {
   evidence_run_id?: string | null;
   /** Note */
   note?: string | null;
+  /** Require note without evidence */
+  require_note_without_evidence?: boolean | null;
 }
 
 export interface SkillsUpdateTagsParams {
@@ -3753,7 +3765,7 @@ export class AgentsVersionsResource extends Resource {
    * POST /simulate/agent-definitions/{agent_id}/versions/change/
    */
   change(agentId: string, params: AgentsVersionsChangeParams, options?: RequestOptions): Promise<models.AgentVersionChangeResponse> {
-    return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, provider: params.provider, assistant_id: params.assistant_id, secret_values: params.secret_values, remove_names: params.remove_names } }, options);
+    return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, provider: params.provider, assistant_id: params.assistant_id, secret_values: params.secret_values, remove_names: params.remove_names, files: params.files, attach: params.attach, detach: params.detach } }, options);
   }
 
   /**
@@ -4641,7 +4653,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/run/
    */
   run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse> {
-    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, max_credits: params.max_credits } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -4650,7 +4662,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * GET /simulate/api/harness-environments/{id}/run-plan/
    */
   runPlan(id: string, params: SimulationEnvironmentsRunPlanParams = {}, options?: RequestOptions): Promise<models.HarnessRunPlan> {
-    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys, exclude_scenario_keys: params.exclude_scenario_keys, split: params.split } }, options);
+    return this._t.call<models.HarnessRunPlan>(ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, { path: { id: id }, query: { agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, scenario_keys: params.scenario_keys, exclude_scenario_keys: params.exclude_scenario_keys, split: params.split, trials: params.trials } }, options);
   }
 
   /**
@@ -4827,7 +4839,7 @@ export class SimulationExecutionsResource extends Resource {
    * POST /simulate/test-executions/{test_execution_id}/rerun-calls/
    */
   rerunCalls(testExecutionId: string, params: SimulationExecutionsRerunCallsParams, options?: RequestOptions): Promise<models.RerunCallsResponse> {
-    return this._t.call<models.RerunCallsResponse>(ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, { path: { test_execution_id: testExecutionId }, query: {}, body: { rerun_type: params.rerun_type, call_execution_ids: params.call_execution_ids, select_all: params.select_all, unfinished_only: params.unfinished_only, environment_values: params.environment_values } }, options);
+    return this._t.call<models.RerunCallsResponse>(ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, { path: { test_execution_id: testExecutionId }, query: {}, body: { rerun_type: params.rerun_type, call_execution_ids: params.call_execution_ids, select_all: params.select_all, unfinished_only: params.unfinished_only, max_credits: params.max_credits, environment_values: params.environment_values } }, options);
   }
 
   /**
@@ -5160,7 +5172,7 @@ export class SimulationTestsResource extends Resource {
    * POST /simulate/run-tests/{run_test_id}/execute/
    */
   run(runTestId: string, params: SimulationTestsRunParams = {}, options?: RequestOptions): Promise<models.RunTestExecutionResponse> {
-    return this._t.call<models.RunTestExecutionResponse>(ops.OP_SIMULATION_TESTS_RUN, { path: { run_test_id: runTestId }, query: {}, body: { scenario_ids: params.scenario_ids, simulator_id: params.simulator_id, select_all: params.select_all } }, options);
+    return this._t.call<models.RunTestExecutionResponse>(ops.OP_SIMULATION_TESTS_RUN, { path: { run_test_id: runTestId }, query: {}, body: { scenario_ids: params.scenario_ids, simulator_id: params.simulator_id, select_all: params.select_all, max_credits: params.max_credits } }, options);
   }
 }
 
@@ -6432,7 +6444,7 @@ Both resource kinds share this read and the caller's workspace scope.
    * PUT /model-hub/skills/{skill_id}/labels/{label}/
    */
   setLabel(skillId: string, label: string, params: SkillsSetLabelParams, options?: RequestOptions): Promise<models.SkillsHubLabelOut> {
-    return this._t.call<models.SkillsHubLabelOut>(ops.OP_SKILLS_SET_LABEL, { path: { skill_id: skillId, label: label }, query: {}, body: { version: params.version, expected_release_revision: params.expected_release_revision, expected_version: params.expected_version, expected_digest: params.expected_digest, evidence_run_id: params.evidence_run_id, note: params.note } }, options);
+    return this._t.call<models.SkillsHubLabelOut>(ops.OP_SKILLS_SET_LABEL, { path: { skill_id: skillId, label: label }, query: {}, body: { version: params.version, expected_release_revision: params.expected_release_revision, expected_version: params.expected_version, expected_digest: params.expected_digest, evidence_run_id: params.evidence_run_id, note: params.note, require_note_without_evidence: params.require_note_without_evidence } }, options);
   }
 
   /**

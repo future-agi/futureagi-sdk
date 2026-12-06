@@ -1003,14 +1003,14 @@ class AgentsVersionsResource(Resource):
     code: AgentsVersionsCodeResource
     _children: Dict[str, type] = {'code': AgentsVersionsCodeResource}
 
-    def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
+    def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
 
         POST /simulate/agent-definitions/{agent_id}/versions/change/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
+        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
     def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
@@ -1946,24 +1946,24 @@ class SimulationEnvironmentsResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, 'trials': trials, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -2139,14 +2139,14 @@ class SimulationExecutionsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_EXECUTIONS_RELIABILITY, path=path, query=query, body=body, model=models.Reliability, options=options)
 
-    def rerun_calls(self, test_execution_id: str, *, rerun_type: Literal['eval_only', 'call_and_eval'], call_execution_ids: List[str] | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, unfinished_only: bool | None | NotGiven = NOT_GIVEN, environment_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RerunCallsResponse:
+    def rerun_calls(self, test_execution_id: str, *, rerun_type: Literal['eval_only', 'call_and_eval'], call_execution_ids: List[str] | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, unfinished_only: bool | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, environment_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RerunCallsResponse:
         """Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only).
 
         POST /simulate/test-executions/{test_execution_id}/rerun-calls/
         """
         path = {'test_execution_id': test_execution_id}
         query = {**(extra_query or {})}
-        body = {'rerun_type': rerun_type, 'call_execution_ids': call_execution_ids, 'select_all': select_all, 'unfinished_only': unfinished_only, 'environment_values': environment_values, **(extra_body or {})}
+        body = {'rerun_type': rerun_type, 'call_execution_ids': call_execution_ids, 'select_all': select_all, 'unfinished_only': unfinished_only, 'max_credits': max_credits, 'environment_values': environment_values, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, path=path, query=query, body=body, model=models.RerunCallsResponse, options=options)
 
     def run_analytics(self, test_execution_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunAnalyticsV3Response:
@@ -2500,14 +2500,14 @@ class SimulationTestsResource(Resource):
         query = {'limit': limit, 'status': status, 'search': search, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SIMULATION_TESTS_LIST_EXECUTIONS, path=path, query=query, model=models.TestExecutionItemResponse, options=options)
 
-    def run(self, run_test_id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, simulator_id: str | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunTestExecutionResponse:
+    def run(self, run_test_id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, simulator_id: str | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunTestExecutionResponse:
         """Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
 
         POST /simulate/run-tests/{run_test_id}/execute/
         """
         path = {'run_test_id': run_test_id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'simulator_id': simulator_id, 'select_all': select_all, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'simulator_id': simulator_id, 'select_all': select_all, 'max_credits': max_credits, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_TESTS_RUN, path=path, query=query, body=body, model=models.RunTestExecutionResponse, options=options)
 
 
@@ -3810,14 +3810,14 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_RESOLVE, path=path, query=query, body=body, model=models.SkillsHubManifest, options=options)
 
-    def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
+    def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, require_note_without_evidence: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
         """
 
         PUT /model-hub/skills/{skill_id}/labels/{label}/
         """
         path = {'skill_id': skill_id, 'label': label}
         query = {**(extra_query or {})}
-        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, **(extra_body or {})}
+        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return self._t.call(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
 
     def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:
@@ -4974,14 +4974,14 @@ class AsyncAgentsVersionsResource(Resource):
     code: AsyncAgentsVersionsCodeResource
     _children: Dict[str, type] = {'code': AsyncAgentsVersionsCodeResource}
 
-    async def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
+    async def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
 
         POST /simulate/agent-definitions/{agent_id}/versions/change/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, **(extra_body or {})}
+        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
     async def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
@@ -5917,24 +5917,24 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
-    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
+    async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
 
         GET /simulate/api/harness-environments/{id}/run-plan/
         """
         path = {'id': id}
-        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, **(extra_query or {})}
+        query = {'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'scenario_keys': scenario_keys, 'exclude_scenario_keys': exclude_scenario_keys, 'split': split, 'trials': trials, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN_PLAN, path=path, query=query, body=body, model=models.HarnessRunPlan, options=options)
 
@@ -6110,14 +6110,14 @@ class AsyncSimulationExecutionsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_EXECUTIONS_RELIABILITY, path=path, query=query, body=body, model=models.Reliability, options=options)
 
-    async def rerun_calls(self, test_execution_id: str, *, rerun_type: Literal['eval_only', 'call_and_eval'], call_execution_ids: List[str] | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, unfinished_only: bool | None | NotGiven = NOT_GIVEN, environment_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RerunCallsResponse:
+    async def rerun_calls(self, test_execution_id: str, *, rerun_type: Literal['eval_only', 'call_and_eval'], call_execution_ids: List[str] | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, unfinished_only: bool | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, environment_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RerunCallsResponse:
         """Re-run chosen calls of a finished run (rerun_type call_and_eval, call_execution_ids) as a new attempt of the same run, or re-grade them (eval_only).
 
         POST /simulate/test-executions/{test_execution_id}/rerun-calls/
         """
         path = {'test_execution_id': test_execution_id}
         query = {**(extra_query or {})}
-        body = {'rerun_type': rerun_type, 'call_execution_ids': call_execution_ids, 'select_all': select_all, 'unfinished_only': unfinished_only, 'environment_values': environment_values, **(extra_body or {})}
+        body = {'rerun_type': rerun_type, 'call_execution_ids': call_execution_ids, 'select_all': select_all, 'unfinished_only': unfinished_only, 'max_credits': max_credits, 'environment_values': environment_values, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_EXECUTIONS_RERUN_CALLS, path=path, query=query, body=body, model=models.RerunCallsResponse, options=options)
 
     async def run_analytics(self, test_execution_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunAnalyticsV3Response:
@@ -6471,14 +6471,14 @@ class AsyncSimulationTestsResource(Resource):
         query = {'limit': limit, 'status': status, 'search': search, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SIMULATION_TESTS_LIST_EXECUTIONS, path=path, query=query, model=models.TestExecutionItemResponse, options=options)
 
-    async def run(self, run_test_id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, simulator_id: str | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunTestExecutionResponse:
+    async def run(self, run_test_id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, simulator_id: str | None | NotGiven = NOT_GIVEN, select_all: bool | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RunTestExecutionResponse:
         """Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll simulation.executions.get with the returned execution_id, then read simulation.executions.analytics.
 
         POST /simulate/run-tests/{run_test_id}/execute/
         """
         path = {'run_test_id': run_test_id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'simulator_id': simulator_id, 'select_all': select_all, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'simulator_id': simulator_id, 'select_all': select_all, 'max_credits': max_credits, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_TESTS_RUN, path=path, query=query, body=body, model=models.RunTestExecutionResponse, options=options)
 
 
@@ -7781,14 +7781,14 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_RESOLVE, path=path, query=query, body=body, model=models.SkillsHubManifest, options=options)
 
-    async def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
+    async def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, require_note_without_evidence: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
         """
 
         PUT /model-hub/skills/{skill_id}/labels/{label}/
         """
         path = {'skill_id': skill_id, 'label': label}
         query = {**(extra_query or {})}
-        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, **(extra_body or {})}
+        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
 
     async def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:

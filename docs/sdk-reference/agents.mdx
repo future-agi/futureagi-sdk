@@ -958,7 +958,7 @@ const result = await client.agents.versions.change("your-agent-id", { kind: "syn
 client.agents.versions.change(
     agent_id: str,
     *,
-    kind: Literal['sync', 'upload', 'credentials', 'manual', 'move'],
+    kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'],
     archive_artifact_id: str | None | NotGiven = NOT_GIVEN,
     prompt: str | None | NotGiven = NOT_GIVEN,
     settings: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -966,6 +966,9 @@ client.agents.versions.change(
     assistant_id: str | None | NotGiven = NOT_GIVEN,
     secret_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     remove_names: list[str] | None | NotGiven = NOT_GIVEN,
+    files: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    attach: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    detach: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -976,7 +979,7 @@ client.agents.versions.change(
 client.agents.versions.change(agentId: string, params: AgentsVersionsChangeParams, options?: RequestOptions): Promise<models.AgentVersionChangeResponse>
 
 export interface AgentsVersionsChangeParams {
-  kind: "sync" | "upload" | "credentials" | "manual" | "move";
+  kind: "sync" | "upload" | "credentials" | "manual" | "skills" | "move";
   archive_artifact_id?: string | null;
   prompt?: string | null;
   settings?: Record<string, unknown> | null;
@@ -984,6 +987,9 @@ export interface AgentsVersionsChangeParams {
   assistant_id?: string | null;
   secret_values?: Record<string, unknown> | null;
   remove_names?: Array<string> | null;
+  files?: Array<Record<string, unknown>> | null;
+  attach?: Array<Record<string, unknown>> | null;
+  detach?: Array<string> | null;
 }
 ```
 
@@ -994,7 +1000,7 @@ export interface AgentsVersionsChangeParams {
 <ParamField path="agent_id" type="string" required>
   Positional argument `agent_id`.
 </ParamField>
-<ParamField body="kind" type="string" required enum={["sync", "upload", "credentials", "manual", "move"]} />
+<ParamField body="kind" type="string" required enum={["sync", "upload", "credentials", "manual", "skills", "move"]} />
 <ParamField body="archive_artifact_id" type="string" optional />
 <ParamField body="prompt" type="string" optional />
 <ParamField body="settings" type="object" optional />
@@ -1002,6 +1008,9 @@ export interface AgentsVersionsChangeParams {
 <ParamField body="assistant_id" type="string" optional />
 <ParamField body="secret_values" type="object" optional />
 <ParamField body="remove_names" type="string[]" optional />
+<ParamField body="files" type="object[]" optional />
+<ParamField body="attach" type="object[]" optional />
+<ParamField body="detach" type="string[]" optional />
 
 #### Returns
 
