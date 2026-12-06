@@ -143,6 +143,7 @@ export interface AgentDefinitionDetailResponse {
   livekit_agent_name?: unknown | null;
   livekit_config_json?: unknown | null;
   livekit_max_concurrency?: unknown | null;
+  epoch_constraints?: AgentEpochConstraints | null;
   versions?: unknown[] | null;
   active_version?: unknown | null;
   version_count?: number | null;
@@ -158,6 +159,7 @@ export interface AgentDefinitionDetailResponse {
   found_check?: AgentFoundCheck | null;
   source_checked_at?: string | null;
   source_check_interval_seconds?: number | null;
+  must_pass_summary?: AgentMustPassSummary | null;
 }
 
 export interface AgentDefinitionEditResponse {
@@ -226,6 +228,7 @@ export interface AgentDefinitionResponse {
   livekit_agent_name?: unknown | null;
   livekit_config_json?: unknown | null;
   livekit_max_concurrency?: unknown | null;
+  epoch_constraints?: AgentEpochConstraints | null;
 }
 
 export interface AgentEpochConstraints {
@@ -882,6 +885,17 @@ export interface AgentFoundCheck {
 
 export interface AgentFoundCheckResponse {
   found_checked_at?: string | null;
+}
+
+export interface AgentMustPassEnvironment {
+  id?: string | null;
+  name?: string | null;
+  count?: number | null;
+}
+
+export interface AgentMustPassSummary {
+  total?: number | null;
+  environments?: Array<AgentMustPassEnvironment | null> | null;
 }
 
 export interface AgentRunsResponse {
@@ -6675,6 +6689,17 @@ export interface SkillsHubLabelOut {
 export interface SkillsHubLabelSummary {
   name?: string | null;
   version?: number | null;
+}
+
+export interface SkillsHubLimits {
+  max_tags?: number | null;
+  max_files?: number | null;
+  max_file_bytes?: number | null;
+  max_version_bytes?: number | null;
+  max_zip_bytes?: number | null;
+  max_unzipped_bytes?: number | null;
+  max_import_skills?: number | null;
+  max_loose_files?: number | null;
 }
 
 export interface SkillsHubManifest {

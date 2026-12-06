@@ -669,6 +669,7 @@ client.agents.update(
     livekit_agent_name: str | None | NotGiven = NOT_GIVEN,
     livekit_config_json: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN,
+    epoch_constraints: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -708,6 +709,7 @@ export interface AgentsUpdateParams {
   livekit_agent_name?: string | null;
   livekit_config_json?: Record<string, unknown> | null;
   livekit_max_concurrency?: number | null;
+  epoch_constraints?: Record<string, unknown> | null;
 }
 ```
 
@@ -747,6 +749,7 @@ export interface AgentsUpdateParams {
 <ParamField body="livekit_agent_name" type="string" optional />
 <ParamField body="livekit_config_json" type="object" optional />
 <ParamField body="livekit_max_concurrency" type="integer" optional />
+<ParamField body="epoch_constraints" type="object" optional />
 
 #### Returns
 

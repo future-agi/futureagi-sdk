@@ -174,6 +174,7 @@ class AgentDefinitionDetailResponse(_Model):
     livekit_agent_name: Optional[Any] = Field(default=None)
     livekit_config_json: Optional[Any] = Field(default=None)
     livekit_max_concurrency: Optional[Any] = Field(default=None)
+    epoch_constraints: Optional[AgentEpochConstraints] = Field(default=None)
     versions: Optional[List[Any]] = Field(default=None)
     active_version: Optional[Any] = Field(default=None)
     version_count: Optional[int] = Field(default=None)
@@ -189,6 +190,7 @@ class AgentDefinitionDetailResponse(_Model):
     found_check: Optional[AgentFoundCheck] = Field(default=None)
     source_checked_at: Optional[str] = Field(default=None)
     source_check_interval_seconds: Optional[int] = Field(default=None)
+    must_pass_summary: Optional[AgentMustPassSummary] = Field(default=None)
 
 
 class AgentDefinitionEditResponse(_Model):
@@ -257,6 +259,7 @@ class AgentDefinitionResponse(_Model):
     livekit_agent_name: Optional[Any] = Field(default=None)
     livekit_config_json: Optional[Any] = Field(default=None)
     livekit_max_concurrency: Optional[Any] = Field(default=None)
+    epoch_constraints: Optional[AgentEpochConstraints] = Field(default=None)
 
 
 class AgentEpochConstraints(_Model):
@@ -978,6 +981,17 @@ class AgentFoundCheck(_Model):
 
 class AgentFoundCheckResponse(_Model):
     found_checked_at: Optional[str] = Field(default=None)
+
+
+class AgentMustPassEnvironment(_Model):
+    id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    count: Optional[int] = Field(default=None)
+
+
+class AgentMustPassSummary(_Model):
+    total: Optional[int] = Field(default=None)
+    environments: Optional[List[Optional[AgentMustPassEnvironment]]] = Field(default=None)
 
 
 class AgentRunsResponse(_Model):
@@ -7285,6 +7299,18 @@ class SkillsHubLabelSummary(_Model):
     version: Optional[int] = Field(default=None)
 
 
+class SkillsHubLimits(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['max_file_bytes', 'max_files', 'max_import_skills', 'max_loose_files', 'max_tags', 'max_unzipped_bytes', 'max_version_bytes', 'max_zip_bytes'])
+    max_tags: Optional[int] = Field(default=None)
+    max_files: Optional[int] = Field(default=None)
+    max_file_bytes: Optional[int] = Field(default=None)
+    max_version_bytes: Optional[int] = Field(default=None)
+    max_zip_bytes: Optional[int] = Field(default=None)
+    max_unzipped_bytes: Optional[int] = Field(default=None)
+    max_import_skills: Optional[int] = Field(default=None)
+    max_loose_files: Optional[int] = Field(default=None)
+
+
 class SkillsHubManifest(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'description', 'digest', 'file_count', 'file_offset', 'files', 'name', 'skill_id', 'version', 'version_id'])
     skill_id: Optional[str] = Field(default=None)
@@ -8254,6 +8280,8 @@ AgentFixVerifyChangeSpec.model_rebuild()
 AgentFlowGraph.model_rebuild()
 AgentFoundCheck.model_rebuild()
 AgentFoundCheckResponse.model_rebuild()
+AgentMustPassEnvironment.model_rebuild()
+AgentMustPassSummary.model_rebuild()
 AgentRunsResponse.model_rebuild()
 AgentScanError.model_rebuild()
 AgentScanFailure.model_rebuild()
@@ -8838,6 +8866,7 @@ SkillsHubEvidenceCurrentness.model_rebuild()
 SkillsHubFileChunk.model_rebuild()
 SkillsHubLabelOut.model_rebuild()
 SkillsHubLabelSummary.model_rebuild()
+SkillsHubLimits.model_rebuild()
 SkillsHubManifest.model_rebuild()
 SkillsHubManifestFile.model_rebuild()
 SkillsHubPushResult.model_rebuild()
@@ -9001,6 +9030,8 @@ __all__ = [
     'AgentFlowGraph',
     'AgentFoundCheck',
     'AgentFoundCheckResponse',
+    'AgentMustPassEnvironment',
+    'AgentMustPassSummary',
     'AgentRunsResponse',
     'AgentScanError',
     'AgentScanFailure',
@@ -9585,6 +9616,7 @@ __all__ = [
     'SkillsHubFileChunk',
     'SkillsHubLabelOut',
     'SkillsHubLabelSummary',
+    'SkillsHubLimits',
     'SkillsHubManifest',
     'SkillsHubManifestFile',
     'SkillsHubPushResult',

@@ -1,6 +1,6 @@
 ---
 title: "Skills"
-description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.publish, skills.read_file, skills.resolve and 3 more."
+description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.limits, skills.list, skills.list_versions, skills.publish, skills.read_file and 4 more."
 ---
 
 `client.skills` on `fi.Client` (Python) and `client.skills` on `Client` from `@future-agi/sdk` (TypeScript). The models these methods return are on [Skills response models](/docs/sdk/reference/skills-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -12,6 +12,7 @@ description: "Reference for client.skills in the Future AGI Python and TypeScrip
 | Method | Description |
 |---|---|
 | [`skills.latest_load`](#skillslatest_load) | A recorded load is client-reported delivery, never proof of skill use. |
+| [`skills.limits`](#skillslimits) |  |
 | [`skills.list`](#skillslist) |  |
 | [`skills.list_versions`](#skillslist_versions) |  |
 | [`skills.publish`](#skillspublish) |  |
@@ -87,6 +88,48 @@ export interface SkillsLatestLoadParams {
 #### Returns
 
 TypeScript returns `unknown` by default because parsing is tolerant. Pass `{ strictResponse: true }` as the per-call options to validate the response and receive [`LatestLoadResult`](/docs/sdk/reference/skills-models#latestloadresult). A client configured with `strictResponses: true` also validates the response at runtime.
+
+### skills.limits
+
+
+
+<ApiEndpoint method="GET" path="/model-hub/skills/limits/" />
+
+<CodeGroup>
+
+```python Python
+result = client.skills.limits()
+```
+
+```typescript TypeScript
+const result = await client.skills.limits();
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.limits(
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsHubLimits
+```
+
+```typescript TypeScript
+client.skills.limits(options?: RequestOptions): Promise<models.SkillsHubLimits>
+```
+
+</Expandable>
+
+#### Parameters
+
+This method takes no parameters beyond the per-call `options`.
+
+#### Returns
+
+[`SkillsHubLimits`](/docs/sdk/reference/skills-models#skillshublimits).
 
 ### skills.list
 

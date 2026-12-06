@@ -195,6 +195,7 @@ export interface AgentsUpdateParams {
   livekit_config_json?: Record<string, unknown> | null;
   /** Livekit max concurrency */
   livekit_max_concurrency?: number | null;
+  epoch_constraints?: Record<string, unknown> | null;
 }
 
 export interface AgentsRunsListParams {
@@ -5299,7 +5300,7 @@ export class AgentsResource extends Resource {
    * PUT /simulate/agent-definitions/{agent_id}/edit/
    */
   update(agentId: string, params: AgentsUpdateParams = {}, options?: RequestOptions): Promise<models.AgentDefinitionEditResponse> {
-    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency } }, options);
+    return this._t.call<models.AgentDefinitionEditResponse>(ops.OP_AGENTS_UPDATE, { path: { agent_id: agentId }, query: {}, body: { production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, source_version_id: params.source_version_id, observability_enabled: params.observability_enabled, agent_name: params.agent_name, agent_type: params.agent_type, description: params.description, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, inbound: params.inbound, target_speaks_first: params.target_speaks_first, knowledge_base: params.knowledge_base, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, epoch_constraints: params.epoch_constraints } }, options);
   }
 }
 
@@ -6391,6 +6392,15 @@ Both resource kinds share this read and the caller's workspace scope.
   latestLoad(params: SkillsLatestLoadParams, options?: RequestOptions): Promise<unknown>;
   latestLoad(params: SkillsLatestLoadParams, options?: RequestOptions): Promise<unknown> {
     return this._t.call<unknown>(ops.OP_SKILLS_LATEST_LOAD, { path: {}, query: { resource_id: params.resource_id, kind: params.kind, since: params.since } }, options);
+  }
+
+  /**
+   *
+   *
+   * GET /model-hub/skills/limits/
+   */
+  limits(options?: RequestOptions): Promise<models.SkillsHubLimits> {
+    return this._t.call<models.SkillsHubLimits>(ops.OP_SKILLS_LIMITS, { path: {}, query: {} }, options);
   }
 
   /**

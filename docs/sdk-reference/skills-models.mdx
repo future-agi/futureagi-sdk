@@ -1,6 +1,6 @@
 ---
 title: "Skills response models"
-description: "The 40 response models returned by the skills resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 41 response models returned by the skills resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.skills`, `client.contexts`, `client.skill_consumption`, `client.context_credentials`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
@@ -42,6 +42,7 @@ The models returned by `client.skills`, `client.contexts`, `client.skill_consump
 | <span id="skillshubfilechunk">`SkillsHubFileChunk`</span> | `path: string`, `sha256: string`, `size_bytes: integer`, `total_chars: integer`, `offset: integer`, `next_offset: integer`, `eof: boolean`, `text: string` |
 | <span id="skillshublabelout">`SkillsHubLabelOut`</span> | `name: string`, `version: integer`, `version_id: string`, `updated_at: string`, `updated_by: object`, `is_protected: boolean`, `can_move: boolean`, `can_remove: boolean`, `release_revision: integer` |
 | <span id="skillshublabelsummary">`SkillsHubLabelSummary`</span> | `name: string`, `version: integer` |
+| <span id="skillshublimits">`SkillsHubLimits`</span> | `max_tags: integer`, `max_files: integer`, `max_file_bytes: integer`, `max_version_bytes: integer`, `max_zip_bytes: integer`, `max_unzipped_bytes: integer`, `max_import_skills: integer`, `max_loose_files: integer` |
 | <span id="skillshubmanifest">`SkillsHubManifest`</span> | `skill_id: string`, `name: string`, `description: string`, `version: integer`, `version_id: string`, `digest: string`, `requested:` [`SkillsHubRequested`](#skillshubrequested), `frontmatter: any`, `files:` [`SkillsHubManifestFile`](#skillshubmanifestfile)[], `file_count: integer`, `file_offset: integer`, `next_file_offset: integer`, `created_at: string` |
 | <span id="skillshubmanifestfile">`SkillsHubManifestFile`</span> | `path: string`, `size_bytes: integer`, `sha256: string`, `content: string` |
 | <span id="skillshubpushresult">`SkillsHubPushResult`</span> | `release_revision: integer`, `evidence: object`, `skill:` [`SkillsHubSkillSummary`](#skillshubskillsummary), `version: object`, `unchanged: boolean` |
