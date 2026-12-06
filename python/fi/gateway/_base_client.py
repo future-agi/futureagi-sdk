@@ -28,7 +28,7 @@ from fi.gateway._constants import (
     __version__,
 )
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
-from fi.gateway._header_contract import guardrail_policy_headers, request_timeout_headers
+from fi.gateway._header_contract import request_guardrail_policy_headers, request_timeout_headers
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
@@ -241,15 +241,17 @@ class BaseClient(ABC):
         if self._config is not None and hasattr(self._config, "to_headers"):
             _put_headers(headers, self._config.to_headers())
 
-        # 6. Per-request AgentCC params. guardrail_policy is sent only as a guardrail mode and
-        # request_timeout only as whole milliseconds of at least 1; any other value is not sent and
-        # logs a warning once.
+        # 6. Per-request AgentCC params. guardrail_policy must be a guardrail mode: any other value
+        # raises ValueError here, before anything is sent, because leaving the header out would let an
+        # X-Guardrail-Policy from default_headers apply instead. A mode replaces that header whatever
+        # the case of its name. request_timeout is sent only as whole milliseconds of at least 1; any
+        # other value is not sent and logs a warning once.
         if agentcc_params:
             for key, value in agentcc_params.items():
                 if value is NOT_GIVEN or value is None:
                     continue
                 if key == "guardrail_policy":
-                    _put_headers(headers, guardrail_policy_headers(value, "guardrail_policy"))
+                    _put_headers(headers, request_guardrail_policy_headers(value, "guardrail_policy"))
                     continue
                 if key == "request_timeout":
                     _put_headers(headers, request_timeout_headers(value, "request_timeout"))

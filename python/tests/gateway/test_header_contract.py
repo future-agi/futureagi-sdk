@@ -5,7 +5,9 @@ Pins, on the wire (respx), each header decision and the base-URL handling:
 - the gateway reads trace id, session id, the JSON metadata header, the request timeout (integer
   milliseconds), the cache TTL as a duration (``300s``), cache namespace / force refresh,
   ``Cache-Control`` and ``X-Guardrail-Policy`` (``log-only`` / ``disabled`` / ``strict`` only); a
-  per-request ``guardrail_policy`` or ``request_timeout`` in another form is not sent, with a warning;
+  per-request ``request_timeout`` in another form is not sent, with a warning, and a per-request
+  ``guardrail_policy`` that is not a mode raises ValueError before anything is sent (so a
+  ``default_headers`` policy never goes out in its place);
 - it reads no ``x-agentcc-config``, ``x-agentcc-guardrail-policy``, ``x-agentcc-session-name`` /
   ``-path``, ``x-agentcc-metadata-{key}``, ``x-agentcc-user-id``, ``x-agentcc-property-*``,
   request ``x-agentcc-request-id``, ``x-agentcc-cache-enabled`` or ``x-agentcc-sdk-version``: the
@@ -346,18 +348,86 @@ def test_guardrail_policy_param_is_x_guardrail_policy(mode: str) -> None:
     assert "x-agentcc-guardrail-policy" not in request.headers
 
 
-@pytest.mark.parametrize("value", ["pg-1", "warn", "pii-filter,toxicity", "STRICT", "", 1, True])
-def test_guardrail_policy_param_that_is_not_a_mode_is_not_sent(
-    value: Any, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The per-request parameter goes through the same filter as create_headers: only a mode is sent."""
+NOT_A_MODE = ["pg-1", "warn", "pii-filter,toxicity", "STRICT", "Disabled", "", 1, True, ["strict"]]
+
+
+def _assert_refusal(error: pytest.ExceptionInfo[ValueError]) -> None:
+    message = str(error.value)
+    assert "guardrail_policy" in message
+    for mode in ("'log-only'", "'disabled'", "'strict'"):
+        assert mode in message
+    assert "no request was sent" in message
+    assert "STRICT" not in message and "pg-1" not in message  # the value given is not echoed
+
+
+@pytest.mark.parametrize("value", NOT_A_MODE)
+def test_guardrail_policy_param_that_is_not_a_mode_raises(value: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """A per-request value that is not a mode is refused before anything is sent, on every call (the base
+    code sent it and the gateway answered 400); it is not dropped with a once-only warning."""
     caplog.set_level(logging.WARNING, logger="agentcc")
-    for _ in range(2):
-        request = _send(guardrail_policy=value)
-        assert "x-guardrail-policy" not in request.headers
-    messages = _warnings(caplog)
-    assert len(messages) == 1
-    assert "guardrail_policy" in messages[0] and "X-Guardrail-Policy" in messages[0]
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AgentCC(api_key=KEY, base_url=BASE)
+        for _ in range(2):
+            with pytest.raises(ValueError) as error:
+                client.chat.completions.create(model="gpt-4o-mini", messages=MSG, guardrail_policy=value)
+            _assert_refusal(error)
+        assert route.call_count == 0
+    assert _warnings(caplog) == []
+
+
+DISABLED_BY_DEFAULT = ["X-Guardrail-Policy", "x-guardrail-policy", "X-GUARDRAIL-POLICY"]
+
+
+@pytest.mark.parametrize("default_name", DISABLED_BY_DEFAULT)
+def test_policy_that_is_not_a_mode_does_not_fall_back_to_default_disabled(default_name: str) -> None:
+    """default_headers turn guardrails off; a request asking for "STRICT" (not a mode) must not go out
+    with that "disabled" still on it: it raises and no request reaches the gateway."""
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AgentCC(api_key=KEY, base_url=BASE, default_headers={default_name: "disabled"})
+        with pytest.raises(ValueError) as error:
+            client.chat.completions.create(model="gpt-4o-mini", messages=MSG, guardrail_policy="STRICT")
+        _assert_refusal(error)
+        assert route.call_count == 0
+        assert not route.called
+
+
+@pytest.mark.parametrize("default_name", DISABLED_BY_DEFAULT)
+async def test_async_policy_that_is_not_a_mode_does_not_fall_back_to_default_disabled(default_name: str) -> None:
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AsyncAgentCC(api_key=KEY, base_url=BASE, default_headers={default_name: "disabled"})
+        try:
+            with pytest.raises(ValueError) as error:
+                await client.chat.completions.create(model="gpt-4o-mini", messages=MSG, guardrail_policy="STRICT")
+        finally:
+            await client.aclose()
+        _assert_refusal(error)
+        assert route.call_count == 0
+
+
+@pytest.mark.parametrize("default_name", DISABLED_BY_DEFAULT)
+@pytest.mark.parametrize("mode", ["strict", "log-only"])
+def test_per_request_mode_replaces_default_disabled_in_any_case(default_name: str, mode: str) -> None:
+    """The per-request mode (level 6) replaces the default_headers policy (level 3) whatever the case of
+    its name: exactly one X-Guardrail-Policy goes out, carrying the request's mode, and never "disabled"."""
+    request = _send({"default_headers": {default_name: "disabled"}}, guardrail_policy=mode)
+    assert request.headers.get_list("x-guardrail-policy") == [mode]  # one header, in any case, and not "disabled"
+
+
+@pytest.mark.parametrize("default_name", DISABLED_BY_DEFAULT)
+@pytest.mark.parametrize("mode", ["strict", "log-only"])
+async def test_async_per_request_mode_replaces_default_disabled_in_any_case(default_name: str, mode: str) -> None:
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AsyncAgentCC(api_key=KEY, base_url=BASE, default_headers={default_name: "disabled"})
+        try:
+            await client.chat.completions.create(model="gpt-4o-mini", messages=MSG, guardrail_policy=mode)
+        finally:
+            await client.aclose()
+        request = route.calls.last.request
+    assert request.headers.get_list("x-guardrail-policy") == [mode]
 
 
 def test_cache_control_param_is_sent() -> None:
