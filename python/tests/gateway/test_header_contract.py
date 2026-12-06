@@ -5,9 +5,9 @@ Pins, on the wire (respx), each header decision and the base-URL handling:
 - the gateway reads trace id, session id, the JSON metadata header, the request timeout (integer
   milliseconds), the cache TTL as a duration (``300s``), cache namespace / force refresh,
   ``Cache-Control`` and ``X-Guardrail-Policy`` (``log-only`` / ``disabled`` / ``strict`` only); a
-  per-request ``request_timeout`` in another form is not sent, with a warning, and a per-request
-  ``guardrail_policy`` that is not a mode raises ValueError before anything is sent (so a
-  ``default_headers`` policy never goes out in its place);
+  per-request ``request_timeout`` in another form is not sent, with a warning, and a
+  ``guardrail_policy`` that is not a mode (per request or in ``create_headers``) raises ValueError
+  before anything is sent (so a ``default_headers`` policy never goes out in its place);
 - it reads no ``x-agentcc-config``, ``x-agentcc-guardrail-policy``, ``x-agentcc-session-name`` /
   ``-path``, ``x-agentcc-metadata-{key}``, ``x-agentcc-user-id``, ``x-agentcc-property-*``,
   request ``x-agentcc-request-id``, ``x-agentcc-cache-enabled`` or ``x-agentcc-sdk-version``: the
@@ -356,7 +356,7 @@ def _assert_refusal(error: pytest.ExceptionInfo[ValueError]) -> None:
     assert "guardrail_policy" in message
     for mode in ("'log-only'", "'disabled'", "'strict'"):
         assert mode in message
-    assert "no request was sent" in message
+    assert "nothing was sent" in message
     assert "STRICT" not in message and "pg-1" not in message  # the value given is not echoed
 
 
@@ -644,13 +644,33 @@ def test_create_headers_guardrail_mode(mode: str) -> None:
     assert create_headers(guardrail_policy=mode) == {"X-Guardrail-Policy": mode}
 
 
-@pytest.mark.parametrize("value", ["pg-1", "warn", "pii-filter,toxicity", "STRICT"])
-def test_create_headers_guardrail_value_that_is_not_a_mode(value: str, caplog: pytest.LogCaptureFixture) -> None:
-    """The gateway can answer any other value with a 400 (when guardrails apply to the request); it is not
-    sent, with a warning."""
+@pytest.mark.parametrize("value", ["STRICT", "", 1, "pg-1", "warn", "pii-filter,toxicity"])
+def test_create_headers_guardrail_value_that_is_not_a_mode_raises(
+    value: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same rule as the per-request parameter: any other value raises the same ValueError, on every
+    call, instead of returning headers without X-Guardrail-Policy (which a lower layer's policy, such as
+    a default "disabled", would then fill)."""
     caplog.set_level(logging.WARNING, logger="agentcc")
-    assert create_headers(guardrail_policy=value) == {}
-    assert len(_warnings(caplog)) == 1
+    for _ in range(2):
+        with pytest.raises(ValueError) as error:
+            create_headers(api_key=KEY, guardrail_policy=value)
+        _assert_refusal(error)
+        assert KEY not in str(error.value)
+    assert _warnings(caplog) == []
+
+
+def test_create_headers_and_the_request_parameter_raise_the_same_error() -> None:
+    with pytest.raises(ValueError) as from_helper:
+        create_headers(guardrail_policy="STRICT")
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        with pytest.raises(ValueError) as from_request:
+            AgentCC(api_key=KEY, base_url=BASE).chat.completions.create(
+                model="gpt-4o-mini", messages=MSG, guardrail_policy="STRICT"
+            )
+        assert route.call_count == 0
+    assert str(from_helper.value) == str(from_request.value)
 
 
 def test_create_headers_sends_only_what_the_gateway_reads(caplog: pytest.LogCaptureFixture) -> None:

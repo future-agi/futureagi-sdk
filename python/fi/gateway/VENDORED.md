@@ -92,8 +92,9 @@ Changes from upstream:
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
     longer sent. `create_headers(guardrail_policy=)` sends `X-Guardrail-Policy` when the value is
-    `log-only`, `disabled` or `strict` (the only values the gateway accepts), and warns otherwise.
-    The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; (review,
+    `log-only`, `disabled` or `strict` (the only values the gateway accepts); (review, 2026-12-06)
+    any other value raises the same `ValueError` as the per-request parameter below (it used to
+    warn and return the headers without it). The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; (review,
     2026-12-03) it sent any value as given. A mode is still sent, and replaces an
     `X-Guardrail-Policy` from `default_headers` whatever the case of its name (one header goes
     out). (review, 2026-12-06) Any other value raises `ValueError`, on every call, before anything

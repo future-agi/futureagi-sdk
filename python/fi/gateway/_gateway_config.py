@@ -25,7 +25,7 @@ from fi.gateway._header_contract import (
     HEADER_CACHE_TTL,
     HEADER_REQUEST_TIMEOUT,
     cache_ttl_value,
-    guardrail_policy_headers,
+    request_guardrail_policy_headers,
     warn_ignored_config,
     warn_not_sent,
     warn_unsent_request_params,
@@ -388,10 +388,11 @@ def create_headers(
     ``cache_ttl`` in seconds is sent as a duration (``600`` -> ``"600s"``); a string such as
     ``"10m"`` is sent as given. ``guardrail_policy`` is sent as ``X-Guardrail-Policy`` when it is
     ``"log-only"``, ``"disabled"`` or ``"strict"`` (the gateway honours it only for a key that
-    allows policy overrides, and answers 403 otherwise); any other value, such as a policy id, is
-    not sent. ``session_name``, ``session_path``, ``user_id``, ``request_id`` and ``properties``
-    are accepted but not sent: the gateway reads no header for them. Each of these logs a
-    warning the first time it is dropped.
+    allows policy overrides, and answers 403 otherwise); any other value, such as a policy id or
+    ``"STRICT"``, raises ValueError and no headers are returned, the same rule as the per-request
+    ``guardrail_policy`` parameter. ``session_name``, ``session_path``, ``user_id``, ``request_id``
+    and ``properties`` are accepted but not sent: the gateway reads no header for them. Each of
+    these logs a warning the first time it is dropped.
     """
     headers: dict[str, str] = {}
 
@@ -425,7 +426,7 @@ def create_headers(
         headers[HEADER_CACHE_FORCE_REFRESH] = "true"
 
     if guardrail_policy is not None:
-        headers.update(guardrail_policy_headers(guardrail_policy, "guardrail_policy"))
+        headers.update(request_guardrail_policy_headers(guardrail_policy, "guardrail_policy"))
 
     # Merge config headers (config.to_headers() takes precedence for overlaps)
     if config is not None:

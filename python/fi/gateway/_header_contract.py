@@ -11,10 +11,10 @@ What the gateway reads per request: ``x-agentcc-trace-id``, ``x-agentcc-session-
 milliseconds, at least 1), ``x-agentcc-cache-ttl`` (a duration such as ``300s`` or ``10m``),
 ``x-agentcc-cache-namespace``, ``x-agentcc-cache-force-refresh: true``,
 ``Cache-Control`` (``no-store``, ``no-cache``) and ``X-Guardrail-Policy``
-(``log-only``, ``disabled`` or ``strict``; a request's ``guardrail_policy`` that is not
-one of these raises ValueError before anything is sent). Fallback, load balancing, routing,
-mirroring, gateway retries and guardrail policies are key or organisation
-configuration; no header sets them.
+(``log-only``, ``disabled`` or ``strict``; a ``guardrail_policy`` that is not one of
+these, per request or in ``create_headers``, raises ValueError and nothing is sent).
+Fallback, load balancing, routing, mirroring, gateway retries and guardrail policies
+are key or organisation configuration; no header sets them.
 """
 
 from __future__ import annotations
@@ -178,38 +178,23 @@ def request_timeout_headers(value: Any, param: str = "request_timeout") -> Dict[
     return {}
 
 
-def guardrail_policy_headers(value: Any, param: str) -> Dict[str, str]:
-    """``X-Guardrail-Policy`` for one of the gateway's modes; anything else is not sent, with a warning.
+def request_guardrail_policy_headers(value: Any, param: str = "guardrail_policy") -> Dict[str, str]:
+    """``X-Guardrail-Policy`` for a ``guardrail_policy``; a value that is not a mode raises ValueError.
 
-    Used by ``create_headers``, which builds a header dict and sends nothing itself. A request's own
-    ``guardrail_policy`` goes through ``request_guardrail_policy_headers`` instead, which raises.
+    The one rule for both places the SDK takes a guardrail mode: a request's ``guardrail_policy`` (checked
+    in ``_build_headers``, before anything is sent) and ``create_headers(guardrail_policy=)``. Leaving the
+    header out instead would let an ``X-Guardrail-Policy`` from a lower layer (``default_headers``, such as
+    ``disabled``) go out in its place, so the call would run under a policy the caller did not ask for
+    (sent as given, the value can get a 400 from the gateway, see ``GUARDRAIL_MODES``). Every call raises
+    (no once-per-process warning). The message names the modes and not the value given.
 
     Policy ids cannot be chosen per request (they are set on the key or organisation). The gateway
     honours a mode only for a key that allows policy overrides, and first answers 403 to a key that
-    does not. It evaluates the mode, and answers 400 for a value that is not one, only when guardrails
-    apply to the request (static rules, or a key allowed to override the policy)."""
-    if isinstance(value, str) and value in GUARDRAIL_MODES:
-        return {HEADER_GUARDRAIL_POLICY: value}
-    warn_once(
-        f"{param}:not-a-mode",
-        f"fi.gateway: {param} is not sent: the AgentCC gateway accepts only a guardrail mode per request "
-        "(X-Guardrail-Policy: log-only, disabled or strict); guardrail policies are set on the key or organisation.",
-    )
-    return {}
-
-
-def request_guardrail_policy_headers(value: Any, param: str = "guardrail_policy") -> Dict[str, str]:
-    """``X-Guardrail-Policy`` for a request's ``guardrail_policy``; a value that is not a mode raises ValueError.
-
-    The request is refused before anything is sent. Leaving the header out instead would let an
-    ``X-Guardrail-Policy`` from ``default_headers`` (such as ``disabled``) go out in its place, so the call
-    would run under a policy the caller did not ask for (sent as given, the value can get a 400 from the
-    gateway, see ``GUARDRAIL_MODES``). Every call raises (no once-per-process warning). The message names the modes and not the
-    value given."""
+    does not."""
     if isinstance(value, str) and value in GUARDRAIL_MODES:
         return {HEADER_GUARDRAIL_POLICY: value}
     raise ValueError(
         f"fi.gateway: {param} must be one of 'log-only', 'disabled' or 'strict' (lowercase), the guardrail modes "
-        "the AgentCC gateway accepts in X-Guardrail-Policy; the value given is not one of them, so no request was "
-        "sent. Guardrail policies are set on the key or organisation, not per request."
+        "the AgentCC gateway accepts in X-Guardrail-Policy; the value given is not one of them, so it was refused "
+        "and nothing was sent. Guardrail policies are set on the key or organisation, not per request."
     )
