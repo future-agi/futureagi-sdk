@@ -1050,9 +1050,10 @@ def test_simulation_environments_and_jobs(client):
     allow(lambda: client.simulation.executions.call_traces(other, call_execution_id=env), 404, 503)
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
-    # Only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON is accepted today.
+    # A SIMULATOR_ name is refused both before product TH-11282 (hosted: only
+    # GOOGLE_APPLICATION_CREDENTIALS, 422) and after it (any name but SIMULATOR_*, 400).
     with pytest.raises(fi.APIError) as refused:
-        jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="NOT_A_SUPPORTED_NAME")
+        jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="SIMULATOR_RESERVED")
     assert refused.value.status_code in (400, 422)
 
 
