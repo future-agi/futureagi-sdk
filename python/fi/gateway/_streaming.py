@@ -24,6 +24,7 @@ from fi.gateway.types.chat.chat_completion_message import (
     FunctionCall,
     ToolCall,
 )
+from fi.gateway.types.responses import ResponseStreamEvent
 from fi.gateway.types.shared import Usage
 
 # ---------------------------------------------------------------------------
@@ -183,6 +184,15 @@ def _usage_of(chunk: Any) -> Usage | None:
         return None
 
 
+# The Responses API's terminal event: once it has been handed out the request is finished, even
+# if the caller stops reading before the body ends.
+_TERMINAL_EVENT_TYPES = frozenset({"response.completed"})
+
+
+def _is_terminal(chunk: Any) -> bool:
+    return isinstance(chunk, ResponseStreamEvent) and chunk.type in _TERMINAL_EVENT_TYPES
+
+
 # ---------------------------------------------------------------------------
 # Stream (sync)
 # ---------------------------------------------------------------------------
@@ -195,9 +205,12 @@ class Stream:
     default), `Completion` for legacy completions, `ResponseStreamEvent` for the Responses API.
     The HTTP response is closed when the stream ends, however it ends.
 
-    `on_chunk` is called with every event; `on_finish` once, when the stream closes (consumed,
-    closed early, or failed: then with the error). The client uses them for callbacks and
-    session accounting; `usage` and `chunk_count` are what was seen by then.
+    `on_chunk` is called with every event; `on_finish` once, when the stream closes. It gets no
+    error only when the stream was read to its end (or, for the Responses API, past its
+    `response.completed` event); a failed stream passes its error, and one
+    closed before its end (closed early, a loop that stopped, cancellation, KeyboardInterrupt)
+    passes a `StreamError`, so it is not reported as a finished request. The client uses them
+    for callbacks and session accounting; `usage` and `chunk_count` are what was seen by then.
     """
 
     def __init__(
@@ -213,6 +226,7 @@ class Stream:
         self._agentcc = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
         self._is_cache_hit = False
         self._closed = False
+        self._completed = False  # set once the stream has been read to its end
         self._on_chunk = on_chunk
         self._on_finish = on_finish
         self._error: Exception | None = None
@@ -274,7 +288,7 @@ class Stream:
                 if event.data is None:
                     continue
                 if event.data == "[DONE]":
-                    return
+                    break
                 try:
                     data = _json.loads(event.data)
                 except _json.JSONDecodeError as e:
@@ -284,7 +298,12 @@ class Stream:
 
                     raise StreamError(f"Stream error: {data['error']}")
 
-                yield self._note(self._chunk_cls.model_validate(data))
+                chunk = self._note(self._chunk_cls.model_validate(data))
+                if _is_terminal(chunk):
+                    self._completed = True  # set before the yield: the caller may stop right after it
+                yield chunk
+            # `[DONE]` or the end of the body: only now is the request finished.
+            self._completed = True
         except StreamError as e:
             self._error = e
             raise
@@ -299,7 +318,9 @@ class Stream:
     def _cache_hit_iterator(self, body: dict[str, Any]) -> Iterator[Any]:
         """Convert a JSON cache-hit response into a single chunk."""
         try:
-            yield self._note(self._cache_hit_chunk(body))
+            chunk = self._note(self._cache_hit_chunk(body))
+            self._completed = True  # the one chunk is the whole response, already read
+            yield chunk
         except Exception as e:
             self._error = e
             raise
@@ -349,9 +370,11 @@ class Stream:
 
     def close(self) -> None:
         """Close the underlying HTTP response (once: the stream also closes it when it ends),
-        then report the finished stream to the client."""
+        then report the stream to the client: finished, failed, or closed before its end."""
         if not self._closed:
             self._closed = True
+            if self._error is None and not self._completed:
+                self._error = StreamError("Stream closed before it finished")
             try:
                 self._response.close()
             finally:
@@ -391,6 +414,7 @@ class AsyncStream:
         self._accumulator = ChunkAccumulator() if chunk_cls is ChatCompletionChunk else None
 
         self._closed = False
+        self._completed = False  # set once the stream has been read to its end
         content_type = response.headers.get("content-type", "")
         if "application/json" in content_type:
             self._is_cache_hit = True
@@ -433,7 +457,7 @@ class AsyncStream:
                 if event.data is None:
                     continue
                 if event.data == "[DONE]":
-                    return
+                    break
                 try:
                     data = _json.loads(event.data)
                 except _json.JSONDecodeError as e:
@@ -442,7 +466,12 @@ class AsyncStream:
                 if isinstance(data, dict) and "error" in data:
                     raise StreamError(f"Stream error: {data['error']}")
 
-                yield self._note(self._chunk_cls.model_validate(data))
+                chunk = self._note(self._chunk_cls.model_validate(data))
+                if _is_terminal(chunk):
+                    self._completed = True  # set before the yield: the caller may stop right after it
+                yield chunk
+            # `[DONE]` or the end of the body: only now is the request finished.
+            self._completed = True
         except StreamError as e:
             self._error = e
             raise
@@ -455,7 +484,9 @@ class AsyncStream:
     async def _async_cache_hit_iterator(self) -> AsyncIterator[Any]:
         try:
             body = _json.loads(await self._response.aread())
-            yield self._note(self._cache_hit_chunk(body))
+            chunk = self._note(self._cache_hit_chunk(body))
+            self._completed = True  # the one chunk is the whole response, already read
+            yield chunk
         except Exception as e:
             self._error = e
             raise
@@ -505,9 +536,12 @@ class AsyncStream:
 
     async def aclose(self) -> None:
         """Close the underlying HTTP response (once: the stream also closes it when it ends),
-        then report the finished stream to the client."""
+        then report the stream to the client: finished, failed, or closed before its end
+        (closed early, or cancelled: `asyncio.CancelledError` still propagates)."""
         if not self._closed:
             self._closed = True
+            if self._error is None and not self._completed:
+                self._error = StreamError("Stream closed before it finished")
             try:
                 await self._response.aclose()
             finally:

@@ -1,6 +1,7 @@
 """The deprecated ``fi.client.Client.log()``: a 404 becomes ``EndpointRemovedError``, other errors keep their type."""
 
 import pickle
+import re
 from unittest.mock import patch
 
 import pytest
@@ -38,6 +39,12 @@ def _log(client: Client) -> Response:
     )
 
 
+def _assert_points_at_caller(record) -> None:
+    """The deprecation warning names the line that called ``Client.log()`` (stacklevel), not the SDK."""
+    (warning,) = [w for w in record if re.search(DEPRECATION, str(w.message))]
+    assert warning.filename == __file__
+
+
 def _client(session: FuturesSession) -> Client:
     session.trust_env = False
     return Client(fi_api_key="test-api-key", fi_secret_key="test-secret-key", fi_base_url=BASE_URL, session=session)
@@ -46,10 +53,11 @@ def _client(session: FuturesSession) -> Client:
 def test_log_warns_and_maps_404_to_endpoint_removed_error():
     with FuturesSession() as session, patch.object(session, "send", return_value=_response(404)) as send:
         client = _client(session)
-        with pytest.warns(DeprecationWarning, match=DEPRECATION):
+        with pytest.warns(DeprecationWarning, match=DEPRECATION) as record:
             with pytest.raises(EndpointRemovedError) as caught:
                 _log(client)
         send.assert_called_once()
+        _assert_points_at_caller(record)
         prepared = send.call_args.args[0]
         assert prepared.method == "POST"
         assert prepared.url.endswith(Routes.log_model.value)
@@ -65,10 +73,11 @@ def test_log_warns_and_maps_404_to_endpoint_removed_error():
 def test_log_does_not_convert_non_404_errors():
     with FuturesSession() as session, patch.object(session, "send", return_value=_response(500)) as send:
         client = _client(session)
-        with pytest.warns(DeprecationWarning, match=DEPRECATION):
+        with pytest.warns(DeprecationWarning, match=DEPRECATION) as record:
             with pytest.raises(HTTPError) as caught:
                 _log(client)
         send.assert_called_once()
+        _assert_points_at_caller(record)
 
     assert not isinstance(caught.value, EndpointRemovedError)
     assert caught.value.response is not None
