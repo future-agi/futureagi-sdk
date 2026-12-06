@@ -28,6 +28,7 @@ import fi.platform as fi
 import httpx
 import pytest
 import yaml
+from pydantic import BaseModel
 
 CATALOG = Path(__file__).resolve().parents[3] / "sdkgen" / "catalog" / "operations.yaml"
 
@@ -879,6 +880,19 @@ def test_agents_and_simulation(client, request):
     allow(lambda: client.agents.scans.get(unknown), *refused)
     allow(lambda: client.agents.scans.create(kind="archive", archive_artifact_id=unknown), *refused)
     allow(lambda: client.agents.connect(kind="archive", name=_name("connect"), archive_artifact_id=unknown), *refused)
+    # Connect lookups and a version's code and compatibility reads. A settings-made agent has no
+    # stored code, so the code reads end in a typed refusal; they write nothing.
+    for call in (
+        lambda: client.agents.connect_availability(),
+        lambda: client.agents.find_connected(connector="vapi", assistant_id="sdk-live"),
+        lambda: client.agents.versions.compatibility(agent_id, version_id, environment_id=unknown),
+        lambda: client.agents.versions.code.tree(agent_id, version_id),
+        lambda: client.agents.versions.code.file(agent_id, version_id, path="main.py"),
+        lambda: client.agents.versions.code.changes(agent_id, version_id),
+        lambda: client.agents.versions.code.compare(agent_id, version_id),
+        lambda: client.agents.versions.code.patches(agent_id, version_id, path=["main.py"]),
+    ):
+        allow(call, *refused)
 
     ds = client.datasets.create(new_dataset_name=_name("scenario-src"))
     request.addfinalizer(lambda: allow(lambda: client.datasets.delete(dataset_ids=[ds.dataset_id]), 400, 404))
@@ -1041,6 +1055,23 @@ def test_simulation_environments_and_jobs(client):
         lambda: environments.versions.unlock(env, locked_version_id=other),
         lambda: environments.scenarios.starting_records(env, "refund-flow"),
         lambda: environments.scenarios.rework_starting_record(env, "refund-flow", path=["customer"], table="customers", key="c-1"),
+        lambda: environments.scenario_tags.list(env),
+        lambda: environments.scenario_tags.change(env, scenario_keys=["refund-flow"], add=["smoke"]),
+        lambda: environments.scenario_tags.set(env, "refund-flow", tags=["smoke"]),
+        lambda: environments.design_review.get(env),
+        lambda: environments.design_review.edit(env, op="remove", kind="tool", item_id="t-1"),
+        lambda: environments.design_review.undo_edit(env, other),
+        lambda: environments.design_review.impact(env, kind="tool", item_id="t-1"),
+        lambda: environments.design_review.approve(env, revision="0" * 64),
+        lambda: environments.design_review.retry_sources(env),
+        lambda: environments.design_review.remove_source(env, key="file-1"),
+        lambda: environments.design_review.discard(env),
+        lambda: environments.scratch_design.get(env),
+        lambda: environments.scratch_design.edit(env, op="remove", section="tools", index=0),
+        lambda: environments.scratch_design.undo_edit(env, other),
+        lambda: environments.scratch_design.impact(env, section="tools", index=0),
+        lambda: environments.scratch_design.approve(env, revision="0" * 64),
+        lambda: environments.retry_build(env),
         lambda: jobs.scenarios.coverage(env),
         lambda: client.simulation.executions.run_analytics(other),
         lambda: client.simulation.executions.reliability(other),
@@ -1494,6 +1525,17 @@ def _publish_context_fixture(client, name, files):
     return created["context_id"], published["version"]
 
 
+def test_skills_limits(client, requires_skills):
+    try:
+        limits = client.skills.limits()
+    except fi.NotFoundError:
+        # Older backends may have Skills but not this read. A declared GET must succeed.
+        paths = json.loads(Path(os.environ["FI_PAIRED_PRODUCT_CONTRACT"]).read_text())["paths"]
+        assert "get" not in paths.get("/model-hub/skills/limits/", {})
+    else:
+        assert isinstance(limits.model_dump() if isinstance(limits, BaseModel) else limits, dict)
+
+
 def test_skills_catalog_lifecycle(client, requires_skills):
     name = _name("skill")
     text = f"---\nname: {name}\ndescription: Use for SDK lifecycle validation.\n---\nRead the approved policy.\n"
@@ -1692,7 +1734,9 @@ def test_context_catalog_operations_succeeded(client, record_calls, skills_confi
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
                   if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
                   and entry["surfaces"].get("sdk") is not False]
-    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
+    # test_skills_limits checks the paired contract before accepting a missing route.
+    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])
+               and not (operation == "skills.limits" and record_calls.get(operation) == ["404"])]
     assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
 
 
