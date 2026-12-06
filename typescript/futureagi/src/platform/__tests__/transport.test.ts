@@ -147,7 +147,7 @@ describe("redirects", () => {
     "a %s answered %i is not followed, so its body is not sent again (%s)",
     async (method, status, _name, options) => {
       const { fetch, calls } = redirectOnce(status);
-      const error = await client(fetch).request(method, "/x/", { body: { a: 1 } }, options).catch((e) => e);
+      const error = (await client(fetch).request(method, "/x/", { body: { a: 1 } }, options).catch((e: unknown) => e)) as APIConnectionError;
       expect(error).toBeInstanceOf(APIConnectionError);
       expect(error.message).toContain(`was not followed: it would re-send the ${method} request body`);
       expect(calls.map((c) => [c.method, c.url])).toEqual([[method, `${BASE}/x/`]]);
@@ -257,7 +257,7 @@ describe("retries", () => {
     "a %s answered 429 is sent once and raises (%s)",
     async (method, _name, options) => {
       const { fetch, calls } = rateLimitedOnce();
-      const error = await client(fetch, { maxRetries: 2 }).request(method, "/x/", { body: { a: 1 } }, options).catch((e) => e);
+      const error = (await client(fetch, { maxRetries: 2 }).request(method, "/x/", { body: { a: 1 } }, options).catch((e: unknown) => e)) as RateLimitError;
       expect(error).toBeInstanceOf(RateLimitError);
       expect(error.status).toBe(429);
       expect(calls.map((c) => [c.method, c.url])).toEqual([[method, `${BASE}/x/`]]);
