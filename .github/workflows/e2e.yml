@@ -423,7 +423,7 @@ jobs:
         id: install_sdk
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ./python pytest pyyaml
+          python -m pip install -e ./python -r .github/ci-requirements.txt
 
       - name: Sign up an account and write .env.local
         run: python sdkgen/local_api_key.py --signup --workspace-user-key --base-url "$FI_BASE_URL" --label "gh${{ github.run_id }}"
