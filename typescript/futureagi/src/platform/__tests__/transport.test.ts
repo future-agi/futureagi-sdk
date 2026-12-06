@@ -161,6 +161,14 @@ describe("redirects", () => {
     expect(calls[1].body).toBeUndefined();
   });
 
+  test("a PATCH answered 303 is followed as a GET without its body", async () => {
+    const { fetch, calls } = redirectOnce(303);
+    await client(fetch).request("PATCH", "/x/", { body: { a: 1 } });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([["PATCH", `${BASE}/x/`], ["GET", `${BASE}/moved/`]]);
+    expect(JSON.parse(calls[0].body as string)).toEqual({ a: 1 });
+    expect(calls[1].body).toBeUndefined();
+  });
+
   test("one that leaves the origin is refused, so the API keys never travel", async () => {
     const { fetch, calls } = fake(new Response(null, { status: 302, headers: { location: "https://evil.example/collect" } }));
     const error = await client(fetch).datasets.list().firstPage().catch((e) => e);
@@ -262,18 +270,24 @@ describe("retries", () => {
     expect(calls.map((c) => c.method)).toEqual([method, method]);
   });
 
-  test.each([["2", 2000], ["3600", 30000]] as Array<[string, number]>)("Retry-After %s on a 429 waits %i ms (honoured, capped at 30 s)", async (retryAfter, waitMs) => {
+  test.each([["2", 2000], ["3600", 30000], ["-5", 0]] as Array<[string, number]>)("Retry-After %s on a 429 waits %i ms (honoured, capped at 30 s)", async (retryAfter, waitMs) => {
     jest.useFakeTimers();
+    const timer = jest.spyOn(globalThis, "setTimeout");
     try {
       const { fetch, calls } = rateLimitedOnce(retryAfter);
       const request = client(fetch, { maxRetries: 2 }).request("GET", "/x/");
       await Promise.resolve();
-      await jest.advanceTimersByTimeAsync(waitMs - 1);
-      expect(calls).toHaveLength(1);
-      await jest.advanceTimersByTimeAsync(1);
-      expect(await request).toEqual({ ok: true });
+      if (waitMs > 0) {
+        await jest.advanceTimersByTimeAsync(waitMs - 1);
+        expect(calls).toHaveLength(1);
+      }
+      await jest.advanceTimersByTimeAsync(waitMs > 0 ? 1 : 0);
+      // Timers can coerce negative delays to zero themselves; check what the transport passed.
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), waitMs);
       expect(calls).toHaveLength(2);
+      expect(await request).toEqual({ ok: true });
     } finally {
+      timer.mockRestore();
       jest.useRealTimers();
     }
   });
@@ -284,6 +298,36 @@ describe("retries", () => {
     expect(await client(fetch, { maxRetries: 2 }).request(method, "/x/", { body: { a: 1 } }, withIdempotencyKey(undefined, "generated-key"))).toEqual({ ok: true });
     expect(calls.map(keyOf)).toEqual(["generated-key", "generated-key"]);
     expect(calls[0].body).toBe(calls[1].body);
+  });
+
+  test("a marked POST with a different sent key does not retry a 429", async () => {
+    const { fetch, calls } = rateLimitedOnce();
+    const marked = withIdempotencyKey(undefined, "generated-key");
+    marked.headers = { "Idempotency-Key": "caller-key" }; // keep the same marked object
+    await expect(client(fetch, { maxRetries: 1 }).request("POST", "/x/", { body: { a: 1 } }, marked)).rejects.toBeInstanceOf(RateLimitError);
+    expect(calls.map((c) => [c.method, keyOf(c)])).toEqual([["POST", "caller-key"]]);
+  });
+
+  test.each([
+    { failure: "503", reply: () => json(503, { detail: "busy" }), error: InternalServerError },
+    { failure: "timeout", reply: () => Object.assign(new Error("timed out"), { name: "TimeoutError" }), error: APIConnectionError },
+  ])("a marked POST is not retried after a $failure", async ({ reply, error }) => {
+    const { fetch, calls } = fake(reply, ok);
+    const marked = withIdempotencyKey(undefined, "generated-key");
+    await expect(client(fetch, { maxRetries: 1 }).request("POST", "/x/", { body: { a: 1 } }, marked)).rejects.toBeInstanceOf(error);
+    expect(calls.map((c) => [c.method, keyOf(c)])).toEqual([["POST", "generated-key"]]);
+  });
+
+  test("simulation.jobs.create keeps its generated key when retrying a 429", async () => {
+    const { fetch, calls } = rateLimitedOnce();
+    const params = { agent: { kind: "existing" }, artifacts: { level: "standard" } };
+    await client(fetch, { maxRetries: 1 }).simulation.jobs.create(params);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "POST"]);
+    const key = keyOf(calls[0]);
+    expect(key).toBeTruthy();
+    expect(keyOf(calls[1])).toBe(key);
+    expect(JSON.parse(calls[0].body as string)).toEqual(params);
+    expect(calls[1].body).toBe(calls[0].body);
   });
 
   test("a keyed generated operation retries a 429 with the same key", async () => {

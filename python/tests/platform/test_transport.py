@@ -203,6 +203,23 @@ def test_post_redirect_that_becomes_a_get_is_still_followed(status):
     assert seen[1].content == b""
 
 
+@pytest.fixture(params=["sync", "async"])
+def send_with_body(request):
+    def send(handler, method, options):
+        if request.param == "async":
+            return asyncio.run(_request_async(handler, method, options))
+        return _client(handler).request(method, "/x/", body={"a": 1}, options=options)
+
+    return send
+
+
+def test_patch_answered_303_is_followed_as_a_get_without_the_body(send_with_body):
+    seen: list[httpx.Request] = []
+    assert send_with_body(_redirect_once(seen, 303), "PATCH", fp.RequestOptions(max_retries=0)) == {"ok": True}
+    assert [(r.method, r.url.path) for r in seen] == [("PATCH", "/x/"), ("GET", "/moved/")]
+    assert json.loads(seen[0].content) == {"a": 1} and seen[1].content == b""
+
+
 # A caller's own key does not make a 429 safe to retry: most endpoints ignore Idempotency-Key.
 CALLER_KEYED_OPTIONS = {
     "no options": None,
@@ -255,13 +272,28 @@ def test_429_is_still_retried_for_methods_safe_to_repeat(method):
     assert [r.method for r in seen] == [method, method]
 
 
-@pytest.mark.parametrize("retry_after,wait", [("2", 2.0), ("3600", 30.0), ("-5", 0.0)])
+@pytest.mark.parametrize("retry_after,wait", [
+    ("2", 2.0), ("3600", 30.0), ("-5", 0.0), ("Thu, 01 Jan 1970 00:00:00 GMT", 0.375), ("NaN", 0.375),
+])
 def test_retry_after_on_a_429_is_honoured_up_to_30_seconds(monkeypatch, retry_after, wait):
+    # HTTP dates are not parsed. Like NaN, they use the first backoff (0.5 s times the fixed jitter of 0.75).
+    monkeypatch.setattr(_transport.random, "random", lambda: 0.0)
     waits: list[float] = []
     monkeypatch.setattr(_transport.time, "sleep", waits.append)
     seen: list[httpx.Request] = []
     _client(_rate_limited_once(seen, retry_after), max_retries=2).request("GET", "/x/")
     assert len(seen) == 2 and waits == [wait]
+
+    async_waits: list[float] = []
+
+    async def sleep(seconds):
+        async_waits.append(seconds)
+
+    monkeypatch.setattr(_transport.asyncio, "sleep", sleep)
+    seen.clear()
+    options = _transport.with_idempotency_key(fp.RequestOptions(max_retries=1), "generated-key")
+    asyncio.run(_request_async(_rate_limited_once(seen, retry_after), "POST", options))
+    assert len(seen) == 2 and async_waits == [wait]
 
 
 @pytest.mark.parametrize("method", ["POST", "PATCH"])
@@ -280,6 +312,33 @@ def test_options_from_the_generated_key_helper_retry_a_429_with_the_same_key(mon
     seen.clear()
     assert asyncio.run(_request_async(_rate_limited_once(seen), method, _transport.with_idempotency_key(None, "generated-key"))) == {"ok": True}
     assert [r.headers["idempotency-key"] for r in seen] == ["generated-key", "generated-key"]
+
+
+def test_marked_post_with_a_different_sent_key_does_not_retry_429(send_with_body):
+    seen: list[httpx.Request] = []
+    options = _transport.with_idempotency_key(fp.RequestOptions(max_retries=1), "generated-key")
+    # A copy would lose the mark; override just the header on the original options.
+    assert isinstance(options.headers, dict)
+    options.headers["Idempotency-Key"] = "caller-key"
+    with pytest.raises(fp.RateLimitError):
+        send_with_body(_rate_limited_once(seen), "POST", options)
+    assert [(r.method, r.headers["Idempotency-Key"]) for r in seen] == [("POST", "caller-key")]
+
+
+@pytest.mark.parametrize("failure,error", [("503", fp.InternalServerError), ("timeout", fp.APIConnectionError)])
+def test_marked_post_is_not_retried_on_server_error_or_timeout(send_with_body, failure, error):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(503, json={"detail": "busy"}, headers={"retry-after": "0"})
+
+    options = _transport.with_idempotency_key(fp.RequestOptions(max_retries=1), "generated-key")
+    with pytest.raises(error):
+        send_with_body(handler, "POST", options)
+    assert [(r.method, r.headers["Idempotency-Key"]) for r in seen] == [("POST", "generated-key")]
 
 
 def test_a_keyed_generated_operation_retries_a_429_with_the_same_key():
