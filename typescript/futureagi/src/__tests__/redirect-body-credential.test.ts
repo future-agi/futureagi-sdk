@@ -274,15 +274,19 @@ describe("a keyed request with a body redirected by 307 or 308 to the same origi
 // --- the other hops of a request that started keyed go through the tunnel ---------------------------------------
 
 describe("a keyed request redirected to another https origin through HTTPS_PROXY, with no body on the second hop", () => {
-  const HOPS: Array<[string, number, (keys: Keys, base: string) => Promise<unknown>]> = [
-    ["ProviderAPIKeyClient.set answered by 303", 303, (keys, base) => providerClient(keys, base).set()],
-    ["ProviderAPIKeyClient.get answered by 307", 307, (keys, base) => providerClient(keys, base).get()],
+  const HOPS: Array<[string, number, (keys: Keys, base: string) => Promise<unknown>, string]> = [
+    [
+      "ProviderAPIKeyClient.set answered by 303",
+      303,
+      (keys, base) => providerClient(keys, base).set(),
+      "message: Provider key write was not acknowledged by a POST response",
+    ],
+    ["ProviderAPIKeyClient.get answered by 307", 307, (keys, base) => providerClient(keys, base).get(), "(resolved)"],
   ];
 
-  test.each(HOPS.map(([name, status]) => [name, status] as const))(
+  test.each(HOPS)(
     "%s: the second hop reaches the other origin through a CONNECT tunnel with no key, and the proxy receives no request in absolute form",
-    async (name, status) => {
-      const call = HOPS.find(([entry]) => entry === name)![2];
+    async (_name, status, call, expectedResult) => {
       const keys = newKeys();
       const proxy = (await routeFor("through HTTPS_PROXY"))!;
       const other = await target();
@@ -297,7 +301,7 @@ describe("a keyed request redirected to another https origin through HTTPS_PROXY
         otherOriginRequests: other.requests.length,
         otherOriginKeyBytes: other.count([keys.providerKey, keys.apiKey, keys.secretKey]),
       }).toEqual({
-        result: "(resolved)",
+        result: expectedResult,
         keyBytesAtProxy: 0,
         absolute: [],
         connectsToOtherOrigin: 1,
@@ -419,6 +423,35 @@ describe("a keyed APIKeyAuth.request with an 11 MiB streamed body redirected by 
       });
     },
   );
+});
+
+describe("ProviderAPIKeyClient.setApiKey", () => {
+  const apiKey = { provider: ModelProvider.OPENAI, key: "synthetic-provider-key" };
+  const setAt = (site: Target) => ProviderAPIKeyClient.setApiKey(apiKey, {
+    fiApiKey: "synthetic-api-key",
+    fiSecretKey: "synthetic-secret-key",
+    fiBaseUrl: `https://${SHIM}:${site.port}`,
+  });
+  const ok = (contentType: string, body: string) =>
+    `HTTP/1.1 200 OK\r\nContent-Type: ${contentType}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`;
+
+  beforeEach(() => useEnv({}));
+
+  test("rejects a write redirected to a sign-in GET", async () => {
+    const signIn = await target(() => ok("text/html", "<html>Sign in</html>"));
+    const site = await target(() => redirect(302, `https://${SHIM}:${signIn.port}/login`));
+
+    await expect(setAt(site)).rejects.toThrow("Provider key write was not acknowledged");
+    expect(site.requests.map((head) => head.split("\r\n")[0])).toEqual(["POST /model-hub/api-keys/ HTTP/1.1"]);
+    expect(signIn.requests.map((head) => head.split("\r\n")[0])).toEqual(["GET /login HTTP/1.1"]);
+  });
+
+  test("resolves a direct POST with the provider-key success envelope", async () => {
+    const site = await target(() => ok("application/json", JSON.stringify({ status: true, result: { provider: apiKey.provider } })));
+
+    await expect(setAt(site)).resolves.toEqual(apiKey);
+    expect(site.requests.map((head) => head.split("\r\n")[0])).toEqual(["POST /model-hub/api-keys/ HTTP/1.1"]);
+  });
 });
 
 // --- a cross-origin 302 of a keyed POST, followed as a GET without a body (control) ------------------------------

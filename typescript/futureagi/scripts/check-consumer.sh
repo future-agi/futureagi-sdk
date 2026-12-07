@@ -31,6 +31,19 @@ cp "$pkg"/consumer/*.mts "$pkg"/consumer/*.mjs "$pkg"/consumer/tsconfig.json .
 # more consumer module: an example that does not compile against the packed package fails here.
 node "$pkg/scripts/docs-examples.mjs" "$pkg/../../docs/sdk-reference" docs-examples.mts
 
+# Compile each self-contained README example as its own consumer module.
+readme_example() {
+  awk -v heading="$1" '
+    /^#/ && !code { section = ($0 == heading) }
+    section && /^```ts$/ { code = 1; next }
+    code && /^```$/ { complete = 1; exit }
+    code { print; lines++ }
+    END { if (!complete || !lines) exit 1 }
+  ' node_modules/@future-agi/sdk/README.md > "$2" || { echo "Missing README example: $1" >&2; return 1; }
+}
+readme_example '### 1. Create a dataset & add rows' readme-dataset.mts
+readme_example '## Error handling' readme-error-handling.mts
+
 echo "consumer: NodeNext tsc against $tarball"
 npx tsc -p tsconfig.json
 echo "consumer: Bundler tsc against $tarball"

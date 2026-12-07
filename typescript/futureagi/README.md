@@ -121,18 +121,30 @@ async function main() {
 
   // Add two columns
   await ds.addColumns([
-    { name: 'prompt',  dataType: DataTypeChoices.TEXT },
-    { name: 'answer',  dataType: DataTypeChoices.TEXT }
+    { name: 'prompt', data_type: DataTypeChoices.TEXT },
+    { name: 'answer', data_type: DataTypeChoices.TEXT }
   ]);
 
-  // Add a couple of rows
+  // Each cell identifies the column its value belongs to.
+  const promptId = await ds.getColumnId('prompt');
+  const answerId = await ds.getColumnId('answer');
+  if (!promptId || !answerId) throw new Error('Expected both translation columns');
+
   await ds.addRows([
-    { prompt: 'Translate “Hello World” to French', answer: 'Bonjour le monde' },
-    { prompt: 'Translate “Good night”  to German', answer: 'Gute Nacht'      }
+    { order: 1, cells: [
+      { column_id: promptId, value: 'Translate “Hello World” to French' },
+      { column_id: answerId, value: 'Bonjour le monde' }
+    ] },
+    { order: 2, cells: [
+      { column_id: promptId, value: 'Translate “Good night” to German' },
+      { column_id: answerId, value: 'Gute Nacht' }
+    ] }
   ]);
 
   console.log('Dataset ready:', ds.getConfig());
 }
+
+await main();
 ```
 
 ### 2. Create & execute a prompt template
@@ -216,10 +228,10 @@ it sets. Through a proxy, the SDK uses the agent you pass when the client is cre
 All SDK-specific failures extend `SDKException`.
 
 ```ts
-import { SDKException } from '@future-agi/sdk/dist/src/utils/errors';
+import { Dataset, SDKException } from '@future-agi/sdk';
 
 try {
-  await Dataset.open('missing-dataset');
+  await Dataset.open('missing-dataset', { createIfMissing: false });
 } catch (err) {
   if (err instanceof SDKException) {
     console.error(err.getErrorCode(), err.getMessage());
