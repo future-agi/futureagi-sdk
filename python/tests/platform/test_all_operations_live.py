@@ -1137,6 +1137,26 @@ def test_issue_epochs(client):
         refused_with(call, 404, error="not_found", message="Not found")
 
 
+def test_rl_v1_operations(client):
+    """RL v1 runs and evaluations endpoints.
+
+    On a standalone stack without a locked RL environment (or with a non-trainer API key),
+    runs.create and runs.episodes return 401/403/404/422. Until future-agi#7209 is deployed,
+    evaluations.create and evaluations.get return an unrouted 404 surfaced as NotFoundError
+    ('this server does not support RL evaluations yet'); once deployed they return 401/403/404/422.
+    """
+    rl = client.simulation.rl
+    run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
+    policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test"}
+    allow(lambda: rl.runs.create(env_name=_name("rl-env"), policy=policy, trials=1), 400, 401, 403, 404, 422)
+    allow(lambda: rl.runs.episodes(run_id), 401, 403, 404)
+    allow(
+        lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=policy, env_name=_name("rl-env"), trials=1),
+        400, 401, 403, 404, 422,
+    )
+    allow(lambda: rl.evaluations.get(eval_id), 401, 403, 404)
+
+
 # The product checks the job's callback host against private hosts before it writes a job
 # (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
 # _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With
