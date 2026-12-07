@@ -94,12 +94,15 @@ export class DatasetResponseHandler extends ResponseHandler {
         const url = response.config.url || '';
 
         if (url.includes(Routes.dataset_names)) {
-            const datasets = data.result?.datasets;
+            const name = response.config.params?.search_text;
+            const datasets = data.result?.datasets?.filter((dataset: { name: string }) =>
+                typeof name === 'string' && dataset.name === name
+            );
             if (!datasets || datasets.length === 0) {
                 throw new DatasetNotFoundError("No dataset found matching the criteria.");
             }
             if (datasets.length > 1) {
-                throw new Error("Multiple datasets found. Please specify a dataset name.");
+                throw new DatasetError(`Multiple datasets found with the name '${name}'.`);
             }
             
             return {
@@ -869,15 +872,37 @@ export class Dataset extends APIKeyAuth {
         }
 
         const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig.id)}`;
-        const datasetTable = await this.request<DatasetTable>(
+        const pageSize = 500;
+        const fetchPage = (pageIndex: number) => this.request<DatasetTable>(
             {
                 method: HttpMethod.GET,
                 url,
-                params: { page_size: 1000, current_page_index: 0 },
+                params: { page_size: pageSize, current_page_index: pageIndex },
                 timeout: DEFAULT_API_TIMEOUT,
             },
             DatasetResponseHandler
-        ) as DatasetTable;
+        ) as Promise<DatasetTable>;
+
+        let pageIndex = 0;
+        let page = await fetchPage(pageIndex);
+        const datasetTable = { ...page, rows: [...page.rows] };
+        while (true) {
+            const { has_more, next_page_index, total_pages } = page.metadata ?? {};
+            const moreByCount = Number.isSafeInteger(total_pages) && pageIndex + 1 < total_pages;
+            if (has_more == null && total_pages == null && page.rows.length >= pageSize) {
+                throw new DatasetError(`Incomplete dataset download: missing pagination metadata on page ${pageIndex}.`);
+            }
+            if (!(has_more ?? moreByCount)) break;
+
+            const next = next_page_index ?? (moreByCount ? pageIndex + 1 : undefined);
+            if (!Number.isSafeInteger(next) || next <= pageIndex) {
+                throw new DatasetError(`Incomplete dataset download: invalid next page after page ${pageIndex}.`);
+            }
+            pageIndex = next;
+            page = await fetchPage(pageIndex);
+            datasetTable.rows.push(...page.rows);
+            datasetTable.metadata = page.metadata;
+        }
 
         if (loadToMemory) {
             return datasetTable;

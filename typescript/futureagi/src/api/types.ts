@@ -16,6 +16,7 @@ interface RequestConfig {
     data?: Record<string, any>;
     json?: Record<string, any>;
     timeout?: number;
+    /** Total attempts for this request. POST and PATCH are sent once unless explicitly set higher. */
     retry_attempts?: number;
     retry_delay?: number;
     responseType?: 'json' | 'text' | 'arraybuffer' | 'blob' | 'document' | 'stream';
