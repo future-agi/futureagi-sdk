@@ -1140,21 +1140,24 @@ def test_issue_epochs(client):
 def test_rl_v1_operations(client):
     """RL v1 runs and evaluations endpoints.
 
-    On a standalone stack without a locked RL environment (or with a non-trainer API key),
-    runs.create and runs.episodes return 401/403/404/422. Until future-agi#7209 is deployed,
-    evaluations.create and evaluations.get return an unrouted 404 surfaced as NotFoundError
-    ('this server does not support RL evaluations yet'); once deployed they return 401/403/404/422.
+    Runs return 404 (environment_not_found / run_not_found) on a standalone stack without a
+    seeded RL environment. Until future-agi#7209 is deployed, evaluations return an unrouted
+    404 (code None); once deployed they return 404 (environment_not_found / evaluation_not_found).
     """
     rl = client.simulation.rl
     run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
-    policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test"}
-    allow(lambda: rl.runs.create(env_name=_name("rl-env"), policy=policy, trials=1), 400, 401, 403, 404, 422)
-    allow(lambda: rl.runs.episodes(run_id), 401, 403, 404)
-    allow(
-        lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=policy, env_name=_name("rl-env"), trials=1),
-        400, 401, 403, 404, 422,
-    )
-    allow(lambda: rl.evaluations.get(eval_id), 401, 403, 404)
+    policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test", "model": "live-test"}
+    # runs are on every backend this suite pairs with: the exact coded 404s
+    refused_with(lambda: rl.runs.create(env_name=_name("rl-env"), policy=policy, trials=1), 404, error="environment_not_found")
+    refused_with(lambda: rl.runs.episodes(run_id), 404, error="run_not_found")
+    # evaluations: unrouted (code None) until the backend has them, then the coded 404
+    for call, code in (
+        (lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=policy, env_name=_name("rl-env"), trials=1), "environment_not_found"),
+        (lambda: rl.evaluations.get(eval_id), "evaluation_not_found"),
+    ):
+        with pytest.raises(fi.NotFoundError) as caught:
+            call()
+        assert caught.value.code in (None, code), (caught.value.code, caught.value.body)
 
 
 # The product checks the job's callback host against private hosts before it writes a job
