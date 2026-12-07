@@ -63,6 +63,13 @@ class ProviderAPIKeyResponseHandler extends ResponseHandler<ApiKey | ApiKey[] | 
     }
 }
 
+/** Only a response to a POST acknowledges a provider-key write. */
+class ProviderAPIKeyWriteResponseHandler extends ProviderAPIKeyResponseHandler {
+    public static _parseSuccess(response: AxiosResponse): ApiKeySetResponse {
+        return { success: response.config.method?.toUpperCase() === HttpMethod.POST };
+    }
+}
+
 /**
  * Client for API key operations
  * 
@@ -123,8 +130,8 @@ class ProviderAPIKeyClient extends APIKeyAuth {
     /**
      * Internal method for setting API key
      */
-    private async _setApiKey(apiKey: ApiKey): Promise<ApiKey> {
-        const response = await this.request(
+    private async _setApiKey(apiKey: ApiKey): Promise<void> {
+        const response = await this.request<ApiKeySetResponse>(
             {
                 method: HttpMethod.POST,
                 url: `${this.baseUrl}/${Routes.model_hub_api_keys}`,
@@ -132,10 +139,12 @@ class ProviderAPIKeyClient extends APIKeyAuth {
                     provider: apiKey.provider,
                     key: apiKey.key
                 }
-            } as RequestConfig,
-            ProviderAPIKeyResponseHandler
+            },
+            ProviderAPIKeyWriteResponseHandler
         );
-        return response as ApiKey;
+        if (!('success' in response) || !response.success) {
+            throw new Error('Provider key write was not acknowledged by a POST response');
+        }
     }
 
     /**
