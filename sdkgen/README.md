@@ -256,8 +256,9 @@ python -I -m fi.skills recover --project /path/to/project --quiescent
 
 Restore requires current scoped ownership and verifies the retained version ID/digest;
 updates preserve pins and refuse same-name identity replacement. Each invocation plans
-one skill without erasing other installed entries. Tag-wide/batch install and reviewed
-push remain unavailable. Context helpers live in `fi.context.materialize`; standalone
+one skill without erasing other installed entries. Tag-wide/batch install remains
+unavailable. `SkillsClient` writes versions and unprotected labels; protected labels move
+only through a reviewed release request. Context helpers live in `fi.context.materialize`; standalone
 helpers live in `fi.skills.installer`; both share `fi.context.journal`.
 
 ### Optional backend and qualification gates

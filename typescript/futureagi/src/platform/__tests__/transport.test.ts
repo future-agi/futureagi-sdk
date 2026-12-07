@@ -142,6 +142,29 @@ describe("redirects", () => {
     expect(calls).toHaveLength(1); // nothing was sent to the other host
   });
 
+  test.each([307, 308])("followRedirects: false throws a same-origin %i as an APIError and never requests its target", async (status) => {
+    const { fetch, calls } = fake(new Response(null, { status, headers: { location: `${BASE}/elsewhere/` } }), dataset());
+    const error = await client(fetch).request("POST", "/x/", { body: { a: 1 } }, { followRedirects: false }).catch((e) => e);
+    expect(error).toBeInstanceOf(APIError);
+    expect(error.status).toBe(status);
+    expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/x/`]]);
+    const put = fake(new Response(null, { status, headers: { location: `${BASE}/elsewhere/` } }), dataset());
+    await expect(client(put.fetch).request("PUT", "/x/", { body: { a: 1 } }, { followRedirects: false })).rejects.toMatchObject({ status });
+    expect(put.calls).toHaveLength(1);
+  });
+
+  test("followRedirects: false also stops a GET, and leaving it out or true keeps following", async () => {
+    const redirect = () => new Response(null, { status: 307, headers: { location: `${BASE}/elsewhere/` } });
+    const stopped = fake(redirect, dataset());
+    await expect(client(stopped.fetch).request("GET", "/x/", {}, { followRedirects: false })).rejects.toMatchObject({ status: 307 });
+    expect(stopped.calls).toHaveLength(1);
+    for (const options of [undefined, { followRedirects: true }]) {
+      const followed = fake(redirect, dataset());
+      await client(followed.fetch).request("GET", "/x/", {}, options);
+      expect(followed.calls.map((c) => c.url)).toEqual([`${BASE}/x/`, `${BASE}/elsewhere/`]);
+    }
+  });
+
   test("a loop stops after five hops", async () => {
     const { fetch, calls } = fake(new Response(null, { status: 302, headers: { location: `${BASE}/again/` } }));
     await expect(client(fetch).datasets.list().firstPage()).rejects.toThrow(/more than 5 redirects/);
