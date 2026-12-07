@@ -35,6 +35,7 @@ class ModelProvider(str, Enum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
+    GEMINI = "gemini"
     AZURE = "azure"
     AWS = "aws"
     COHERE = "cohere"
