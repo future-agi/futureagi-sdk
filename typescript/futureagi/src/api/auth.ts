@@ -764,7 +764,9 @@ export class HttpClient {
             };
         }
 
-        const retryAttempts = config.retry_attempts || this._defaultRetryAttempts;
+        const method = config.method.toUpperCase();
+        const nonIdempotent = method === HttpMethod.POST || method === HttpMethod.PATCH;
+        const retryAttempts = config.retry_attempts || (nonIdempotent ? 1 : this._defaultRetryAttempts);
         const retryDelay = config.retry_delay || this._defaultRetryDelay;
 
         // Execute request with bounded concurrency

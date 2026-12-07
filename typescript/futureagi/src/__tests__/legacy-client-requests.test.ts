@@ -1,0 +1,287 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { APIKeyAuth } from '../api/auth';
+import { HttpMethod } from '../api/types';
+import { Dataset } from '../datasets/dataset';
+import { DatasetTable } from '../datasets/types';
+import { KnowledgeBase } from '../kb/client';
+import { Prompt } from '../prompt/client';
+import { PromptTemplate, UserMessage } from '../prompt/types';
+import { DatasetNotFoundError, SDKException, ServerError } from '../utils/errors';
+import { Routes } from '../utils/routes';
+
+const credentials = { fiApiKey: 'test-key', fiSecretKey: 'test-secret' };
+
+type Reply = (req: IncomingMessage, body: Buffer, res: ServerResponse) => unknown;
+
+async function withApi(reply: Reply, run: (baseUrl: string) => Promise<void>) {
+    let handlerError: unknown;
+    const server = createServer(async (req, res) => {
+        try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) chunks.push(Buffer.from(chunk));
+            const result = await reply(req, Buffer.concat(chunks), res);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(result));
+        } catch (error) {
+            handlerError = error;
+            res.writeHead(500).end();
+        }
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+        await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+        if (handlerError) throw handlerError;
+    } finally {
+        await new Promise<void>(resolve => {
+            server.close(() => resolve());
+            server.closeAllConnections();
+        });
+    }
+}
+
+describe('Dataset.deleteDataset', () => {
+    test.each([
+        { names: ['qa-archive'], expectedDeletes: [] },
+        { names: ['QA'], expectedDeletes: [] },
+        { names: ['qa-archive', 'qa'], expectedDeletes: [['id-1']] },
+    ])('deletes only an exact name among $names', async ({ names, expectedDeletes }) => {
+        const deletes: string[][] = [];
+        await withApi((req, body) => {
+            if (req.method === 'DELETE') {
+                expect(req.url).toBe(`/${Routes.dataset_delete}`);
+                deletes.push(JSON.parse(body.toString()).dataset_ids);
+                return {};
+            }
+            expect(req.url).toBe(`/${Routes.dataset_names}?search_text=qa`);
+            return { result: { datasets: names.map((name, i) => ({ dataset_id: `id-${i}`, name })) } };
+        }, async fiBaseUrl => {
+            const deletion = Dataset.deleteDataset('qa', { ...credentials, fiBaseUrl, retryAttempts: 1 });
+            if (expectedDeletes.length) await deletion;
+            else await expect(deletion).rejects.toBeInstanceOf(DatasetNotFoundError);
+            expect(deletes).toEqual(expectedDeletes);
+        });
+    });
+});
+
+describe('Dataset.download', () => {
+    const markers = Array.from({ length: 501 }, (_, i) => `row-${i}`);
+    const datasetConfig = { id: 'table-id', name: 'example' };
+
+    test.each(['memory', 'csv', 'page failure'])('downloads complete pages: %s', async mode => {
+        const requests: number[] = [];
+        await withApi((req, _body, res) => {
+            const params = new URL(req.url!, 'http://localhost').searchParams;
+            const page = Number(params.get('current_page_index'));
+            expect(params.get('page_size')).toBe('500');
+            requests.push(page);
+            if (page === 1 && mode === 'page failure') {
+                res.statusCode = 500;
+                return { message: 'page unavailable' };
+            }
+            const values = page === 0 ? markers.slice(0, 500) : markers.slice(500);
+            return { result: {
+                column_config: [{ id: 'text', name: 'marker', data_type: 'text' }],
+                table: values.map(value => ({ row_id: value, text: { cell_value: value } })),
+                metadata: { has_more: page === 0, next_page_index: page === 0 ? 1 : null },
+            } };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 1 });
+            const dir = mkdtempSync(join(tmpdir(), 'dataset-download-'));
+            const file = join(dir, 'rows.csv');
+            try {
+                if (mode === 'memory') {
+                    const table = await ds.download(undefined, true) as DatasetTable;
+                    expect(table.rows.map(row => row.cells[0].value)).toEqual(markers);
+                } else if (mode === 'csv') {
+                    await ds.download(file);
+                    expect(readFileSync(file, 'utf8').split('\n')).toEqual(['marker', ...markers]);
+                } else {
+                    writeFileSync(file, 'original');
+                    await expect(ds.download(file)).rejects.toBeInstanceOf(ServerError);
+                    expect(readFileSync(file, 'utf8')).toBe('original');
+                }
+                expect(requests).toEqual([0, 1]);
+            } finally {
+                await ds.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+});
+
+test('createNewVersion sends one draft after a committed write returns 504', async () => {
+    const versions = [{ template_version: 'v1', is_draft: false }];
+    await withApi((req, _body, res) => {
+        if (req.method === 'GET') return { results: versions };
+        expect(req.method).toBe('POST');
+        expect(req.url).toBe(`/${Routes.add_new_draft.replace('{template_id}', 'prompt-id')}`);
+        versions.push({ template_version: `v${versions.length + 1}`, is_draft: true });
+        if (versions.length === 2) {
+            res.statusCode = 504;
+            return { message: 'gateway timeout' };
+        }
+        return { result: versions.slice(-1) };
+    }, async fiBaseUrl => {
+        const template = new PromptTemplate({ id: 'prompt-id', version: 'v1', messages: [new UserMessage('Hello')] });
+        const prompt = new Prompt(template, { ...credentials, fiBaseUrl, retryDelay: 1 });
+        try {
+            await expect(prompt.createNewVersion()).rejects.toBeInstanceOf(ServerError);
+            expect(versions).toHaveLength(2);
+        } finally {
+            await prompt.close();
+        }
+    });
+});
+
+test.each([undefined, 2])('PATCH retries only with a per-request attempt count (%s)', async attempts => {
+    let calls = 0;
+    await withApi((_req, _body, res) => {
+        res.statusCode = ++calls === 1 ? 504 : 200;
+        return {};
+    }, async fiBaseUrl => {
+        const client = new APIKeyAuth({ ...credentials, fiBaseUrl, retryAttempts: 3, retryDelay: 1 });
+        try {
+            const patch = client.request({ method: HttpMethod.PATCH, url: '/items', retry_attempts: attempts });
+            if (attempts) await patch;
+            else await expect(patch).rejects.toBeInstanceOf(ServerError);
+            expect(calls).toBe(attempts ?? 1);
+        } finally {
+            await client.close();
+        }
+    });
+});
+
+describe('KnowledgeBase.updateKb', () => {
+    test.each(['cached IDs', 'count only', 'after deletion'])('accepts new IDs when an earlier file disappears (%s)', async source => {
+        const pages: number[] = [];
+        await withApi((req, body) => {
+            if (req.method === 'DELETE') {
+                expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
+                return {};
+            }
+            if (req.method === 'POST') {
+                expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
+                const { kb_id, page_number } = JSON.parse(body.toString());
+                expect(kb_id).toBe('kb-id');
+                pages.push(page_number);
+                return { result: { table_data: [{ id: ['removed', 'kept'][page_number] }], total_rows: 2 } };
+            }
+            expect(req.method).toBe('PATCH');
+            expect(req.url).toBe(`/${Routes.knowledge_base}`);
+            expect(pages).toEqual(source === 'cached IDs' ? [] : [0, 1]);
+            return { result: { id: 'kb-id', name: 'library', files: ['kept', 'new'] } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            const dir = mkdtempSync(join(tmpdir(), 'kb-update-'));
+            try {
+                kb.kb = { name: 'library', id: 'kb-id', files_uploaded: 2 };
+                if (source !== 'count only') kb.kb.files = ['kept', 'removed'];
+                if (source === 'after deletion') {
+                    await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['old.txt'] });
+                    expect(kb.kb.files).toBeUndefined();
+                    expect(kb.kb.files_uploaded).toBeUndefined();
+                }
+                const file = join(dir, 'new.txt');
+                writeFileSync(file, 'replacement');
+                await kb.updateKb({ kbName: 'library', filePaths: [file] });
+                expect(kb.kb.files).toEqual(['kept', 'new']);
+                expect(kb.kb.files_uploaded).toBe(2);
+            } finally {
+                await kb.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+
+    test.each([
+        { names: ['qa-archive', 'qa'], error: undefined },
+        { names: ['qa-archive', 'QA'], error: /not found/ },
+        { names: ['qa', 'qa'], error: /Multiple Knowledge Bases/ },
+    ])('requires one exact name among $names before sending a PATCH', async ({ names, error }) => {
+        const patched: string[] = [];
+        await withApi((req, body) => {
+            if (req.method === 'GET') {
+                expect(req.url).toBe(`/${Routes.knowledge_base_list}?search=qa`);
+                return { result: { table_data: names.map((name, i) => ({ id: `id-${i}`, name })) } };
+            }
+            expect(req.method).toBe('PATCH');
+            const { kb_id, name } = JSON.parse(body.toString());
+            patched.push(kb_id);
+            return { result: { id: kb_id, name } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            try {
+                const update = kb.updateKb({ kbName: 'qa', newName: 'library' });
+                if (error) await expect(update).rejects.toThrow(error);
+                else await update;
+                expect(patched).toEqual(error ? [] : ['id-1']);
+            } finally {
+                await kb.close();
+            }
+        });
+    });
+});
+
+test('deleteKb sends no DELETE if a requested name is ambiguous', async () => {
+    const methods: (string | undefined)[] = [];
+    await withApi(req => {
+        methods.push(req.method);
+        const name = new URL(req.url!, 'http://localhost').searchParams.get('search');
+        const ids = name === 'qa' ? ['first', 'second'] : ['other'];
+        return { result: { table_data: ids.map(id => ({ id, name })) } };
+    }, async fiBaseUrl => {
+        const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+        try {
+            await expect(kb.deleteKb({ kbNames: ['library', 'qa'] })).rejects.toThrow(/Multiple Knowledge Bases/);
+            expect(methods).toEqual(['GET', 'GET']);
+        } finally {
+            await kb.close();
+        }
+    });
+});
+
+describe.each(['create', 'update'])('KnowledgeBase %s', operation => {
+    test.each([true, false])('sends named file bytes and checks the returned IDs (complete=%s)', async complete => {
+        const contents = ['first line\nsecond line', 'second file: café'];
+        const names = ['first.txt', 'second.txt'];
+        const ids = ['file-a', 'file-b'];
+        await withApi(async (req, body) => {
+            expect(req.method).toBe(operation === 'create' ? 'POST' : 'PATCH');
+            const form = await new Response(new Uint8Array(body), {
+                headers: { 'Content-Type': req.headers['content-type']! },
+            }).formData();
+            expect(form.get('name')).toBe('library');
+            if (operation === 'update') expect(form.get('kb_id')).toBe('kb-id');
+            const files = await Promise.all(form.getAll('file').map(async file => {
+                if (typeof file === 'string') throw new Error('Expected a file part');
+                return { name: file.name, bytes: Buffer.from(await file.arrayBuffer()) };
+            }));
+            expect(files).toEqual(names.map((name, i) => ({ name, bytes: Buffer.from(contents[i]) })));
+            const uploaded = complete ? ids : ids.slice(0, 1);
+            return { result: operation === 'create'
+                ? { kb_name: 'library', kb_id: 'kb-id', file_ids: uploaded }
+                : { name: 'library', id: 'kb-id', files: ['existing', ...uploaded] } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            const dir = mkdtempSync(join(tmpdir(), 'kb-upload-'));
+            try {
+                const paths = names.map((name, i) => {
+                    const file = join(dir, name);
+                    writeFileSync(file, contents[i]);
+                    return file;
+                });
+                if (operation === 'update') kb.kb = { name: 'library', id: 'kb-id', files: ['existing'] };
+                const upload = operation === 'create' ? kb.createKb('library', paths) : kb.updateKb({ kbName: 'library', filePaths: paths });
+                if (complete) expect((await upload).kb?.files).toEqual(operation === 'create' ? ids : ['existing', ...ids]);
+                else await expect(upload).rejects.toBeInstanceOf(SDKException);
+            } finally {
+                await kb.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+});
