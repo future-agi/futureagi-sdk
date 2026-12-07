@@ -5,6 +5,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import json as _json
+import math
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +25,7 @@ from fi.gateway.types.chat.chat_completion_message import (
     FunctionCall,
     ToolCall,
 )
+from fi.gateway.types.responses import ResponseUsage
 from fi.gateway.types.shared import Usage
 
 # ---------------------------------------------------------------------------
@@ -168,6 +170,22 @@ class AsyncSSEParser:
             yield SSEEvent(data="\n".join(buf_data), event=buf_event, id=buf_id, retry=buf_retry)
 
 
+def _note_cost(chunk: Any, metadata: AgentCCMetadata) -> None:
+    """Prefer the gateway's event price to the initial response header, including a zero price."""
+    event_meta = getattr(chunk, "agentcc_metadata", None)
+    if not isinstance(event_meta, dict):
+        return
+    value = event_meta.get("cost")
+    if not isinstance(value, (int, float, str)) or isinstance(value, bool):
+        return
+    try:
+        cost = float(value)
+    except (OverflowError, ValueError):
+        return
+    if math.isfinite(cost):
+        metadata.cost = cost
+
+
 def _usage_of(chunk: Any) -> Usage | None:
     """The usage an event carries: `usage` on chat chunks and completions (sent with the last
     chunk when `stream_options.include_usage` is on), `response.usage` on the Responses API's
@@ -177,6 +195,12 @@ def _usage_of(chunk: Any) -> Usage | None:
         usage = getattr(getattr(chunk, "response", None), "usage", None)
     if usage is None or isinstance(usage, Usage):
         return usage
+    if isinstance(usage, ResponseUsage):
+        return Usage(
+            prompt_tokens=usage.input_tokens,
+            completion_tokens=usage.output_tokens,
+            total_tokens=usage.total_tokens,
+        )
     try:
         return Usage.model_validate(usage.model_dump() if hasattr(usage, "model_dump") else usage)
     except Exception:  # a usage shape this SDK does not know: count nothing rather than fail the stream
@@ -252,6 +276,7 @@ class Stream:
     def _note(self, chunk: Any) -> Any:
         """Record a chunk (usage, count, accumulation) and hand it to the chunk callback."""
         self.chunk_count += 1
+        _note_cost(chunk, self._agentcc)
         usage = _usage_of(chunk)
         if usage is not None:
             self.usage = usage
@@ -407,6 +432,7 @@ class AsyncStream:
 
     def _note(self, chunk: Any) -> Any:
         self.chunk_count += 1
+        _note_cost(chunk, self._agentcc)
         usage = _usage_of(chunk)
         if usage is not None:
             self.usage = usage

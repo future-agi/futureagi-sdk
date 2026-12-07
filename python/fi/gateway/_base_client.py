@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from abc import ABC
 from dataclasses import dataclass, field, replace
-from types import SimpleNamespace
 from typing import Any, TypeVar
 
 import anyio
@@ -22,6 +22,7 @@ from fi.gateway._constants import (
     DEFAULT_MAX_RETRIES,
     HEADER_API_KEY,
     HEADER_CONTENT_TYPE,
+    HEADER_INCLUDE_METADATA,
     HEADER_USER_AGENT,
     NOT_GIVEN,
     RETRYABLE_STATUS_CODES,
@@ -115,10 +116,16 @@ def redact_callback_request(options: RequestOptions) -> RequestOptions:
     return replace(options, body=redact_body(options.body))
 
 
-def _stream_result(stream: Any) -> Any:
-    """What a finished stream adds up to for session accounting: its cost header and the usage
-    its last event carried (none when the caller closed it early)."""
-    return SimpleNamespace(agentcc=stream.agentcc, usage=stream.usage)
+def _track_stream(base: Any, session: Any, stream: Any) -> None:
+    """Credit the owning client and the session captured when the stream opened."""
+    cost = stream.agentcc.cost
+    if cost is None or not math.isfinite(cost):
+        cost = 0.0
+    owner = getattr(base, "_owner", None)
+    if owner is not None:
+        owner._track_cost(cost)
+    if session is not None:
+        session.track_request(cost=cost, tokens=stream.usage.total_tokens if stream.usage is not None else 0)
 
 
 def _put_header(headers: dict[str, str], name: str, value: str) -> None:
@@ -200,7 +207,9 @@ class BaseClient(ABC):
         self._custom_http_client = http_client
         self._retry_policy = retry_policy
 
-    def _build_headers(self, options: RequestOptions, agentcc_params: dict[str, Any] | None = None) -> dict[str, str]:
+    def _build_headers(
+        self, options: RequestOptions, agentcc_params: dict[str, Any] | None = None, *, stream: bool = False
+    ) -> dict[str, str]:
         """Build the full header dict using the 7-level priority merge.
 
         A later level replaces an earlier one whatever the case of the header name
@@ -211,6 +220,8 @@ class BaseClient(ABC):
         # 1. SDK auto-headers
         # (no x-agentcc-sdk-version: the gateway does not read it; the version is in User-Agent)
         headers[HEADER_USER_AGENT] = f"agentcc-python/{__version__}"
+        if stream:
+            headers[HEADER_INCLUDE_METADATA] = "true"
         if not options.files:  # httpx sets the multipart boundary itself
             headers[HEADER_CONTENT_TYPE] = "application/json"
 
@@ -616,7 +627,7 @@ class SyncBaseClient(BaseClient):
     ) -> httpx.Response:
         """Execute a streaming request and return the raw response."""
         url = self._build_url(options.url)
-        headers = self._build_headers(options, agentcc_params)
+        headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
@@ -669,13 +680,13 @@ class SyncBaseClient(BaseClient):
             if error is not None:
                 self._dispatch_callback("on_error", cb, error)
                 return
+            _track_stream(self, session, stream)
             info = StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count)
             self._dispatch_callback("on_stream_end", cb, info, stream.completion)
             if self._callbacks:
                 self._dispatch_callback(
                     "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
                 )
-            _track_session(session, _stream_result(stream))
 
         stream = Stream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
         self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
@@ -944,7 +955,7 @@ class AsyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         url = self._build_url(options.url)
-        headers = self._build_headers(options, agentcc_params)
+        headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
@@ -993,13 +1004,13 @@ class AsyncBaseClient(BaseClient):
             if error is not None:
                 self._dispatch_callback("on_error", cb, error)
                 return
+            _track_stream(self, session, stream)
             info = StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count)
             self._dispatch_callback("on_stream_end", cb, info, stream.completion)
             if self._callbacks:
                 self._dispatch_callback(
                     "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
                 )
-            _track_session(session, _stream_result(stream))
 
         stream = AsyncStream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
         self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
