@@ -1146,13 +1146,14 @@ def test_rl_v1_operations(client):
     """
     rl = client.simulation.rl
     run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
-    policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test", "model": "live-test"}
+    run_policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test"}
+    eval_policy = {**run_policy, "model": "live-test"}
     # runs are on every backend this suite pairs with: the exact coded 404s
-    refused_with(lambda: rl.runs.create(env_name=_name("rl-env"), policy=policy, trials=1), 404, error="environment_not_found")
+    refused_with(lambda: rl.runs.create(env_name=_name("rl-env"), policy=run_policy, trials=1), 404, error="environment_not_found")
     refused_with(lambda: rl.runs.episodes(run_id), 404, error="run_not_found")
     # evaluations: unrouted (code None) until the backend has them, then the coded 404
     for call, code in (
-        (lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=policy, env_name=_name("rl-env"), trials=1), "environment_not_found"),
+        (lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=eval_policy, env_name=_name("rl-env"), trials=1), "environment_not_found"),
         (lambda: rl.evaluations.get(eval_id), "evaluation_not_found"),
     ):
         with pytest.raises(fi.NotFoundError) as caught:
