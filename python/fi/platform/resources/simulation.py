@@ -20,7 +20,15 @@ import asyncio
 import time
 from typing import Any, Callable, Dict, Optional
 
-from .base import AsyncSimulationResource, SimulationResource
+from .._errors import NotFoundError
+from .base import (
+    AsyncSimulationResource,
+    AsyncSimulationRlEvaluationsResource,
+    AsyncSimulationRlResource,
+    SimulationResource,
+    SimulationRlEvaluationsResource,
+    SimulationRlResource,
+)
 
 # The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
 JOB_TERMINAL = frozenset({"completed", "failed", "canceled"})
@@ -116,8 +124,55 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
+def _raise_if_unrouted_rl_eval_404(exc: NotFoundError) -> None:
+    if exc.code is None:
+        raise NotFoundError("this server does not support RL evaluations yet", response=exc.response, body=exc.body) from exc
+
+
+class _RlEvaluationsResource(SimulationRlEvaluationsResource):
+    def create(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().create(*args, **kwargs)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().get(*args, **kwargs)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+
+class _SimulationRlResource(SimulationRlResource):
+    _children: Dict[str, type] = {**SimulationRlResource._children, "evaluations": _RlEvaluationsResource}
+
+
+class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
+    async def create(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await super().create(*args, **kwargs)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await super().get(*args, **kwargs)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+
+class _AsyncSimulationRlResource(AsyncSimulationRlResource):
+    _children: Dict[str, type] = {**AsyncSimulationRlResource._children, "evaluations": _AsyncRlEvaluationsResource}
+
+
 class Simulation(SimulationResource):
     """`client.simulation`: every generated `simulation.*` method, plus the hand-written additions in this module."""
+
+    _children: Dict[str, type] = {**SimulationResource._children, "rl": _SimulationRlResource}
 
     def wait_for_job(self, job_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """Poll a harness job (an environment build, or a run's job) until it is completed, failed
@@ -170,6 +225,8 @@ class Simulation(SimulationResource):
 
 class AsyncSimulation(AsyncSimulationResource):
     """`client.simulation` for `AsyncClient`: the same methods as `Simulation`, awaited."""
+
+    _children: Dict[str, type] = {**AsyncSimulationResource._children, "rl": _AsyncSimulationRlResource}
 
     async def wait_for_job(self, job_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """See `Simulation.wait_for_job`."""

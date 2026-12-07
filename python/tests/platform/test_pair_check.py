@@ -74,7 +74,7 @@ def test_the_committed_slice_pairs_and_the_record_names_the_commit_hashes_and_st
     assert code == 0, record["problems"]
     assert record["product"] == {"repository": "future-agi/future-agi", "sha": sha, "resolved_branch": "dev"}
     assert record["slice_matches"] is True and record["problems"] == []
-    assert record["scope_groups"] == ["epoch", "skills", "sql"]
+    assert record["scope_groups"] == ["epoch", "rl", "skills", "sql"]
     assert len(record["scope"]["sql"]) == N_SQL and all(i.startswith("sql.") for i in record["scope"]["sql"])
     assert len(record["scope"]["epoch"]) == N_EPOCH
     assert len(record["scope"]["skills"]) == 24 and "contexts.manifest" in record["scope"]["skills"]
@@ -82,7 +82,7 @@ def test_the_committed_slice_pairs_and_the_record_names_the_commit_hashes_and_st
     assert record["stack"] == {"image_digest": "sha256:" + "1" * 64}
     assert record["hashes"]["openapi_sha256"] == pc._sha256((path / pc.SWAGGER).read_bytes())
     assert set(record["hashes"]) == {"openapi_sha256", "mcp_sha256", "tools_yaml_sha256", "sdk_slice_sha256", "sdk_catalog_sha256"}
-    assert record["mcp"]["tool_count"] == N_SQL + N_EPOCH + 13 + 1
+    assert record["mcp"]["tool_count"] == N_SQL + N_EPOCH + 13 + 2 + 1
 
 
 def test_drift_outside_the_scopes_is_ignored(tmp_path, product):

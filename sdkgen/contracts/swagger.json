@@ -107,6 +107,16 @@
         "update_skill_tags"
       ]
     },
+    "rl": {
+      "backend_commit": "9e5212e30576589873cf80142cc343d4994de041",
+      "openapi_sha256": "f38deee799e41b252f73914ca5c2daf608d2c9bd3c09df612e58e14b31b2b201",
+      "mcp_sha256": "1c9a7749d198313cef6682f0186e4c2105e0065a1d44ec501ca4c8116747ea2f",
+      "tools_yaml_sha256": "13b355f07d9b55a60fdb2f2513fe0657991638da2e3780b87d649a7f94b4e43c",
+      "tools": [
+        "create_rl_run",
+        "list_rl_run_episodes"
+      ]
+    },
     "other": {
       "sdk_commit": "216dc042abe5d2611e5341486777408e62b4040b",
       "slice_sha256": "c8740866b7da639e74f5ce7b781062bbd3b3294f304ca1ac8cc7ee3a0b7590c2",
@@ -16981,6 +16991,7 @@
       }
     },
     "/simulate/api/rl/v1/evaluations/": {
+      "parameters": [],
       "post": {
         "operationId": "simulate_api_rl_v1_evaluations_create",
         "description": "Start a blind evaluation of a checkpoint on the environment's whole test split.",
@@ -17019,10 +17030,17 @@
         ],
         "x-runtime-request-validation": true,
         "x-runtime-response-validation": true
-      },
-      "parameters": []
+      }
     },
     "/simulate/api/rl/v1/evaluations/{evaluation_id}/": {
+      "parameters": [
+        {
+          "name": "evaluation_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
       "get": {
         "operationId": "simulate_api_rl_v1_evaluations_read",
         "description": "An evaluation's counts and range; never a task.",
@@ -17045,17 +17063,10 @@
           "simulate"
         ],
         "x-runtime-response-validation": true
-      },
-      "parameters": [
-        {
-          "name": "evaluation_id",
-          "in": "path",
-          "required": true,
-          "type": "string"
-        }
-      ]
+      }
     },
     "/simulate/api/rl/v1/runs/": {
+      "parameters": [],
       "post": {
         "operationId": "simulate_api_rl_v1_runs_create",
         "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
@@ -17094,10 +17105,17 @@
         ],
         "x-runtime-request-validation": true,
         "x-runtime-response-validation": true
-      },
-      "parameters": []
+      }
     },
     "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
+      "parameters": [
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
       "get": {
         "operationId": "simulate_api_rl_v1_runs_episodes_list",
         "description": "",
@@ -17120,15 +17138,7 @@
           "simulate"
         ],
         "x-runtime-response-validation": true
-      },
-      "parameters": [
-        {
-          "name": "run_id",
-          "in": "path",
-          "required": true,
-          "type": "string"
-        }
-      ]
+      }
     },
     "/simulate/api/test-executions/": {
       "parameters": [],

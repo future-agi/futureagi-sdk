@@ -92,8 +92,8 @@ def test_a_skills_only_sync_keeps_every_pinned_scope_as_the_paired_slice_has_it(
     result = compose(("skills",))
     assert (result["paths"], result["definitions"]) == (SPEC["paths"], SPEC["definitions"])
     sources, committed = result["x-contract-sources"], SPEC["x-contract-sources"]
-    assert {name: sources[name] for name in ("sql", "epoch", "other")} == {
-        name: committed[name] for name in ("sql", "epoch", "other")}
+    assert {name: sources[name] for name in ("sql", "epoch", "rl", "other")} == {
+        name: committed[name] for name in ("sql", "epoch", "rl", "other")}
     assert sources["skills"]["backend_commit"] == "0" * 40
     assert sources["skills"]["tools"] == committed["skills"]["tools"]
 
@@ -199,7 +199,7 @@ def test_scoped_groups_come_from_one_commit_and_the_rest_from_the_baseline(scope
     result = compose()
     assert (result["paths"], result["definitions"]) == (SPEC["paths"], SPEC["definitions"])
     sources = result["x-contract-sources"]
-    assert set(sources) == {"sql", "epoch", "skills", "other"}
+    assert set(sources) == {"sql", "epoch", "skills", "rl", "other"}
     assert sources["sql"]["tools"] == sorted(SQL_PROJECTIONS) and sources["epoch"]["tools"] == sorted(EPOCH_TOOLS)
     assert {k: v for k, v in sources["sql"].items() if k != "tools"} == {k: v for k, v in sources["epoch"].items() if k != "tools"}
     assert len(sources["skills"]["tools"]) == 13

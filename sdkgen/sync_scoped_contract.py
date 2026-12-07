@@ -57,6 +57,12 @@ SCOPES: dict[str, dict] = {
         "id_prefixes": ("skills.", "contexts.", "skill_consumption.", "context_credentials."),
         "include_sdk_only": True,
     },
+    "rl": {
+        "tools": {"create_rl_run", "list_rl_run_episodes"},
+        "id_prefixes": ("simulation.rl.",),
+        "path_prefix": "/simulate/api/rl/",
+        "include_sdk_only": True,
+    },
 }
 DESCRIBED_SCOPES = ("epoch",)  # catalog descriptions copied from product tools.yaml
 

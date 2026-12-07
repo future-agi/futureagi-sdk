@@ -8,39 +8,122 @@ import json
 import fi.platform as fp
 import httpx
 import pytest
+from fi.platform import models
+from fi.platform._errors import NotFoundError
 
 BASE = "http://backend.test"
 EVAL_ID = "33333333-3333-4333-8333-33333333333a"
 RUN_ID = "44444444-4444-4444-8444-44444444444a"
 RL = "/simulate/api/rl/v1/"
+POLICY = {"base_url": "https://trainer.test/v1", "api_key": "tok-test"}
+
+RUNNING_EVAL_PAYLOAD = {
+    "evaluation_id": EVAL_ID,
+    "env_name": "deals-desk",
+    "checkpoint_id": "ckpt-1",
+    "mode": "policy_only",
+    "split": "test",
+    "state": "running",
+    "stop_reason": None,
+    "trials_per_task": 2,
+    "test_tasks": 5,
+    "total": 10,
+    "graded": 4,
+    "passed": None,
+    "failed": None,
+    "ungraded": 0,
+    "running": 4,
+    "waiting": 2,
+    "ungraded_by": {},
+    "pass_rate": None,
+    "pass_rate_wilson_95": None,
+    "coverage_too_low": False,
+    "limited_validation": False,
+    "test_exposures": 1,
+    "reward_definition": "binary",
+    "provenance": {"release": {"environment": {"name": "deals-desk", "digest": "sha256:aaa"}, "suite": {"name": "s1", "digest": "sha256:bbb"}}, "reward_version": "v1"},
+    "created_at": "2026-12-07T00:00:00Z",
+    "ended_at": None,
+}
+
+COMPLETED_EVAL_PAYLOAD = {
+    **RUNNING_EVAL_PAYLOAD,
+    "state": "completed",
+    "stop_reason": "finished",
+    "graded": 10,
+    "passed": 8,
+    "failed": 2,
+    "running": 0,
+    "waiting": 0,
+    "pass_rate": 0.8,
+    "pass_rate_wilson_95": [0.49, 0.94],
+    "ended_at": "2026-12-07T00:05:00Z",
+}
+
+RUN_CREATE_PAYLOAD = {
+    "run_id": RUN_ID,
+    "env_name": "deals-desk",
+    "split": "train",
+    "task_specs": ["t1"],
+    "trials": 1,
+    "episodes": 2,
+    "policy": {"base_url": "https://trainer.test/v1"},
+    "state": "running",
+}
+
+RUN_EPISODES_PAYLOAD = {
+    **RUN_CREATE_PAYLOAD,
+    "episodes": [
+        {
+            "episode_id": "ep-1",
+            "task_spec": "t1",
+            "trial_index": 0,
+            "finished": True,
+            "reward": 1.0,
+            "grading": {"graded": True, "status": "passed", "reward_definition": "binary"},
+            "transcript": [{"role": "user", "content": "hi"}],
+            "policy_calls": 1,
+        },
+        {
+            "episode_id": "ep-2",
+            "task_spec": "t1",
+            "trial_index": 1,
+            "finished": False,
+            "reward": None,
+            "grading": None,
+            "transcript": None,
+            "policy_calls": None,
+        },
+    ],
+}
 
 
-def _client(sent: list[httpx.Request], status: int = 200) -> fp.Client:
+def _client(sent: list[httpx.Request], status: int = 200, payload: dict | None = None, *, strict: bool = False) -> fp.Client:
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(request)
-        return httpx.Response(status, json={"status": True, "result": {}})
+        return httpx.Response(status, json=payload if payload is not None else {})
 
     http = httpx.Client(transport=httpx.MockTransport(handler))
-    return fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=http)
+    return fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=http, strict_responses=strict)
 
 
-def _async_client(sent: list[httpx.Request], status: int = 200) -> fp.AsyncClient:
+def _async_client(sent: list[httpx.Request], status: int = 200, payload: dict | None = None, *, strict: bool = False) -> fp.AsyncClient:
     async def handler(request: httpx.Request) -> httpx.Response:
         sent.append(request)
-        return httpx.Response(status, json={"status": True, "result": {}})
+        return httpx.Response(status, json=payload if payload is not None else {})
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http)
+    return fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, strict_responses=strict)
 
 
 CASES = [
     (
         lambda c: c.simulation.rl.evaluations.create(
-            checkpoint_id="ckpt-1", mode="hosted_agent", policy={"kind": "openai"}, env_name="deals-desk", trials=2
+            checkpoint_id="ckpt-1", mode="hosted_agent", policy=POLICY, env_name="deals-desk", trials=2
         ),
         "POST",
         RL + "evaluations/",
-        {"checkpoint_id": "ckpt-1", "mode": "hosted_agent", "policy": {"kind": "openai"}, "env_name": "deals-desk", "trials": 2},
+        {"checkpoint_id": "ckpt-1", "mode": "hosted_agent", "policy": POLICY, "env_name": "deals-desk", "trials": 2},
         {},
         202,
     ),
@@ -54,11 +137,11 @@ CASES = [
     ),
     (
         lambda c: c.simulation.rl.runs.create(
-            policy={"kind": "openai"}, env_name="deals-desk", task_specs=["t1"], trials=1
+            policy=POLICY, env_name="deals-desk", task_specs=["t1"], trials=1
         ),
         "POST",
         RL + "runs/",
-        {"policy": {"kind": "openai"}, "env_name": "deals-desk", "task_specs": ["t1"], "trials": 1},
+        {"policy": POLICY, "env_name": "deals-desk", "task_specs": ["t1"], "trials": 1},
         {},
         201,
     ),
@@ -96,3 +179,60 @@ def test_async_client_matches_sync_for_every_operation():
 
     sent = asyncio.run(run_all())
     assert [(r.method, r.url.path) for r in sent] == [(c[1], c[2]) for c in CASES]
+
+
+def test_rl_responses_parse_strictly():
+    sent: list[httpx.Request] = []
+    running = _client(sent, 202, RUNNING_EVAL_PAYLOAD, strict=True).simulation.rl.evaluations.create(
+        checkpoint_id="ckpt-1", mode="policy_only", policy=POLICY
+    )
+    assert isinstance(running, models.RlEvaluation)
+    assert running.passed is None
+    assert running.failed is None
+    assert running.pass_rate is None
+
+    completed = _client(sent, 200, COMPLETED_EVAL_PAYLOAD, strict=True).simulation.rl.evaluations.get(EVAL_ID)
+    assert isinstance(completed, models.RlEvaluation)
+    assert completed.passed == 8
+    assert completed.pass_rate == 0.8
+
+    run = _client(sent, 201, RUN_CREATE_PAYLOAD, strict=True).simulation.rl.runs.create(policy=POLICY)
+    assert isinstance(run, models.RlRun)
+    assert run.run_id == RUN_ID
+    assert run.episodes == 2
+
+    episodes = _client(sent, 200, RUN_EPISODES_PAYLOAD, strict=True).simulation.rl.runs.episodes(RUN_ID)
+    assert isinstance(episodes, models.RlRunEpisodes)
+    assert len(episodes.episodes) == 2
+    assert episodes.episodes[0].reward == 1.0
+    assert episodes.episodes[1].reward is None
+
+
+def test_unrouted_404_on_evaluations_gives_clear_message():
+    def html_404(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="<h1>Not Found</h1>")
+
+    sync_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(html_404)))
+    with pytest.raises(NotFoundError, match="this server does not support RL evaluations yet"):
+        sync_client.simulation.rl.evaluations.create(checkpoint_id="ckpt-1", mode="policy_only", policy=POLICY)
+    with pytest.raises(NotFoundError, match="this server does not support RL evaluations yet"):
+        sync_client.simulation.rl.evaluations.get(EVAL_ID)
+
+    async def check_async():
+        async_client = fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.AsyncClient(transport=httpx.MockTransport(html_404)))
+        with pytest.raises(NotFoundError, match="this server does not support RL evaluations yet"):
+            await async_client.simulation.rl.evaluations.create(checkpoint_id="ckpt-1", mode="policy_only", policy=POLICY)
+        with pytest.raises(NotFoundError, match="this server does not support RL evaluations yet"):
+            await async_client.simulation.rl.evaluations.get(EVAL_ID)
+
+    asyncio.run(check_async())
+
+
+def test_structured_404_on_evaluations_preserves_backend_code():
+    def api_404(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "evaluation_not_found", "message": "No such evaluation."})
+
+    client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(api_404)))
+    with pytest.raises(NotFoundError, match="No such evaluation.") as exc_info:
+        client.simulation.rl.evaluations.get(EVAL_ID)
+    assert exc_info.value.code == "evaluation_not_found"

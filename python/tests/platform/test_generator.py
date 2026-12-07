@@ -157,7 +157,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
     # The versioned agent and environment tools then retire 11 legacy simulation tools and
     # name 21 operations the SDK already had: 193. Product 2a48ae5756 adds the 25 remaining
-    # versioned agent and environment tools: 218 in all, the product's whole MCP catalog.
+    # versioned agent and environment tools: 218. Plus 2 RL run tools: 220 in all.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -168,7 +168,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 218
+    assert len(names) == 220
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"

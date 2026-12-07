@@ -2209,12 +2209,12 @@ operations:
 - id: simulation.rl.runs.create
   description: Start a train-split RL run whose agent calls the trainer's model.
   operation: {method: POST, path: /simulate/api/rl/v1/runs/}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: create_rl_run, group: simulation, access: write, open_world: true}}
 
 - id: simulation.rl.runs.episodes
   description: Return an RL run's episodes and state.
   operation: {method: GET, path: '/simulate/api/rl/v1/runs/{run_id}/episodes/'}
-  surfaces: {sdk: {}, mcp: false}
+  surfaces: {sdk: {}, mcp: {name: list_rl_run_episodes, group: simulation, access: read}}
 
 # The SDK calls the REST operations directly; the MCP tool has its own lower page cap.
 - id: sql.run

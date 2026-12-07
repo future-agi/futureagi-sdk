@@ -52,7 +52,7 @@ def mcp_input(schema: dict) -> dict:
 
 def scoped_entries() -> list[dict]:
     return [e for e in CATALOG["operations"] if mcp_name(e) in EPOCH_TOOLS | set(SQL_PROJECTIONS)
-            or e["operation"]["path"].startswith("/model-hub/skills/")]
+            or e["operation"]["path"].startswith(("/model-hub/skills/", "/simulate/api/rl/"))]
 
 
 def fingerprint(manifest: dict) -> None:
