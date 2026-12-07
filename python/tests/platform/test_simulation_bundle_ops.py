@@ -5,9 +5,9 @@ import json
 
 import httpx
 import pytest
-from fi.platform import AsyncClient, Client
-
+from fi.platform import APIError, AsyncClient, Client
 from tests.platform.test_generator import CATALOG, CONTRACT
+
 from sdkgen import generator as generate
 
 BUNDLE = {
@@ -76,3 +76,111 @@ def test_bundle_and_compare_wire_calls(asynchronous, caplog, capsys):
     output = capsys.readouterr()
     if any(value in output.out + output.err + caplog.text + repr(result) for value in values.values()):
         pytest.fail("Secret value leaked", pytrace=False)
+
+
+def _call(asynchronous, handler, invoke):
+    kwargs = dict(api_key="k", secret_key="s", base_url="https://backend.test", strict_responses=True)
+    if asynchronous:
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+                async with AsyncClient(http_client=http, **kwargs) as client:
+                    return await invoke(client)
+        return asyncio.run(run())
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        with Client(http_client=http, **kwargs) as client:
+            return invoke(client)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_upload_secret_file(asynchronous):
+    response = {
+        "environment_name": "SERVICE_CREDENTIALS",
+        "secret_ref": {"manager": "platform-vault", "key": "staged-file", "version": "1", "purpose": "target_provider"},
+        "size": 16,
+    }
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/simulate/api/harness-jobs/secret-files/"
+        assert request.headers["content-type"].startswith("multipart/form-data;")
+        assert b'name="environment_name"\r\n\r\nSERVICE_CREDENTIALS' in request.content
+        assert b'name="file"; filename="credential.bin"' in request.content
+        assert b"credential-bytes" in request.content
+        return httpx.Response(201, json=response)
+
+    result = _call(asynchronous, handler, lambda c: c.simulation.jobs.upload_secret_file(
+        file=("credential.bin", b"credential-bytes"), environment_name="SERVICE_CREDENTIALS",
+    ))
+    assert result.environment_name == response["environment_name"]
+    assert result.secret_ref.model_dump() == response["secret_ref"]
+    assert result.size == response["size"]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_open_bundle_file_is_replayed_in_full_after_429(asynchronous, tmp_path):
+    archive = tmp_path / "authoring.tgz"
+    content = b"complete-archive-contents" * 1024
+    archive.write_bytes(content)
+    attempts = []
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/simulate/api/harness-jobs/bundles/"
+        assert b'name="file"; filename="authoring.tgz"' in request.content
+        assert request.content.count(content) == 1
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx.Response(429, json={"detail": "Throttled"}, headers={"Retry-After": "0"})
+        return httpx.Response(201, json=BUNDLE)
+
+    with archive.open("rb") as stream:
+        result = _call(asynchronous, handler, lambda c: c.simulation.jobs.upload_bundle(file=stream))
+    assert len(attempts) == 2
+    assert result.bundle_artifact_id == BUNDLE["bundle_artifact_id"]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("status,code", [(422, "bundle_archive_invalid"), (500, "server_error")])
+def test_bundle_errors_are_not_retried(asynchronous, status, code):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        return httpx.Response(status, json={"error": code, "message": "Upload refused"})
+
+    with pytest.raises(APIError) as raised:
+        _call(asynchronous, handler, lambda c: c.simulation.jobs.upload_bundle(file=b"archive"))
+    assert raised.value.status_code == status
+    assert raised.value.code == code
+    assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_compare_error_does_not_include_candidate_values(asynchronous, caplog, capsys):
+    candidate = "synthetic-private-candidate"
+
+    def handler(request):
+        assert json.loads(request.content) == {"values": {"TOKEN": candidate}}
+        return httpx.Response(400, json={"detail": "Invalid credential names"})
+
+    with pytest.raises(APIError) as raised:
+        _call(asynchronous, handler, lambda c: c.simulation.environments.secrets.compare("env-1", values={"TOKEN": candidate}))
+    assert raised.value.status_code == 400
+    output = capsys.readouterr()
+    assert candidate not in str(raised.value) + repr(raised.value) + output.out + output.err + caplog.text
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_compare_retries_after_429(asynchronous):
+    attempts = []
+
+    def handler(request):
+        assert json.loads(request.content) == {"values": {"TOKEN": "synthetic"}}
+        attempts.append(request)
+        if len(attempts) == 1:
+            return httpx.Response(429, json={"detail": "Throttled"}, headers={"Retry-After": "0"})
+        return httpx.Response(200, json={"TOKEN": "unchanged"})
+
+    result = _call(asynchronous, handler, lambda c: c.simulation.environments.secrets.compare("env-1", values={"TOKEN": "synthetic"}))
+    assert result.model_dump() == {"TOKEN": "unchanged"}
+    assert len(attempts) == 2

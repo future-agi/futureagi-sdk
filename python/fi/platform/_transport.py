@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from importlib.metadata import PackageNotFoundError, version
 import os
 import random
 import time
 import uuid
 import warnings
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 

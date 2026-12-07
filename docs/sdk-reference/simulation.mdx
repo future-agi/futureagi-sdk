@@ -63,7 +63,7 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.environments.scenarios.starting_records`](#simulationenvironmentsscenariosstarting_records) | Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. |
 | [`simulation.environments.scenarios.validate`](#simulationenvironmentsscenariosvalidate) | Prove an environment's scenarios again for a pairing of agent, environment and suite versions (absent ones are the defaults), all of them or only keys; each proof runs in a build sandbox and makes model calls; see the Usage page in the app for what it counts toward. |
 | [`simulation.environments.scenarios.validation_status`](#simulationenvironmentsscenariosvalidation_status) | Return where one scenario validation (job_id) got to, and whether it recorded its proofs. |
-| [`simulation.environments.secrets.compare`](#simulationenvironmentssecretscompare) | Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints. |
+| [`simulation.environments.secrets.compare`](#simulationenvironmentssecretscompare) | Compare candidate secret values before reruns to avoid resubmitting unchanged credentials. |
 | [`simulation.environments.versions.create_agent`](#simulationenvironmentsversionscreate_agent) | Make an environment's next agent version from an uploaded folder (archive_artifact_id from simulation.jobs.upload_sources, alone), a prompt or agent_payload settings; it is checked next, then made the default. |
 | [`simulation.environments.versions.diff`](#simulationenvironmentsversionsdiff) | Show what one agent, environment or suite version (piece), or an open draft, changed against its parent, or against the version named by `against`. |
 | [`simulation.environments.versions.discard_agent`](#simulationenvironmentsversionsdiscard_agent) | Set an agent version of the environment aside so no run picks it. |
@@ -112,8 +112,8 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.jobs.preflight`](#simulationjobspreflight) | Check a builder job body without creating a job; missing credentials show as failed checks. |
 | [`simulation.jobs.send_message`](#simulationjobssend_message) | Send a message to a builder job's chat (a question's answer needs kind user_response or approval, and reply_to); client_request_id deduplicates a resend. |
 | [`simulation.jobs.set_secret_values`](#simulationjobsset_secret_values) | Make an environment's next agent version from credential values (environment_values) and files staged with simulation.jobs.upload_secret_file; it is checked next, then made the default. |
-| [`simulation.jobs.upload_bundle`](#simulationjobsupload_bundle) | Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. |
-| [`simulation.jobs.upload_secret_file`](#simulationjobsupload_secret_file) | Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files. |
+| [`simulation.jobs.upload_bundle`](#simulationjobsupload_bundle) | Upload a local authoring archive containing contract.json, scenarios/, handlers/, optional schema.sql and environment-bundle/ for a Bundle V2 job. |
+| [`simulation.jobs.upload_secret_file`](#simulationjobsupload_secret_file) | Upload a credential file for an environment without embedding its contents in job JSON. |
 | [`simulation.jobs.upload_sources`](#simulationjobsupload_sources) | Upload an agent's source files (one `paths` entry per file, the file's path inside the folder) for simulation.jobs.create or simulation.environments.versions.create_agent; returns the source_id to pass on. |
 | [`simulation.jobs.scenarios.amend`](#simulationjobsscenariosamend) | Drop or edit an environment's authored scenarios, or set a scenario's persona (as a draft where versioning applies); one receipt per change. |
 | [`simulation.jobs.scenarios.coverage`](#simulationjobsscenarioscoverage) | Return the environment's scenario coverage grid over the whole suite. |
@@ -3335,7 +3335,7 @@ TypeScript: `client.simulation.environments.secrets`.
 
 ### simulation.environments.secrets.compare
 
-Compare candidate secret values with the environment's default agent version without changing them; returns only new, unchanged or different for each name, never values or fingerprints.
+Compare candidate secret values before reruns to avoid resubmitting unchanged credentials. Compares against the outstanding agent-version request, falling back to the environment's default agent version; does not change secrets or start a run. Returns a map from each submitted name to new, unchanged or different, never secret values or fingerprints. Candidate values must be strings. Rate limited per user to 30 requests/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-environments/{id}/secrets/compare/" />
 
@@ -6270,7 +6270,7 @@ export interface SimulationJobsSetSecretValuesParams {
 
 ### simulation.jobs.upload_bundle
 
-Upload a local authoring archive containing contract.json, scenarios, handlers and environment-bundle for a Bundle V2 job; returns the bundle_artifact_id and provenance. The platform re-certifies the bundle before running it.
+Upload a local authoring archive containing contract.json, scenarios/, handlers/, optional schema.sql and environment-bundle/ for a Bundle V2 job. Returns bundle_artifact_id, digest, source_digest and generator_version; pass bundle_artifact_id with kind=bundle when creating the job. The platform re-certifies the bundle before running it. The server upload limit defaults to 200 MiB, configurable through HARNESS_BUNDLE_UPLOAD_MAX_BYTES; the SDK performs no local size check and Python buffers the file in memory. For large archives, use a 600 s client timeout: options=RequestOptions(timeout=600) in Python, or \{timeout: 600000\} as the last options argument in TypeScript (milliseconds). HTTP 422 codes are bundle_too_large, bundle_archive_invalid, bundle_unsafe_path, bundle_unexpected_path, bundle_authoring_missing, bundle_schema_unsupported, bundle_file_mismatch and bundle_unlisted_file. Rate limited per user to 6 uploads/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit. POST timeouts and 5xx responses are not automatically retried. Subsequent job creation can return 404 bundle_not_found or 409 bundle_version_mismatch, whose expected field is a list of accepted generator versions and got is the uploaded version. Error codes are exposed as APIError.code.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/bundles/" />
 
@@ -6323,7 +6323,7 @@ export interface SimulationJobsUploadBundleParams {
 
 ### simulation.jobs.upload_secret_file
 
-Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
+Upload a credential file for an environment without embedding its contents in job JSON. environment_name names the variable that will point to the mounted file; use a valid, non-reserved environment variable name (runner-reserved names and SIMULATOR_* are rejected). The limit is 5 MiB per file; larger files return HTTP 413. On the hosted provider, GOOGLE_APPLICATION_CREDENTIALS requires UTF-8 service-account JSON containing type, project_id, client_email and private_key, and the returned environment_name is GOOGLE_APPLICATION_CREDENTIALS_JSON. Other allowed names accept arbitrary credential files. Returns environment_name, secret_ref and size in bytes; pass the returned name and secret_ref in simulation.jobs.set_secret_values files to attach it to an agent version.
 
 <ApiEndpoint method="POST" path="/simulate/api/harness-jobs/secret-files/" />
 
