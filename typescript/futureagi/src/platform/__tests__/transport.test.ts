@@ -144,7 +144,7 @@ describe("redirects", () => {
 
   test.each([307, 308])("followRedirects: false throws a same-origin %i as an APIError and never requests its target", async (status) => {
     const { fetch, calls } = fake(new Response(null, { status, headers: { location: `${BASE}/elsewhere/` } }), dataset());
-    const error = await client(fetch).request("POST", "/x/", { body: { a: 1 } }, { followRedirects: false }).catch((e) => e);
+    const error = (await client(fetch).request("POST", "/x/", { body: { a: 1 } }, { followRedirects: false }).catch((e: unknown) => e)) as APIError;
     expect(error).toBeInstanceOf(APIError);
     expect(error.status).toBe(status);
     expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/x/`]]);
