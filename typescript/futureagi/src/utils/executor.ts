@@ -9,7 +9,8 @@ import { setTimeout } from "timers/promises";
  * @param maxWorkers - Integer - the size of the thread pool
  */
 export class BoundedExecutor {
-    private workers: Set<Promise<void>> = new Set();
+    private activeWorkers = 0;
+    private pending = new Set<Promise<unknown>>();
     private queue: Array<() => Promise<void>> = [];
     private semaphore: number;
     private maxWorkers: number;
@@ -23,18 +24,26 @@ export class BoundedExecutor {
     /**
      * Submit a function for execution
      */
-    async submit<T>(fn: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> {
+    submit<T>(fn: (...args: any[]) => T | Promise<T>, ...args: any[]): Promise<T> {
         if (this.isShutdown) {
-            throw new Error('Executor has been shutdown');
+            return Promise.reject(new Error('Executor has been shutdown'));
         }
 
-        // Acquire semaphore
+        // Register each submission before yielding, including those waiting for queue capacity.
+        const result: Promise<T> = this.enqueue(() => fn(...args)).finally(() => {
+            this.pending.delete(result);
+        });
+        this.pending.add(result);
+        return result;
+    }
+
+    private async enqueue<T>(fn: () => T | Promise<T>): Promise<T> {
         await this.acquireSemaphore();
 
         return new Promise<T>((resolve, reject) => {
             const task = async () => {
                 try {
-                    const result = await fn(...args);
+                    const result = await fn();
                     resolve(result);
                 } catch (error) {
                     reject(error);
@@ -43,9 +52,8 @@ export class BoundedExecutor {
                 }
             };
 
-            if (this.workers.size < this.maxWorkers) {
-                // Start worker immediately
-                this.startWorker(task);
+            if (this.activeWorkers < this.maxWorkers) {
+                void this.runWorker(task);
             } else {
                 // Queue the task
                 this.queue.push(task);
@@ -54,14 +62,13 @@ export class BoundedExecutor {
     }
 
     /**
-     * Shutdown the executor
+     * Stop accepting submissions and optionally wait for previously submitted tasks to settle.
      */
     async shutdown(wait: boolean = true): Promise<void> {
         this.isShutdown = true;
-        
+
         if (wait) {
-            // Wait for all workers to complete
-            await Promise.all(Array.from(this.workers));
+            await Promise.allSettled(this.pending);
         }
     }
 
@@ -76,21 +83,16 @@ export class BoundedExecutor {
         this.semaphore++;
     }
 
-    private startWorker(task: () => Promise<void>): void {
-        const workerPromise = this.runWorker(task);
-        this.workers.add(workerPromise);
-        
-        workerPromise.finally(() => {
-            this.workers.delete(workerPromise);
-        });
-    }
-
     private async runWorker(initialTask: () => Promise<void>): Promise<void> {
-        let currentTask: (() => Promise<void>) | undefined = initialTask;
-
-        while (currentTask && !this.isShutdown) {
-            await currentTask();
-            currentTask = this.queue.shift();
+        this.activeWorkers++;
+        try {
+            let currentTask: (() => Promise<void>) | undefined = initialTask;
+            while (currentTask) {
+                await currentTask();
+                currentTask = this.queue.shift();
+            }
+        } finally {
+            this.activeWorkers--;
         }
     }
 }
