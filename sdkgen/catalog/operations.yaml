@@ -2196,6 +2196,26 @@ operations:
     sdk: {}
     mcp: {name: stop_issue_epoch, group: epoch, access: write}
 
+- id: simulation.rl.evaluations.create
+  description: Start a blind evaluation of a checkpoint on the environment's whole test split.
+  operation: {method: POST, path: /simulate/api/rl/v1/evaluations/}
+  surfaces: {sdk: {}, mcp: false}
+
+- id: simulation.rl.evaluations.get
+  description: Return an RL evaluation's counts and range; never a task.
+  operation: {method: GET, path: '/simulate/api/rl/v1/evaluations/{evaluation_id}/'}
+  surfaces: {sdk: {}, mcp: false}
+
+- id: simulation.rl.runs.create
+  description: Start a train-split RL run whose agent calls the trainer's model.
+  operation: {method: POST, path: /simulate/api/rl/v1/runs/}
+  surfaces: {sdk: {}, mcp: {name: create_rl_run, group: simulation, access: write, open_world: true}}
+
+- id: simulation.rl.runs.episodes
+  description: Return an RL run's episodes and state.
+  operation: {method: GET, path: '/simulate/api/rl/v1/runs/{run_id}/episodes/'}
+  surfaces: {sdk: {}, mcp: {name: list_rl_run_episodes, group: simulation, access: read}}
+
 # The SDK calls the REST operations directly; the MCP tool has its own lower page cap.
 - id: sql.run
   description: Start or reuse a personal read-only SQL job in a project. Supply SQL and a time window of at most 31 days; reuse defaults to true. The 202 response is a job snapshot, not a page of rows. Poll sql.get_result using its id.

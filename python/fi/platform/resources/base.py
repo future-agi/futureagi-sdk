@@ -720,6 +720,58 @@ class SimulationJobsScenariosResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, path=path, query=query, body=body, model=None, options=options)
 
 
+class SimulationRlEvaluationsResource(Resource):
+    """`client.simulation.rl.evaluations`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+        """Start a blind evaluation of a checkpoint on the environment's whole test split.
+
+        POST /simulate/api/rl/v1/evaluations/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
+
+    def get(self, evaluation_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+        """Return an RL evaluation's counts and range; never a task.
+
+        GET /simulate/api/rl/v1/evaluations/{evaluation_id}/
+        """
+        path = {'evaluation_id': evaluation_id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_RL_EVALUATIONS_GET, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
+
+
+class SimulationRlRunsResource(Resource):
+    """`client.simulation.rl.runs`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+        """Start a train-split RL run whose agent calls the trainer's model.
+
+        POST /simulate/api/rl/v1/runs/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
+
+    def episodes(self, run_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
+        """Return an RL run's episodes and state.
+
+        GET /simulate/api/rl/v1/runs/{run_id}/episodes/
+        """
+        path = {'run_id': run_id}
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SIMULATION_RL_RUNS_EPISODES, path=path, query=query, body=body, model=models.RlRunEpisodes, options=options)
+
+
 class AgentsRunsResource(Resource):
     """`client.agents.runs`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -2143,6 +2195,15 @@ class SimulationPersonasResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_PERSONAS_UPDATE, path=path, query=query, body=body, model=models.Persona, options=options)
 
 
+class SimulationRlResource(Resource):
+    """`client.simulation.rl`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+    evaluations: SimulationRlEvaluationsResource
+    runs: SimulationRlRunsResource
+    _children: Dict[str, type] = {'evaluations': SimulationRlEvaluationsResource, 'runs': SimulationRlRunsResource}
+
+
 class SimulationScenariosResource(Resource):
     """`client.simulation.scenarios`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -3401,9 +3462,10 @@ class SimulationResource(Resource):
     issue_epochs: SimulationIssueEpochsResource
     jobs: SimulationJobsResource
     personas: SimulationPersonasResource
+    rl: SimulationRlResource
     scenarios: SimulationScenariosResource
     tests: SimulationTestsResource
-    _children: Dict[str, type] = {'calls': SimulationCallsResource, 'environments': SimulationEnvironmentsResource, 'epochs': SimulationEpochsResource, 'executions': SimulationExecutionsResource, 'issue_epochs': SimulationIssueEpochsResource, 'jobs': SimulationJobsResource, 'personas': SimulationPersonasResource, 'scenarios': SimulationScenariosResource, 'tests': SimulationTestsResource}
+    _children: Dict[str, type] = {'calls': SimulationCallsResource, 'environments': SimulationEnvironmentsResource, 'epochs': SimulationEpochsResource, 'executions': SimulationExecutionsResource, 'issue_epochs': SimulationIssueEpochsResource, 'jobs': SimulationJobsResource, 'personas': SimulationPersonasResource, 'rl': SimulationRlResource, 'scenarios': SimulationScenariosResource, 'tests': SimulationTestsResource}
 
 
 class SkillConsumptionResource(Resource):
@@ -4410,6 +4472,58 @@ class AsyncSimulationJobsScenariosResource(Resource):
         query = {'page': page, 'limit': limit, 'search': search, 'ordering': ordering, 'group_by': group_by, 'lifecycle': lifecycle, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'name': name, 'name_not': name_not, 'use_case': use_case, 'use_case_not': use_case_not, 'instruction': instruction, 'instruction_not': instruction_not, 'persona.name': persona_name, 'persona.name_not': persona_name_not, 'persona.accent': persona_accent, 'persona.accent_not': persona_accent_not, 'persona.languages': persona_languages, 'persona.languages_not': persona_languages_not, 'persona.age_group': persona_age_group, 'persona.age_group_not': persona_age_group_not, 'persona.gender': persona_gender, 'persona.gender_not': persona_gender_not, 'persona.location': persona_location, 'persona.location_not': persona_location_not, 'persona.personality': persona_personality, 'persona.personality_not': persona_personality_not, 'persona.communication_style': persona_communication_style, 'persona.communication_style_not': persona_communication_style_not, 'background_noise': background_noise, 'background_noise_not': background_noise_not, 'actors': actors, 'actors_not': actors_not, 'coverage.overlay': coverage_overlay, 'coverage.overlay_not': coverage_overlay_not, 'coverage.overlay_intensity': coverage_overlay_intensity, 'coverage.overlay_intensity_not': coverage_overlay_intensity_not, 'coverage.task': coverage_task, 'coverage.task_not': coverage_task_not, 'sub_goals': sub_goals, 'sub_goals_not': sub_goals_not, 'keywords': keywords, 'keywords_not': keywords_not, 'status': status, 'status_not': status_not, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, path=path, query=query, body=body, model=None, options=options)
+
+
+class AsyncSimulationRlEvaluationsResource(Resource):
+    """`client.simulation.rl.evaluations`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+        """Start a blind evaluation of a checkpoint on the environment's whole test split.
+
+        POST /simulate/api/rl/v1/evaluations/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
+
+    async def get(self, evaluation_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+        """Return an RL evaluation's counts and range; never a task.
+
+        GET /simulate/api/rl/v1/evaluations/{evaluation_id}/
+        """
+        path = {'evaluation_id': evaluation_id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_RL_EVALUATIONS_GET, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
+
+
+class AsyncSimulationRlRunsResource(Resource):
+    """`client.simulation.rl.runs`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+        """Start a train-split RL run whose agent calls the trainer's model.
+
+        POST /simulate/api/rl/v1/runs/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
+
+    async def episodes(self, run_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
+        """Return an RL run's episodes and state.
+
+        GET /simulate/api/rl/v1/runs/{run_id}/episodes/
+        """
+        path = {'run_id': run_id}
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_EPISODES, path=path, query=query, body=body, model=models.RlRunEpisodes, options=options)
 
 
 class AsyncAgentsRunsResource(Resource):
@@ -5835,6 +5949,15 @@ class AsyncSimulationPersonasResource(Resource):
         return await self._t.acall(_ops.OP_SIMULATION_PERSONAS_UPDATE, path=path, query=query, body=body, model=models.Persona, options=options)
 
 
+class AsyncSimulationRlResource(Resource):
+    """`client.simulation.rl`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+    evaluations: AsyncSimulationRlEvaluationsResource
+    runs: AsyncSimulationRlRunsResource
+    _children: Dict[str, type] = {'evaluations': AsyncSimulationRlEvaluationsResource, 'runs': AsyncSimulationRlRunsResource}
+
+
 class AsyncSimulationScenariosResource(Resource):
     """`client.simulation.scenarios`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -7093,9 +7216,10 @@ class AsyncSimulationResource(Resource):
     issue_epochs: AsyncSimulationIssueEpochsResource
     jobs: AsyncSimulationJobsResource
     personas: AsyncSimulationPersonasResource
+    rl: AsyncSimulationRlResource
     scenarios: AsyncSimulationScenariosResource
     tests: AsyncSimulationTestsResource
-    _children: Dict[str, type] = {'calls': AsyncSimulationCallsResource, 'environments': AsyncSimulationEnvironmentsResource, 'epochs': AsyncSimulationEpochsResource, 'executions': AsyncSimulationExecutionsResource, 'issue_epochs': AsyncSimulationIssueEpochsResource, 'jobs': AsyncSimulationJobsResource, 'personas': AsyncSimulationPersonasResource, 'scenarios': AsyncSimulationScenariosResource, 'tests': AsyncSimulationTestsResource}
+    _children: Dict[str, type] = {'calls': AsyncSimulationCallsResource, 'environments': AsyncSimulationEnvironmentsResource, 'epochs': AsyncSimulationEpochsResource, 'executions': AsyncSimulationExecutionsResource, 'issue_epochs': AsyncSimulationIssueEpochsResource, 'jobs': AsyncSimulationJobsResource, 'personas': AsyncSimulationPersonasResource, 'rl': AsyncSimulationRlResource, 'scenarios': AsyncSimulationScenariosResource, 'tests': AsyncSimulationTestsResource}
 
 
 class AsyncSkillConsumptionResource(Resource):
@@ -7479,6 +7603,9 @@ __all__ = [
     'SimulationJobsResource',
     'SimulationJobsScenariosResource',
     'SimulationPersonasResource',
+    'SimulationRlResource',
+    'SimulationRlEvaluationsResource',
+    'SimulationRlRunsResource',
     'SimulationScenariosResource',
     'SimulationTestsResource',
     'SkillConsumptionResource',
@@ -7555,6 +7682,9 @@ __all__ = [
     'AsyncSimulationJobsResource',
     'AsyncSimulationJobsScenariosResource',
     'AsyncSimulationPersonasResource',
+    'AsyncSimulationRlResource',
+    'AsyncSimulationRlEvaluationsResource',
+    'AsyncSimulationRlRunsResource',
     'AsyncSimulationScenariosResource',
     'AsyncSimulationTestsResource',
     'AsyncSkillConsumptionResource',

@@ -1,9 +1,9 @@
 ---
 title: "Simulation"
-description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.compare_runs, simulation.environments.get, simulation.environments.list, simulation.environments.rename and 114 more."
+description: "Reference for client.simulation in the Future AGI Python and TypeScript SDKs: simulation.calls.get, simulation.calls.workers, simulation.environments.compare_runs, simulation.environments.get, simulation.environments.list, simulation.environments.rename and 118 more."
 ---
 
-`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+`client.simulation` on `fi.Client` (Python) and `client.simulation` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.simulation.calls`, `client.simulation.environments`, `client.simulation.environments.actors`, `client.simulation.environments.drafts`, `client.simulation.environments.evaluations`, `client.simulation.environments.evidence_imports`, `client.simulation.environments.nudges`, `client.simulation.environments.readiness`, `client.simulation.environments.runs`, `client.simulation.environments.scenarios`, `client.simulation.environments.versions`, `client.simulation.epochs`, `client.simulation.epochs.candidates`, `client.simulation.executions`, `client.simulation.executions.insights`, `client.simulation.issue_epochs`, `client.simulation.jobs`, `client.simulation.jobs.scenarios`, `client.simulation.personas`, `client.simulation.rl`, `client.simulation.rl.evaluations`, `client.simulation.rl.runs`, `client.simulation.scenarios`, `client.simulation.tests`. The models these methods return are on [Simulation response models](/docs/sdk/reference/simulation-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
 
 ## Methods
 
@@ -121,6 +121,10 @@ description: "Reference for client.simulation in the Future AGI Python and TypeS
 | [`simulation.personas.get`](#simulationpersonasget) | Return one system or workspace persona you can use. |
 | [`simulation.personas.list`](#simulationpersonaslist) | List the system and workspace personas you can use, newest first, 10 per page by default; filter by type (prebuilt or custom), search or simulation_type (voice or text). |
 | [`simulation.personas.update`](#simulationpersonasupdate) | Update a workspace persona; name is required on every update, other fields left out are kept, and so is simulation_type; system personas return 403. |
+| [`simulation.rl.evaluations.create`](#simulationrlevaluationscreate) | Start a blind evaluation of a checkpoint on the environment's whole test split. |
+| [`simulation.rl.evaluations.get`](#simulationrlevaluationsget) | Return an RL evaluation's counts and range; never a task. |
+| [`simulation.rl.runs.create`](#simulationrlrunscreate) | Start a train-split RL run whose agent calls the trainer's model. |
+| [`simulation.rl.runs.episodes`](#simulationrlrunsepisodes) | Return an RL run's episodes and state. |
 | [`simulation.scenarios.create`](#simulationscenarioscreate) | Create an agent or prompt simulation scenario of kind dataset, script or graph. |
 | [`simulation.scenarios.get`](#simulationscenariosget) | Return a simulation scenario by its identifier. |
 | [`simulation.scenarios.list`](#simulationscenarioslist) | List simulation scenarios in the current workspace. |
@@ -7205,6 +7209,240 @@ export interface SimulationPersonasUpdateParams {
 #### Returns
 
 [`Persona`](/docs/sdk/reference/simulation-models#persona).
+
+## client.simulation.rl
+
+TypeScript: `client.simulation.rl`.
+
+## client.simulation.rl.evaluations
+
+TypeScript: `client.simulation.rl.evaluations`.
+
+### simulation.rl.evaluations.create
+
+Start a blind evaluation of a checkpoint on the environment's whole test split.
+
+<ApiEndpoint method="POST" path="/simulate/api/rl/v1/evaluations/" />
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.rl.evaluations.create(
+    checkpoint_id="your-checkpoint-id",
+    mode="policy_only",
+    policy={"base_url": "your-base-url", "api_key": "your-api-key"},
+)
+```
+
+```typescript TypeScript
+const result = await client.simulation.rl.evaluations.create({
+  checkpoint_id: "your-checkpoint-id",
+  mode: "policy_only",
+  policy: { base_url: "your-base-url", api_key: "your-api-key" },
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.rl.evaluations.create(
+    *,
+    checkpoint_id: str,
+    mode: Literal['policy_only', 'hosted_agent'],
+    policy: dict[str, Any],
+    env_name: str | None | NotGiven = NOT_GIVEN,
+    trials: int | None | NotGiven = NOT_GIVEN,
+    agent_prompt: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RlEvaluation
+```
+
+```typescript TypeScript
+client.simulation.rl.evaluations.create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation>
+
+export interface SimulationRlEvaluationsCreateParams {
+  checkpoint_id: string;
+  mode: "policy_only" | "hosted_agent";
+  policy: Record<string, unknown>;
+  env_name?: string | null;
+  trials?: number | null;
+  agent_prompt?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="checkpoint_id" type="string" required />
+<ParamField body="mode" type="string" required enum={["policy_only", "hosted_agent"]} />
+<ParamField body="policy" type="object" required />
+<ParamField body="env_name" type="string" optional />
+<ParamField body="trials" type="integer" optional />
+<ParamField body="agent_prompt" type="string" optional />
+
+#### Returns
+
+[`RlEvaluation`](/docs/sdk/reference/simulation-models#rlevaluation).
+
+### simulation.rl.evaluations.get
+
+Return an RL evaluation's counts and range; never a task.
+
+<ApiEndpoint method="GET" path="/simulate/api/rl/v1/evaluations/{evaluation_id}/" />
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.rl.evaluations.get("your-evaluation-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.rl.evaluations.get("your-evaluation-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.rl.evaluations.get(
+    evaluation_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RlEvaluation
+```
+
+```typescript TypeScript
+client.simulation.rl.evaluations.get(evaluationId: string, options?: RequestOptions): Promise<models.RlEvaluation>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="evaluation_id" type="string" required>
+  Positional argument `evaluation_id`.
+</ParamField>
+
+#### Returns
+
+[`RlEvaluation`](/docs/sdk/reference/simulation-models#rlevaluation).
+
+## client.simulation.rl.runs
+
+TypeScript: `client.simulation.rl.runs`.
+
+### simulation.rl.runs.create
+
+Start a train-split RL run whose agent calls the trainer's model.
+
+<ApiEndpoint method="POST" path="/simulate/api/rl/v1/runs/" />
+
+**MCP tool**: `create_rl_run`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.rl.runs.create(policy={"base_url": "your-base-url", "api_key": "your-api-key"})
+```
+
+```typescript TypeScript
+const result = await client.simulation.rl.runs.create({ policy: { base_url: "your-base-url", api_key: "your-api-key" } });
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.rl.runs.create(
+    *,
+    policy: dict[str, Any],
+    env_name: str | None | NotGiven = NOT_GIVEN,
+    task_specs: list[str] | None | NotGiven = NOT_GIVEN,
+    trials: int | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RlRun
+```
+
+```typescript TypeScript
+client.simulation.rl.runs.create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun>
+
+export interface SimulationRlRunsCreateParams {
+  policy: Record<string, unknown>;
+  env_name?: string | null;
+  task_specs?: Array<string> | null;
+  trials?: number | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="policy" type="object" required />
+<ParamField body="env_name" type="string" optional />
+<ParamField body="task_specs" type="string[]" optional />
+<ParamField body="trials" type="integer" optional />
+
+#### Returns
+
+[`RlRun`](/docs/sdk/reference/simulation-models#rlrun).
+
+### simulation.rl.runs.episodes
+
+Return an RL run's episodes and state.
+
+<ApiEndpoint method="GET" path="/simulate/api/rl/v1/runs/{run_id}/episodes/" />
+
+**MCP tool**: `list_rl_run_episodes`
+
+<CodeGroup>
+
+```python Python
+result = client.simulation.rl.runs.episodes("your-run-id")
+```
+
+```typescript TypeScript
+const result = await client.simulation.rl.runs.episodes("your-run-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.simulation.rl.runs.episodes(
+    run_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.RlRunEpisodes
+```
+
+```typescript TypeScript
+client.simulation.rl.runs.episodes(runId: string, options?: RequestOptions): Promise<models.RlRunEpisodes>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="run_id" type="string" required>
+  Positional argument `run_id`.
+</ParamField>
+
+#### Returns
+
+[`RlRunEpisodes`](/docs/sdk/reference/simulation-models#rlrunepisodes).
 
 ## client.simulation.scenarios
 

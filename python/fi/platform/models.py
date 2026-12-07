@@ -5794,6 +5794,118 @@ class Risk(_Model):
     scenario_key: Optional[str] = Field(default=None)
 
 
+class RlEpisode(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['episode_id', 'finished', 'task_spec', 'trial_index'])
+    episode_id: Optional[str] = Field(default=None)
+    task_spec: Optional[str] = Field(default=None)
+    trial_index: Optional[int] = Field(default=None)
+    finished: Optional[bool] = Field(default=None)
+    reward: Optional[float] = Field(default=None)
+    grading: Optional[RlEpisodeGrading] = Field(default=None)
+    transcript: Optional[List[Optional[RlTranscriptLine]]] = Field(default=None)
+    policy_calls: Optional[int] = Field(default=None)
+
+
+class RlEpisodeGrading(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['graded', 'reward_definition', 'status'])
+    graded: Optional[bool] = Field(default=None)
+    status: Optional[str] = Field(default=None)
+    code: Optional[str] = Field(default=None)
+    detail: Optional[str] = Field(default=None)
+    reward_definition: Optional[str] = Field(default=None)
+    provenance: Optional[RlProvenance] = Field(default=None)
+    observations: Optional[RlObservations] = Field(default=None)
+
+
+class RlEvaluation(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['checkpoint_id', 'coverage_too_low', 'env_name', 'evaluation_id', 'graded', 'limited_validation', 'mode', 'reward_definition', 'running', 'split', 'state', 'test_exposures', 'test_tasks', 'total', 'trials_per_task', 'ungraded', 'ungraded_by', 'waiting'])
+    evaluation_id: Optional[str] = Field(default=None)
+    env_name: Optional[str] = Field(default=None)
+    checkpoint_id: Optional[str] = Field(default=None)
+    mode: Optional[str] = Field(default=None)
+    split: Optional[str] = Field(default=None)
+    state: Optional[str] = Field(default=None)
+    stop_reason: Optional[str] = Field(default=None)
+    trials_per_task: Optional[int] = Field(default=None)
+    test_tasks: Optional[int] = Field(default=None)
+    total: Optional[int] = Field(default=None)
+    graded: Optional[int] = Field(default=None)
+    passed: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+    ungraded: Optional[int] = Field(default=None)
+    running: Optional[int] = Field(default=None)
+    waiting: Optional[int] = Field(default=None)
+    ungraded_by: Optional[Any] = Field(default=None)
+    pass_rate: Optional[float] = Field(default=None)
+    pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
+    coverage_too_low: Optional[bool] = Field(default=None)
+    limited_validation: Optional[bool] = Field(default=None)
+    test_exposures: Optional[int] = Field(default=None)
+    reward_definition: Optional[str] = Field(default=None)
+    provenance: Optional[RlEvaluationProvenance] = Field(default=None)
+    created_at: Optional[str] = Field(default=None)
+    ended_at: Optional[str] = Field(default=None)
+
+
+class RlEvaluationProvenance(_Model):
+    environment: Optional[_EnvironmentRelease] = Field(default=None)
+    suite: Optional[_EnvironmentRelease] = Field(default=None)
+
+
+class RlObservations(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['sub_goals'])
+    sub_goals: Optional[Any] = Field(default=None)
+
+
+class RlPolicyView(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['base_url'])
+    base_url: Optional[str] = Field(default=None)
+
+
+class RlProvenance(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['split', 'task'])
+    environment: Optional[RlReleaseRef] = Field(default=None)
+    suite: Optional[RlReleaseRef] = Field(default=None)
+    task: Optional[str] = Field(default=None)
+    split: Optional[str] = Field(default=None)
+
+
+class RlReleaseRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'name'])
+    name: Optional[str] = Field(default=None)
+    digest: Optional[str] = Field(default=None)
+
+
+class RlRun(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'run_id', 'split', 'state', 'task_specs', 'trials'])
+    run_id: Optional[str] = Field(default=None)
+    env_name: Optional[str] = Field(default=None)
+    split: Optional[str] = Field(default=None)
+    task_specs: Optional[List[Optional[str]]] = Field(default=None)
+    trials: Optional[int] = Field(default=None)
+    episodes: Optional[int] = Field(default=None)
+    policy: Optional[RlPolicyView] = Field(default=None)
+    state: Optional[str] = Field(default=None)
+
+
+class RlRunEpisodes(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'run_id', 'split', 'state', 'task_specs', 'trials'])
+    run_id: Optional[str] = Field(default=None)
+    env_name: Optional[str] = Field(default=None)
+    split: Optional[str] = Field(default=None)
+    task_specs: Optional[List[Optional[str]]] = Field(default=None)
+    trials: Optional[int] = Field(default=None)
+    episodes: Optional[List[Optional[RlEpisode]]] = Field(default=None)
+    policy: Optional[RlPolicyView] = Field(default=None)
+    state: Optional[str] = Field(default=None)
+
+
+class RlTranscriptLine(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['content', 'role'])
+    role: Optional[str] = Field(default=None)
+    content: Optional[str] = Field(default=None)
+
+
 class RouteCell(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['count', 'inputs', 'state', 'states', 'steps'])
     state: Optional[str] = Field(default=None)  # one of: step, failed, refused, no_answer, cut_off, repeated, absent
@@ -7674,6 +7786,12 @@ class WorkspaceManagementListResult(_Model):
     total: Optional[int] = Field(default=None)
 
 
+class _EnvironmentRelease(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'name'])
+    name: Optional[str] = Field(default=None)
+    digest: Optional[str] = Field(default=None)
+
+
 class _EvalTaskListResultResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['config', 'metadata', 'table'])
     metadata: Optional[Any] = Field(default=None)
@@ -8225,6 +8343,17 @@ ReliabilityRow.model_rebuild()
 RepresentativeTrace.model_rebuild()
 RerunCallsResponse.model_rebuild()
 Risk.model_rebuild()
+RlEpisode.model_rebuild()
+RlEpisodeGrading.model_rebuild()
+RlEvaluation.model_rebuild()
+RlEvaluationProvenance.model_rebuild()
+RlObservations.model_rebuild()
+RlPolicyView.model_rebuild()
+RlProvenance.model_rebuild()
+RlReleaseRef.model_rebuild()
+RlRun.model_rebuild()
+RlRunEpisodes.model_rebuild()
+RlTranscriptLine.model_rebuild()
 RouteCell.model_rebuild()
 RouteColumn.model_rebuild()
 RouteComparison.model_rebuild()
@@ -8388,6 +8517,7 @@ WorkerCheck.model_rebuild()
 WorkerTool.model_rebuild()
 WorkspaceManagementItem.model_rebuild()
 WorkspaceManagementListResult.model_rebuild()
+_EnvironmentRelease.model_rebuild()
 _EvalTaskListResultResponse.model_rebuild()
 _EvalTaskListRowResponse.model_rebuild()
 
@@ -8920,6 +9050,17 @@ __all__ = [
     'RepresentativeTrace',
     'RerunCallsResponse',
     'Risk',
+    'RlEpisode',
+    'RlEpisodeGrading',
+    'RlEvaluation',
+    'RlEvaluationProvenance',
+    'RlObservations',
+    'RlPolicyView',
+    'RlProvenance',
+    'RlReleaseRef',
+    'RlRun',
+    'RlRunEpisodes',
+    'RlTranscriptLine',
     'RouteCell',
     'RouteColumn',
     'RouteComparison',
@@ -9083,6 +9224,7 @@ __all__ = [
     'WorkerTool',
     'WorkspaceManagementItem',
     'WorkspaceManagementListResult',
+    '_EnvironmentRelease',
     '_EvalTaskListResultResponse',
     '_EvalTaskListRowResponse',
 ]
