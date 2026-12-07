@@ -139,21 +139,22 @@ class PromptCache:
     def get(self, key: str) -> Optional["PromptTemplate"]:
         with self._lock:
             item = self._store.get(key)
-            if item and not item.is_stale():
-                return item.value
-            return None
+            if item is None or item.is_stale():
+                return None
+        return item.value.model_copy(deep=True)
 
     def get_stale(self, key: str) -> Optional["PromptTemplate"]:
-        """Return cached value even if stale (used for fallback)."""
+        """Return an editable copy even if stale (used for fallback)."""
         with self._lock:
             item = self._store.get(key)
-            return item.value if item else None
+        return item.value.model_copy(deep=True) if item else None
 
     def set(self, key: str, template: "PromptTemplate", ttl_sec: Optional[int] = None):
         if ttl_sec is None:
             ttl_sec = self._ttl_sec
+        snapshot = template.model_copy(deep=True)
         with self._lock:
-            self._store[key] = _CacheItem(template, ttl_sec)
+            self._store[key] = _CacheItem(snapshot, ttl_sec)
 
     def discard(self, key: str) -> None:
         """Remove exactly ``key``, if cached."""

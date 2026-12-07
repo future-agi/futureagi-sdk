@@ -112,6 +112,8 @@ def test_a_fetch_with_no_answer_still_serves_the_stale_prompt(server, lookup, fa
     assert served.template == first
     assert len(warnings) == 1 and "stale cached template" in warnings[0]
     assert len(prompt_cache._store) == 1
+    served.template.messages.append({"role": "system", "content": "local edit"})
+    assert fetch(lookup).template.messages == []
 
 
 @pytest.mark.parametrize(

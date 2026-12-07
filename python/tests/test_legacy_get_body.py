@@ -1,6 +1,8 @@
 """Regression tests for the prepared requests on the legacy Python transport."""
 
 import json
+import subprocess
+import sys
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,6 +15,23 @@ from fi.api.types import HttpMethod, RequestConfig
 
 
 URL = "https://example.invalid/items"
+
+
+def test_default_import_is_quiet():
+    result = subprocess.run([sys.executable, "-c", "import fi"], capture_output=True, text=True, check=True)
+    assert result.stderr == ""
+
+
+def test_request_config_preserves_json_body_and_wire_key():
+    config = RequestConfig(method=HttpMethod.POST, url=URL, json={"original": True})
+    assert config.json == {"original": True}
+    config.json = {"updated": True}
+    assert config.model_dump(exclude_unset=True) == {
+        "method": HttpMethod.POST,
+        "url": URL,
+        "json": {"updated": True},
+    }
+    assert json.loads(config.model_dump_json())["json"] == {"updated": True}
 
 
 def prepare(method, *, round_trip=False, **kwargs):

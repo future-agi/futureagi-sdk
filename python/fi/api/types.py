@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class HttpMethod(Enum):
@@ -21,14 +21,29 @@ class RequestConfig(BaseModel):
     params: Optional[Dict[str, Any]] = {}
     files: Optional[Dict[str, Any]] = {}
     data: Optional[Dict[str, Any]] = {}
-    json: Optional[Dict[str, Any]] = {}
+    json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json")
     timeout: Optional[int] = None
     retry_attempts: int = 3
     retry_delay: float = 1.0
 
-    # Prevent pydantic from warning about the `json` field shadowing the
-    # `.json()` model method (see https://errors.pydantic.dev/latest/warnings/#field-name-shadowing).
-    model_config = ConfigDict(protected_namespaces=())
+    model_config = ConfigDict(populate_by_name=True)
+
+    @property
+    def json(self) -> Optional[Dict[str, Any]]:
+        """The JSON request body."""
+        return self.json_body
+
+    @json.setter
+    def json(self, value: Optional[Dict[str, Any]]) -> None:
+        self.json_body = value
+
+    def model_dump(self, *, by_alias: bool = True, **kwargs: Any) -> Dict[str, Any]:
+        """Serialize with the request's wire keys by default."""
+        return super().model_dump(by_alias=by_alias, **kwargs)
+
+    def model_dump_json(self, *, by_alias: bool = True, **kwargs: Any) -> str:
+        """Serialize to JSON with the request's wire keys by default."""
+        return super().model_dump_json(by_alias=by_alias, **kwargs)
 
 
 class ModelProvider(str, Enum):
