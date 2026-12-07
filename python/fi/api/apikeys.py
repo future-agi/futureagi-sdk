@@ -7,6 +7,10 @@ from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 from fi.utils.routes import Routes
 
 
+def _canonical_provider(provider: ModelProvider) -> ModelProvider:
+    return ModelProvider.GEMINI if provider == ModelProvider.GOOGLE else provider
+
+
 class ProviderAPIKeyResponseHandler(ResponseHandler[ApiKey, None]):
     """Handles responses for API key operations"""
 
@@ -89,7 +93,7 @@ class ProviderAPIKeyClient(APIKeyAuth):
                 method=HttpMethod.POST,
                 url=self._base_url + "/" + Routes.model_hub_api_keys.value,
                 json={
-                    "provider": api_key.provider.value,
+                    "provider": _canonical_provider(api_key.provider).value,
                     "key": api_key.key,
                 },
             ),
@@ -107,8 +111,9 @@ class ProviderAPIKeyClient(APIKeyAuth):
             response_handler=ProviderAPIKeyResponseHandler,
         )
         if response:
+            canonical = _canonical_provider(provider)
             for api_key in response:
-                if api_key.provider == provider:
+                if api_key.provider is not None and _canonical_provider(api_key.provider) == canonical:
                     return api_key
         return None
 
