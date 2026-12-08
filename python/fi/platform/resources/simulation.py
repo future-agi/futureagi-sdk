@@ -128,13 +128,20 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
-class _RlPolicyRequired(TypedDict):
+class RlRunPolicy(TypedDict):
+    """Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys)."""
+
     base_url: str
     api_key: str
 
 
-class RlPolicy(_RlPolicyRequired, total=False):
-    """Trainer OpenAI-compatible endpoint passed to RL runs and evaluations."""
+class _RlEvalPolicyRequired(TypedDict):
+    base_url: str
+    api_key: str
+
+
+class RlEvalPolicy(_RlEvalPolicyRequired, total=False):
+    """Trainer endpoint passed to RL evaluations; ``model`` is required in ``policy_only`` mode and omitted in ``hosted_agent`` mode."""
 
     model: str
 
@@ -150,7 +157,7 @@ class _RlEvaluationsResource(SimulationRlEvaluationsResource):
         *,
         checkpoint_id: str,
         mode: Literal["policy_only", "hosted_agent"],
-        policy: RlPolicy,
+        policy: RlEvalPolicy,
         env_name: str | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
         agent_prompt: str | None | NotGiven = NOT_GIVEN,
@@ -194,7 +201,7 @@ class _RlRunsResource(SimulationRlRunsResource):
     def create(
         self,
         *,
-        policy: RlPolicy,
+        policy: RlRunPolicy,
         env_name: str | None | NotGiven = NOT_GIVEN,
         task_specs: list[str] | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
@@ -229,7 +236,7 @@ class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
         *,
         checkpoint_id: str,
         mode: Literal["policy_only", "hosted_agent"],
-        policy: RlPolicy,
+        policy: RlEvalPolicy,
         env_name: str | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
         agent_prompt: str | None | NotGiven = NOT_GIVEN,
@@ -273,7 +280,7 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
     async def create(
         self,
         *,
-        policy: RlPolicy,
+        policy: RlRunPolicy,
         env_name: str | None | NotGiven = NOT_GIVEN,
         task_specs: list[str] | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,

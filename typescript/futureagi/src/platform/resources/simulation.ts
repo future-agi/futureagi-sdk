@@ -125,16 +125,25 @@ async function poll<T>(read: () => Promise<T>, done: (value: T) => boolean, what
   }
 }
 
-export interface RlPolicy {
+/** Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys). */
+export type RlRunPolicy = {
+  base_url: string;
+  api_key: string;
+};
+
+/**
+ * Trainer endpoint passed to RL evaluations; `model` is required in `policy_only` mode
+ * and omitted in `hosted_agent` mode.
+ */
+export type RlEvalPolicy = {
   base_url: string;
   api_key: string;
   model?: string;
-  [key: string]: unknown;
-}
+};
 
 class RlEvaluationsResource extends SimulationRlEvaluationsResource {
   override async create(
-    params: Omit<SimulationRlEvaluationsCreateParams, "policy"> & { policy: RlPolicy },
+    params: Omit<SimulationRlEvaluationsCreateParams, "policy"> & { policy: RlEvalPolicy },
     options?: RequestOptions,
   ): Promise<models.RlEvaluation> {
     const cleaned: SimulationRlEvaluationsCreateParams = {
@@ -167,7 +176,7 @@ class RlEvaluationsResource extends SimulationRlEvaluationsResource {
 
 class RlRunsResource extends SimulationRlRunsResource {
   override create(
-    params: Omit<SimulationRlRunsCreateParams, "policy"> & { policy: RlPolicy },
+    params: Omit<SimulationRlRunsCreateParams, "policy"> & { policy: RlRunPolicy },
     options?: RequestOptions,
   ): Promise<models.RlRun> {
     return super.create(

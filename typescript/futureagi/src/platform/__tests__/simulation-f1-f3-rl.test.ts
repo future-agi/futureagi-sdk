@@ -2,13 +2,21 @@
 
 import { Client } from "../client";
 import { NotFoundError } from "../errors";
+import type { RlEvalPolicy, RlRunPolicy } from "../resources/simulation";
 import type { FetchLike } from "../transport";
 
 const BASE = "https://backend.test";
 const EVAL_ID = "33333333-3333-4333-8333-33333333333a";
 const RUN_ID = "44444444-4444-4444-8444-44444444444a";
 const RL = "/simulate/api/rl/v1/";
-const POLICY = { base_url: "https://trainer.test/v1", api_key: "tok-test" };
+const POLICY: RlRunPolicy = { base_url: "https://trainer.test/v1", api_key: "tok-test" };
+const EVAL_POLICY: RlEvalPolicy = { ...POLICY, model: "m1" };
+// @ts-expect-error RlRunPolicy rejects unknown keys
+const _badRunPolicy: RlRunPolicy = { ...POLICY, extra: 1 };
+// @ts-expect-error RlEvalPolicy rejects unknown keys
+const _badEvalPolicy: RlEvalPolicy = { ...EVAL_POLICY, extra: 1 };
+void _badRunPolicy;
+void _badEvalPolicy;
 
 const RUNNING_EVAL_PAYLOAD = {
   evaluation_id: EVAL_ID,
