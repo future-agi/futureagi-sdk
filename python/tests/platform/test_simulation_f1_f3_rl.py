@@ -41,7 +41,7 @@ RUNNING_EVAL_PAYLOAD = {
     "limited_validation": False,
     "test_exposures": 1,
     "reward_definition": "binary",
-    "provenance": {"release": {"environment": {"name": "deals-desk", "digest": "sha256:aaa"}, "suite": {"name": "s1", "digest": "sha256:bbb"}}, "reward_version": "v1"},
+    "provenance": {"environment": {"name": "deals-desk", "digest": "sha256:aaa"}, "suite": {"name": "s1", "digest": "sha256:bbb"}},
     "created_at": "2026-12-07T00:00:00Z",
     "ended_at": None,
 }
@@ -190,6 +190,8 @@ def test_rl_responses_parse_strictly():
     assert running.passed is None
     assert running.failed is None
     assert running.pass_rate is None
+    assert running.provenance.environment.name == "deals-desk"
+    assert running.provenance.suite.name == "s1"
 
     completed = _client(sent, 200, COMPLETED_EVAL_PAYLOAD, strict=True).simulation.rl.evaluations.get(EVAL_ID)
     assert isinstance(completed, models.RlEvaluation)
