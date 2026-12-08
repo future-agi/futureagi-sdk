@@ -121,7 +121,7 @@ function loadSkill(ticket: DeliveryTicket, id: SnapshotIdentity, selector: Selec
   } else if (files.version !== undefined) {
     const recorded = history.filesRead.get(key) ?? BigInt(0);
     const built = filesReadAttrs(files.version, files.reads, recorded);
-    const checked = built ? checkedFilesRead(built.attrs) : undefined;
+    const checked = built ? checkedFilesRead({ ...built.attrs }) : undefined;
     if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs)) {
       // The recorded bits come from the checked ordinals, never from the builder's own mask.
       let bits = BigInt(0);
