@@ -35,11 +35,8 @@ const RUNNING_EVAL_PAYLOAD = {
   test_exposures: 1,
   reward_definition: "binary",
   provenance: {
-    release: {
-      environment: { name: "deals-desk", digest: "sha256:aaa" },
-      suite: { name: "s1", digest: "sha256:bbb" },
-    },
-    reward_version: "v1",
+    environment: { name: "deals-desk", digest: "sha256:aaa" },
+    suite: { name: "s1", digest: "sha256:bbb" },
   },
   created_at: "2026-12-07T00:00:00Z",
   ended_at: null,
@@ -159,6 +156,7 @@ describe("simulation RL v1", () => {
     expect(evalResult.evaluation_id).toBe(EVAL_ID);
     expect(evalResult.passed).toBeNull();
     expect(evalResult.pass_rate).toBeNull();
+    expect(evalResult.provenance?.environment).toEqual({ name: "deals-desk", digest: "sha256:aaa" });
 
     const { fetch: runCreateFetch } = recording(RUN_CREATE_PAYLOAD);
     const runResult = await client(runCreateFetch).simulation.rl.runs.create({ policy: POLICY });
