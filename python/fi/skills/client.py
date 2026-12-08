@@ -9,7 +9,10 @@ protected labels move. The public methods take only their declared arguments; an
 else raises `TypeError` before any request. Each method captures the client's base URL,
 credentials and workspace (or its absence) when it starts; every request it sends,
 including each retry and list page, must go to that scope with exactly its own query,
-or the method raises `FutureAGIError` before sending it.
+or the method raises `FutureAGIError` before sending it. A platform client cannot write
+when its HTTP client has its own auth or default query parameters, or when it or its
+HTTP client has a default `Idempotency-Key` header: the method raises `TypeError` before
+any request.
 """
 
 from __future__ import annotations
@@ -41,6 +44,10 @@ _QUERY_CHANGED = (
     "A skill request no longer carried exactly its own query (such as after a default"
     " query parameter was added to the HTTP client); it was not sent."
 )
+_OWN_AUTH = "A skill write cannot use an HTTP client with its own authentication."
+_DEFAULT_IDEMPOTENCY_KEY = (
+    "A default Idempotency-Key header cannot be used with skill writes, which are sent once."
+)
 
 
 def _scope(request: httpx.Request) -> tuple[Any, ...]:
@@ -64,6 +71,8 @@ class _ScopedTransport:
 
     def __init__(self, transport: Any) -> None:
         self._transport = transport
+        # The error a before_send check raised: that request was never sent.
+        self.stopped: Optional[BaseException] = None
         self._base_url = transport.config.base_url
         probe = transport._http.build_request(
             "GET", self._base_url + "/", headers=transport.config.headers()
@@ -76,13 +85,17 @@ class _ScopedTransport:
         expected = sorted(httpx.QueryParams(query or {}).multi_items())
 
         def before_send(request: httpx.Request) -> None:
+            error = None
             if (
                 self._transport.config.base_url != self._base_url
                 or _scope(request) != self._scope
             ):
-                raise FutureAGIError(_SCOPE_CHANGED)
-            if sorted(request.url.params.multi_items()) != expected:
-                raise FutureAGIError(_QUERY_CHANGED)
+                error = FutureAGIError(_SCOPE_CHANGED)
+            elif sorted(request.url.params.multi_items()) != expected:
+                error = FutureAGIError(_QUERY_CHANGED)
+            if error is not None:
+                self.stopped = error
+                raise error
 
         return before_send
 
@@ -104,10 +117,17 @@ def _write_transport(platform: Any) -> Any:
         raise TypeError(
             "Skill writes need API-key authentication; a ContextAuth client cannot write"
         )
+    http = platform._transport._http
+    # An httpx auth flow (such as DigestAuth) may send a request again within one send.
+    if http.auth is not None:
+        raise TypeError(_OWN_AUTH)
     # httpx merges a client's default query parameters into every request, so a default
     # filter (such as a tag) could hide an existing skill from the pre-read.
-    if len(platform._transport._http.params) > 0:
+    if len(http.params) > 0:
         raise TypeError("skill writes need a client without default query parameters")
+    defaults = [*(platform._transport.config.default_headers or {}), *http.headers.keys()]
+    if any(name.lower() == "idempotency-key" for name in defaults):
+        raise TypeError(_DEFAULT_IDEMPOTENCY_KEY)
     return _ScopedTransport(platform._transport)
 
 
@@ -368,7 +388,9 @@ class SkillsClient(SnapshotClient):
             except Exception as exc:
                 if not applied:
                     raise
-                raise _write._partial(exc, state, version, applied, label, revision) from exc
+                raise _write._partial(
+                    exc, state, version, applied, label, revision, sent=exc is not transport.stopped
+                ) from exc
             applied.append(label)
         return _write.SkillLabels(
             skill_id=state.skill_id,
@@ -545,7 +567,9 @@ class AsyncSkillsClient(AsyncSnapshotClient):
             except Exception as exc:
                 if not applied:
                     raise
-                raise _write._partial(exc, state, version, applied, label, revision) from exc
+                raise _write._partial(
+                    exc, state, version, applied, label, revision, sent=exc is not transport.stopped
+                ) from exc
             applied.append(label)
         return _write.SkillLabels(
             skill_id=state.skill_id,

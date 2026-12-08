@@ -40,6 +40,16 @@ LIST = "/model-hub/skills/"
 PUBLISH = "/model-hub/skills/publish/"
 MOVED = "https://fixture.invalid/model-hub/skills/moved/"  # same origin as the client
 MARKER = "Synthetic-Marker-7f3a"
+BAD_RETURNED_NAME = "push skill name is not a valid skill name"
+OWN_AUTH = "A skill write cannot use an HTTP client with its own authentication."
+DEFAULT_IDEMPOTENCY_KEY = (
+    "A default Idempotency-Key header cannot be used with skill writes, which are sent once."
+)
+TOO_LARGE = "SKILL.md frontmatter is larger than 64 KiB"
+UNREADABLE = (
+    "SKILL.md must start with a '---' frontmatter block that has exactly one top-level"
+    " 'name' key equal to the skill name"
+)
 GET_LIST = ("GET", LIST)
 POST_PUBLISH = ("POST", PUBLISH)
 ASYNC = pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
@@ -133,11 +143,11 @@ def envelope(status, result):
     return answer
 
 
-def literal(text):
-    """A 200 JSON body sent exactly as written (so 5.0 stays 5.0 on the wire)."""
+def literal(text, status=200):
+    """A JSON body sent exactly as written (so 5.0 stays 5.0 on the wire)."""
 
     def answer(request):
-        return httpx.Response(200, content=text.encode(), headers={"content-type": "application/json"})
+        return httpx.Response(status, content=text.encode(), headers={"content-type": "application/json"})
 
     return answer
 
@@ -556,6 +566,10 @@ FRONTMATTER = [
         False,
         id="frontmatter-over-64-kib-utf8",
     ),
+    # Only the block counts: a short header before a large body is accepted.
+    pytest.param("---\nname: refund\n---\n" + "x" * (4 * 1024 * 1024), True, id="short-header-large-body"),
+    # The fence is checked first: a long first line that is not a fence is no frontmatter.
+    pytest.param("x" * 70000, False, id="no-frontmatter-long-first-line"),
     # A list is the whole file set rather than the SKILL.md content.
     pytest.param(
         [{"path": "SKILL.md", "content": "---\nname: refund\n---\n"}] * 2, False, id="two-skill-md"
@@ -578,7 +592,23 @@ def test_frontmatter_over_64_kib_says_so():
     content = "---\nname: refund\ndescription: " + "x" * 65503 + "\n---\n"
     with pytest.raises(ValueError) as info:
         _frontmatter_name([{"path": "SKILL.md", "content": content}])
-    assert str(info.value) == "SKILL.md frontmatter is larger than 64 KiB"
+    assert str(info.value) == TOO_LARGE
+
+
+def test_unterminated_frontmatter_over_64_kib_says_so():
+    # Reading stops at the limit: without a closing fence the block is still too large,
+    # not merely unterminated.
+    content = "---\nname: refund\n" + "x\n" * (2 * 1024 * 1024)
+    with pytest.raises(ValueError) as info:
+        _frontmatter_name([{"path": "SKILL.md", "content": content}])
+    assert str(info.value) == TOO_LARGE
+
+
+def test_no_frontmatter_long_first_line_says_so():
+    # A file with no frontmatter is unreadable, however long its first line is.
+    with pytest.raises(ValueError) as info:
+        _frontmatter_name([{"path": "SKILL.md", "content": "x" * 70000}])
+    assert str(info.value) == UNREADABLE
 
 
 @ASYNC
@@ -667,6 +697,7 @@ MALFORMED_PUSH = [
     pytest.param(edit("skill", "id", value="not-a-uuid"), id="skill-id-not-uuid"),
     pytest.param(edit("skill", "id", value="../" + SKILL_ID), id="skill-id-path"),
     pytest.param(edit("skill", "name", value=""), id="skill-name-empty"),
+    pytest.param(edit("skill", "name", value="refund\n" + MARKER), id="skill-name-malformed"),
     pytest.param(edit("release_revision", value=5.5), id="revision-fraction"),
     pytest.param(edit("version", "number", value=2**53), id="number-unsafe"),
     pytest.param(lambda result: envelope(False, result), id="failure-envelope"),
@@ -692,6 +723,8 @@ async def test_malformed_push_result_fails_closed(asynchronous, mutate):
         pytest.param(edit("skill", "protected_label_names"), id="protected-missing"),
         pytest.param(edit("skill", "labels", value=None), id="labels-null"),
         pytest.param(edit("skill", "latest_version", value="3"), id="latest-string"),
+        # An otherwise valid push result under a status of 1, not true.
+        pytest.param(lambda result: envelope(1, result), id="status-one"),
     ],
 )
 @pytest.mark.asyncio
@@ -699,6 +732,28 @@ async def test_publish_checks_the_pushed_skill_state(asynchronous, mutate):
     server = Server(push=[mutate(pushed())])
     with pytest.raises(ResponseValidationError) as info:
         await call(asynchronous, server, "publish", "refund", files(), labels=["canary"])
+    assert info.value.data is None
+    assert server.calls() == [GET_LIST, POST_PUBLISH]
+
+
+@ASYNC
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("refund\n" + MARKER, id="multiline-marker"),
+        pytest.param(MARKER, id="uppercase-marker"),
+        pytest.param("r" * 65, id="too-long"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_publish_refuses_a_malformed_pushed_skill_name(asynchronous, name):
+    # Checked before SkillMismatchError could quote it: no name text in the message.
+    server = Server(push=[pushed(name=name)])
+    with pytest.raises(ResponseValidationError) as info:
+        await call(asynchronous, server, "publish", "refund", files(), labels=["canary"])
+    message = str(info.value)
+    assert message.endswith(BAD_RETURNED_NAME)
+    assert MARKER not in message and name not in message
     assert info.value.data is None
     assert server.calls() == [GET_LIST, POST_PUBLISH]
 
@@ -897,6 +952,14 @@ SCOPE_CHANGES = [
         pytest.param(
             "set_labels", ("refund",), SET, "list", [GET_LIST], id="set-labels-list"
         ),
+        pytest.param(
+            "set_labels",
+            ("refund",),
+            {"version": 3, "labels": ["staging", "canary"]},
+            "put",
+            [GET_LIST, put("staging")],
+            id="set-labels-second-put",
+        ),
     ],
 )
 @pytest.mark.asyncio
@@ -910,11 +973,28 @@ async def test_a_scope_change_mid_call_stops_before_the_next_request(
     if step == "list":
         page = {"results": [skill()], "total_pages": 1, "page": 1}
         server.listing = [changing(client, change, page)]
-    else:
+    elif step == "push":
         server.push = [changing(client, change, pushed())]
-    with pytest.raises(FutureAGIError) as info:
-        await run(client, asynchronous, method, *args, **kwargs)
-    assert type(info.value) is FutureAGIError and str(info.value) == SCOPE_CHANGED
+    else:
+        echo = {"name": "staging", "version": 3, "release_revision": 5}
+        server.puts = {"staging": [changing(client, change, echo)]}
+    if step == "put":
+        # The second label write was stopped before it was sent: its outcome is known.
+        with pytest.raises(PartialLabelUpdateError) as partial:
+            await run(client, asynchronous, method, *args, **kwargs)
+        error = partial.value
+        assert (error.applied, error.failed_label, error.release_revision, error.outcome_unknown) == (
+            ("staging",),
+            "canary",
+            5,
+            False,
+        )
+        cause = error.__cause__
+        assert type(cause) is FutureAGIError and str(cause) == SCOPE_CHANGED
+    else:
+        with pytest.raises(FutureAGIError) as info:
+            await run(client, asynchronous, method, *args, **kwargs)
+        assert type(info.value) is FutureAGIError and str(info.value) == SCOPE_CHANGED
     assert server.calls() == expected
 
 
@@ -1140,36 +1220,63 @@ async def test_name_lookup_needs_exactly_one_match(asynchronous, pages, matches,
     assert all(method == "GET" for method, _ in server.calls())
 
 
+def list_page(**changes):
+    """A valid one-page list answer holding the default skill, with `changes` applied
+    (a value of _DROP removes the field)."""
+    page = {"results": [skill()], "total_pages": 1, "page": 1}
+    for key, value in changes.items():
+        if value is _DROP:
+            del page[key]
+        else:
+            page[key] = value
+    return page
+
+
+# Each row changes only the field under test in a valid page (empty-page-before-total
+# needs two) and names the diagnostic it must produce.
+NO_TOTAL = "skill list page has no valid total_pages"
+NO_NUMBER = "skill list page has no valid page number"
 MALFORMED_LIST = [
-    pytest.param(["not", "a", "page"], id="page-not-object"),
-    pytest.param({"total_pages": 1}, id="results-missing"),
-    pytest.param({"results": {}, "total_pages": 1}, id="results-not-list"),
-    pytest.param({"results": []}, id="total-pages-missing"),
-    pytest.param({"results": [], "total_pages": "1"}, id="total-pages-string"),
-    pytest.param({"results": [], "total_pages": True}, id="total-pages-bool"),
-    pytest.param({"results": [], "total_pages": -1}, id="total-pages-negative"),
-    pytest.param({"results": [skill()], "total_pages": 0, "page": 1}, id="page-past-total"),
-    pytest.param({"results": [], "total_pages": 2, "page": 1}, id="empty-page-before-total"),
-    pytest.param({"results": [["refund"]], "total_pages": 1, "page": 1}, id="item-not-object"),
-    pytest.param({"results": [{"id": SKILL_ID}], "total_pages": 1, "page": 1}, id="item-name-missing"),
-    pytest.param({"results": [], "total_pages": 1}, id="page-missing"),
-    pytest.param({"results": [], "total_pages": 1, "page": "1"}, id="page-string"),
-    pytest.param({"results": [], "total_pages": 1, "page": True}, id="page-bool"),
-    pytest.param({"results": [skill()], "total_pages": 2, "page": 2}, id="page-misnumbered"),
-    pytest.param(envelope(False, {"results": [], "total_pages": 0, "page": 1}), id="failure-envelope"),
-    pytest.param(envelope(None, {"results": [skill()], "total_pages": 1, "page": 1}), id="status-null"),
+    pytest.param(["not", "a", "page"], "skill list page is not an object", id="page-not-object"),
+    pytest.param(list_page(results=_DROP), "skill list page has no results list", id="results-missing"),
+    pytest.param(list_page(results={}), "skill list page has no results list", id="results-not-list"),
+    pytest.param(list_page(total_pages=_DROP), NO_TOTAL, id="total-pages-missing"),
+    pytest.param(list_page(total_pages="1"), NO_TOTAL, id="total-pages-string"),
+    pytest.param(list_page(total_pages=True), NO_TOTAL, id="total-pages-bool"),
+    pytest.param(list_page(total_pages=-1), NO_TOTAL, id="total-pages-negative"),
+    pytest.param(list_page(total_pages=0), "skill list page is past total_pages", id="page-past-total"),
+    pytest.param(
+        list_page(results=[], total_pages=2),
+        "skill list page is empty before total_pages",
+        id="empty-page-before-total",
+    ),
+    pytest.param(list_page(results=[["refund"]]), "skill list item has no name", id="item-not-object"),
+    pytest.param(
+        list_page(results=[{k: v for k, v in skill().items() if k != "name"}]),
+        "skill list item has no name",
+        id="item-name-missing",
+    ),
+    pytest.param(list_page(page=_DROP), NO_NUMBER, id="page-missing"),
+    pytest.param(list_page(page="1"), NO_NUMBER, id="page-string"),
+    pytest.param(list_page(page=True), NO_NUMBER, id="page-bool"),
+    pytest.param(list_page(page=2), "skills list returned page 2 for page 1", id="page-misnumbered"),
+    pytest.param(
+        envelope(False, list_page()), "skill list answered with a failure status", id="failure-envelope"
+    ),
+    pytest.param(envelope(None, list_page()), "skill list answered with a failure status", id="status-null"),
 ]
 
 
 @ASYNC
-@pytest.mark.parametrize("page", MALFORMED_LIST)
+@pytest.mark.parametrize(("page", "message"), MALFORMED_LIST)
 @pytest.mark.asyncio
-async def test_malformed_list_fails_closed(asynchronous, page):
+async def test_malformed_list_fails_closed(asynchronous, page, message):
     # Never read as "no skill": publish would then push to a skill it did not check.
     server = Server(listing=[page])
     with pytest.raises(ResponseValidationError) as info:
         await call(asynchronous, server, "publish", "refund", files(), labels=["canary"])
     assert info.value.data is None
+    assert str(info.value).endswith(message)
     assert server.calls() == [GET_LIST]
 
 
@@ -1700,6 +1807,73 @@ async def test_context_credentials_cannot_write(asynchronous, method, args, kwar
     with pytest.raises(TypeError):
         await call(asynchronous, server, method, *args, auth=ContextAuth("synthetic-credential"), **kwargs)
     assert server.requests == []
+
+
+@ASYNC
+@pytest.mark.parametrize(("method", "args", "kwargs"), WRITES)
+@pytest.mark.asyncio
+async def test_a_client_with_its_own_http_auth_cannot_write(asynchronous, method, args, kwargs):
+    # A legacy key pair leaves the HTTP client's auth flow on, and DigestAuth may send a
+    # request again within one send: no request at all.
+    server = Server()
+    cls = AsyncClient if asynchronous else Client
+    http = httpx.AsyncClient if asynchronous else httpx.Client
+    client = cls(
+        api_key="synthetic-key",
+        secret_key="synthetic-secret",
+        base_url="https://fixture.invalid",
+        http_client=http(
+            auth=httpx.DigestAuth("synthetic-user", "synthetic-password"),
+            transport=httpx.MockTransport(server.handle),
+        ),
+    )
+    with pytest.raises(TypeError) as info:
+        await run(client, asynchronous, method, *args, **kwargs)
+    assert str(info.value) == OWN_AUTH
+    assert server.requests == []
+
+
+@ASYNC
+@pytest.mark.parametrize("source", ["client-default-headers", "http-client-headers"])
+@pytest.mark.parametrize(("method", "args", "kwargs"), WRITES)
+@pytest.mark.asyncio
+async def test_a_default_idempotency_key_cannot_write(asynchronous, method, args, kwargs, source):
+    # Writes are sent once: a default key would only pin a replay that never happens.
+    server = Server()
+    header = {"IdemPotency-KEY": "synthetic-idempotency-key"}
+    cls = AsyncClient if asynchronous else Client
+    http = httpx.AsyncClient if asynchronous else httpx.Client
+    client = cls(
+        auth=ApiKeyAuth("synthetic-key", "synthetic-secret"),
+        base_url="https://fixture.invalid",
+        default_headers=header if source == "client-default-headers" else None,
+        http_client=http(
+            headers=header if source == "http-client-headers" else None,
+            transport=httpx.MockTransport(server.handle),
+        ),
+    )
+    with pytest.raises(TypeError) as info:
+        await run(client, asynchronous, method, *args, **kwargs)
+    assert str(info.value) == DEFAULT_IDEMPOTENCY_KEY
+    assert server.requests == []
+
+
+@ASYNC
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        pytest.param('{"status": false, "code": "synthetic_refusal"}', "synthetic_refusal", id="json-409"),
+        pytest.param('{"status": false, "code": "synthetic_refusal", "detail": NaN}', None, id="nan-token-409"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_error_bodies_are_read_as_strict_json(asynchronous, text, code):
+    # A NaN keeps the status and subclass, but nothing is read from the envelope.
+    server = Server(puts={"canary": [literal(text, status=409)]})
+    with pytest.raises(ConflictError) as info:
+        await call(asynchronous, server, "set_labels", "refund", **SET)
+    assert info.value.status_code == 409 and info.value.code == code
+    assert server.calls() == [GET_LIST, put("canary")]
 
 
 class Trap:

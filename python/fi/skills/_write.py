@@ -202,7 +202,9 @@ class PartialLabelUpdateError(FutureAGIError):
 
     `applied` lists the labels that did move; labels after `failed_label` were not tried.
     `outcome_unknown` is False only when the server answered the write of
-    `failed_label` with a 3xx or 4xx status, which means it was not applied. Otherwise
+    `failed_label` with a 3xx or 4xx status, or when the SDK stopped before sending it
+    (the client's scope or the request's query changed), which means it was not
+    applied. Otherwise
     (no answer, a 5xx, a 2xx that could not be read, or a failure status in the body)
     it may have been applied: read the skill before retrying. `release_revision` is the
     revision after the last confirmed write.
@@ -484,8 +486,9 @@ def _name_value(rest: str) -> Optional[str]:
 
 
 def _ends_on_line(rest: str) -> bool:
-    """False when a top-level value starts with a tag or an anchor, or opens a quoted
-    scalar or a flow collection that this line does not close."""
+    """False when a value starts with a tag or an anchor (fail closed, even when the
+    value ends on this line), or opens a quoted scalar or a flow collection that this
+    line does not close."""
     value = rest.strip(_SEPARATION)
     if value.startswith(("!", "&")):  # a node property: its value may span later lines
         return False
@@ -517,39 +520,67 @@ def _ends_on_line(rest: str) -> bool:
     return False
 
 
+def _frontmatter_lines(text: str) -> list[str]:
+    """The lines of the frontmatter block, opening and closing fence included.
+
+    The text is read line by line from its start (past one byte order mark), with CRLF
+    and CR read as LF, and only up to the closing fence: the body is never split or
+    copied. A first line that is not a fence raises `_UNREADABLE` before any size check,
+    however long it is. After the opening fence, the UTF-8 size of the lines joined by LF
+    is counted as they are read, and reading stops with `_TOO_LARGE` as soon as it passes
+    64 KiB, terminated or not.
+    """
+    start = 1 if text.startswith(chr(0xFEFF)) else 0  # byte order mark
+    lines: list[str] = []
+    size = -1  # no LF before the opening fence
+    while True:
+        # A line longer than the limit in characters is longer in bytes too.
+        stop = min(len(text), start + MAX_FRONTMATTER_BYTES + 1)
+        for brk in ("\n", "\r"):
+            found = text.find(brk, start, stop)
+            if found >= 0:
+                stop = found
+        line = text[start:stop]
+        # Fence first: a long first line that is not a fence means no frontmatter.
+        if not lines and not _FENCE.fullmatch(line):
+            raise ValueError(_UNREADABLE)
+        size += 1 + len(line.encode("utf-8", "surrogatepass"))
+        if size > MAX_FRONTMATTER_BYTES:
+            raise ValueError(_TOO_LARGE)
+        lines.append(line)
+        if len(lines) > 1 and _FENCE.fullmatch(line):
+            return lines
+        if stop >= len(text):  # no closing fence
+            raise ValueError(_UNREADABLE)
+        start = stop + (2 if text.startswith("\r\n", stop) else 1)
+
+
 def _frontmatter_name(files: Sequence[Mapping[str, str]]) -> str:
     """The `name` in SKILL.md's frontmatter. Fails closed: anything not plainly readable
     as exactly one top-level `name:` key holding a skill name raises ValueError.
 
     One leading byte order mark is dropped and CRLF or CR become LF. The block, from the
-    opening through the closing fence line joined by LF, may be at most 64 KiB as UTF-8.
-    Only spaces and tabs are trimmed. Refused: no fenced block, an unterminated block, a
-    larger block, any other line break in the block, content before the first column-0
-    key, a column-0 line that is not a plain key (explicit, tagged, anchored, aliased or
+    opening through the closing fence line joined by LF, may be at most 64 KiB as UTF-8;
+    reading stops there, so a larger block is refused whether or not it is terminated,
+    and the body after the closing fence is never read. Only spaces and tabs are
+    trimmed. Refused: no fenced block, an unterminated block, a larger block, any other
+    line break in the block, content before the first column-0 key, a column-0 line that is not a plain key (explicit, tagged, anchored, aliased or
     flow keys, quoted keys with a backslash), a `name` key padded with any whitespace or
     not followed immediately by its colon, a top-level value that starts with a tag
-    or an anchor or continues past its line in quotes or brackets, a top-level key with
-    no value on its line whose next content line (indented, or a column-0 '- ' item)
-    starts, past any '- ' indicators, with a tag, an anchor, or a quote or a bracket
-    that line does not close, zero or several `name` keys, a name continued on a later
-    indented line, or a name YAML reads as null, a boolean or a number.
+    or an anchor (even one that ends on its line, such as `description: !!str x`) or
+    continues past its line in quotes or brackets, a top-level key with no value on its
+    line whose next content line (indented, or a column-0 '- ' item) starts, past any
+    '- ' indicators, with a tag or an anchor (even when that line closes the value), or
+    with a quote or a bracket that line does not close (so a quoted nested key such as
+    `"x-key": v` there is refused too), zero or several `name` keys, a name continued
+    on a later indented line, or a name YAML reads as null, a boolean or a number.
     """
     skill = [item["content"] for item in files if item["path"] == "SKILL.md"]
     if len(skill) != 1:
         raise ValueError("files must contain exactly one SKILL.md")
-    text = skill[0]
-    if text.startswith(chr(0xFEFF)):  # byte order mark
-        text = text[1:]
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    if not _FENCE.fullmatch(lines[0]):
-        raise ValueError(_UNREADABLE)
-    end = next((i for i in range(1, len(lines)) if _FENCE.fullmatch(lines[i])), None)
-    if end is None:
-        raise ValueError(_UNREADABLE)
-    size = end + sum(len(line.encode("utf-8", "surrogatepass")) for line in lines[: end + 1])
-    if size > MAX_FRONTMATTER_BYTES:
-        raise ValueError(_TOO_LARGE)
-    if any(_OTHER_BREAKS.search(line) for line in lines[: end + 1]):
+    lines = _frontmatter_lines(skill[0])
+    end = len(lines) - 1
+    if any(_OTHER_BREAKS.search(line) for line in lines):
         raise ValueError(_UNREADABLE)
     values: list[Optional[str]] = []
     keyed = False
@@ -663,6 +694,9 @@ def _list_query(name: str, page: int) -> dict[str, Any]:
 
 
 # --- raw response checks (ResponseValidationError, data=None) ---------------------------
+
+
+_BAD_RETURNED_NAME = "push skill name is not a valid skill name"
 
 
 def _invalid(op_id: str, message: str) -> ResponseValidationError:
@@ -835,6 +869,9 @@ def _pushed(data: object) -> SkillVersion:
     name = skill.get("name")
     if not _is_text(name):
         raise _invalid(op_id, "push skill name is missing")
+    # Checked with the requested name's grammar before any message can quote it.
+    if len(name) > MAX_NAME or not _NAME.fullmatch(name):
+        raise _invalid(op_id, _BAD_RETURNED_NAME)
     return SkillVersion(
         skill_id=skill_id,
         name=name,
@@ -943,10 +980,13 @@ def _check_bound(
         )
 
 
-def _outcome_unknown(exc: Exception) -> bool:
-    # Only a 3xx or 4xx answer from the server says the write was not applied. No answer,
-    # a 5xx (possibly sent after the write committed), an unreadable 2xx or a 2xx with a
-    # failure status may have been.
+def _outcome_unknown(exc: Exception, *, sent: bool = True) -> bool:
+    # Only a 3xx or 4xx answer from the server, or the SDK's own stop before sending (a
+    # scope or query change), says the write was not applied. No answer, a 5xx (possibly
+    # sent after the write committed), an unreadable 2xx or a 2xx with a failure status
+    # may have been.
+    if not sent:
+        return False
     if not isinstance(exc, APIError):
         return True
     return exc.status_code < 300 or exc.status_code >= 500
@@ -959,6 +999,8 @@ def _partial(
     applied: list[str],
     label: str,
     release_revision: int,
+    *,
+    sent: bool = True,
 ) -> PartialLabelUpdateError:
     return PartialLabelUpdateError(
         skill_id=state.skill_id,
@@ -966,5 +1008,5 @@ def _partial(
         applied=tuple(applied),
         failed_label=label,
         release_revision=release_revision,
-        outcome_unknown=_outcome_unknown(exc),
+        outcome_unknown=_outcome_unknown(exc, sent=sent),
     )

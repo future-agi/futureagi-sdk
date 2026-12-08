@@ -113,6 +113,22 @@ def test_strict_json_reads_nan_and_infinity_as_a_non_json_body(token):
     assert isinstance(client.request("GET", "/x/")["value"], float)  # the default is unchanged
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_strict_json_reads_an_error_body_with_nan_as_text(token):
+    """A non-2xx body is decoded with the operation's strict-JSON policy too: the status and
+    subclass stay, but no envelope field is taken from it; the default operation still reads it."""
+    text = '{"status": false, "code": "synthetic_refusal", "detail": ' + token + "}"
+    client = _client(lambda r: httpx.Response(409, text=text, headers={"content-type": "application/json"}))
+    strict = dataclasses.replace(_transport.raw_operation("GET", "/x/"), strict_json=True)
+    with pytest.raises(fp.ConflictError) as exc:
+        client._transport.request(strict)
+    assert exc.value.status_code == 409 and exc.value.body == text
+    assert (exc.value.type, exc.value.code, exc.value.detail) == (None, None, None)
+    with pytest.raises(fp.ConflictError) as loose:
+        client.request("GET", "/x/")
+    assert loose.value.code == "synthetic_refusal"  # the default is unchanged
+
+
 def test_redirect_without_a_target_is_an_error_not_an_empty_result():
     client = _client(lambda r: httpx.Response(301))
     with pytest.raises(fp.APIError) as exc:

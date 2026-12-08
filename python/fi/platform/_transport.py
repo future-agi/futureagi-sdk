@@ -514,7 +514,7 @@ class SyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:  # a redirect without a target is not a result
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json)
             return _decode(op, response)
 
     def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
@@ -582,7 +582,7 @@ class AsyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json)
             return _decode(op, response)
 
     async def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:

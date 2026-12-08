@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client } from "../client";
-import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError } from "../errors";
+import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RedirectNotFollowedError } from "../errors";
 import { OP_DATASETS_CREATE } from "../_operations";
 import type { FetchLike } from "../transport";
 
@@ -162,6 +162,28 @@ describe("redirects", () => {
       const followed = fake(redirect, dataset());
       await client(followed.fetch).request("GET", "/x/", {}, options);
       expect(followed.calls.map((c) => c.url)).toEqual([`${BASE}/x/`, `${BASE}/elsewhere/`]);
+    }
+  });
+
+  test("one the runtime hides (a browser's opaqueredirect) is refused, never decoded or retried", async () => {
+    // A Response cannot be constructed with status 0, so the filtered type and status are set on the instance; a
+    // factory, because a cloned Response would lose them.
+    const opaque = () => {
+      const response = new Response(null, { status: 200 });
+      Object.defineProperty(response, "type", { value: "opaqueredirect" });
+      Object.defineProperty(response, "status", { value: 0 });
+      return response;
+    };
+    for (const [method, args] of [["GET", {}], ["PUT", { body: { a: 1 } }]] as const) {
+      for (const options of [undefined, { followRedirects: false }]) {
+        const { fetch, calls } = fake(opaque, dataset());
+        const error = await client(fetch, { maxRetries: 2 }).request(method, "/x/", args, options).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(RedirectNotFollowedError);
+        expect(error).toBeInstanceOf(APIConnectionError);
+        expect((error as Error).message).toBe("A redirect answer was not followed.");
+        expect(error).not.toHaveProperty("status");
+        expect(calls).toHaveLength(1);
+      }
     }
   });
 

@@ -8,6 +8,7 @@ import {
   InternalServerError,
   PermissionDeniedError,
   RateLimitError,
+  RedirectNotFollowedError,
   ResponseValidationError,
 } from "../../platform/errors";
 import type { Auth, FetchLike } from "../../platform/transport";
@@ -30,9 +31,14 @@ import { frontmatterName } from "../../skills/write";
 // - local_validation_makes_no_request rows name-str-subclass, label-str-subclass, label-enum, label-note-str-subclass,
 //   digest-str-subclass, evidence-str-subclass, tag-str-subclass, note-str-subclass, file-path-str-subclass and
 //   file-content-str-subclass;
-// - a_client_with_default_query_parameters_cannot_write and pre_read_sends_only_its_own_query.
+// - a_client_with_default_query_parameters_cannot_write and pre_read_sends_only_its_own_query;
+// - a_client_with_its_own_http_auth_cannot_write (TypeScript has no httpx auth flow);
+// - error_bodies_are_read_as_strict_json (TypeScript has no NaN-tolerant decoder);
+// - the http-client-headers rows of a_default_idempotency_key_cannot_write (TypeScript has no injected HTTP client
+//   headers).
 // TypeScript-only by design (Python lists have no holes or inherited indexes): holed_builds_a_real_hole,
-// inherited_builds_an_inherited_index and sparse_arrays_are_refused.
+// inherited_builds_an_inherited_index and sparse_arrays_are_refused. Also TypeScript-only (httpx has no filtered
+// browser responses): opaque_redirects_are_refused and opaque_redirect_after_the_first_label_is_a_known_partial_update.
 // Python's ResponseValidationError carries data=None; TypeScript's has no data field, so that check is Python-only.
 
 const SKILL_ID = "11111111-1111-4111-8111-111111111111";
@@ -151,6 +157,17 @@ const NOT_JSON = new Answer(
   () => new Response("<html>synthetic</html>", { status: 200, headers: { "content-type": "text/html" } }),
 );
 
+/**
+ * What a browser fetch made with redirect "manual" returns for a redirect: a filtered response of type
+ * "opaqueredirect" with status 0 (a Response cannot be constructed with status 0, so both are set on the instance).
+ */
+const OPAQUE_REDIRECT = new Answer(() => {
+  const response = new Response(null, { status: 200 });
+  Object.defineProperty(response, "type", { value: "opaqueredirect" });
+  Object.defineProperty(response, "status", { value: 0 });
+  return response;
+});
+
 function reply(value: unknown): Response {
   return (value instanceof Answer ? value : ok(value)).build();
 }
@@ -163,6 +180,8 @@ interface Sent {
   headers: Headers;
   body: Json | null;
   raw: string | null;
+  /** The fetch-level redirect mode the request was made with. */
+  redirect: RequestInit["redirect"];
 }
 
 interface ServerSetup {
@@ -224,6 +243,7 @@ class Server {
       headers: new Headers(init.headers),
       body,
       raw,
+      redirect: init.redirect,
     });
     if (method === "GET" && url.pathname === LIST) {
       const page = Number(url.searchParams.get("page"));
@@ -379,7 +399,8 @@ const FRONTMATTER: Array<[string, string | SkillFile[], boolean | string]> = [
   ["quoted-value-spanning-lines", '---\nname: refund\ndescription: "x\n  y"\n---\n', false],
   // The first line below a key with no value on its line (indented, or a column-0 "- " item) holds that value: one
   // that starts with a tag or an anchor, or opens a quote or a flow collection it does not close on that line, may
-  // span lines and hide later keys. One that closes on that line is read.
+  // span lines and hide later keys. One that closes on that line is read, unless it starts with a tag or an anchor
+  // (refused even then: fail closed).
   ["empty-inline-then-indented-multiline-quote", '---\nname: refund\ndescription:\n  "abc\n  def"\n---\n', false],
   ["empty-inline-then-indented-single-quote", "---\nname: refund\ndescription:\n  'abc\n  def'\n---\n", false],
   ["empty-inline-then-indented-flow", "---\nname: refund\ndescription:\n  [a,\n  b]\n---\n", false],
@@ -456,6 +477,10 @@ const FRONTMATTER: Array<[string, string | SkillFile[], boolean | string]> = [
   ["frontmatter-over-64-kib", `---\nname: refund\ndescription: ${"x".repeat(65503)}\n---\n`, false],
   ["frontmatter-64-kib-utf8", `---\nname: refund\ndescription: ${E_ACUTE.repeat(32751)}\n---\n`, true],
   ["frontmatter-over-64-kib-utf8", `---\nname: refund\ndescription: ${E_ACUTE.repeat(32752)}\n---\n`, false],
+  // Only the block counts: a short header before a large body is accepted.
+  ["short-header-large-body", `---\nname: refund\n---\n${"x".repeat(4 * 1024 * 1024)}`, true],
+  // The fence is checked first: a long first line that is not a fence is no frontmatter.
+  ["no-frontmatter-long-first-line", "x".repeat(70000), false],
   // A list is the whole file set rather than the SKILL.md content.
   [
     "two-skill-md",
@@ -482,6 +507,23 @@ test("frontmatter_over_64_kib_says_so", () => {
   const error = thrown(() => frontmatterName([{ path: "SKILL.md", content }]));
   expect(error).toBeInstanceOf(RangeError);
   expect((error as Error).message).toBe("SKILL.md frontmatter is larger than 64 KiB");
+});
+
+test("unterminated_frontmatter_over_64_kib_says_so", () => {
+  // Reading stops at the limit: without a closing fence the block is still too large, not merely unterminated.
+  const content = `---\nname: refund\n${"x\n".repeat(2 * 1024 * 1024)}`;
+  const error = thrown(() => frontmatterName([{ path: "SKILL.md", content }]));
+  expect(error).toBeInstanceOf(RangeError);
+  expect((error as Error).message).toBe("SKILL.md frontmatter is larger than 64 KiB");
+});
+
+test("no_frontmatter_long_first_line_says_so", () => {
+  // A file with no frontmatter is unreadable, however long its first line is.
+  const error = thrown(() => frontmatterName([{ path: "SKILL.md", content: "x".repeat(70000) }]));
+  expect(error).toBeInstanceOf(RangeError);
+  expect((error as Error).message).toBe(
+    "SKILL.md must start with a '---' frontmatter block that has exactly one top-level 'name' key equal to the skill name",
+  );
 });
 
 test("create_version_pushes_without_labels", async () => {
@@ -575,6 +617,7 @@ const MALFORMED_PUSH: Array<[string, (data: unknown) => unknown]> = [
   ["skill-id-not-uuid", edit(["skill", "id"], "not-a-uuid")],
   ["skill-id-path", edit(["skill", "id"], `../${SKILL_ID}`)],
   ["skill-name-empty", edit(["skill", "name"], "")],
+  ["skill-name-malformed", edit(["skill", "name"], `refund\n${MARKER}`)],
   ["revision-fraction", edit(["release_revision"], 5.5)],
   ["number-unsafe", edit(["version", "number"], 2 ** 53)],
   ["failure-envelope", (result) => envelope(false, result)],
@@ -591,6 +634,8 @@ const MALFORMED_PUSHED_STATE: Array<[string, (data: unknown) => unknown]> = [
   ["protected-missing", edit(["skill", "protected_label_names"])],
   ["labels-null", edit(["skill", "labels"], null)],
   ["latest-string", edit(["skill", "latest_version"], "3")],
+  // An otherwise valid push result in an envelope whose status is the number 1, not true.
+  ["status-one", (result) => envelope(1, result)],
 ];
 
 test.each(MALFORMED_PUSHED_STATE)("publish_checks_the_pushed_skill_state[%s]", async (_, mutate) => {
@@ -642,6 +687,39 @@ test.each(REDIRECTS)("write_path_redirects_are_not_followed[%s]", async (_, meth
   expect((error as Error).constructor).toBe(APIError);
   expect(error).toMatchObject({ status });
   expect(server.calls()).toEqual(expected);
+  // fetch itself is told not to follow (GET, POST and PUT alike); the SDK then decides not to either.
+  expect(server.requests.map((request) => request.redirect)).toEqual(expected.map(() => "manual"));
+});
+
+// TypeScript only: a redirect a browser hides is refused as a redirect (no numeric status), never decoded as a result
+// and never retried.
+const OPAQUE: Array<[string, string, () => Server, string[]]> = [
+  ["create-version-post", "create_version", () => new Server({ push: [OPAQUE_REDIRECT] }), [POST_PUBLISH]],
+  ["publish-post", "publish", () => new Server({ push: [OPAQUE_REDIRECT] }), [GET_LIST, POST_PUBLISH]],
+  ["list-get", "set_labels", () => new Server({ listing: [OPAQUE_REDIRECT] }), [GET_LIST]],
+  ["put-1", "set_labels", () => new Server({ puts: { canary: [OPAQUE_REDIRECT] } }), [GET_LIST, put("canary")]],
+];
+
+test.each(OPAQUE)("opaque_redirects_are_refused[%s]", async (_, method, build, expected) => {
+  const server = build();
+  const error = await callFor(method)(server.client()).catch((e: unknown) => e);
+  expect((error as Error).constructor).toBe(RedirectNotFollowedError);
+  expect((error as Error).message).toBe("A redirect answer was not followed.");
+  expect(error).not.toHaveProperty("status");
+  expect(server.calls()).toEqual(expected);
+  expect(server.requests.map((request) => request.redirect)).toEqual(expected.map(() => "manual"));
+});
+
+test("opaque_redirect_after_the_first_label_is_a_known_partial_update", async () => {
+  const server = new Server({ puts: { canary: [OPAQUE_REDIRECT] } });
+  const error = await server
+    .client()
+    .setLabels("refund", { version: 3, labels: ["staging", "canary", "beta"] })
+    .catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(PartialLabelUpdateError);
+  expect(error).toMatchObject({ applied: ["staging"], failedLabel: "canary", releaseRevision: 5, outcomeUnknown: false });
+  expect(((error as PartialLabelUpdateError).cause as Error).constructor).toBe(RedirectNotFollowedError);
+  expect(server.calls()).toEqual([GET_LIST, put("staging"), put("canary")]);
 });
 
 // Python's ids; TypeScript has no keyword arguments, so an undeclared key in the params object throws RangeError.
@@ -823,32 +901,44 @@ test.each(LOOKUP)("name_lookup_needs_exactly_one_match[%s]", async (_, pages, ma
   expect(server.requests.every((request) => request.method === "GET")).toBe(true);
 });
 
-const MALFORMED_LIST: Array<[string, unknown]> = [
-  ["page-not-object", ["not", "a", "page"]],
-  ["results-missing", { total_pages: 1 }],
-  ["results-not-list", { results: {}, total_pages: 1 }],
-  ["total-pages-missing", { results: [] }],
-  ["total-pages-string", { results: [], total_pages: "1" }],
-  ["total-pages-bool", { results: [], total_pages: true }],
-  ["total-pages-negative", { results: [], total_pages: -1 }],
-  ["page-past-total", { results: [skill()], total_pages: 0, page: 1 }],
-  ["empty-page-before-total", { results: [], total_pages: 2, page: 1 }],
-  ["item-not-object", { results: [["refund"]], total_pages: 1, page: 1 }],
-  ["item-name-missing", { results: [{ id: SKILL_ID }], total_pages: 1, page: 1 }],
-  ["page-missing", { results: [], total_pages: 1 }],
-  ["page-string", { results: [], total_pages: 1, page: "1" }],
-  ["page-bool", { results: [], total_pages: 1, page: true }],
-  ["page-misnumbered", { results: [skill()], total_pages: 2, page: 2 }],
-  ["failure-envelope", envelope(false, { results: [], total_pages: 0, page: 1 })],
-  ["status-null", envelope(null, { results: [skill()], total_pages: 1, page: 1 })],
+// Valid pages: one holding the skill, and one for a name no skill has. Each row below changes one field of one of
+// them (the whole page for page-not-object) and names the check that refuses it.
+const VALID_PAGE = { results: [skill()], total_pages: 1, page: 1 };
+const VALID_EMPTY_PAGE = { results: [], total_pages: 0, page: 1 };
+const NO_TOTAL = "skill list page has no valid total_pages";
+const NO_PAGE = "skill list page has no valid page number";
+const NO_ITEM_NAME = "skill list item has no name";
+const LIST_FAILURE = "skill list answered with a failure status";
+
+const MALFORMED_LIST: Array<[string, unknown, string]> = [
+  ["page-not-object", ["not", "a", "page"], "skill list page is not an object"],
+  ["results-missing", edit(["results"])(VALID_PAGE), "skill list page has no results list"],
+  ["results-not-list", edit(["results"], {})(VALID_PAGE), "skill list page has no results list"],
+  ["total-pages-missing", edit(["total_pages"])(VALID_PAGE), NO_TOTAL],
+  ["total-pages-string", edit(["total_pages"], "1")(VALID_PAGE), NO_TOTAL],
+  ["total-pages-bool", edit(["total_pages"], true)(VALID_PAGE), NO_TOTAL],
+  ["total-pages-negative", edit(["total_pages"], -1)(VALID_PAGE), NO_TOTAL],
+  ["page-past-total", edit(["total_pages"], 0)(VALID_PAGE), "skill list page is past total_pages"],
+  ["empty-page-before-total", edit(["total_pages"], 2)(VALID_EMPTY_PAGE), "skill list page is empty before total_pages"],
+  ["item-not-object", edit(["results"], [["refund"]])(VALID_PAGE), NO_ITEM_NAME],
+  ["item-name-missing", edit(["results", "0", "name"])(VALID_PAGE), NO_ITEM_NAME],
+  ["page-missing", edit(["page"])(VALID_PAGE), NO_PAGE],
+  ["page-string", edit(["page"], "1")(VALID_PAGE), NO_PAGE],
+  ["page-bool", edit(["page"], true)(VALID_PAGE), NO_PAGE],
+  ["page-misnumbered", edit(["page"], 2)(VALID_PAGE), "skills list returned page 2 for page 1"],
+  ["failure-envelope", envelope(false, VALID_PAGE), LIST_FAILURE],
+  ["status-null", envelope(null, VALID_PAGE), LIST_FAILURE],
 ];
 
-test.each(MALFORMED_LIST)("malformed_list_fails_closed[%s]", async (_, page) => {
+test.each(MALFORMED_LIST)("malformed_list_fails_closed[%s]", async (_, page, diagnostic) => {
   // Never read as "no skill": publish would then push to a skill it did not check.
   const server = new Server({ listing: [page] });
-  await expect(server.client().publish("refund", files(), { labels: ["canary"] })).rejects.toThrow(
-    ResponseValidationError,
-  );
+  const error = await server
+    .client()
+    .publish("refund", files(), { labels: ["canary"] })
+    .catch((e: unknown) => e);
+  expect((error as Error).constructor).toBe(ResponseValidationError);
+  expect((error as Error).message).toBe(diagnostic);
   expect(server.calls()).toEqual([GET_LIST]);
 });
 
@@ -1191,6 +1281,26 @@ test.each(BINDS)("publish_binds_to_the_skill_the_push_hit[%s]", async (_, pages,
   expect(server.calls()).toEqual([GET_LIST, POST_PUBLISH]);
 });
 
+// A returned name that is not a valid skill name is a malformed answer, and never reaches a message (a different
+// valid name is a mismatch: see publish_binds_to_the_skill_the_push_hit).
+const MALFORMED_PUSHED_NAME: Array<[string, string]> = [
+  ["multiline-marker", `refund\n${MARKER}`],
+  ["uppercase-marker", MARKER],
+  ["too-long", "r".repeat(65)],
+];
+
+test.each(MALFORMED_PUSHED_NAME)("publish_refuses_a_malformed_pushed_skill_name[%s]", async (_, returned) => {
+  const server = new Server({ push: [pushed(3, { name: returned })] });
+  const error = await server
+    .client()
+    .publish("refund", files(), { labels: ["canary"] })
+    .catch((e: unknown) => e);
+  expect((error as Error).constructor).toBe(ResponseValidationError);
+  expect((error as Error).message).toBe("push skill name is not a valid skill name");
+  expect(String(error)).not.toContain(MARKER);
+  expect(server.calls()).toEqual([GET_LIST, POST_PUBLISH]);
+});
+
 test("publish_moves_labels_from_the_push_result", async () => {
   const server = new Server();
   const result = await server.client().publish("refund", files(), {
@@ -1284,6 +1394,23 @@ test.each(WRITES)("custom_source_cannot_write[%s]", async (_, call) => {
 test.each(WRITES)("context_credentials_cannot_write[%s]", async (_, call) => {
   const server = new Server({ auth: { type: "context", credential: "synthetic-credential" } });
   await expect(call(server.client())).rejects.toThrow(TypeError);
+  expect(server.requests).toEqual([]);
+});
+
+// Python's rows are `${write}-${source}`; TypeScript has the client-default-headers source only.
+const DEFAULT_IDEMPOTENCY_KEY_WRITES = WRITES.map(
+  ([write, call]): [string, Call] => [`${write}-client-default-headers`, call],
+);
+
+test.each(DEFAULT_IDEMPOTENCY_KEY_WRITES)("a_default_idempotency_key_cannot_write[%s]", async (_, call) => {
+  // Mixed case: a header name matches whatever its letter case.
+  const server = new Server();
+  server.platform.transport.config.defaultHeaders = { "IdemPotency-KEY": "synthetic-idempotency-key" };
+  const error = await call(server.client()).catch((e: unknown) => e);
+  expect((error as Error).constructor).toBe(TypeError);
+  expect((error as Error).message).toBe(
+    "A default Idempotency-Key header cannot be used with skill writes, which are sent once.",
+  );
   expect(server.requests).toEqual([]);
 });
 
@@ -1460,18 +1587,27 @@ const SCOPE_CHANGES: Array<[string, (platform: Client) => void]> = [
   ],
 ];
 
+type ScopeStep = "list" | "push" | "put";
+
 // The write, the request during which the client changes, and the requests sent before the call stops.
-const SCOPE_STEPS: Array<[string, string, "list" | "push", string[]]> = [
-  ["publish-list", "publish", "list", [GET_LIST]],
-  ["publish-push", "publish", "push", [GET_LIST, POST_PUBLISH]],
-  ["set-labels-list", "set_labels", "list", [GET_LIST]],
+const SCOPE_STEPS: Array<[string, Call, ScopeStep, string[]]> = [
+  ["publish-list", callFor("publish"), "list", [GET_LIST]],
+  ["publish-push", callFor("publish"), "push", [GET_LIST, POST_PUBLISH]],
+  ["set-labels-list", callFor("set_labels"), "list", [GET_LIST]],
+  // The change is made while PUT 1 is pending: PUT 2 is never sent.
+  [
+    "set-labels-second-put",
+    (c) => c.setLabels("refund", { version: 3, labels: ["staging", "canary"] }),
+    "put",
+    [GET_LIST, put("staging")],
+  ],
 ];
 
-const SCOPE_CASES = SCOPE_STEPS.flatMap(([step, method, during, expected]) =>
+const SCOPE_CASES = SCOPE_STEPS.flatMap(([step, call, during, expected]) =>
   SCOPE_CHANGES.map(
-    ([id, change]): [string, string, "list" | "push", string[], (platform: Client) => void] => [
+    ([id, change]): [string, Call, ScopeStep, string[], (platform: Client) => void] => [
       `${step}-${id}`,
-      method,
+      call,
       during,
       expected,
       change,
@@ -1489,16 +1625,34 @@ function okWhile(box: { server?: Server }, change: (platform: Client) => void, r
 
 test.each(SCOPE_CASES)(
   "a_scope_change_mid_call_stops_before_the_next_request[%s]",
-  async (_, method, during, expected, change) => {
+  async (_, call, during, expected, change) => {
     const box: { server?: Server } = {};
     const server =
       during === "list"
         ? new Server({ listing: [okWhile(box, change, { results: [skill()], total_pages: 1, page: 1 })] })
-        : new Server({ push: [okWhile(box, change, pushed())] });
+        : during === "push"
+          ? new Server({ push: [okWhile(box, change, pushed())] })
+          : new Server({ puts: { staging: [okWhile(box, change, { name: "staging", version: 3, release_revision: 5 })] } });
     box.server = server;
     // The client starts with no workspace, so a new workspace header is a change of scope.
     server.platform.transport.config.workspaceId = undefined;
-    const error = await callFor(method)(server.client()).catch((e: unknown) => e);
+    let error = await call(server.client()).catch((e: unknown) => e);
+    if (during === "put") {
+      // PUT 2 was provably not sent, so its outcome is known: not applied.
+      expect(error).toBeInstanceOf(PartialLabelUpdateError);
+      expect(error).toMatchObject({
+        skillId: SKILL_ID,
+        version: 3,
+        applied: ["staging"],
+        failedLabel: "canary",
+        releaseRevision: 5,
+        outcomeUnknown: false,
+      });
+      expect((error as Error).message).toBe(
+        "Moving label 'canary' failed; labels already moved: 'staging'. Later labels were not tried.",
+      );
+      error = (error as PartialLabelUpdateError).cause;
+    }
     expect(error).toBeInstanceOf(FutureAGIError);
     expect((error as Error).constructor).toBe(FutureAGIError);
     expect((error as Error).message).toBe(SCOPE_CHANGED);

@@ -20,6 +20,7 @@ export {
   PaymentRequiredError,
   PermissionDeniedError,
   RateLimitError,
+  RedirectNotFollowedError,
   ResponseValidationError,
   UnprocessableEntityError,
 } from "./errors";

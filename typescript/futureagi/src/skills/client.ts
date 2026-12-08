@@ -1,7 +1,8 @@
 import { Client } from "../platform/client";
 import * as operations from "../platform/_operations";
-import { APIError, FutureAGIError, isRecord } from "../platform/errors";
+import { APIError, FutureAGIError, RedirectNotFollowedError, isRecord } from "../platform/errors";
 import type { Operation, RequestArgs, RequestOptions } from "../platform/transport";
+import { flattenHeaders } from "../utils/plain-http";
 import { SnapshotClient } from "../context/client";
 import { ConsumptionSource } from "../context/source";
 import type {
@@ -61,27 +62,43 @@ const LIST_RAW = rawBody(operations.OP_SKILLS_LIST);
 const PUBLISH_RAW = rawBody(operations.OP_SKILLS_PUBLISH);
 const SET_LABEL_RAW = rawBody(operations.OP_SKILLS_SET_LABEL);
 
-/** The write pre-read: never redirected (a 3xx throws as an APIError); the client's retries apply to this GET. */
+/**
+ * The write pre-read: never redirected (a 3xx throws as an APIError, or as RedirectNotFollowedError when the runtime
+ * hides it); the client's retries apply to this GET. The scope is checked before the GET is first sent, not again
+ * before each retry of it.
+ */
 function readOptions(): RequestOptions {
   return { followRedirects: false };
 }
 
-/** A write: sent once (never retried) and never redirected (a 3xx throws as an APIError, a known failure). */
+/**
+ * A write: sent once (never retried) and never redirected (a 3xx throws as an APIError, or as
+ * RedirectNotFollowedError when the runtime hides it; either is a known failure).
+ */
 function writeOptions(): RequestOptions {
   return { maxRetries: 0, followRedirects: false };
 }
 
-/**
- * Whether a failed label request is known not to have been applied: only a 3xx or 4xx answer from the server.
- * Anything else (no response, an unreadable 2xx, a 5xx, a response that fails its checks) may have been applied.
- */
-function outcomeKnown(error: unknown): boolean {
-  return error instanceof APIError && error.status >= 300 && error.status < 500;
-}
+const DEFAULT_IDEMPOTENCY_KEY =
+  "A default Idempotency-Key header cannot be used with skill writes, which are sent once.";
 
 const SCOPE_CHANGED =
   "The client's base URL, credentials or workspace changed during this skill call; " +
   "it stopped before sending its next request.";
+
+/** The errors `callInScope` threw itself: their request was never sent. */
+const SCOPE_STOPS = new WeakSet<FutureAGIError>();
+
+/**
+ * Whether a failed label request is known not to have been applied: a 3xx or 4xx answer from the server (a redirect
+ * the runtime hides included), or this SDK's own stop on a changed scope, which throws before the request is sent.
+ * Anything else (no response, an unreadable 2xx, a 5xx, a response that fails its checks) may have been applied.
+ */
+function outcomeKnown(error: unknown): boolean {
+  if (error instanceof RedirectNotFollowedError) return true;
+  if (error instanceof FutureAGIError && SCOPE_STOPS.has(error)) return true;
+  return error instanceof APIError && error.status >= 300 && error.status < 500;
+}
 
 /** The headers that say whom a request acts as, then the workspace header (lower-case names). */
 const SCOPE_HEADERS = ["authorization", "x-api-key", "x-secret-key", "x-workspace-id"] as const;
@@ -113,7 +130,8 @@ function sameScope(a: WriteScope, b: WriteScope): boolean {
 /**
  * One request of a high-level write. The client's scope is compared with the one the call started with right before
  * the request is built, in the same synchronous step: a changed base URL, credential or workspace throws
- * FutureAGIError and nothing is sent. The message names no header or value.
+ * FutureAGIError and nothing is sent. The message names no header or value. The check runs once per request, before
+ * its first attempt: writes are sent once, while a retry of the pre-read GET is not checked again.
  */
 function callInScope(
   platform: Client,
@@ -122,7 +140,11 @@ function callInScope(
   args: RequestArgs,
   options: RequestOptions,
 ): Promise<unknown> {
-  if (!sameScope(scope, writeScope(platform))) throw new FutureAGIError(SCOPE_CHANGED);
+  if (!sameScope(scope, writeScope(platform))) {
+    const stop = new FutureAGIError(SCOPE_CHANGED);
+    SCOPE_STOPS.add(stop);
+    throw stop;
+  }
   return platform.transport.call<unknown>(op, args, options);
 }
 
@@ -154,11 +176,14 @@ export class SkillsClient extends SnapshotClient {
    * Push a version without moving any label. The skill is the one named in the SKILL.md frontmatter. A push by name
    * is unconditional: it always creates the next version and is not compared against the skill's current head
    * version. `evidenceRunId` is sent with the push. Not retried automatically, and a redirect is never followed (it
-   * throws as an APIError). Requires a platform `Client` with API key auth (else TypeError).
+   * throws as an APIError, or as RedirectNotFollowedError when the runtime hides it). Requires a platform `Client`
+   * with API key auth and no default Idempotency-Key header (else TypeError).
    *
    * @throws {RangeError} for an invalid argument, before any request (the Python SDK raises ValueError). An explicit
    * null `note` or `acknowledgeWarnings` is invalid: omit it for the default. `params` accepts only the keys declared
    * here: any other key (a transport option such as `extraBody` or `maxRetries` included) throws RangeError.
+   * @throws {ResponseValidationError} when the push answer names a skill that is not a valid skill name (the name is
+   * not quoted).
    */
   async createVersion(
     files: SkillFile[],
@@ -176,10 +201,13 @@ export class SkillsClient extends SnapshotClient {
    * and the label's current version. Labels already at `version` are reported as unchanged, protected or not.
    * Labels the skill protects are never moved here: protected labels move only through a reviewed release request,
    * and a protected label in the request refuses the whole call before any label changes. Not retried
-   * automatically, and a redirect is never followed (it throws as an APIError). Every request goes to the base URL,
-   * credentials and workspace (or its absence, whether set directly or through default headers) the client had when
-   * the call started: if one changes during the call, the next request is not sent and FutureAGIError is thrown (as
-   * the cause of PartialLabelUpdateError after a label has moved).
+   * automatically, and a redirect is never followed (it throws as an APIError, or as RedirectNotFollowedError when
+   * the runtime hides it). A client with a default Idempotency-Key header cannot write (TypeError). Before each
+   * request is first sent, the call checks that the client still has the base URL, credentials and workspace (or its
+   * absence, whether set directly or through default headers) it had when the call started: if one changed, that
+   * request is not sent and FutureAGIError is thrown (after a label has moved, as the cause of
+   * PartialLabelUpdateError with `outcomeUnknown` false). Each write is sent once, so each is checked; a retry of
+   * the pre-read GET is not checked again, but the write after it is.
    *
    * @throws {RangeError} for an invalid argument, before any request (the Python SDK raises ValueError). An explicit
    * null `note` is invalid: omit it for the default. `params` accepts only the keys declared here: any other key
@@ -229,16 +257,23 @@ export class SkillsClient extends SnapshotClient {
    * unchanged here, even when it already points at the latest version or the push returns an existing version
    * (identical files): publish moves no protected label. If the pushed skill still protects a requested label, the
    * call throws ProtectedLabelError after the push; its `version` is the version the push created (it exists without
-   * labels, and tags sent with the push were applied), or null when the push was unchanged and created nothing. Not
-   * retried automatically, and a redirect is never followed (it throws as an APIError). Every request goes to the base
-   * URL, credentials and workspace (or its absence, whether set directly or through default headers) the client had
-   * when the call started: if one changes during the call, the next request is not sent and FutureAGIError is thrown
-   * (as the cause of PartialLabelUpdateError after a label has moved).
+   * labels, and tags sent with the push were applied), or null when the push was unchanged and created nothing. A
+   * push that names a skill that is not a valid skill name throws ResponseValidationError (the name is not quoted);
+   * a different valid name throws SkillMismatchError. Not retried automatically, and a redirect is never followed
+   * (it throws as an APIError, or as RedirectNotFollowedError when the runtime hides it). A client with a default
+   * Idempotency-Key header cannot write (TypeError). Before each request is first sent, the call checks that the
+   * client still has the base URL, credentials and workspace (or its absence, whether set directly or through
+   * default headers) it had when the call started: if one changed, that request is not sent and FutureAGIError is
+   * thrown (after a label has moved, as the cause of PartialLabelUpdateError with `outcomeUnknown` false). Each
+   * write is sent once, so each is checked; a retry of the pre-read GET is not checked again, but the push after it
+   * is.
    *
    * @throws {RangeError} for an invalid argument, before any request (the Python SDK raises ValueError). An explicit
    * null `note`, `labelNote` or `acknowledgeWarnings` is invalid: omit it for the default. `params` accepts only the
    * keys declared here: any other key (a transport option such as `extraBody` or `maxRetries` included) throws
    * RangeError.
+   * @throws {ResponseValidationError} when the push answer names a skill that is not a valid skill name (the name is
+   * not quoted), before any label moves.
    */
   async publish(
     name: string,
@@ -304,6 +339,10 @@ export class SkillsClient extends SnapshotClient {
       throw new TypeError("A custom SnapshotSource cannot write; pass a platform Client");
     if (this.platform.transport.config.auth?.type === "context")
       throw new TypeError("Skill writes need API-key authentication; a ContextAuth client cannot write");
+    // Writes are sent once and carry no Idempotency-Key; a client default (any letter case) would go with each one.
+    const defaults = flattenHeaders([this.platform.transport.config.defaultHeaders]);
+    if (Object.keys(defaults).some((header) => header.trim().toLowerCase() === "idempotency-key"))
+      throw new TypeError(DEFAULT_IDEMPOTENCY_KEY);
     return this.platform;
   }
 

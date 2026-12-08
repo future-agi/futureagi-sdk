@@ -146,7 +146,10 @@ export class SkillMismatchError extends FutureAGIError {
  * Some labels moved and then one did not. `applied` moved; `failedLabel` and the labels after it were not confirmed.
  * When `outcomeUnknown` is true the request for `failedLabel` got no answer that settles it (no response, a response
  * that could not be read, or a server error status) and may have been applied: read the skill before retrying.
- * `releaseRevision` is the revision after the last confirmed move. The original error is the `cause`.
+ * `outcomeUnknown` is false when the server answered 3xx or 4xx (including a redirect the runtime hides, thrown as
+ * RedirectNotFollowedError), or when the SDK stopped before sending the request because the client's scope (base URL,
+ * credentials or workspace) or the query changed: that request was not sent. `releaseRevision` is the revision after
+ * the last confirmed move. The original error is the `cause`.
  */
 export class PartialLabelUpdateError extends FutureAGIError {
   readonly skillId: string;
@@ -481,22 +484,53 @@ function stripAnySpace(text: string): string {
   return text.slice(start, end);
 }
 
-/** UTF-8 length; a lone surrogate counts 3 bytes, as Python counts a lone surrogate code point. */
-function utf8Length(text: string): number {
+/**
+ * The frontmatter block's lines, opening fence through closing fence, read from `content` starting at index `start`
+ * one line at a time (CRLF, CR and LF each end a line, and count as one LF byte). Reading stops at the closing fence,
+ * so the body after it is never scanned or split, and stops as soon as the block passes 64 KiB in UTF-8 (a lone
+ * surrogate counts 3 bytes, as Python counts a lone surrogate code point): a larger block throws TOO_LARGE, even when
+ * it has no closing fence. A first line that is not a fence throws UNREADABLE before any size check, however long it
+ * is; no closing fence within the limit throws UNREADABLE too.
+ */
+function frontmatterLines(content: string, start: number): string[] {
+  const lines: string[] = [];
   let bytes = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const low = text.charCodeAt(i + 1);
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        bytes += 4;
-        i++;
+  let at = start;
+  let from = start;
+  // Fence first: a long first line that is not a fence means no frontmatter, not a large one.
+  const tooLarge = (): never =>
+    invalid(lines.length === 0 && !FENCE.test(content.slice(from, at)) ? UNREADABLE : TOO_LARGE);
+  for (;;) {
+    if (lines.length) bytes += 1; // the LF before this line
+    if (bytes > FRONTMATTER_MAX_BYTES) tooLarge();
+    from = at;
+    while (at < content.length) {
+      const code = content.charCodeAt(at);
+      if (code === 0x0a || code === 0x0d) break;
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xd800 && code <= 0xdbff && at + 1 < content.length) {
+        const low = content.charCodeAt(at + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          bytes += 4;
+          at++;
+        } else bytes += 3;
       } else bytes += 3;
-    } else bytes += 3;
+      at++;
+      if (bytes > FRONTMATTER_MAX_BYTES) tooLarge();
+    }
+    const line = content.slice(from, at);
+    const ended = at < content.length;
+    if (content.charCodeAt(at) === 0x0d && content.charCodeAt(at + 1) === 0x0a) at += 2;
+    else if (ended) at += 1;
+    lines.push(line);
+    if (lines.length === 1) {
+      if (!FENCE.test(line)) invalid(UNREADABLE);
+    } else if (FENCE.test(line)) {
+      return lines;
+    }
+    if (!ended) invalid(UNREADABLE); // the content ended before a closing fence
   }
-  return bytes;
 }
 
 const KEY_INDICATORS = "?{}[],&*!|>%@`<:#";
@@ -596,8 +630,10 @@ function nameValue(rest: string): string | null {
 }
 
 /**
- * False when a top-level value starts with a tag or an anchor, or opens a quoted scalar or flow collection that this
- * line does not close.
+ * False when a value starts with a tag or an anchor, or opens a quoted scalar or flow collection that this line does
+ * not close. Fails closed: a value that starts with a tag or an anchor is refused even when it ends on this line (for
+ * example `!!str x`, `&m x` or `!!str "One line."`), and a value that starts with a quote is accepted only when the
+ * whole value is that one quoted scalar, optionally followed by a comment.
  */
 function endsOnLine(rest: string): boolean {
   const value = stripSeparators(rest);
@@ -656,35 +692,28 @@ function hasOtherBreak(line: string): boolean {
  * SKILL.md, no block or an unterminated block, line breaks other than CR/LF in the block, a mapping that does not
  * start at column 0, a top-level key that is explicit, tagged, anchored, an alias, a flow collection or quoted with a
  * backslash, a key (plain or quoted) whose colon is not followed by space, tab or the end of the line, a plain key
- * whose text before the colon holds " #" or a tab and "#", a top-level value that starts with a tag or an anchor or
- * continues past its line in quotes or brackets, a top-level key with no value on its line whose next line that is
- * not blank or a comment (indented, or a column-0 `- ` item) starts, past any `- ` indicators, with a tag or an
- * anchor or opens a quote, '[' or '{' it does not close on that line, zero or several
+ * whose text before the colon holds " #" or a tab and "#", a top-level inline value that starts with a tag or an
+ * anchor (refused even when it ends on its line, such as `description: !!str x`) or continues past its line in quotes
+ * or brackets, a top-level key with no value on its line whose next line that is not blank or a comment (indented, or
+ * a column-0 `- ` item) starts, past any `- ` indicators, with a tag or an anchor (refused even when that line closes
+ * it, such as `  - !!str Read`), or with a quote, '[' or '{' that does not close on that line (a quote counts as closed
+ * only when the whole rest of the line is that one quoted scalar and an optional comment, so a quoted nested key such
+ * as `  "x-key": v` is refused), zero or several
  * `name` keys (a key counts only when it is exactly `name`, `"name"` or `'name'` with the colon right after it), a
  * key that would read as `name` if whitespace around it or before its colon were dropped, a name continued on a
  * later indented line, a name with whitespace other than space and tab at its edges, a name YAML reads as null, a
  * boolean or a number, or a name that is not a valid skill name. A block (opening fence through closing fence) larger
- * than 64 KiB in UTF-8 is refused before it is parsed. One leading byte order mark is ignored; CRLF and CR are read
+ * than 64 KiB in UTF-8 is refused: the content is read one line at a time only up to the closing fence, and reading
+ * stops as soon as the block passes 64 KiB, so the body after the block is never scanned or split, and an oversized
+ * block without a closing fence is refused as too large. One leading byte order mark is ignored; CRLF and CR are read
  * as LF. Each line is scanned once. Messages never quote the file's content.
  */
 export function frontmatterName(files: readonly SkillFile[]): string {
   const roots = files.filter((file) => file.path === "SKILL.md");
   if (roots.length !== 1) invalid("files must contain exactly one SKILL.md");
-  let content = roots[0].content;
-  if (content.charCodeAt(0) === BYTE_ORDER_MARK) content = content.slice(1);
-  const lines = content.replace(/\r\n?/g, "\n").split("\n");
-  if (!FENCE.test(lines[0])) invalid(UNREADABLE);
-  let end = -1;
-  let bytes = utf8Length(lines[0]);
-  for (let i = 1; i < lines.length; i++) {
-    bytes += 1 + utf8Length(lines[i]); // the LF before the line, then the line
-    if (FENCE.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  if (end < 0) invalid(UNREADABLE);
-  if (bytes > FRONTMATTER_MAX_BYTES) invalid(TOO_LARGE);
+  const content = roots[0].content;
+  const lines = frontmatterLines(content, content.charCodeAt(0) === BYTE_ORDER_MARK ? 1 : 0);
+  const end = lines.length - 1; // the closing fence
   for (let i = 0; i <= end; i++) if (hasOtherBreak(lines[i])) invalid(UNREADABLE);
   let value: string | null = null;
   let names = 0;
@@ -842,7 +871,17 @@ export function pushedVersion(raw: unknown): SkillVersion {
   if (!isText(skillId)) return contractError("push skill id is missing");
   if (!UUID.test(skillId)) return contractError("skill id is not a UUID");
   if (!isText(name)) return contractError("push skill name is missing");
+  checkReturnedName(name); // with the requested name's grammar, before any message can quote it
   return Object.freeze({ skillId, name, number, digest, unchanged, releaseRevision });
+}
+
+/**
+ * Throws ResponseValidationError unless the skill name a push returned is a valid skill name (the pattern and length
+ * a requested name must have). Checked before the name goes into SkillMismatchError, so a malformed name never
+ * reaches any message: this message does not hold it either.
+ */
+export function checkReturnedName(name: string): void {
+  if (name.length > NAME_MAX || !NAME.test(name)) contractError("push skill name is not a valid skill name");
 }
 
 /** The release revision after one label request, which must echo the requested label and version. */
