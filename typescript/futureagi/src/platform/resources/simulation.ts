@@ -183,6 +183,7 @@ class RlRunsResource extends SimulationRlRunsResource {
       {
         ...params,
         env_name: params.env_name ?? undefined,
+        task_specs: params.task_specs ?? undefined,
         trials: params.trials ?? undefined,
       },
       options,

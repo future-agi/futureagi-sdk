@@ -277,13 +277,14 @@ def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
         trials=None,
         agent_prompt=None,
     )
-    sim.rl.runs.create(policy=POLICY, env_name=None, trials=None)
+    sim.rl.runs.create(policy=POLICY, env_name=None, task_specs=None, trials=None)
     eval_body = json.loads(sent[0].content)
     assert "env_name" not in eval_body
     assert "trials" not in eval_body
     assert "agent_prompt" not in eval_body
     run_body = json.loads(sent[1].content)
     assert "env_name" not in run_body
+    assert "task_specs" not in run_body
     assert "trials" not in run_body
 
     from fi.platform.resources.simulation import RlEvalPolicy, RlRunPolicy

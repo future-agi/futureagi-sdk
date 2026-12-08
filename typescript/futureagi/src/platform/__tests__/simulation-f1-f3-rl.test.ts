@@ -220,7 +220,7 @@ describe("simulation RL v1", () => {
     expect(seen[3].headers["idempotency-key"]).toBe("run-key-1");
   });
 
-  test("rl.evaluations.create omits explicit null on optional fields", async () => {
+  test("rl.evaluations.create and rl.runs.create omit explicit null on optional fields", async () => {
     const { fetch, seen } = recording();
     const sim = client(fetch).simulation;
 
@@ -232,10 +232,19 @@ describe("simulation RL v1", () => {
       trials: null,
       agent_prompt: null,
     });
+    await sim.rl.runs.create({
+      policy: POLICY,
+      env_name: null,
+      task_specs: null,
+      trials: null,
+    });
 
     expect(seen[0].body).toEqual({
       checkpoint_id: "ckpt-1",
       mode: "policy_only",
+      policy: POLICY,
+    });
+    expect(seen[1].body).toEqual({
       policy: POLICY,
     });
   });

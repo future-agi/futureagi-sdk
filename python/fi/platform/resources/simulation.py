@@ -213,7 +213,7 @@ class _RlRunsResource(SimulationRlRunsResource):
         return super().create(
             policy=dict(policy),
             env_name=NOT_GIVEN if env_name is None else env_name,
-            task_specs=task_specs,
+            task_specs=NOT_GIVEN if task_specs is None else task_specs,
             trials=NOT_GIVEN if trials is None else trials,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
@@ -292,7 +292,7 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
         return await super().create(
             policy=dict(policy),
             env_name=NOT_GIVEN if env_name is None else env_name,
-            task_specs=task_specs,
+            task_specs=NOT_GIVEN if task_specs is None else task_specs,
             trials=NOT_GIVEN if trials is None else trials,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
