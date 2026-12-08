@@ -2409,6 +2409,8 @@ export interface SimulationRlEvaluationsCreateParams {
   trials?: number | null;
   /** Agent prompt */
   agent_prompt?: string | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 
 export interface SimulationRlRunsCreateParams {
@@ -2418,6 +2420,8 @@ export interface SimulationRlRunsCreateParams {
   task_specs?: Array<string> | null;
   /** Trials */
   trials?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 
 export interface SimulationScenariosCreateParams {
@@ -3419,7 +3423,7 @@ export class SimulationRlEvaluationsResource extends Resource {
    * POST /simulate/api/rl/v1/evaluations/
    */
   create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation> {
-    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt } }, options);
+    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -3443,7 +3447,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials } }, options);
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**

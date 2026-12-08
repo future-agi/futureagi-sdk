@@ -236,3 +236,17 @@ def test_structured_404_on_evaluations_preserves_backend_code():
     with pytest.raises(NotFoundError, match="No such evaluation.") as exc_info:
         client.simulation.rl.evaluations.get(EVAL_ID)
     assert exc_info.value.code == "evaluation_not_found"
+
+
+def test_rl_create_operations_send_idempotency_key():
+    sent: list[httpx.Request] = []
+    sim = _client(sent).simulation
+
+    sim.rl.evaluations.create(checkpoint_id="ckpt-1", mode="policy_only", policy=POLICY)
+    sim.rl.runs.create(policy=POLICY)
+    sim.rl.evaluations.create(checkpoint_id="ckpt-1", mode="policy_only", policy=POLICY, idempotency_key="eval-key-1")
+    sim.rl.runs.create(policy=POLICY, idempotency_key="run-key-1")
+
+    assert all(req.headers.get("Idempotency-Key") for req in sent)
+    assert sent[2].headers["Idempotency-Key"] == "eval-key-1"
+    assert sent[3].headers["Idempotency-Key"] == "run-key-1"

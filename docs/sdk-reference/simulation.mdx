@@ -7255,6 +7255,7 @@ client.simulation.rl.evaluations.create(
     env_name: str | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     agent_prompt: str | None | NotGiven = NOT_GIVEN,
+    idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -7271,6 +7272,8 @@ export interface SimulationRlEvaluationsCreateParams {
   env_name?: string | null;
   trials?: number | null;
   agent_prompt?: string | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 ```
 
@@ -7367,6 +7370,7 @@ client.simulation.rl.runs.create(
     env_name: str | None | NotGiven = NOT_GIVEN,
     task_specs: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
+    idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -7381,6 +7385,8 @@ export interface SimulationRlRunsCreateParams {
   env_name?: string | null;
   task_specs?: Array<string> | null;
   trials?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 ```
 

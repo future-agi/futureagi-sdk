@@ -82,17 +82,22 @@ const RUN_EPISODES_PAYLOAD = {
   ],
 };
 
-type Seen = { method: string; path: string; query: Record<string, string>; body: unknown };
+type Seen = { method: string; path: string; query: Record<string, string>; headers: Record<string, string>; body: unknown };
 
 function recording(payload: unknown = {}): { fetch: FetchLike; seen: Seen[] } {
   const seen: Seen[] = [];
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
     const raw = init?.body ? String(init.body) : "";
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((value, key) => {
+      headers[key] = value;
+    });
     seen.push({
       method: init?.method ?? "GET",
       path: u.pathname,
       query: Object.fromEntries(u.searchParams),
+      headers,
       body: raw ? JSON.parse(raw) : undefined,
     });
     return new Response(JSON.stringify(payload), {
@@ -188,5 +193,24 @@ describe("simulation RL v1", () => {
       expect((err as NotFoundError).code).toBe("evaluation_not_found");
       expect((err as NotFoundError).message).toContain("No such evaluation.");
     }
+  });
+
+  test("rl.evaluations.create and rl.runs.create send Idempotency-Key header", async () => {
+    const { fetch, seen } = recording();
+    const sim = client(fetch).simulation;
+
+    await sim.rl.evaluations.create({ checkpoint_id: "ckpt-1", mode: "policy_only", policy: POLICY });
+    await sim.rl.runs.create({ policy: POLICY });
+    await sim.rl.evaluations.create({
+      checkpoint_id: "ckpt-1",
+      mode: "policy_only",
+      policy: POLICY,
+      idempotencyKey: "eval-key-1",
+    });
+    await sim.rl.runs.create({ policy: POLICY, idempotencyKey: "run-key-1" });
+
+    expect(seen.every((s) => Boolean(s.headers["idempotency-key"]))).toBe(true);
+    expect(seen[2].headers["idempotency-key"]).toBe("eval-key-1");
+    expect(seen[3].headers["idempotency-key"]).toBe("run-key-1");
   });
 });
