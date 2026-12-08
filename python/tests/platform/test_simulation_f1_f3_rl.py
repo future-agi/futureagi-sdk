@@ -296,10 +296,13 @@ def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
     assert RlEvalPolicy.__required_keys__ == frozenset({"base_url", "api_key"})
     assert RlEvalPolicy.__optional_keys__ == frozenset({"model"})
 
-    eval_sig = inspect.signature(sim.rl.evaluations.create, eval_str=True)
-    assert eval_sig.parameters["policy"].annotation is RlEvalPolicy
-    run_sig = inspect.signature(sim.rl.runs.create, eval_str=True)
-    assert run_sig.parameters["policy"].annotation is RlRunPolicy
+    import sys
+
+    for fn, expected_policy in ((sim.rl.evaluations.create, RlEvalPolicy), (sim.rl.runs.create, RlRunPolicy)):
+        ann = inspect.signature(fn).parameters["policy"].annotation
+        if isinstance(ann, str):
+            ann = eval(ann, vars(sys.modules[fn.__module__]))
+        assert ann is expected_policy
 
 
 def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_path, monkeypatch):
