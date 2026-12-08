@@ -245,11 +245,11 @@ it.each(invalid)("checkedFilesRead rejects %#", async (entry) => {
 });
 
 it("malformed input gives no result", () => {
-  const many = Array.from({ length: 201 }, (_, i) => `f${String(i).padStart(3, "0")}`);
+  const many = Array.from({ length: 1001 }, (_, i) => `f${String(i).padStart(4, "0")}`);
   expect(filesReadAttrs(["b", "a"], ["a"])).toBeUndefined();
   expect(filesReadAttrs(["a", "a"], ["a"])).toBeUndefined();
   expect(filesReadAttrs([], ["a"])).toBeUndefined();
-  expect(filesReadAttrs(many, ["f000"])).toBeUndefined();
+  expect(filesReadAttrs(many, ["f0000"])).toBeUndefined();
   expect(filesReadAttrs(["a", "b"], ["a", 1 as unknown as string])).toBeUndefined();
   expect(filesReadAttrs(["a", "b"], ["a"], BigInt(-1))).toBeUndefined();
   expect(validOrdinals([true], 4)).toBe(false);

@@ -16,7 +16,7 @@ import type {
 export { manifestDigest };
 export const CHUNK_BYTES = 32768;
 export const PAGE_SIZE = 25;
-const MAX_FILES = 200;
+const MAX_FILES = 1000;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
 
