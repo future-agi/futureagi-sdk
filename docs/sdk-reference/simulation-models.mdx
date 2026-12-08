@@ -1,6 +1,6 @@
 ---
 title: "Simulation response models"
-description: "The 478 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 477 response models returned by the simulation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.agents`, `client.simulation`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
@@ -397,7 +397,7 @@ The models returned by `client.agents`, `client.simulation`, importable from `fi
 | <span id="rlepisode">`RlEpisode`</span> | `episode_id: string`, `task_spec: string`, `trial_index: integer`, `finished: boolean`, `reward: number`, `grading:` [`RlEpisodeGrading`](#rlepisodegrading), `transcript:` [`RlTranscriptLine`](#rltranscriptline)[], `policy_calls: integer` |
 | <span id="rlepisodegrading">`RlEpisodeGrading`</span> | `graded: boolean`, `status: string`, `code: string`, `detail: string`, `reward_definition: string`, `provenance:` [`RlProvenance`](#rlprovenance), `observations:` [`RlObservations`](#rlobservations) |
 | <span id="rlevaluation">`RlEvaluation`</span> | `evaluation_id: string`, `env_name: string`, `checkpoint_id: string`, `mode: string`, `split: string`, `state: string`, `stop_reason: string`, `trials_per_task: integer`, `test_tasks: integer`, `total: integer`, `graded: integer`, `passed: integer`, `failed: integer`, `ungraded: integer`, `running: integer`, `waiting: integer`, `ungraded_by: any`, `pass_rate: number`, `pass_rate_wilson_95: number[]`, `coverage_too_low: boolean`, `limited_validation: boolean`, `test_exposures: integer`, `reward_definition: string`, `provenance:` [`RlEvaluationProvenance`](#rlevaluationprovenance), `created_at: string`, `ended_at: string` |
-| <span id="rlevaluationprovenance">`RlEvaluationProvenance`</span> | `environment:` [`_EnvironmentRelease`](#_environmentrelease), `suite:` [`_EnvironmentRelease`](#_environmentrelease) |
+| <span id="rlevaluationprovenance">`RlEvaluationProvenance`</span> | `environment:` [`RlReleaseRef`](#rlreleaseref), `suite:` [`RlReleaseRef`](#rlreleaseref) |
 | <span id="rlobservations">`RlObservations`</span> | `sub_goals: any` |
 | <span id="rlpolicyview">`RlPolicyView`</span> | `base_url: string` |
 | <span id="rlprovenance">`RlProvenance`</span> | `environment:` [`RlReleaseRef`](#rlreleaseref), `suite:` [`RlReleaseRef`](#rlreleaseref), `task: string`, `split: string` |
@@ -488,6 +488,5 @@ The models returned by `client.agents`, `client.simulation`, importable from `fi
 | <span id="workerbypass">`WorkerBypass`</span><br/>The newest recent calls, at most five, where the worker reached the world without its own channel. | `run_id: string`, `call_execution_id: string` |
 | <span id="workercheck">`WorkerCheck`</span> | `name: string`, `passed: boolean`, `result: string` |
 | <span id="workertool">`WorkerTool`</span> | `tool: string`, `action: string`, `boundary: string` |
-| <span id="_environmentrelease">`_EnvironmentRelease`</span> | `name: string`, `digest: string` |
 
 </div>

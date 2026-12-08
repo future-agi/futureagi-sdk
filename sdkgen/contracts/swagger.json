@@ -63158,10 +63158,10 @@
       "type": "object",
       "properties": {
         "environment": {
-          "$ref": "#/definitions/_EnvironmentRelease"
+          "$ref": "#/definitions/RlReleaseRef"
         },
         "suite": {
-          "$ref": "#/definitions/_EnvironmentRelease"
+          "$ref": "#/definitions/RlReleaseRef"
         }
       }
     },
@@ -63431,7 +63431,9 @@
         "trials": {
           "title": "Trials",
           "type": "integer",
-          "default": 1
+          "default": 1,
+          "maximum": 20,
+          "minimum": 1
         },
         "policy": {
           "$ref": "#/definitions/RlPolicy"
@@ -76220,25 +76222,6 @@
         "total": {
           "title": "Total",
           "type": "integer"
-        }
-      }
-    },
-    "_EnvironmentRelease": {
-      "required": [
-        "name",
-        "digest"
-      ],
-      "type": "object",
-      "properties": {
-        "name": {
-          "title": "Name",
-          "type": "string",
-          "minLength": 1
-        },
-        "digest": {
-          "title": "Digest",
-          "type": "string",
-          "minLength": 1
         }
       }
     },

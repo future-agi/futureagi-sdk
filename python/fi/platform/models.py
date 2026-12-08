@@ -5848,8 +5848,8 @@ class RlEvaluation(_Model):
 
 
 class RlEvaluationProvenance(_Model):
-    environment: Optional[_EnvironmentRelease] = Field(default=None)
-    suite: Optional[_EnvironmentRelease] = Field(default=None)
+    environment: Optional[RlReleaseRef] = Field(default=None)
+    suite: Optional[RlReleaseRef] = Field(default=None)
 
 
 class RlObservations(_Model):
@@ -7786,12 +7786,6 @@ class WorkspaceManagementListResult(_Model):
     total: Optional[int] = Field(default=None)
 
 
-class _EnvironmentRelease(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'name'])
-    name: Optional[str] = Field(default=None)
-    digest: Optional[str] = Field(default=None)
-
-
 class _EvalTaskListResultResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['config', 'metadata', 'table'])
     metadata: Optional[Any] = Field(default=None)
@@ -8517,7 +8511,6 @@ WorkerCheck.model_rebuild()
 WorkerTool.model_rebuild()
 WorkspaceManagementItem.model_rebuild()
 WorkspaceManagementListResult.model_rebuild()
-_EnvironmentRelease.model_rebuild()
 _EvalTaskListResultResponse.model_rebuild()
 _EvalTaskListRowResponse.model_rebuild()
 
@@ -9224,7 +9217,6 @@ __all__ = [
     'WorkerTool',
     'WorkspaceManagementItem',
     'WorkspaceManagementListResult',
-    '_EnvironmentRelease',
     '_EvalTaskListResultResponse',
     '_EvalTaskListRowResponse',
 ]

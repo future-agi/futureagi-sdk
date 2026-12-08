@@ -5359,8 +5359,8 @@ export interface RlEvaluation {
 }
 
 export interface RlEvaluationProvenance {
-  environment?: _EnvironmentRelease | null;
-  suite?: _EnvironmentRelease | null;
+  environment?: RlReleaseRef | null;
+  suite?: RlReleaseRef | null;
 }
 
 export interface RlObservations {
@@ -7134,11 +7134,6 @@ export interface WorkspaceManagementListResult {
   organization?: string | null;
   workspaces?: Array<WorkspaceManagementItem | null> | null;
   total?: number | null;
-}
-
-export interface _EnvironmentRelease {
-  name?: string | null;
-  digest?: string | null;
 }
 
 export interface _EvalTaskListResultResponse {
