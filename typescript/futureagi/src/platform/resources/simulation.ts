@@ -16,7 +16,13 @@
 import { NotFoundError } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions, Transport } from "../transport";
-import { SimulationResource, SimulationRlEvaluationsResource, type SimulationRlEvaluationsCreateParams } from "./base";
+import {
+  SimulationResource,
+  SimulationRlEvaluationsResource,
+  SimulationRlRunsResource,
+  type SimulationRlEvaluationsCreateParams,
+  type SimulationRlRunsCreateParams,
+} from "./base";
 
 // The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
 export const JOB_TERMINAL: ReadonlySet<string> = new Set(["completed", "failed", "canceled"]);
@@ -119,10 +125,26 @@ async function poll<T>(read: () => Promise<T>, done: (value: T) => boolean, what
   }
 }
 
+export interface RlPolicy {
+  base_url: string;
+  api_key: string;
+  model?: string;
+  [key: string]: unknown;
+}
+
 class RlEvaluationsResource extends SimulationRlEvaluationsResource {
-  override async create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation> {
+  override async create(
+    params: Omit<SimulationRlEvaluationsCreateParams, "policy"> & { policy: RlPolicy },
+    options?: RequestOptions,
+  ): Promise<models.RlEvaluation> {
+    const cleaned: SimulationRlEvaluationsCreateParams = {
+      ...params,
+      env_name: params.env_name ?? undefined,
+      trials: params.trials ?? undefined,
+      agent_prompt: params.agent_prompt ?? undefined,
+    };
     try {
-      return await super.create(params, options);
+      return await super.create(cleaned, options);
     } catch (err) {
       if (err instanceof NotFoundError && err.code === null) {
         throw new NotFoundError("this server does not support RL evaluations yet", err.status, err.body, err.requestId);
@@ -143,11 +165,28 @@ class RlEvaluationsResource extends SimulationRlEvaluationsResource {
   }
 }
 
+class RlRunsResource extends SimulationRlRunsResource {
+  override create(
+    params: Omit<SimulationRlRunsCreateParams, "policy"> & { policy: RlPolicy },
+    options?: RequestOptions,
+  ): Promise<models.RlRun> {
+    return super.create(
+      {
+        ...params,
+        env_name: params.env_name ?? undefined,
+        trials: params.trials ?? undefined,
+      },
+      options,
+    );
+  }
+}
+
 /** `client.simulation`: every generated `simulation.*` method, plus the hand-written additions in this file. */
 export class Simulation extends SimulationResource {
   constructor(transport: Transport) {
     super(transport);
     this.rl.evaluations = new RlEvaluationsResource(transport);
+    this.rl.runs = new RlRunsResource(transport);
   }
   /**
    * Poll a harness job (an environment build, or a run's job) until it is completed, failed or

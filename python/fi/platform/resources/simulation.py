@@ -18,16 +18,20 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional, TypedDict
 
+from .. import models
 from .._errors import NotFoundError
+from .._transport import NOT_GIVEN, NotGiven, RequestOptions
 from .base import (
     AsyncSimulationResource,
     AsyncSimulationRlEvaluationsResource,
     AsyncSimulationRlResource,
+    AsyncSimulationRlRunsResource,
     SimulationResource,
     SimulationRlEvaluationsResource,
     SimulationRlResource,
+    SimulationRlRunsResource,
 )
 
 # The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
@@ -124,49 +128,178 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
+class _RlPolicyRequired(TypedDict):
+    base_url: str
+    api_key: str
+
+
+class RlPolicy(_RlPolicyRequired, total=False):
+    """Trainer OpenAI-compatible endpoint passed to RL runs and evaluations."""
+
+    model: str
+
+
 def _raise_if_unrouted_rl_eval_404(exc: NotFoundError) -> None:
     if exc.code is None:
         raise NotFoundError("this server does not support RL evaluations yet", response=exc.response, body=exc.body) from exc
 
 
 class _RlEvaluationsResource(SimulationRlEvaluationsResource):
-    def create(self, *args: Any, **kwargs: Any) -> Any:
+    def create(
+        self,
+        *,
+        checkpoint_id: str,
+        mode: Literal["policy_only", "hosted_agent"],
+        policy: RlPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
         try:
-            return super().create(*args, **kwargs)
+            return super().create(
+                checkpoint_id=checkpoint_id,
+                mode=mode,
+                policy=dict(policy),
+                env_name=NOT_GIVEN if env_name is None else env_name,
+                trials=NOT_GIVEN if trials is None else trials,
+                agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                idempotency_key=idempotency_key,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                options=options,
+            )
         except NotFoundError as exc:
             _raise_if_unrouted_rl_eval_404(exc)
             raise
 
-    def get(self, *args: Any, **kwargs: Any) -> Any:
+    def get(
+        self,
+        evaluation_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
         try:
-            return super().get(*args, **kwargs)
+            return super().get(evaluation_id, extra_query=extra_query, options=options)
         except NotFoundError as exc:
             _raise_if_unrouted_rl_eval_404(exc)
             raise
+
+
+class _RlRunsResource(SimulationRlRunsResource):
+    def create(
+        self,
+        *,
+        policy: RlPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        task_specs: list[str] | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlRun:
+        return super().create(
+            policy=dict(policy),
+            env_name=NOT_GIVEN if env_name is None else env_name,
+            task_specs=task_specs,
+            trials=NOT_GIVEN if trials is None else trials,
+            idempotency_key=idempotency_key,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            options=options,
+        )
 
 
 class _SimulationRlResource(SimulationRlResource):
-    _children: Dict[str, type] = {**SimulationRlResource._children, "evaluations": _RlEvaluationsResource}
+    _children: Dict[str, type] = {
+        **SimulationRlResource._children,
+        "evaluations": _RlEvaluationsResource,
+        "runs": _RlRunsResource,
+    }
 
 
 class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
-    async def create(self, *args: Any, **kwargs: Any) -> Any:
+    async def create(
+        self,
+        *,
+        checkpoint_id: str,
+        mode: Literal["policy_only", "hosted_agent"],
+        policy: RlPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
         try:
-            return await super().create(*args, **kwargs)
+            return await super().create(
+                checkpoint_id=checkpoint_id,
+                mode=mode,
+                policy=dict(policy),
+                env_name=NOT_GIVEN if env_name is None else env_name,
+                trials=NOT_GIVEN if trials is None else trials,
+                agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                idempotency_key=idempotency_key,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                options=options,
+            )
         except NotFoundError as exc:
             _raise_if_unrouted_rl_eval_404(exc)
             raise
 
-    async def get(self, *args: Any, **kwargs: Any) -> Any:
+    async def get(
+        self,
+        evaluation_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
         try:
-            return await super().get(*args, **kwargs)
+            return await super().get(evaluation_id, extra_query=extra_query, options=options)
         except NotFoundError as exc:
             _raise_if_unrouted_rl_eval_404(exc)
             raise
+
+
+class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
+    async def create(
+        self,
+        *,
+        policy: RlPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        task_specs: list[str] | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlRun:
+        return await super().create(
+            policy=dict(policy),
+            env_name=NOT_GIVEN if env_name is None else env_name,
+            task_specs=task_specs,
+            trials=NOT_GIVEN if trials is None else trials,
+            idempotency_key=idempotency_key,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            options=options,
+        )
 
 
 class _AsyncSimulationRlResource(AsyncSimulationRlResource):
-    _children: Dict[str, type] = {**AsyncSimulationRlResource._children, "evaluations": _AsyncRlEvaluationsResource}
+    _children: Dict[str, type] = {
+        **AsyncSimulationRlResource._children,
+        "evaluations": _AsyncRlEvaluationsResource,
+        "runs": _AsyncRlRunsResource,
+    }
 
 
 class Simulation(SimulationResource):

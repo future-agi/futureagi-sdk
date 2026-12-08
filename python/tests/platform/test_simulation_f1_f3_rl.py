@@ -250,3 +250,72 @@ def test_rl_create_operations_send_idempotency_key():
     assert all(req.headers.get("Idempotency-Key") for req in sent)
     assert sent[2].headers["Idempotency-Key"] == "eval-key-1"
     assert sent[3].headers["Idempotency-Key"] == "run-key-1"
+
+
+def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
+    import inspect
+
+    sent: list[httpx.Request] = []
+    sim = _client(sent).simulation
+
+    sig = inspect.signature(sim.rl.evaluations.create)
+    assert "checkpoint_id" in sig.parameters
+    assert "env_name" in sig.parameters
+    assert "idempotency_key" in sig.parameters
+    assert "args" not in sig.parameters
+
+    async_client = _async_client([])
+    async_sig = inspect.signature(async_client.simulation.rl.evaluations.create)
+    assert "checkpoint_id" in async_sig.parameters
+    assert "args" not in async_sig.parameters
+
+    sim.rl.evaluations.create(
+        checkpoint_id="ckpt-1",
+        mode="policy_only",
+        policy=POLICY,
+        env_name=None,
+        trials=None,
+        agent_prompt=None,
+    )
+    sim.rl.runs.create(policy=POLICY, env_name=None, trials=None)
+    eval_body = json.loads(sent[0].content)
+    assert "env_name" not in eval_body
+    assert "trials" not in eval_body
+    assert "agent_prompt" not in eval_body
+    run_body = json.loads(sent[1].content)
+    assert "env_name" not in run_body
+    assert "trials" not in run_body
+
+    from fi.platform.resources.simulation import RlPolicy
+
+    eval_sig = inspect.signature(sim.rl.evaluations.create, eval_str=True)
+    assert eval_sig.parameters["policy"].annotation is RlPolicy
+
+
+def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_path, monkeypatch):
+    from tests.platform import test_all_operations_live as live
+
+    contract = tmp_path / "swagger.json"
+    contract.write_text(json.dumps({"paths": {"/simulate/api/rl/v1/evaluations/": {}}}))
+    monkeypatch.setenv("FI_PAIRED_PRODUCT_CONTRACT", str(contract))
+
+    def unrouted_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/runs/"):
+            return httpx.Response(404, json={"error": "environment_not_found"})
+        if request.url.path.endswith("/episodes/"):
+            return httpx.Response(404, json={"error": "run_not_found"})
+        return httpx.Response(404, text="<h1>Not Found</h1>")
+
+    unrouted_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(unrouted_handler)))
+    with pytest.raises(AssertionError):
+        live.test_rl_v1_operations(unrouted_client)
+
+    def coded_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/runs/") or request.url.path.endswith("/evaluations/"):
+            return httpx.Response(404, json={"error": "environment_not_found"})
+        if request.url.path.endswith("/episodes/"):
+            return httpx.Response(404, json={"error": "run_not_found"})
+        return httpx.Response(404, json={"error": "evaluation_not_found"})
+
+    coded_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(coded_handler)))
+    live.test_rl_v1_operations(coded_client)

@@ -211,4 +211,24 @@ describe("simulation RL v1", () => {
     expect(seen[2].headers["idempotency-key"]).toBe("eval-key-1");
     expect(seen[3].headers["idempotency-key"]).toBe("run-key-1");
   });
+
+  test("rl.evaluations.create omits explicit null on optional fields", async () => {
+    const { fetch, seen } = recording();
+    const sim = client(fetch).simulation;
+
+    await sim.rl.evaluations.create({
+      checkpoint_id: "ckpt-1",
+      mode: "policy_only",
+      policy: POLICY,
+      env_name: null,
+      trials: null,
+      agent_prompt: null,
+    });
+
+    expect(seen[0].body).toEqual({
+      checkpoint_id: "ckpt-1",
+      mode: "policy_only",
+      policy: POLICY,
+    });
+  });
 });
