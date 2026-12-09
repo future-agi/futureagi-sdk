@@ -1005,9 +1005,9 @@ def test_simulation_environments_and_jobs(client):
             call()
 
     jobs = client.simulation.jobs
-    # An invalid archive is rejected before storage or job creation.
+    # Bytes that are not an archive are refused before storage or job creation.
     refused_with(lambda: jobs.upload_bundle(file=("invalid.tgz", b"not-an-archive")),
-                 422, error="bundle_unsafe_path")
+                 422, error="bundle_archive_invalid")
     for call in (
         lambda: jobs.get(env),
         lambda: jobs.send_message(env, content="Docker", client_request_id="sdk-live"),
