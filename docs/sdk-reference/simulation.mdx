@@ -601,6 +601,8 @@ client.simulation.environments.run(
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
     max_credits: int | None | NotGiven = NOT_GIVEN,
+    source_run_id: str | None | NotGiven = NOT_GIVEN,
+    only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -621,6 +623,8 @@ export interface SimulationEnvironmentsRunParams {
   environment_version_id?: string | null;
   suite_version_id?: string | null;
   max_credits?: number | null;
+  source_run_id?: string | null;
+  only?: "failed" | "flaky" | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -642,6 +646,8 @@ export interface SimulationEnvironmentsRunParams {
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
 <ParamField body="max_credits" type="integer" optional />
+<ParamField body="source_run_id" type="string" optional />
+<ParamField body="only" type="string" optional enum={["failed", "flaky"]} />
 
 #### Returns
 
@@ -698,6 +704,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
+  /** Trials per scenario. */
   trials?: number | null;
 }
 ```
@@ -721,7 +728,9 @@ export interface SimulationEnvironmentsRunPlanParams {
 <ParamField query="split" type="string" optional enum={["train", "test"]}>
   The split of the locked version the run would run; absent previews the scenarios selected.
 </ParamField>
-<ParamField query="trials" type="integer" optional />
+<ParamField query="trials" type="integer" optional>
+  Trials per scenario.
+</ParamField>
 
 #### Returns
 
@@ -5905,9 +5914,10 @@ client.simulation.executions.list_calls(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
     filters: str | None | NotGiven = NOT_GIVEN,
-    ordering: Literal['started_at', '-started_at', 'duration_seconds', '-duration_seconds', 'latency_ms', '-latency_ms', 'turn_count', '-turn_count', 'tokens', '-tokens', 'cost_cents', '-cost_cents', 'scenario', '-scenario', 'goal', '-goal', 'outcome', '-outcome'] | None | NotGiven = NOT_GIVEN,
+    ordering: Literal['started_at', '-started_at', 'duration_seconds', '-duration_seconds', 'latency_ms', '-latency_ms', 'turn_count', '-turn_count', 'tokens', '-tokens', 'cost_cents', '-cost_cents', 'scenario', '-scenario', 'goal', '-goal', 'outcome', '-outcome', 'result', '-result', 'trials_passed', '-trials_passed'] | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
-    group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN,
+    rows: Literal['calls', 'scenarios'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status', 'actor'] | None | NotGiven = NOT_GIVEN,
     group_key: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -5920,9 +5930,14 @@ client.simulation.executions.listCalls(testExecutionId: string, params: Simulati
 export interface SimulationExecutionsListCallsParams {
   search?: string | null;
   filters?: string | null;
-  ordering?: "started_at" | "-started_at" | "duration_seconds" | "-duration_seconds" | "latency_ms" | "-latency_ms" | "turn_count" | "-turn_count" | "tokens" | "-tokens" | "cost_cents" | "-cost_cents" | "scenario" | "-scenario" | "goal" | "-goal" | "outcome" | "-outcome" | null;
+  /** result and trials_passed need rows=scenarios. */
+  ordering?: "started_at" | "-started_at" | "duration_seconds" | "-duration_seconds" | "latency_ms" | "-latency_ms" | "turn_count" | "-turn_count" | "tokens" | "-tokens" | "cost_cents" | "-cost_cents" | "scenario" | "-scenario" | "goal" | "-goal" | "outcome" | "-outcome" | "result" | "-result" | "trials_passed" | "-trials_passed" | null;
+  /** With rows=scenarios, at most 50 scenarios. */
   page_size?: number | null;
-  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | null;
+  /** calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches. */
+  rows?: "calls" | "scenarios" | null;
+  /** actor needs rows=scenarios. */
+  group_by?: "" | "goal" | "sub_goal" | "accent" | "age" | "attack" | "task" | "status" | "actor" | null;
   group_key?: string | null;
 }
 ```
@@ -5936,9 +5951,18 @@ export interface SimulationExecutionsListCallsParams {
 </ParamField>
 <ParamField query="search" type="string" optional />
 <ParamField query="filters" type="string" optional />
-<ParamField query="ordering" type="string" optional enum={["started_at", "-started_at", "duration_seconds", "-duration_seconds", "latency_ms", "-latency_ms", "turn_count", "-turn_count", "tokens", "-tokens", "cost_cents", "-cost_cents", "scenario", "-scenario", "goal", "-goal", "outcome", "-outcome"]} />
-<ParamField query="page_size" type="integer" optional />
-<ParamField query="group_by" type="string" optional enum={["", "goal", "sub_goal", "accent", "age", "attack", "task", "status"]} />
+<ParamField query="ordering" type="string" optional enum={["started_at", "-started_at", "duration_seconds", "-duration_seconds", "latency_ms", "-latency_ms", "turn_count", "-turn_count", "tokens", "-tokens", "cost_cents", "-cost_cents", "scenario", "-scenario", "goal", "-goal", "outcome", "-outcome", "result", "-result", "trials_passed", "-trials_passed"]}>
+  result and trials_passed need rows=scenarios.
+</ParamField>
+<ParamField query="page_size" type="integer" optional>
+  With rows=scenarios, at most 50 scenarios.
+</ParamField>
+<ParamField query="rows" type="string" optional enum={["calls", "scenarios"]}>
+  calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches.
+</ParamField>
+<ParamField query="group_by" type="string" optional enum={["", "goal", "sub_goal", "accent", "age", "attack", "task", "status", "actor"]}>
+  actor needs rows=scenarios.
+</ParamField>
 <ParamField query="group_key" type="string" optional />
 
 The pager sends `page` itself; pass `page_size` to change the page size.
@@ -5973,13 +5997,20 @@ const result = await client.simulation.executions.reliability("your-test-executi
 client.simulation.executions.reliability(
     test_execution_id: str,
     *,
+    failing_only: bool | None | NotGiven = NOT_GIVEN,
+    include: Literal['', 'failure_context'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.Reliability
 ```
 
 ```typescript TypeScript
-client.simulation.executions.reliability(testExecutionId: string, options?: RequestOptions): Promise<models.Reliability>
+client.simulation.executions.reliability(testExecutionId: string, params: SimulationExecutionsReliabilityParams = {}, options?: RequestOptions): Promise<models.Reliability>
+
+export interface SimulationExecutionsReliabilityParams {
+  failing_only?: boolean | null;
+  include?: "" | "failure_context" | null;
+}
 ```
 
 </Expandable>
@@ -5989,6 +6020,8 @@ client.simulation.executions.reliability(testExecutionId: string, options?: Requ
 <ParamField path="test_execution_id" type="string" required>
   Positional argument `test_execution_id`.
 </ParamField>
+<ParamField query="failing_only" type="boolean" optional />
+<ParamField query="include" type="string" optional enum={["", "failure_context"]} />
 
 #### Returns
 

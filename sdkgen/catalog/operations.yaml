@@ -1478,6 +1478,26 @@ operations:
   operation: {method: GET, path: /simulate/agents/connect/availability/}
   surfaces: {sdk: {}, mcp: {name: get_agent_connect_availability, group: simulation, access: read}}
 
+- id: agents.archive
+  description: Archive an agent and all its versions. They stay stored but leave every list. Refused with agent_in_use while an environment still tests the agent.
+  operation: {method: DELETE, path: '/simulate/agent-definitions/{agent_id}/delete/'}
+  surfaces: {sdk: {}, mcp: {name: archive_agent, group: simulation, access: destructive}}
+
+- id: integrations.connections.list
+  description: List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that integrations.connections.repositories.list and integrations.connections.repositories.branches take, and its external_project_name is the installation_id that agents.scans.create and agents.connect need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.
+  operation: {method: GET, path: /integrations/connections/}
+  surfaces: {sdk: {}, mcp: {name: list_integration_connections, group: simulation, access: read, max_page_size: {limit: 100, page_size: 100}}}
+
+- id: integrations.connections.repositories.list
+  description: List the repositories a GitHub connection can read (connection_id from integrations.connections.list), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to agents.scans.create or agents.connect, and for a private one also visibility private and the connection's installation_id. Reads GitHub.
+  operation: {method: GET, path: '/integrations/connections/{connection_id}/repositories/'}
+  surfaces: {sdk: {}, mcp: {name: list_source_repositories, group: simulation, access: read, open_world: true}}
+
+- id: integrations.connections.repositories.branches
+  description: List the branches of a repository a GitHub connection can read (repository_id is the id from integrations.connections.repositories.list), with is_default on the default branch. Pass a branch name as ref to agents.scans.create or agents.connect. Reads GitHub.
+  operation: {method: GET, path: '/integrations/connections/{connection_id}/repositories/{repository_id}/branches/'}
+  surfaces: {sdk: {}, mcp: {name: list_source_branches, group: simulation, access: read, open_world: true}}
+
 - id: agents.scans.create
   description: Find the agents in a GitHub repository (kind github, repository and optionally ref; a private one needs installation_id) or an uploaded folder (kind archive, archive_artifact_id) before agents.connect. The source is read in a sandbox, which may incur usage charges. Returns the scan's id; poll agents.scans.get.
   operation: {method: POST, path: /simulate/agents/scan/, response_status: 202}

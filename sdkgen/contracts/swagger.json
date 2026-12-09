@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,80 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
-      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
-      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
-      "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
-      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
-      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
-      "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "d137529ced646e0dab31e0b8b20ab0f351f5bb20",
-      "openapi_sha256": "9e67478d5df3f44546a7edc4fb95eba942fdf877eae2b886f811d9bcb3d96a09",
-      "mcp_sha256": "7eb29fef6d3838035d97838a7269d7d0c4f98ec7c1ccb12da6659c6e7f4b0010",
-      "tools_yaml_sha256": "66645e65d9e7a037d699cee136cc74cb192c58fb75e9f5c206202128a3385180",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "publish_skill",
-        "read_skill_file",
-        "set_skill_label",
-        "update_skill_tags"
-      ]
-    },
-    "other": {
-      "sdk_commit": "ad2b9566ef5fcf80d5b88e225d7390d9649e9ddf",
-      "slice_sha256": "928b37a6ce53a22af934f25c0987e7a73e482fd00076ab72daa7ea37b0f154b4",
-      "openapi_sha256": "eeec218dc433465847b42a806d20cf86f417425be82ec47f4e31095a580cf823"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -488,6 +415,14 @@
         "description": "",
         "parameters": [
           {
+            "name": "status_code",
+            "in": "query",
+            "description": "Comma-separated HTTP status codes from 100 to 599.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -539,14 +474,6 @@
             "name": "provider",
             "in": "query",
             "description": "Comma-separated provider names.",
-            "required": false,
-            "type": "string",
-            "minLength": 1
-          },
-          {
-            "name": "status_code",
-            "in": "query",
-            "description": "Comma-separated HTTP status codes.",
             "required": false,
             "type": "string",
             "minLength": 1
@@ -805,6 +732,252 @@
         "tags": [
           "agentcc"
         ]
+      }
+    },
+    "/integrations/connections/": {
+      "parameters": [],
+      "get": {
+        "operationId": "integrations_connections_list",
+        "description": "API endpoints for managing integration connections.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "description": "A page number within the paginated result set.",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Number of results to return per page.",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "page_number",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 20,
+            "maximum": 100,
+            "minimum": 1
+          },
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "langfuse",
+              "datadog",
+              "posthog",
+              "pagerduty",
+              "mixpanel",
+              "cloud_storage",
+              "message_queue",
+              "linear",
+              "slack",
+              "github"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/IntegrationConnectionListResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/IntegrationErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/IntegrationErrorResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/IntegrationErrorResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "integrations"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/integrations/connections/{connection_id}/repositories/": {
+      "parameters": [
+        {
+          "name": "connection_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "get": {
+        "operationId": "integrations_connections_repositories_list",
+        "description": "",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "default": "",
+            "maxLength": 100
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 1,
+            "maximum": 200,
+            "minimum": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SourceRepositoriesResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "502": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "integrations"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/": {
+      "parameters": [
+        {
+          "name": "connection_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "repository_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "get": {
+        "operationId": "integrations_connections_repositories_branches_list",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SourceBranchesResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "502": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "integrations"
+        ],
+        "x-runtime-response-validation": true
       }
     },
     "/model-hub/annotation-queues/": {
@@ -4765,7 +4938,7 @@
       "put": {
         "operationId": "model-hub_eval-templates_update_update",
         "summary": "PUT /model-hub/eval-templates/<id>/update/",
-        "description": "Update an eval template. Only user-owned templates can be updated.",
+        "description": "Update an eval template. Only user-owned templates can be updated.\nComposite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.",
         "parameters": [
           {
             "name": "data",
@@ -10968,6 +11141,68 @@
         "x-runtime-response-validation": true
       }
     },
+    "/simulate/agent-definitions/{agent_id}/delete/": {
+      "parameters": [
+        {
+          "name": "agent_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "delete": {
+        "operationId": "simulate_agent-definitions_delete_delete",
+        "description": "Soft delete an agent definition.",
+        "parameters": [],
+        "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/AgentDefinitionDeleteResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ]
+      }
+    },
     "/simulate/agent-definitions/{agent_id}/edit/": {
       "parameters": [
         {
@@ -15833,6 +16068,7 @@
           {
             "name": "trials",
             "in": "query",
+            "description": "Trials per scenario.",
             "required": false,
             "type": "integer",
             "default": 1,
@@ -19472,6 +19708,7 @@
           {
             "name": "ordering",
             "in": "query",
+            "description": "result and trials_passed need rows=scenarios.",
             "required": false,
             "type": "string",
             "enum": [
@@ -19492,7 +19729,11 @@
               "goal",
               "-goal",
               "outcome",
-              "-outcome"
+              "-outcome",
+              "result",
+              "-result",
+              "trials_passed",
+              "-trials_passed"
             ],
             "default": "-started_at"
           },
@@ -19507,6 +19748,7 @@
           {
             "name": "page_size",
             "in": "query",
+            "description": "With rows=scenarios, at most 50 scenarios.",
             "required": false,
             "type": "integer",
             "default": 50,
@@ -19514,8 +19756,21 @@
             "minimum": 1
           },
           {
+            "name": "rows",
+            "in": "query",
+            "description": "calls: one row per call; scenarios: one row per scenario, with all of its trials. Filters pick a scenario when any of its trials matches.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "calls",
+              "scenarios"
+            ],
+            "default": "calls"
+          },
+          {
             "name": "group_by",
             "in": "query",
+            "description": "actor needs rows=scenarios.",
             "required": false,
             "type": "string",
             "enum": [
@@ -19526,7 +19781,8 @@
               "age",
               "attack",
               "task",
-              "status"
+              "status",
+              "actor"
             ],
             "default": ""
           },
@@ -19570,8 +19826,27 @@
       ],
       "get": {
         "operationId": "simulate_v3_test_execution_reliability",
-        "description": "The reliability block alone, for the run header.",
-        "parameters": [],
+        "description": "The reliability block alone, for the run header and failing-case picker.",
+        "parameters": [
+          {
+            "name": "failing_only",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "",
+              "failure_context"
+            ],
+            "default": ""
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -19588,7 +19863,9 @@
         },
         "tags": [
           "simulate"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/simulate/v3/test-executions/{test_execution_id}/traces/": {
@@ -23199,6 +23476,8 @@
           "enum": [
             "ok",
             "warning",
+            "pending",
+            "in_progress",
             "blocked"
           ],
           "readOnly": true
@@ -23945,6 +24224,17 @@
         }
       }
     },
+    "AgentDefinitionDeleteResponse": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        }
+      }
+    },
     "AgentDefinitionDetailResponse": {
       "type": "object",
       "properties": {
@@ -24203,6 +24493,9 @@
           "type": "string",
           "readOnly": true
         },
+        "epoch_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
+        },
         "versions": {
           "type": "array",
           "items": {
@@ -24286,6 +24579,9 @@
           "type": "integer",
           "readOnly": true,
           "x-nullable": true
+        },
+        "must_pass_summary": {
+          "$ref": "#/definitions/AgentMustPassSummary"
         }
       }
     },
@@ -24452,6 +24748,9 @@
           "maximum": 25,
           "minimum": 1,
           "x-nullable": true
+        },
+        "epoch_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraintsPatch"
         }
       }
     },
@@ -25039,6 +25338,9 @@
           "title": "Livekit max concurrency",
           "type": "string",
           "readOnly": true
+        },
+        "epoch_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
         }
       }
     },
@@ -25105,11 +25407,88 @@
         }
       }
     },
+    "AgentEpochConstraintsPatch": {
+      "type": "object",
+      "properties": {
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "tools",
+              "settings",
+              "code"
+            ]
+          }
+        },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "model": {
+          "$ref": "#/definitions/AgentEpochModelConstraintPatch"
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "type": "integer",
+          "maximum": 50000,
+          "minimum": 1
+        },
+        "max_minutes": {
+          "title": "Max minutes",
+          "type": "integer",
+          "maximum": 1440,
+          "minimum": 1,
+          "x-nullable": true
+        },
+        "cost_margin_pct": {
+          "title": "Cost margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "reply_latency_margin_pct": {
+          "title": "Reply latency margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        }
+      },
+      "x-nullable": true
+    },
     "AgentEpochModelConstraint": {
       "required": [
         "mode",
         "approved"
       ],
+      "type": "object",
+      "properties": {
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "locked",
+            "approved"
+          ]
+        },
+        "approved": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 50
+        }
+      }
+    },
+    "AgentEpochModelConstraintPatch": {
       "type": "object",
       "properties": {
         "mode": {
@@ -26514,6 +26893,7 @@
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings"
       ],
       "type": "object",
@@ -26558,6 +26938,12 @@
         },
         "diagnosis": {
           "$ref": "#/definitions/AgentFixIssueDiagnosis"
+        },
+        "rca_fix": {
+          "title": "Rca fix",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "fit_warnings": {
           "type": "array",
@@ -28686,6 +29072,48 @@
         }
       }
     },
+    "AgentMustPassEnvironment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer",
+          "readOnly": true,
+          "minimum": 0
+        }
+      }
+    },
+    "AgentMustPassSummary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "title": "Total",
+          "type": "integer",
+          "readOnly": true,
+          "minimum": 0
+        },
+        "environments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AgentMustPassEnvironment"
+          },
+          "readOnly": true
+        }
+      },
+      "x-nullable": true
+    },
     "AgentRunsResponse": {
       "type": "object",
       "properties": {
@@ -29824,6 +30252,18 @@
         "version_number": {
           "title": "Version number",
           "type": "integer"
+        },
+        "ref": {
+          "title": "Ref",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "commit_sha": {
+          "title": "Commit sha",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       },
       "x-nullable": true
@@ -33816,6 +34256,63 @@
           "type": "boolean"
         }
       }
+    },
+    "CaseReproduction": {
+      "required": [
+        "status",
+        "trials",
+        "passed",
+        "failed",
+        "errored"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "reproduced",
+            "not_reproduced",
+            "inconclusive",
+            "failed"
+          ]
+        },
+        "trials": {
+          "title": "Trials",
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer",
+          "minimum": 0
+        },
+        "errored": {
+          "title": "Errored",
+          "type": "integer",
+          "minimum": 0
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "completed_at": {
+          "title": "Completed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "Cleanup": {
       "required": [
@@ -39511,6 +40008,10 @@
         "error_details": {
           "title": "Error details",
           "type": "object"
+        },
+        "ran_working_copy": {
+          "title": "Ran working copy",
+          "type": "boolean"
         }
       }
     },
@@ -39570,7 +40071,8 @@
         },
         "is_sample": {
           "title": "Is sample",
-          "type": "boolean"
+          "type": "boolean",
+          "readOnly": true
         }
       }
     },
@@ -41094,6 +41596,7 @@
         "created_by_name",
         "version_count",
         "current_version",
+        "has_unsaved_changes",
         "tags",
         "check_internet",
         "error_localizer_enabled",
@@ -41203,6 +41706,10 @@
           "title": "Current version",
           "type": "string",
           "minLength": 1
+        },
+        "has_unsaved_changes": {
+          "title": "Has unsaved changes",
+          "type": "boolean"
         },
         "tags": {
           "type": "array",
@@ -41475,7 +41982,6 @@
         "instructions": {
           "title": "Instructions",
           "type": "string",
-          "minLength": 1,
           "x-nullable": true
         },
         "model": {
@@ -41599,6 +42105,11 @@
           "title": "Publish",
           "type": "boolean",
           "x-nullable": true
+        },
+        "is_draft": {
+          "title": "Is draft",
+          "type": "boolean",
+          "default": false
         },
         "template_format": {
           "title": "Template format",
@@ -41873,6 +42384,37 @@
       },
       "x-nullable": true
     },
+    "EvidenceErrorFeedPick": {
+      "required": [
+        "cluster_id",
+        "source_id"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "maxLength": 320,
+          "minLength": 1
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string",
+          "enum": [
+            "session",
+            "call",
+            "trace"
+          ],
+          "default": "trace"
+        }
+      }
+    },
     "EvidenceExpectedDrafts": {
       "description": "The unsaved changes the review saw (GET drafts); none means the suite is saved with the cases.",
       "required": [
@@ -41974,7 +42516,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "created_at": {
@@ -42208,7 +42752,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "project_id": {
@@ -42257,6 +42803,39 @@
           "title": "Production",
           "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
           "type": "boolean"
+        },
+        "picks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceErrorFeedPick"
+          }
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "scenario_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 2000,
+          "minItems": 1
+        },
+        "variations_per_case": {
+          "title": "Variations per case",
+          "type": "integer",
+          "default": 3,
+          "maximum": 5,
+          "minimum": 1
+        },
+        "reproduce": {
+          "title": "Reproduce",
+          "type": "boolean",
+          "default": true
         },
         "goal": {
           "title": "Goal",
@@ -42363,7 +42942,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "source_name": {
@@ -42461,7 +43042,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "source_name": {
@@ -42500,6 +43083,20 @@
           "title": "Drafting",
           "description": "True while a batch drafts or more wait for theirs.",
           "type": "boolean"
+        },
+        "reproducing": {
+          "title": "Reproducing",
+          "type": "boolean",
+          "default": false
+        },
+        "reproduce_trials": {
+          "title": "Reproduce trials",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0
+        },
+        "reproduce_progress": {
+          "$ref": "#/definitions/EvidenceReproduceProgress"
         },
         "goal": {
           "title": "Goal",
@@ -42885,6 +43482,49 @@
         }
       }
     },
+    "EvidenceReproduceProgress": {
+      "required": [
+        "total",
+        "done",
+        "reproduced",
+        "not_reproduced",
+        "inconclusive",
+        "failed"
+      ],
+      "type": "object",
+      "properties": {
+        "total": {
+          "title": "Total",
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "title": "Done",
+          "type": "integer",
+          "minimum": 0
+        },
+        "reproduced": {
+          "title": "Reproduced",
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_reproduced": {
+          "title": "Not reproduced",
+          "type": "integer",
+          "minimum": 0
+        },
+        "inconclusive": {
+          "title": "Inconclusive",
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "EvidenceReviewCase": {
       "required": [
         "id",
@@ -42917,6 +43557,26 @@
           "title": "Source ref",
           "description": "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
           "type": "string"
+        },
+        "source_unit": {
+          "title": "Source unit",
+          "type": "string"
+        },
+        "source_issue": {
+          "$ref": "#/definitions/EvidenceSourceIssue"
+        },
+        "source_run_id": {
+          "title": "Source run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "source_scenario_key": {
+          "title": "Source scenario key",
+          "type": "string"
+        },
+        "reproduction": {
+          "$ref": "#/definitions/CaseReproduction"
         },
         "name": {
           "title": "Name",
@@ -42956,7 +43616,6 @@
         },
         "reason": {
           "title": "Reason",
-          "description": "A rejected case's reason, as the person gave it.",
           "type": "string"
         },
         "scenario_name": {
@@ -42975,7 +43634,6 @@
         },
         "variant": {
           "title": "Variant",
-          "description": "0 for the source; 1 and 2 for generated variants.",
           "type": "integer",
           "minimum": 0
         },
@@ -42992,7 +43650,6 @@
           "x-nullable": true
         },
         "sources": {
-          "description": "Its own source, then the sources merged into it.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/EvidenceSourceRef"
@@ -43136,8 +43793,32 @@
         }
       }
     },
+    "EvidenceSourceIssue": {
+      "required": [
+        "cluster_id",
+        "project_id",
+        "title"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "x-nullable": true
+    },
     "EvidenceSourceRef": {
-      "description": "Its own source, then the sources merged into it.",
       "required": [
         "case_id",
         "source_id",
@@ -48909,7 +49590,6 @@
     "HarnessCompareRow": {
       "required": [
         "row_id",
-        "trial_index",
         "scenario_key",
         "scenario",
         "use_case",
@@ -48917,8 +49597,9 @@
         "persona_details",
         "situation",
         "ideal_outcome",
-        "calls",
+        "trials",
         "movement",
+        "results",
         "edited_run_ids",
         "unverified_run_ids"
       ],
@@ -48928,11 +49609,6 @@
           "title": "Row id",
           "type": "string",
           "minLength": 1
-        },
-        "trial_index": {
-          "title": "Trial index",
-          "type": "integer",
-          "x-nullable": true
         },
         "scenario_key": {
           "title": "Scenario key",
@@ -48970,15 +49646,11 @@
           "minLength": 1,
           "x-nullable": true
         },
-        "calls": {
-          "title": "Calls",
-          "description": "By run id, in trial order; empty when the run did not run it.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/HarnessCompareCall"
-            }
+        "trials": {
+          "description": "In trial order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessCompareTrial"
           }
         },
         "movement": {
@@ -48991,6 +49663,14 @@
             "inconclusive",
             "same"
           ]
+        },
+        "results": {
+          "title": "Results",
+          "description": "By run id: the scenario over all of its trials in that run.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/HarnessCompareScenarioResult"
+          }
         },
         "edited_run_ids": {
           "description": "Runs that played this row's scenario unlike the baseline did.",
@@ -49017,7 +49697,9 @@
         "comparability",
         "summary",
         "status_counts",
-        "histograms"
+        "histograms",
+        "scenario_pass_rate",
+        "scenario_result_counts"
       ],
       "type": "object",
       "properties": {
@@ -49047,6 +49729,15 @@
               "type": "integer"
             }
           }
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "description": "The whole run's passed scenarios over its scored ones, in percent; null when none was scored.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "scenario_result_counts": {
+          "$ref": "#/definitions/HarnessCompareScenarioCounts"
         }
       }
     },
@@ -49083,6 +49774,7 @@
         "facets",
         "level_labels",
         "changed_count",
+        "scenario_status_counts",
         "count",
         "page",
         "page_size",
@@ -49124,8 +49816,12 @@
           "title": "Changed count",
           "type": "integer"
         },
+        "scenario_status_counts": {
+          "$ref": "#/definitions/HarnessCompareStatusCounts"
+        },
         "count": {
           "title": "Count",
+          "description": "Matching scenarios.",
           "type": "integer"
         },
         "page": {
@@ -49151,6 +49847,155 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/HarnessCompareRow"
+          }
+        }
+      }
+    },
+    "HarnessCompareScenarioCounts": {
+      "description": "The whole run's scenarios by result over all their trials.",
+      "required": [
+        "passed",
+        "flaky",
+        "failed",
+        "running",
+        "not_scored",
+        "scored"
+      ],
+      "type": "object",
+      "properties": {
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "flaky": {
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "running": {
+          "title": "Running",
+          "type": "integer"
+        },
+        "not_scored": {
+          "title": "Not scored",
+          "type": "integer"
+        },
+        "scored": {
+          "title": "Scored",
+          "description": "Passed, flaky and failed.",
+          "type": "integer"
+        }
+      }
+    },
+    "HarnessCompareScenarioResult": {
+      "required": [
+        "result",
+        "trials_passed",
+        "trials_scored",
+        "trials_run",
+        "cause"
+      ],
+      "type": "object",
+      "properties": {
+        "result": {
+          "title": "Result",
+          "description": "Over all the scenario's trials in the run; not_run without one.",
+          "type": "string",
+          "enum": [
+            "passed",
+            "flaky",
+            "failed",
+            "running",
+            "not_scored",
+            "not_run"
+          ]
+        },
+        "trials_passed": {
+          "title": "Trials passed",
+          "type": "integer"
+        },
+        "trials_scored": {
+          "title": "Trials scored",
+          "type": "integer"
+        },
+        "trials_run": {
+          "title": "Trials run",
+          "type": "integer"
+        },
+        "cause": {
+          "title": "Cause",
+          "description": "The first failed trial's failure code or reason, else the first trial's that did not pass; null when every trial passed.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "HarnessCompareStatusCounts": {
+      "description": "The matching scenarios by result, under every filter but scenario_result; a scenario counts under each result one of its runs has.",
+      "required": [
+        "all",
+        "passed",
+        "flaky",
+        "failed",
+        "running",
+        "not_scored"
+      ],
+      "type": "object",
+      "properties": {
+        "all": {
+          "title": "All",
+          "description": "Every matching scenario.",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "flaky": {
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "running": {
+          "title": "Running",
+          "type": "integer"
+        },
+        "not_scored": {
+          "title": "Not scored",
+          "type": "integer"
+        }
+      }
+    },
+    "HarnessCompareTrial": {
+      "description": "In trial order.",
+      "required": [
+        "trial_index",
+        "calls"
+      ],
+      "type": "object",
+      "properties": {
+        "trial_index": {
+          "title": "Trial index",
+          "description": "Null for a call from before trials were numbered.",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "calls": {
+          "title": "Calls",
+          "description": "By run id: that run's calls of this trial; empty when it has none.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessCompareCall"
+            }
           }
         }
       }
@@ -51105,6 +51950,7 @@
           "type": "string",
           "enum": [
             "checking",
+            "needs_input",
             "awaiting_approval",
             "building",
             "ready",
@@ -52599,6 +53445,9 @@
         "agent": {
           "$ref": "#/definitions/HarnessEnvironmentAgent"
         },
+        "container_image": {
+          "$ref": "#/definitions/HarnessReleaseContainerImage"
+        },
         "connect": {
           "$ref": "#/definitions/HarnessEnvironmentConnect"
         }
@@ -53369,6 +54218,17 @@
         "enable_tool_evaluation": {
           "title": "Enable tool evaluation",
           "type": "boolean"
+        },
+        "allow_production_scenarios": {
+          "title": "Allow production scenarios",
+          "type": "boolean",
+          "default": true
+        },
+        "workspace_id": {
+          "title": "Workspace id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
         }
       }
     },
@@ -54948,7 +55808,9 @@
         "refusal",
         "train",
         "test",
-        "test_target"
+        "test_target",
+        "ready_release",
+        "comparable_with_ready"
       ],
       "type": "object",
       "properties": {
@@ -54990,6 +55852,15 @@
           "title": "Test target",
           "type": "integer",
           "x-nullable": true
+        },
+        "ready_release": {
+          "$ref": "#/definitions/HarnessReadyRelease"
+        },
+        "comparable_with_ready": {
+          "title": "Comparable with ready",
+          "description": "Whether a lock's scores would be comparable with the ready release's other locks; null when no ready release's split applies.",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -55003,7 +55874,7 @@
       "properties": {
         "error": {
           "title": "Error",
-          "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
+          "description": "lock_not_ready, version_already_locked, lock_too_few_test, lock_too_few_ready_test, lock_too_few_train, version_locked, version_conflict or rebuild_running.",
           "type": "string",
           "minLength": 1
         },
@@ -55096,7 +55967,9 @@
         "unlocked_at",
         "unlocked_by",
         "train",
-        "test"
+        "test",
+        "ready_release",
+        "comparable_with_ready"
       ],
       "type": "object",
       "properties": {
@@ -55156,6 +56029,15 @@
         "test": {
           "title": "Test",
           "type": "integer"
+        },
+        "ready_release": {
+          "$ref": "#/definitions/HarnessReadyRelease"
+        },
+        "comparable_with_ready": {
+          "title": "Comparable with ready",
+          "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -56125,6 +57007,38 @@
       },
       "x-nullable": true
     },
+    "HarnessReadyRelease": {
+      "required": [
+        "id",
+        "name",
+        "train",
+        "test"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "train": {
+          "title": "Train",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "test": {
+          "title": "Test",
+          "type": "integer",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessRefusal": {
       "required": [
         "code",
@@ -56222,6 +57136,42 @@
         },
         "checks": {
           "$ref": "#/definitions/HarnessReleaseCheckResults"
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessReleaseContainerImage": {
+      "required": [
+        "image_ref",
+        "resolved_image_digest",
+        "runtime",
+        "inspected_at"
+      ],
+      "type": "object",
+      "properties": {
+        "image_ref": {
+          "title": "Image ref",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "resolved_image_digest": {
+          "title": "Resolved image digest",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "runtime": {
+          "title": "Runtime",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "inspected_at": {
+          "title": "Inspected at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       },
       "x-nullable": true
@@ -56808,6 +57758,21 @@
           "maximum": 2147483647,
           "minimum": 1,
           "x-nullable": true
+        },
+        "source_run_id": {
+          "title": "Source run id",
+          "description": "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "only": {
+          "title": "Only",
+          "description": "The source run's scenarios to re-run, by their result over all trials.",
+          "type": "string",
+          "enum": [
+            "failed",
+            "flaky"
+          ]
         }
       }
     },
@@ -57007,6 +57972,9 @@
         "runnable",
         "blocked_code",
         "held_back",
+        "trials",
+        "calls",
+        "max_executions",
         "cost"
       ],
       "type": "object",
@@ -57061,6 +58029,21 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "trials": {
+          "title": "Trials",
+          "description": "Trials per scenario, as asked.",
+          "type": "integer"
+        },
+        "calls": {
+          "title": "Calls",
+          "description": "The calls the run would make: selected scenarios \u00d7 trials.",
+          "type": "integer"
+        },
+        "max_executions": {
+          "title": "Max executions",
+          "description": "The most calls one run may make; a larger run is refused.",
+          "type": "integer"
         },
         "cost": {
           "$ref": "#/definitions/HarnessRunCostEstimate"
@@ -57137,6 +58120,16 @@
         "trials_inconclusive",
         "trials_excluded_not_comparable",
         "trial_pass_rate",
+        "scenarios_passed",
+        "scenarios_flaky",
+        "scenarios_failed",
+        "scenarios_running",
+        "scenarios_not_scored",
+        "scenario_pass_rate",
+        "previous_run_id",
+        "delta_scenario_pass_rate",
+        "delta_trial_pass_rate",
+        "delta_flaky",
         "kind",
         "test_execution_id",
         "run_test_id",
@@ -57201,6 +58194,62 @@
           "title": "Trial pass rate",
           "description": "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           "type": "number",
+          "x-nullable": true
+        },
+        "scenarios_passed": {
+          "title": "Scenarios passed",
+          "description": "Every trial passed.",
+          "type": "integer"
+        },
+        "scenarios_flaky": {
+          "title": "Scenarios flaky",
+          "description": "Some trials passed, others did not.",
+          "type": "integer"
+        },
+        "scenarios_failed": {
+          "title": "Scenarios failed",
+          "description": "No trial passed and one failed.",
+          "type": "integer"
+        },
+        "scenarios_running": {
+          "title": "Scenarios running",
+          "description": "A trial is still queued or in progress.",
+          "type": "integer"
+        },
+        "scenarios_not_scored": {
+          "title": "Scenarios not scored",
+          "description": "No trial was scored.",
+          "type": "integer"
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "description": "Passed scenarios over the scored ones, in percent; null when none.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "previous_run_id": {
+          "title": "Previous run id",
+          "description": "The previous completed run; null for the first.",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "delta_scenario_pass_rate": {
+          "title": "Delta scenario pass rate",
+          "description": "Points since the previous run; null without one.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "delta_trial_pass_rate": {
+          "title": "Delta trial pass rate",
+          "description": "Points since the previous run; null without one.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "delta_flaky": {
+          "title": "Delta flaky",
+          "description": "Flaky scenarios since the previous run.",
+          "type": "integer",
           "x-nullable": true
         },
         "kind": {
@@ -57861,6 +58910,69 @@
           }
         }
       }
+    },
+    "HarnessScenarioEvidenceOrigin": {
+      "required": [
+        "source_kind",
+        "import_id",
+        "source_ids"
+      ],
+      "type": "object",
+      "properties": {
+        "source_kind": {
+          "title": "Source kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "import_id": {
+          "title": "Import id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "issue_cluster_id": {
+          "title": "Issue cluster id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "issue_project_id": {
+          "title": "Issue project id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "issue_title": {
+          "title": "Issue title",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "run_number": {
+          "title": "Run number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "parent_scenario_key": {
+          "title": "Parent scenario key",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "x-nullable": true
     },
     "HarnessScenarioFault": {
       "required": [
@@ -58734,6 +59846,9 @@
           "items": {
             "$ref": "#/definitions/HarnessScenarioSourceCitation"
           }
+        },
+        "evidence_origin": {
+          "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
         },
         "id": {
           "title": "Id",
@@ -59972,6 +61087,9 @@
           "type": "string",
           "format": "uuid",
           "x-nullable": true
+        },
+        "evidence_origin": {
+          "$ref": "#/definitions/HarnessScenarioEvidenceOrigin"
         }
       }
     },
@@ -60645,6 +61763,223 @@
           "title": "Annotator id",
           "type": "string",
           "format": "uuid"
+        }
+      }
+    },
+    "IntegrationConnectionList": {
+      "required": [
+        "platform",
+        "display_name",
+        "host_url",
+        "external_project_name"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string",
+          "enum": [
+            "langfuse",
+            "datadog",
+            "posthog",
+            "pagerduty",
+            "mixpanel",
+            "cloud_storage",
+            "message_queue",
+            "linear",
+            "slack",
+            "github"
+          ]
+        },
+        "display_name": {
+          "title": "Display name",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "host_url": {
+          "title": "Host url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 500,
+          "minLength": 1
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "active",
+            "paused",
+            "error",
+            "syncing",
+            "backfilling"
+          ]
+        },
+        "status_message": {
+          "title": "Status message",
+          "type": "string",
+          "x-nullable": true
+        },
+        "external_project_name": {
+          "title": "External project name",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "last_synced_at": {
+          "title": "Last synced at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "total_traces_synced": {
+          "title": "Total traces synced",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        },
+        "total_spans_synced": {
+          "title": "Total spans synced",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        },
+        "total_scores_synced": {
+          "title": "Total scores synced",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        },
+        "backfill_completed": {
+          "title": "Backfill completed",
+          "type": "boolean"
+        },
+        "backfill_progress": {
+          "title": "Backfill progress",
+          "type": "object"
+        },
+        "sync_interval_seconds": {
+          "title": "Sync interval seconds",
+          "type": "integer",
+          "maximum": 1800,
+          "minimum": 60
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        }
+      }
+    },
+    "IntegrationConnectionListResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/IntegrationConnectionListResult"
+        }
+      }
+    },
+    "IntegrationConnectionListResult": {
+      "required": [
+        "metadata",
+        "connections"
+      ],
+      "type": "object",
+      "properties": {
+        "metadata": {
+          "$ref": "#/definitions/PaginationMetadata"
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IntegrationConnectionList"
+          }
+        }
+      }
+    },
+    "IntegrationErrorResponse": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "validation_error",
+            "authentication_error",
+            "payment_required",
+            "entitlement_error",
+            "permission_error",
+            "not_found",
+            "conflict",
+            "client_error",
+            "rate_limit",
+            "server_error",
+            "service_unavailable",
+            "timeout",
+            "api_error"
+          ],
+          "x-nullable": true
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "x-nullable": true
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string",
+          "x-nullable": true
+        },
+        "result": {
+          "title": "Result",
+          "type": "string",
+          "x-nullable": true
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "x-nullable": true
+        },
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "x-nullable": true
+        },
+        "attr": {
+          "title": "Attr",
+          "type": "string",
+          "x-nullable": true
+        },
+        "details": {
+          "title": "Details",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },
@@ -62522,6 +63857,38 @@
               "minLength": 1
             }
           }
+        }
+      }
+    },
+    "PaginationMetadata": {
+      "required": [
+        "total_count",
+        "current_page",
+        "page_size",
+        "total_pages"
+      ],
+      "type": "object",
+      "properties": {
+        "total_count": {
+          "title": "Total count",
+          "type": "integer"
+        },
+        "current_page": {
+          "title": "Current page",
+          "type": "integer"
+        },
+        "page_size": {
+          "title": "Page size",
+          "type": "integer"
+        },
+        "total_pages": {
+          "title": "Total pages",
+          "type": "integer"
+        },
+        "next_page": {
+          "title": "Next page",
+          "type": "integer",
+          "x-nullable": true
         }
       }
     },
@@ -66048,6 +67415,10 @@
         "trials",
         "scenarios",
         "consistent_pass",
+        "scenarios_failed",
+        "scenarios_running",
+        "not_scored",
+        "scenario_pass_rate",
         "passed_at_least_once",
         "repeated",
         "flaky",
@@ -66077,7 +67448,28 @@
         },
         "consistent_pass": {
           "title": "Consistent pass",
+          "description": "Scenarios that passed.",
           "type": "integer"
+        },
+        "scenarios_failed": {
+          "title": "Scenarios failed",
+          "type": "integer"
+        },
+        "scenarios_running": {
+          "title": "Scenarios running",
+          "description": "Scenarios with a trial still queued or in progress.",
+          "type": "integer"
+        },
+        "not_scored": {
+          "title": "Not scored",
+          "description": "Scenarios no trial scored.",
+          "type": "integer"
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "description": "Passed scenarios over the scored ones, in percent; null when none.",
+          "type": "number",
+          "x-nullable": true
         },
         "passed_at_least_once": {
           "title": "Passed at least once",
@@ -66151,6 +67543,80 @@
         }
       }
     },
+    "ReliabilityFailureCheck": {
+      "required": [
+        "name",
+        "kind",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "sub_goal",
+            "evaluation"
+          ]
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      }
+    },
+    "ReliabilityFailureContext": {
+      "required": [
+        "failed_checks",
+        "primary_failure_name",
+        "primary_failure_reason",
+        "quote",
+        "quote_role",
+        "quote_turn",
+        "sample_call_id"
+      ],
+      "type": "object",
+      "properties": {
+        "failed_checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ReliabilityFailureCheck"
+          }
+        },
+        "primary_failure_name": {
+          "title": "Primary failure name",
+          "type": "string"
+        },
+        "primary_failure_reason": {
+          "title": "Primary failure reason",
+          "type": "string"
+        },
+        "quote": {
+          "title": "Quote",
+          "type": "string"
+        },
+        "quote_role": {
+          "title": "Quote role",
+          "type": "string"
+        },
+        "quote_turn": {
+          "title": "Quote turn",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "sample_call_id": {
+          "title": "Sample call id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        }
+      }
+    },
     "ReliabilityInterval": {
       "required": [
         "low",
@@ -66200,7 +67666,7 @@
         "evaluated",
         "pass_rate",
         "verdict",
-        "call_ids"
+        "trials"
       ],
       "type": "object",
       "properties": {
@@ -66261,20 +67727,33 @@
         },
         "verdict": {
           "title": "Verdict",
+          "description": "The scenario's result over all its trials.",
           "type": "string",
           "enum": [
             "passed",
-            "failed",
             "flaky",
-            "not_evaluated"
+            "failed",
+            "running",
+            "not_scored"
           ]
         },
-        "call_ids": {
+        "trials": {
+          "description": "Every trial, in trial order.",
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/definitions/SimulateRunV3Trial"
           }
+        },
+        "failure_context": {
+          "$ref": "#/definitions/ReliabilityFailureContext"
+        },
+        "already_added": {
+          "title": "Already added",
+          "type": "boolean"
+        },
+        "already_drafted": {
+          "title": "Already drafted",
+          "type": "boolean"
         }
       }
     },
@@ -66881,6 +68360,7 @@
       }
     },
     "RunCall": {
+      "description": "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
       "required": [
         "id",
         "scenario",
@@ -67166,6 +68646,7 @@
       "required": [
         "execution",
         "summary",
+        "rows",
         "count",
         "page",
         "page_size",
@@ -67185,8 +68666,17 @@
         "summary": {
           "$ref": "#/definitions/SimulateRunV3CallsSummary"
         },
+        "rows": {
+          "title": "Rows",
+          "type": "string",
+          "enum": [
+            "calls",
+            "scenarios"
+          ]
+        },
         "count": {
           "title": "Count",
+          "description": "Calls, or scenarios with rows=scenarios.",
           "type": "integer"
         },
         "page": {
@@ -67202,10 +68692,21 @@
           "type": "integer"
         },
         "results": {
+          "description": "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/RunCall"
           }
+        },
+        "scenarios": {
+          "description": "rows=scenarios: the page's scenarios.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RunScenarioRow"
+          }
+        },
+        "result_counts": {
+          "$ref": "#/definitions/ScenarioResultCounts"
         },
         "groups": {
           "type": "array",
@@ -68652,6 +70153,35 @@
         "regrade_available": {
           "$ref": "#/definitions/RunRegradeAvailable"
         },
+        "scenarios_total": {
+          "title": "Scenarios total",
+          "type": "integer"
+        },
+        "scenarios_passed": {
+          "title": "Scenarios passed",
+          "type": "integer"
+        },
+        "scenarios_flaky": {
+          "title": "Scenarios flaky",
+          "type": "integer"
+        },
+        "scenarios_failed": {
+          "title": "Scenarios failed",
+          "type": "integer"
+        },
+        "scenarios_running": {
+          "title": "Scenarios running",
+          "type": "integer"
+        },
+        "scenarios_not_scored": {
+          "title": "Scenarios not scored",
+          "type": "integer"
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "type": "number",
+          "x-nullable": true
+        },
         "cost": {
           "$ref": "#/definitions/RunCostSummary"
         }
@@ -68802,6 +70332,20 @@
         },
         "aggregates": {
           "$ref": "#/definitions/GroupAggregates"
+        },
+        "scenario_keys": {
+          "description": "rows=scenarios: the page's scenarios in this group.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "result_counts": {
+          "$ref": "#/definitions/ScenarioResultCounts"
+        },
+        "matched_result_counts": {
+          "$ref": "#/definitions/ScenarioResultCounts"
         }
       }
     },
@@ -69002,6 +70546,108 @@
         "calls": {
           "title": "Calls",
           "type": "integer"
+        }
+      }
+    },
+    "RunScenarioRow": {
+      "description": "rows=scenarios: the page's scenarios.",
+      "required": [
+        "scenario_key",
+        "scenario",
+        "goal",
+        "result",
+        "trials_passed",
+        "trials_scored",
+        "trials_total",
+        "trials",
+        "metrics",
+        "cause",
+        "csat",
+        "csat_status",
+        "csat_scored",
+        "evaluations"
+      ],
+      "type": "object",
+      "properties": {
+        "scenario_key": {
+          "title": "Scenario key",
+          "type": "string",
+          "minLength": 1
+        },
+        "scenario": {
+          "title": "Scenario",
+          "type": "string"
+        },
+        "goal": {
+          "title": "Goal",
+          "type": "string",
+          "x-nullable": true
+        },
+        "result": {
+          "title": "Result",
+          "description": "Over all of the scenario's trials in the run, never the filtered ones.",
+          "type": "string",
+          "enum": [
+            "passed",
+            "flaky",
+            "failed",
+            "running",
+            "not_scored"
+          ]
+        },
+        "trials_passed": {
+          "title": "Trials passed",
+          "type": "integer"
+        },
+        "trials_scored": {
+          "title": "Trials scored",
+          "type": "integer"
+        },
+        "trials_total": {
+          "title": "Trials total",
+          "type": "integer"
+        },
+        "trials": {
+          "description": "Every trial, in trial order; each call is in results.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SimulateRunV3Trial"
+          }
+        },
+        "metrics": {
+          "$ref": "#/definitions/ScenarioMetrics"
+        },
+        "cause": {
+          "title": "Cause",
+          "description": "Why the first failed trial failed, else the first trial that did not pass, in the reader's words; null when every trial passed.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "csat": {
+          "title": "Csat",
+          "description": "The mean CSAT of the scored trials.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "csat_status": {
+          "title": "Csat status",
+          "description": "pending while any trial's CSAT is.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "csat_scored": {
+          "title": "Csat scored",
+          "description": "Trials with a CSAT.",
+          "type": "integer"
+        },
+        "evaluations": {
+          "description": "Each eval over the scenario's trials.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ScenarioEvaluation"
+          }
         }
       }
     },
@@ -70969,6 +72615,84 @@
         }
       }
     },
+    "ScenarioEvaluation": {
+      "description": "Each eval over the scenario's trials.",
+      "required": [
+        "id",
+        "name",
+        "type",
+        "required",
+        "passed",
+        "failed",
+        "scored",
+        "total",
+        "score_mean",
+        "status",
+        "values"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "passed": {
+          "title": "Passed",
+          "description": "Trials that passed it.",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "description": "Trials that failed it.",
+          "type": "integer"
+        },
+        "scored": {
+          "title": "Scored",
+          "description": "Trials it scored.",
+          "type": "integer"
+        },
+        "total": {
+          "title": "Total",
+          "description": "The scenario's trials.",
+          "type": "integer"
+        },
+        "score_mean": {
+          "title": "Score mean",
+          "description": "The mean score, 0-1, of the scored trials.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "status": {
+          "title": "Status",
+          "description": "pending while any trial's is.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "values": {
+          "title": "Values",
+          "description": "Trials by choice picked, for an eval with no pass or fail.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    },
     "ScenarioListResponse": {
       "type": "object",
       "properties": {
@@ -70997,6 +72721,44 @@
             "$ref": "#/definitions/ScenarioResponse"
           },
           "readOnly": true
+        }
+      }
+    },
+    "ScenarioMetrics": {
+      "description": "Averages over its trials.",
+      "required": [
+        "duration_seconds",
+        "latency_ms",
+        "turn_count",
+        "tokens",
+        "cost_cents"
+      ],
+      "type": "object",
+      "properties": {
+        "duration_seconds": {
+          "title": "Duration seconds",
+          "type": "number",
+          "x-nullable": true
+        },
+        "latency_ms": {
+          "title": "Latency ms",
+          "type": "number",
+          "x-nullable": true
+        },
+        "turn_count": {
+          "title": "Turn count",
+          "type": "number",
+          "x-nullable": true
+        },
+        "tokens": {
+          "title": "Tokens",
+          "type": "number",
+          "x-nullable": true
+        },
+        "cost_cents": {
+          "title": "Cost cents",
+          "type": "number",
+          "x-nullable": true
         }
       }
     },
@@ -71194,6 +72956,39 @@
           "title": "Agent type",
           "type": "string",
           "readOnly": true
+        }
+      }
+    },
+    "ScenarioResultCounts": {
+      "description": "rows=scenarios: the group's scenarios by result, under every filter but result, as the top-level result_counts.",
+      "required": [
+        "passed",
+        "flaky",
+        "failed",
+        "running",
+        "not_scored"
+      ],
+      "type": "object",
+      "properties": {
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "flaky": {
+          "title": "Flaky",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "running": {
+          "title": "Running",
+          "type": "integer"
+        },
+        "not_scored": {
+          "title": "Not scored",
+          "type": "integer"
         }
       }
     },
@@ -72331,6 +74126,33 @@
           "title": "Timed out",
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "SimulateRunV3Trial": {
+      "description": "Every trial, in trial order.",
+      "required": [
+        "trial_index",
+        "outcome",
+        "call_execution_id"
+      ],
+      "type": "object",
+      "properties": {
+        "trial_index": {
+          "title": "Trial index",
+          "description": "1-based; a call from before trials were numbered is trial 1.",
+          "type": "integer"
+        },
+        "outcome": {
+          "title": "Outcome",
+          "description": "The trial's call outcome, as the run's calls report it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "call_execution_id": {
+          "title": "Call execution id",
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -75448,6 +77270,118 @@
         }
       }
     },
+    "SourceBranch": {
+      "required": [
+        "name",
+        "is_default"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "is_default": {
+          "title": "Is default",
+          "type": "boolean"
+        }
+      }
+    },
+    "SourceBranchesResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/SourceBranchesResult"
+        }
+      }
+    },
+    "SourceBranchesResult": {
+      "required": [
+        "branches"
+      ],
+      "type": "object",
+      "properties": {
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SourceBranch"
+          }
+        }
+      }
+    },
+    "SourceRepositoriesResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/SourceRepositoriesResult"
+        }
+      }
+    },
+    "SourceRepositoriesResult": {
+      "required": [
+        "repositories",
+        "next_page"
+      ],
+      "type": "object",
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SourceRepository"
+          }
+        },
+        "next_page": {
+          "title": "Next page",
+          "type": "integer",
+          "x-nullable": true
+        }
+      }
+    },
+    "SourceRepository": {
+      "required": [
+        "id",
+        "full_name",
+        "default_branch",
+        "private"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "full_name": {
+          "title": "Full name",
+          "type": "string",
+          "minLength": 1
+        },
+        "default_branch": {
+          "title": "Default branch",
+          "type": "string"
+        },
+        "private": {
+          "title": "Private",
+          "type": "boolean"
+        }
+      }
+    },
     "SpanListColumnConfig": {
       "required": [
         "id",
@@ -76894,7 +78828,17 @@
         "trials_evaluated",
         "trials_inconclusive",
         "trials_excluded_not_comparable",
-        "trial_pass_rate"
+        "trial_pass_rate",
+        "scenarios_passed",
+        "scenarios_flaky",
+        "scenarios_failed",
+        "scenarios_running",
+        "scenarios_not_scored",
+        "scenario_pass_rate",
+        "previous_run_id",
+        "delta_scenario_pass_rate",
+        "delta_trial_pass_rate",
+        "delta_flaky"
       ],
       "type": "object",
       "properties": {
@@ -76938,6 +78882,62 @@
           "title": "Trial pass rate",
           "description": "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           "type": "number",
+          "x-nullable": true
+        },
+        "scenarios_passed": {
+          "title": "Scenarios passed",
+          "description": "Every trial passed.",
+          "type": "integer"
+        },
+        "scenarios_flaky": {
+          "title": "Scenarios flaky",
+          "description": "Some trials passed, others did not.",
+          "type": "integer"
+        },
+        "scenarios_failed": {
+          "title": "Scenarios failed",
+          "description": "No trial passed and one failed.",
+          "type": "integer"
+        },
+        "scenarios_running": {
+          "title": "Scenarios running",
+          "description": "A trial is still queued or in progress.",
+          "type": "integer"
+        },
+        "scenarios_not_scored": {
+          "title": "Scenarios not scored",
+          "description": "No trial was scored.",
+          "type": "integer"
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "description": "Passed scenarios over the scored ones, in percent; null when none.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "previous_run_id": {
+          "title": "Previous run id",
+          "description": "The previous completed run; null for the first.",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "delta_scenario_pass_rate": {
+          "title": "Delta scenario pass rate",
+          "description": "Points since the previous run; null without one.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "delta_trial_pass_rate": {
+          "title": "Delta trial pass rate",
+          "description": "Points since the previous run; null without one.",
+          "type": "number",
+          "x-nullable": true
+        },
+        "delta_flaky": {
+          "title": "Delta flaky",
+          "description": "Flaky scenarios since the previous run.",
+          "type": "integer",
           "x-nullable": true
         },
         "id": {
@@ -79937,6 +81937,7 @@
         "display_name",
         "description",
         "is_default",
+        "allow_production_scenarios",
         "member_count",
         "created_at",
         "created_by"
@@ -79963,6 +81964,10 @@
         },
         "is_default": {
           "title": "Is default",
+          "type": "boolean"
+        },
+        "allow_production_scenarios": {
+          "title": "Allow production scenarios",
           "type": "boolean"
         },
         "member_count": {
