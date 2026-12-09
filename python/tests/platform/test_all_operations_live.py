@@ -890,6 +890,12 @@ def test_agents_and_simulation(client, request):
         lambda: client.agents.versions.code.changes(agent_id, version_id),
         lambda: client.agents.versions.code.compare(agent_id, version_id),
         lambda: client.agents.versions.code.patches(agent_id, version_id, path=["main.py"]),
+        # Archiving an unknown agent and reading sources through an unknown connection are
+        # refused; listing the workspace's connections only reads.
+        lambda: client.agents.archive(unknown),
+        lambda: client.integrations.connections.list(platform="github"),
+        lambda: client.integrations.connections.repositories.list(unknown),
+        lambda: client.integrations.connections.repositories.branches(unknown, unknown),
     ):
         allow(call, *refused)
 
