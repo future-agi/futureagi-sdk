@@ -374,8 +374,8 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 The operation descriptions in `catalog/operations.yaml` are the source for both
 SDKs' method documentation and the generated reference. Regenerate them with
-`python sdkgen/generate.py`. Contract-sync scope/baseline and `x-contract-sources`
-updates are deferred until the platform PR merges.
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
+includes product TH-11282.
 
 `upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
 `scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.
