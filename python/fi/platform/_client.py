@@ -10,12 +10,11 @@ Extending the client
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Mapping
-
-import httpx
+from typing import TYPE_CHECKING, Any, Dict, Mapping
 
 from fi.utils.constants import API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url
 
+from ._resource import ResourceSet
 from ._transport import (
     ApiKeyAuth,
     AsyncTransport,
@@ -26,7 +25,57 @@ from ._transport import (
     RequestOptions,
     SyncTransport,
 )
-from .resources import AsyncResources, Resources
+
+if TYPE_CHECKING:
+    import httpx
+
+    from .resources import AsyncResources, Resources
+
+    class _SyncClientBase(Resources):
+        pass
+
+    class _AsyncClientBase(AsyncResources):
+        pass
+else:
+
+    class _LazyResourcesMeta(type):
+        @property
+        def _resources(cls) -> Dict[str, type]:
+            for base in cls.__mro__:
+                if "_resources" in base.__dict__ and base is not ResourceSet:
+                    return base.__dict__["_resources"]
+            from .resources import AsyncResources, Resources
+
+            return AsyncResources._resources if cls._is_async_client else Resources._resources
+
+    class _LazyResourceSet(ResourceSet, metaclass=_LazyResourcesMeta):
+        _is_async_client: bool = False
+
+        def _init_resources(self, transport: Any) -> None:
+            for base in type(self).__mro__:
+                if "_resources" in base.__dict__ and base is not ResourceSet:
+                    for name, cls in base.__dict__["_resources"].items():
+                        setattr(self, name, cls(transport))
+                    return
+
+        def __getattr__(self, name: str) -> Any:
+            if name.startswith("_"):
+                raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+            cls = type(self)._resources.get(name)
+            if cls is not None:
+                instance = cls(self._transport)
+                setattr(self, name, instance)
+                return instance
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+        def __dir__(self) -> list[str]:
+            return sorted(set(super().__dir__()) | set(type(self)._resources))
+
+    class _SyncClientBase(_LazyResourceSet):
+        _is_async_client = False
+
+    class _AsyncClientBase(_LazyResourceSet):
+        _is_async_client = True
 
 
 def _config(
@@ -67,7 +116,7 @@ def _config(
     )
 
 
-class Client(Resources):
+class Client(_SyncClientBase):
     """Future AGI platform client.
 
         from fi.platform import Client
@@ -138,7 +187,7 @@ class Client(Resources):
         self.close()
 
 
-class AsyncClient(AsyncResources):
+class AsyncClient(_AsyncClientBase):
     """Same API as `Client`, with `await` / `async for`.
 
     ``allow_insecure_http``: ``True`` lets the client send its key to a plain ``http://`` URL whose host is not
