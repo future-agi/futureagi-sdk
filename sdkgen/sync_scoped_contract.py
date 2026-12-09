@@ -98,17 +98,39 @@ def _wire_schema(schema: dict) -> dict:
     return result
 
 
-def _check_mcp_parameters(op: Op, tool: dict, *, max_page_size: dict | None = None) -> None:
+_IDEMPOTENCY_HEADER_SCHEMA = {"type": "string", "minLength": 1, "maxLength": 255}
+
+
+def _check_mcp_parameters(
+    op: Op,
+    tool: dict,
+    *,
+    max_page_size: dict | None = None,
+    extra_required: tuple[str, ...] = (),
+) -> None:
     """Compare a scoped tool's input placement, requiredness and schemas to OpenAPI."""
     expected = {loc: sorted(p.name for p in op.params_in(loc)) for loc in ("path", "query", "body")}
     actual = tool["request"]["parameters"]
-    if {loc: sorted(names) for loc, names in actual.items()} != expected:
+    headers = actual.get("headers")
+    params = {p.name: p for p in op.params}
+    has_idempotency_header = (
+        headers == {"idempotency_key": "Idempotency-Key"}
+        and bool(op.surfaces.get("sdk", {}).get("idempotency_key"))
+        and "idempotency_key" not in params
+    )
+    allowed_locs = {"path", "query", "body"} | ({"headers"} if has_idempotency_header else set())
+    if set(actual) - allowed_locs or {loc: sorted(actual.get(loc, [])) for loc in ("path", "query", "body")} != expected:
         raise ValueError(f"scoped MCP parameter placement mismatch: {op.id}")
     schema = tool["inputSchema"]
-    params = {p.name: p for p in op.params}
-    if set(schema["properties"]) != set(params):
+    expected_props = set(params) | ({"idempotency_key"} if has_idempotency_header else set())
+    if set(schema["properties"]) != expected_props:
         raise ValueError(f"scoped MCP input properties mismatch: {op.id}")
-    if sorted(schema.get("required", [])) != sorted(p.name for p in op.params if p.required):
+    expected_required = sorted(
+        {p.name for p in op.params if p.required}
+        | set(extra_required)
+        | ({"idempotency_key"} if has_idempotency_header else set())
+    )
+    if sorted(schema.get("required", [])) != expected_required:
         raise ValueError(f"scoped MCP required parameters mismatch: {op.id}")
     for name, param in params.items():
         expected_schema = _wire_schema(param.schema)
@@ -116,6 +138,8 @@ def _check_mcp_parameters(op: Op, tool: dict, *, max_page_size: dict | None = No
             expected_schema["maximum"] = max_page_size[name]
         if _wire_schema(schema["properties"][name]) != expected_schema:
             raise ValueError(f"scoped MCP input schema mismatch: {op.id}.{name}")
+    if has_idempotency_header and _wire_schema(schema["properties"]["idempotency_key"]) != _IDEMPOTENCY_HEADER_SCHEMA:
+        raise ValueError(f"scoped MCP input schema mismatch: {op.id}.idempotency_key")
 
 
 def _access(hints: dict) -> str:
@@ -207,7 +231,12 @@ def _check_tool(spec: dict, entry: dict, op: Op, tool: dict, scope: dict) -> Non
         op.method, op.path, operation_id
     ):
         raise ValueError(f"scoped MCP operation mismatch: {entry['id']}")
-    _check_mcp_parameters(op, tool, max_page_size=mapping.get("max_page_size"))
+    _check_mcp_parameters(
+        op,
+        tool,
+        max_page_size=mapping.get("max_page_size"),
+        extra_required=tuple(mapping.get("required") or ()),
+    )
 
 
 def _merge_paths(baseline: dict, scoped: dict) -> dict:

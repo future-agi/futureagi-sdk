@@ -2209,7 +2209,7 @@ operations:
 - id: simulation.rl.runs.create
   description: Start a train-split RL run whose agent calls the trainer's model.
   operation: {method: POST, path: /simulate/api/rl/v1/runs/}
-  surfaces: {sdk: {idempotency_key: true}, mcp: {name: create_rl_run, group: simulation, access: write, open_world: true}}
+  surfaces: {sdk: {idempotency_key: true}, mcp: {name: create_rl_run, group: simulation, access: write, open_world: true, required: [env_name]}}
 
 - id: simulation.rl.runs.episodes
   description: Return an RL run's episodes and state.

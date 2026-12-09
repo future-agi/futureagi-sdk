@@ -429,3 +429,43 @@ def test_scoped_sync_cannot_restore_removed_product_route_from_baseline(scoped_s
     del state["source"]["paths"][route]
     with pytest.raises(ValueError, match="selected operation missing on product"):
         compose()
+
+
+def test_create_rl_run_accepts_mcp_idempotency_header_and_required_fields(paired_sync):
+    compose, state = paired_sync
+    tool = state["tools"]["create_rl_run"]
+    tool["request"]["parameters"]["headers"] = {"idempotency_key": "Idempotency-Key"}
+    tool["inputSchema"]["properties"]["idempotency_key"] = {
+        "type": "string", "minLength": 1, "maxLength": 255,
+        "description": "Any unique value; reuse it to repeat this call safely.",
+    }
+    tool["inputSchema"]["required"].append("idempotency_key")
+    result = compose(("rl",))
+    assert "create_rl_run" in result["x-contract-sources"]["rl"]["tools"]
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("bad_header", "placement"),
+    ("extra_loc", "placement"),
+    ("missing_idempotency_required", "required"),
+    ("missing_mcp_required", "required"),
+    ("bad_idempotency_schema", r"input schema mismatch: simulation\.rl\.runs\.create\.idempotency_key"),
+])
+def test_create_rl_run_rejects_mcp_idempotency_header_or_required_drift(paired_sync, mutation, message):
+    compose, state = paired_sync
+    tool = state["tools"]["create_rl_run"]
+    tool["request"]["parameters"]["headers"] = {"idempotency_key": "Idempotency-Key"}
+    tool["inputSchema"]["properties"]["idempotency_key"] = {"type": "string", "minLength": 1, "maxLength": 255}
+    tool["inputSchema"]["required"].append("idempotency_key")
+    if mutation == "bad_header":
+        tool["request"]["parameters"]["headers"] = {"idempotency_key": "X-Other"}
+    elif mutation == "extra_loc":
+        tool["request"]["parameters"]["cookies"] = []
+    elif mutation == "missing_idempotency_required":
+        tool["inputSchema"]["required"].remove("idempotency_key")
+    elif mutation == "missing_mcp_required":
+        tool["inputSchema"]["required"].remove("env_name")
+    else:
+        tool["inputSchema"]["properties"]["idempotency_key"]["maxLength"] = 64
+    with pytest.raises(ValueError, match=message):
+        compose(("rl",))
