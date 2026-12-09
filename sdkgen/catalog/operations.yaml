@@ -13,7 +13,7 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 218 product tools, once
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 243 product tools, once
 # the product's versioned agent and environment MCP tools land. Check with
 # `sdkgen/check_mcp_parity.py --ref <product ref>` (its default is BACKEND_VERSION).
 
@@ -1468,6 +1468,36 @@ operations:
   operation: {method: POST, path: /simulate/agents/connect/}
   surfaces: {sdk: {}, mcp: {name: connect_agent, group: simulation, access: write, open_world: true}}
 
+- id: agents.find_connected
+  description: Find the agent already connected for a Vapi, Retell or LiveKit agent an environment build names, by connector and assistant_id (Vapi or Retell) or agent_name and livekit_url (LiveKit), optionally phone_number. A build of it runs on that agent's production version, else its latest, with the keys that version holds, so the build need not send them again. Returns agent_id, agent_name and secret_refs (the names of the keys held), null and empty when there is none. Writes nothing.
+  operation: {method: GET, path: /simulate/agents/connected/}
+  surfaces: {sdk: {}, mcp: {name: find_connected_agent, group: simulation, access: read}}
+
+- id: agents.connect_availability
+  description: Return whether agent reading is on for this installation (reading_enabled). When it is off, agents.scans.create and agents.connect are refused with reading_unavailable. Writes nothing.
+  operation: {method: GET, path: /simulate/agents/connect/availability/}
+  surfaces: {sdk: {}, mcp: {name: get_agent_connect_availability, group: simulation, access: read}}
+
+- id: agents.archive
+  description: Archive an agent and all its versions. They stay stored but leave every list. Refused with agent_in_use while an environment still tests the agent.
+  operation: {method: DELETE, path: '/simulate/agent-definitions/{agent_id}/delete/'}
+  surfaces: {sdk: {}, mcp: {name: archive_agent, group: simulation, access: destructive}}
+
+- id: integrations.connections.list
+  description: List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that integrations.connections.repositories.list and integrations.connections.repositories.branches take, and its external_project_name is the installation_id that agents.scans.create and agents.connect need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.
+  operation: {method: GET, path: /integrations/connections/}
+  surfaces: {sdk: {}, mcp: {name: list_integration_connections, group: simulation, access: read, max_page_size: {limit: 100, page_size: 100}}}
+
+- id: integrations.connections.repositories.list
+  description: List the repositories a GitHub connection can read (connection_id from integrations.connections.list), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to agents.scans.create or agents.connect, and for a private one also visibility private and the connection's installation_id. Reads GitHub.
+  operation: {method: GET, path: '/integrations/connections/{connection_id}/repositories/'}
+  surfaces: {sdk: {}, mcp: {name: list_source_repositories, group: simulation, access: read, open_world: true}}
+
+- id: integrations.connections.repositories.branches
+  description: List the branches of a repository a GitHub connection can read (repository_id is the id from integrations.connections.repositories.list), with is_default on the default branch. Pass a branch name as ref to agents.scans.create or agents.connect. Reads GitHub.
+  operation: {method: GET, path: '/integrations/connections/{connection_id}/repositories/{repository_id}/branches/'}
+  surfaces: {sdk: {}, mcp: {name: list_source_branches, group: simulation, access: read, open_world: true}}
+
 - id: agents.scans.create
   description: Find the agents in a GitHub repository (kind github, repository and optionally ref; a private one needs installation_id) or an uploaded folder (kind archive, archive_artifact_id) before agents.connect. The source is read in a sandbox, which may incur usage charges. Returns the scan's id; poll agents.scans.get.
   operation: {method: POST, path: /simulate/agents/scan/, response_status: 202}
@@ -1512,6 +1542,36 @@ operations:
   description: Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.
   operation: {method: POST, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/'}
   surfaces: {sdk: {}, mcp: {name: set_production_version, group: simulation, access: write}}
+
+- id: agents.versions.compatibility
+  description: Compare an agent version with the version an environment (environment_id) was built from. status is clean (only the prompt, model, voice or instructions moved), new_tool, tool_removed_or_changed, new_rule, or unmeasured with a reason when either version was never read; the tools, services and rules added, removed or changed are listed. Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/compatibility/'}
+  surfaces: {sdk: {}, mcp: {name: check_agent_version_compatibility, group: simulation, access: read}}
+
+- id: agents.versions.code.tree
+  description: List the files of a code agent version's stored code under the agent's folder (subfolder), each with its size and kind (text, binary or too_large). At most 5000 files; truncated says more were left out. Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/tree/'}
+  surfaces: {sdk: {}, mcp: {name: get_agent_version_code_tree, group: simulation, access: read}}
+
+- id: agents.versions.code.file
+  description: Return one file (path, as agents.versions.code.tree lists it) of a code agent version's stored code with its language, and its content when it is a text file of at most 1 MiB. Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/file/'}
+  surfaces: {sdk: {}, mcp: {name: get_agent_version_code_file, group: simulation, access: read}}
+
+- id: agents.versions.code.changes
+  description: List the files added, removed or modified in a code agent version since another version of the same agent (against, by default the version before it). unavailable says why there is nothing to list (no_previous_version or no_code). Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/changes/'}
+  surfaces: {sdk: {}, mcp: {name: list_agent_version_code_changes, group: simulation, access: read}}
+
+- id: agents.versions.code.compare
+  description: Summarise how a code agent version's code differs from another version of the same agent (against, by default the version before it; the newer of the two is the version shown), with each changed file's status (added, removed, modified or renamed) and line counts, the totals, same_code and env_changed (its values changed). At most 300 files; read a collapsed file's lines with agents.versions.code.patches. Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/'}
+  surfaces: {sdk: {}, mcp: {name: compare_agent_version_code, group: simulation, access: read}}
+
+- id: agents.versions.code.patches
+  description: Return the changed lines (hunks) of up to 25 files (path, a list) between a code agent version and another version of the same agent (against, by default the version before it). Writes nothing.
+  operation: {method: GET, path: '/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/'}
+  surfaces: {sdk: {}, mcp: {name: get_agent_version_code_patches, group: simulation, access: read}}
 
 - id: simulation.environments.list
   description: List simulation environments in the current workspace, optionally for one agent definition.
@@ -1701,6 +1761,21 @@ operations:
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/', response_status: 202}
   surfaces: {sdk: {}, mcp: {name: rework_scenario_starting_record, group: simulation, access: write, open_world: true}}
 
+- id: simulation.environments.scenario_tags.list
+  description: List every tag on an environment's scenarios. Tags are free-text labels kept apart from the versioned suite, so changing them makes no version.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{environment_id}/scenario-tags/'}
+  surfaces: {sdk: {}, mcp: {name: list_environment_scenario_tags, group: simulation, access: read}}
+
+- id: simulation.environments.scenario_tags.change
+  description: Add and remove tags on many scenarios at once (scenario_keys, at most 1000; add and remove, at most 20 tags of up to 64 characters each). A scenario holds at most 20 tags, and tags make no version. Returns each scenario's tags and every tag the environment's scenarios carry.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{environment_id}/scenario-tags/change/'}
+  surfaces: {sdk: {}, mcp: {name: change_environment_scenario_tags, group: simulation, access: write}}
+
+- id: simulation.environments.scenario_tags.set
+  description: Replace one scenario's tags (scenario_key); an empty list clears them. At most 20 tags of up to 64 characters each, and tags make no version.
+  operation: {method: PUT, path: '/simulate/api/harness-environments/{environment_id}/scenario-tags/scenarios/{scenario_key}/'}
+  surfaces: {sdk: {}, mcp: {name: set_scenario_tags, group: simulation, access: write}}
+
 - id: simulation.environments.readiness.get
   description: Return the run readiness of a pairing of agent, environment and suite versions (absent ones are the defaults), computed now, with its blockers and the selected scenarios it holds back; keys narrows the selection and trials is the trial count planned. Writes nothing.
   operation: {method: GET, path: '/simulate/api/harness-environments/{id}/capabilities/'}
@@ -1755,6 +1830,82 @@ operations:
   description: Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.
   operation: {method: DELETE, path: '/simulate/api/harness-environments/{id}/drafts/{piece}/'}
   surfaces: {sdk: {}, mcp: {name: discard_environment_draft, group: simulation, access: destructive}}
+
+- id: simulation.environments.design_review.get
+  description: Return the design an agent's environment build proposes before it builds, with its status (awaiting_approval, approved or discarded), tables, tools, rules, use cases, actors, brief, scenario_count, the edits made so far and the revision design_review.approve takes. agent_changed true means the agent was read again since, so approval is refused; discard the design and build again. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/design-review/'}
+  surfaces: {sdk: {}, mcp: {name: get_environment_design_review, group: simulation, access: read}}
+
+- id: simulation.environments.design_review.edit
+  description: Change one item of a design waiting for approval. op remove takes out a table, tool, rule or use_case (kind) by its id (item_id) from design_review.get; op edit rewords a rule (kind rule) with text, replacing any earlier rewording of it. At least one use case must stay; check design_review.impact before removing a table or tool. Returns the design with its new revision.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/edits/'}
+  contract_fix:
+    body_fields: {id: {type: string, as: item_id}}
+    note: the body's `id` (the design item edited) shares its name with the environment's path `id`
+  surfaces: {sdk: {}, mcp: {name: edit_environment_design, group: simulation, access: write}}
+
+- id: simulation.environments.design_review.undo_edit
+  description: Undo one edit (edit_id, from the design's edits) of a design waiting for approval. Returns the design with its new revision.
+  operation: {method: DELETE, path: '/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/'}
+  surfaces: {sdk: {}, mcp: {name: undo_environment_design_edit, group: simulation, access: write}}
+
+- id: simulation.environments.design_review.impact
+  description: Show what removing one table or tool (kind table or tool, and its id, item_id) from a design waiting for approval would touch, the tools that need, read or change it and the rules that name them. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/design-review/impact/'}
+  contract_fix:
+    query: {id: {type: string, as: item_id}}
+    note: the query's `id` (the design item asked about) shares its name with the environment's path `id`
+  surfaces: {sdk: {}, mcp: {name: get_environment_design_impact, group: simulation, access: read}}
+
+- id: simulation.environments.design_review.approve
+  description: Approve a design waiting for approval, with its edits, and start the build from it. Pass the revision from design_review.get; a design that changed since is refused with design_review_changed. A build given files or a Knowledge Base also takes sources, its source review accepted with the design. The build runs in a build sandbox and makes model calls, so it may incur usage charges; poll simulation.jobs.get.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/approve/'}
+  surfaces: {sdk: {}, mcp: {name: approve_environment_design, group: simulation, access: write, open_world: true}}
+
+- id: simulation.environments.design_review.retry_sources
+  description: Read again the files and Knowledge Base a build waiting for design approval was given, after a read that left nothing to review. Returns the new source_review_id.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/sources/retry/'}
+  surfaces: {sdk: {}, mcp: {name: retry_environment_design_source, group: simulation, access: write}}
+
+- id: simulation.environments.design_review.remove_source
+  description: Take one file or Knowledge Base item (key, from simulation.jobs.get's metadata.review_sources) out of the sources of a build waiting for design approval, and read the rest again. With none left, source_review_id is null and the build is designed from the agent alone.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/sources/remove/'}
+  surfaces: {sdk: {}, mcp: {name: remove_environment_design_source, group: simulation, access: destructive}}
+
+- id: simulation.environments.design_review.discard
+  description: Discard a design waiting for approval, or one whose agent is still being read, and delete the environment with it. Nothing is built.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-review/discard/'}
+  surfaces: {sdk: {}, mcp: {name: discard_environment_design, group: simulation, access: destructive}}
+
+- id: simulation.environments.scratch_design.get
+  description: For an environment designed from scratch in the builder's chat, return the edits to the design the builder asks to approve, with its status (awaiting_approval, approved or closed), whether it takes edits here (accepted), max_rule_chars and the revision scratch_design.approve takes. refused holds the builder's reason when it turned approved edits down. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/design-edits/'}
+  surfaces: {sdk: {}, mcp: {name: get_scratch_design_edits, group: simulation, access: read}}
+
+- id: simulation.environments.scratch_design.edit
+  description: Change one item of the from-scratch design the builder asks to approve, by its section (records, tools, rules, people or use_cases) and its position in that section of the proposal (index, from 0). op remove takes it out; op edit rewords a rule with text of at most max_rule_chars. At least one use case must stay. Returns the edits with the new revision.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-edits/edits/'}
+  surfaces: {sdk: {}, mcp: {name: edit_scratch_design, group: simulation, access: write}}
+
+- id: simulation.environments.scratch_design.undo_edit
+  description: Undo one edit (edit_id, from scratch_design.get) of a from-scratch design waiting for approval. Returns the edits with the new revision.
+  operation: {method: DELETE, path: '/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/'}
+  surfaces: {sdk: {}, mcp: {name: undo_scratch_design_edit, group: simulation, access: write}}
+
+- id: simulation.environments.scratch_design.impact
+  description: Show what in a from-scratch design names one record or tool (section records or tools, and its index), the tools and rules that mention it. Writes nothing.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/design-edits/impact/'}
+  surfaces: {sdk: {}, mcp: {name: get_scratch_design_impact, group: simulation, access: read}}
+
+- id: simulation.environments.scratch_design.approve
+  description: Approve the from-scratch design the builder asks about, with the edits made, so the builder goes on to build it. Pass the revision from scratch_design.get. Refused while the design has dependencies to settle, before the builder offers approval, or when it changed since. The builder makes model calls, so it may incur usage charges.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/design-edits/approve/'}
+  surfaces: {sdk: {}, mcp: {name: approve_scratch_design, group: simulation, access: write, open_world: true}}
+
+- id: simulation.environments.retry_build
+  description: Start a failed environment build again, or one stopped after its design was approved, from the approved design. A build that already froze its world and scenarios resumes at the release checks (resume_from checks); any other starts over (start). It runs in a build sandbox and makes model calls, so it may incur usage charges; poll simulation.jobs.get.
+  operation: {method: POST, path: '/simulate/api/harness-environments/{id}/build/retry/', response_status: 202}
+  surfaces: {sdk: {}, mcp: {name: retry_environment_build, group: simulation, access: write, open_world: true}}
 
 - id: simulation.environments.nudges.list
   description: List an environment's rebuild offers, newest first (at most 100), optionally filtered by comma-separated states (pending, answered_no, queued, running, applied, no_change, replaced, failed).
