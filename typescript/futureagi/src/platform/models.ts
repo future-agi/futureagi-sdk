@@ -146,7 +146,23 @@ export interface AgentDefinitionResponse {
   livekit_max_concurrency?: unknown | null;
 }
 
+export interface AgentEpochConstraints {
+  surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
+  model?: AgentEpochModelConstraint | null;
+  budget_credits?: number | null;
+  max_minutes?: number | null;
+  cost_margin_pct?: number | null;
+  reply_latency_margin_pct?: number | null;
+}
+
+export interface AgentEpochModelConstraint {
+  mode?: string | null; // one of: locked, approved
+  approved?: Array<string | null> | null;
+}
+
 export interface AgentFixAgent {
+  id?: string | null;
   name?: string | null;
   kind?: string | null;
   version_id?: string | null;
@@ -336,11 +352,13 @@ export interface AgentFixIssueBaseline {
 
 export interface AgentFixIssueDefaults {
   surfaces?: Array<AgentFixLaunchSurface | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   budget_credits_max?: number | null;
   max_minutes_max?: number | null;
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
+  agent_constraints?: AgentEpochConstraints | null;
 }
 
 export interface AgentFixIssueDiagnosis {
@@ -418,6 +436,7 @@ export interface AgentFixIssuePlan {
   linked_agent?: AgentFixIssueLinkedAgent | null;
   agent_editable?: boolean | null;
   diagnosis?: AgentFixIssueDiagnosis | null;
+  rca_fix?: string | null;
   fit_warnings?: Array<AgentFixIssueFitWarning | null> | null;
 }
 
@@ -459,6 +478,7 @@ export interface AgentFixLaunchBlocked {
 
 export interface AgentFixLaunchDefaults {
   surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   max_minutes?: number | null;
   allowed_models?: Array<string | null> | null;
@@ -499,6 +519,7 @@ export interface AgentFixLaunchOptions {
   ship?: AgentFixShipReadiness | null;
   held_back_from?: string | null; // one of: locked_version, sample
   locked_version_label?: string | null;
+  agent_constraints?: AgentEpochConstraints | null;
   must_pass_summary?: AgentFixMustPassSummary | null;
 }
 
@@ -1260,6 +1281,16 @@ export interface CaptureCoverage {
   source_summary_present?: boolean | null;
   request_count?: number | null;
   coverage_unknown?: boolean | null;
+}
+
+export interface CaseReproduction {
+  status?: string | null; // one of: pending, running, reproduced, not_reproduced, inconclusive, failed
+  trials?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  errored?: number | null;
+  run_id?: string | null;
+  completed_at?: string | null;
 }
 
 export interface Cleanup {
@@ -2128,7 +2159,7 @@ export interface EvidenceImport {
   project_id?: string | null;
   dataset_id?: string | null;
   agent_version_id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   created_at?: string | null;
   simulated?: boolean | null;
   production?: boolean | null;
@@ -2169,7 +2200,7 @@ export interface EvidenceImportCase {
 
 export interface EvidenceImportListItem {
   id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   source_name?: string | null;
   source_available?: boolean | null;
   case_count?: number | null;
@@ -2183,7 +2214,7 @@ export interface EvidenceImportListItem {
 
 export interface EvidenceImportReview {
   id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   source_name?: string | null;
   project_id?: string | null;
   dataset_id?: string | null;
@@ -2191,6 +2222,9 @@ export interface EvidenceImportReview {
   production?: boolean | null;
   simulated?: boolean | null;
   drafting?: boolean | null;
+  reproducing?: boolean | null;
+  reproduce_trials?: number | null;
+  reproduce_progress?: EvidenceReproduceProgress | null;
   goal?: string | null; // one of: reproduce, preserve, variants
   starting_data?: string | null; // one of: synthetic, conversation, blocked
   suite?: string | null;
@@ -2263,10 +2297,24 @@ export interface EvidenceRedactionFinding {
   replacement?: string | null;
 }
 
+export interface EvidenceReproduceProgress {
+  total?: number | null;
+  done?: number | null;
+  reproduced?: number | null;
+  not_reproduced?: number | null;
+  inconclusive?: number | null;
+  failed?: number | null;
+}
+
 export interface EvidenceReviewCase {
   id?: string | null;
   source_id?: string | null;
   source_ref?: string | null;
+  source_unit?: string | null;
+  source_issue?: EvidenceSourceIssue | null;
+  source_run_id?: string | null;
+  source_scenario_key?: string | null;
+  reproduction?: CaseReproduction | null;
   name?: string | null;
   status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
   reason_code?: string | null; // one of: , no_starting_state, not_drafted, builder_changed_environment, drafting_failed, timed_out, unreadable_draft, no_version
@@ -2277,6 +2325,12 @@ export interface EvidenceReviewCase {
   variant_of?: string | null;
   merged_into?: string | null;
   sources?: Array<EvidenceSourceRef | null> | null;
+}
+
+export interface EvidenceSourceIssue {
+  cluster_id?: string | null;
+  project_id?: string | null;
+  title?: string | null;
 }
 
 export interface EvidenceSourceRef {
@@ -6302,6 +6356,28 @@ export interface SkillsHubRequested {
   version?: number | null;
 }
 
+export interface SkillsHubSkillAttachedAgent {
+  agent_id?: string | null;
+  agent_name?: string | null;
+  agent_version_id?: string | null;
+  agent_version_number?: number | null;
+  source?: string | null;
+  managed_by_environment?: boolean | null;
+  observe_project?: Record<string, unknown> | null;
+  selector?: SkillsHubSkillAttachedAgentSelector | null;
+  selector_kind?: string | null; // one of: label, version
+  label?: string | null;
+  resolved_version_id?: string | null;
+  resolved_version_number?: number | null;
+  display?: string | null;
+  attached_at?: string | null;
+}
+
+export interface SkillsHubSkillAttachedAgentSelector {
+  label?: string | null;
+  version_id?: string | null;
+}
+
 export interface SkillsHubSkillDetail {
   release_revision?: number | null;
   protected_label_names?: Array<string | null> | null;
@@ -6317,11 +6393,13 @@ export interface SkillsHubSkillDetail {
   created_at?: string | null;
   fetches_7d?: number | null;
   file_count?: number | null;
+  used_by?: number | null;
   source?: unknown | null;
   created_by?: Record<string, unknown> | null;
   latest?: Record<string, unknown> | null;
   drafts?: Array<SkillsHubDraftSummary | null> | null;
   permissions?: SkillsHubSkillPermissions | null;
+  agents?: Array<SkillsHubSkillAttachedAgent | null> | null;
 }
 
 export interface SkillsHubSkillPermissions {
@@ -6345,6 +6423,7 @@ export interface SkillsHubSkillSummary {
   created_at?: string | null;
   fetches_7d?: number | null;
   file_count?: number | null;
+  used_by?: number | null;
 }
 
 export interface SpanListColumnConfig {

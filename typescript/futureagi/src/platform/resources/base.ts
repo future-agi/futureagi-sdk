@@ -1724,7 +1724,7 @@ export interface SimulationEnvironmentsEvidenceImportsAddCasesParams {
 
 export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   /** Source kind */
-  source_kind: "session" | "call" | "trace" | "transcript" | "dataset";
+  source_kind: "session" | "call" | "trace" | "transcript" | "dataset" | "error_feed" | "failing_case";
   /** Project id */
   project_id?: string | null;
   ids?: Array<string> | null;
@@ -1737,6 +1737,14 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   transcripts?: Array<Record<string, unknown>> | null;
   /** Production */
   production?: boolean | null;
+  picks?: Array<Record<string, unknown>> | null;
+  /** Run id */
+  run_id?: string | null;
+  scenario_keys?: Array<string> | null;
+  /** Variations per case */
+  variations_per_case?: number | null;
+  /** Reproduce */
+  reproduce?: boolean | null;
   /** Goal */
   goal?: "reproduce" | "preserve" | "variants" | null;
   /** Starting data */
@@ -2614,6 +2622,8 @@ export interface SkillsSetLabelParams {
   evidence_run_id?: string | null;
   /** Note */
   note?: string | null;
+  /** Require note without evidence */
+  require_note_without_evidence?: boolean | null;
 }
 
 export interface SkillsUpdateTagsParams {
@@ -2955,7 +2965,7 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evidence-imports/
    */
   create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
+    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, picks: params.picks, run_id: params.run_id, scenario_keys: params.scenario_keys, variations_per_case: params.variations_per_case, reproduce: params.reproduce, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
   }
 
   /**
@@ -6072,7 +6082,7 @@ Both resource kinds share this read and the caller's workspace scope.
    * PUT /model-hub/skills/{skill_id}/labels/{label}/
    */
   setLabel(skillId: string, label: string, params: SkillsSetLabelParams, options?: RequestOptions): Promise<models.SkillsHubLabelOut> {
-    return this._t.call<models.SkillsHubLabelOut>(ops.OP_SKILLS_SET_LABEL, { path: { skill_id: skillId, label: label }, query: {}, body: { version: params.version, expected_release_revision: params.expected_release_revision, expected_version: params.expected_version, expected_digest: params.expected_digest, evidence_run_id: params.evidence_run_id, note: params.note } }, options);
+    return this._t.call<models.SkillsHubLabelOut>(ops.OP_SKILLS_SET_LABEL, { path: { skill_id: skillId, label: label }, query: {}, body: { version: params.version, expected_release_revision: params.expected_release_revision, expected_version: params.expected_version, expected_digest: params.expected_digest, evidence_run_id: params.evidence_run_id, note: params.note, require_note_without_evidence: params.require_note_without_evidence } }, options);
   }
 
   /**

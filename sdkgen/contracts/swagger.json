@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "807f85d9ece9ccd0da3fca04d88580358051d7b8",
-      "openapi_sha256": "0dbc29dd787c24028188952d88c6f8ae1e4533f24702aae044a0f22207d95410",
-      "mcp_sha256": "71a92b5f64ad29e1d207676f21e7b2e2b4b8578b4515630422bf71c74c472a68",
-      "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
+      "backend_commit": "c919f428c0a06834aee458e69a9ea1cc778dd450",
+      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
+      "mcp_sha256": "d605b244a031784dd499d879a51926306f9e3cfd05cb1c3a7aa19a629c7f34fa",
+      "tools_yaml_sha256": "1087b79f09b2242737bda3a2c8a15ab9ef4a2604144439d7a30e7610aeea83cc",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "807f85d9ece9ccd0da3fca04d88580358051d7b8",
-      "openapi_sha256": "0dbc29dd787c24028188952d88c6f8ae1e4533f24702aae044a0f22207d95410",
-      "mcp_sha256": "71a92b5f64ad29e1d207676f21e7b2e2b4b8578b4515630422bf71c74c472a68",
-      "tools_yaml_sha256": "4f8836487f722774f008e3fa2a5924839618700c3657160e568be0f75fec29e3",
+      "backend_commit": "c919f428c0a06834aee458e69a9ea1cc778dd450",
+      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
+      "mcp_sha256": "d605b244a031784dd499d879a51926306f9e3cfd05cb1c3a7aa19a629c7f34fa",
+      "tools_yaml_sha256": "1087b79f09b2242737bda3a2c8a15ab9ef4a2604144439d7a30e7610aeea83cc",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -23303,6 +23303,95 @@
         }
       }
     },
+    "AgentEpochConstraints": {
+      "required": [
+        "surfaces",
+        "locked_paths",
+        "model",
+        "budget_credits",
+        "max_minutes",
+        "cost_margin_pct",
+        "reply_latency_margin_pct"
+      ],
+      "type": "object",
+      "properties": {
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt",
+              "tools",
+              "settings",
+              "code"
+            ]
+          }
+        },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "model": {
+          "$ref": "#/definitions/AgentEpochModelConstraint"
+        },
+        "budget_credits": {
+          "title": "Budget credits",
+          "type": "integer",
+          "maximum": 50000,
+          "minimum": 1
+        },
+        "max_minutes": {
+          "title": "Max minutes",
+          "type": "integer",
+          "maximum": 1440,
+          "minimum": 1,
+          "x-nullable": true
+        },
+        "cost_margin_pct": {
+          "title": "Cost margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        },
+        "reply_latency_margin_pct": {
+          "title": "Reply latency margin pct",
+          "type": "integer",
+          "maximum": 1000,
+          "minimum": 0
+        }
+      }
+    },
+    "AgentEpochModelConstraint": {
+      "required": [
+        "mode",
+        "approved"
+      ],
+      "type": "object",
+      "properties": {
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "locked",
+            "approved"
+          ]
+        },
+        "approved": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "maxItems": 50
+        }
+      }
+    },
     "AgentFixAgent": {
       "required": [
         "name",
@@ -23313,6 +23402,12 @@
       ],
       "type": "object",
       "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
         "name": {
           "title": "Name",
           "type": "string",
@@ -24334,6 +24429,14 @@
             "$ref": "#/definitions/AgentFixLaunchSurface"
           }
         },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
         "budget_credits": {
           "title": "Budget credits",
           "type": "integer"
@@ -24353,6 +24456,9 @@
         "cost_margin_pct": {
           "title": "Cost margin pct",
           "type": "integer"
+        },
+        "agent_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
         }
       }
     },
@@ -24669,6 +24775,7 @@
         "linked_agent",
         "agent_editable",
         "diagnosis",
+        "rca_fix",
         "fit_warnings"
       ],
       "type": "object",
@@ -24713,6 +24820,12 @@
         },
         "diagnosis": {
           "$ref": "#/definitions/AgentFixIssueDiagnosis"
+        },
+        "rca_fix": {
+          "title": "Rca fix",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "fit_warnings": {
           "type": "array",
@@ -25107,6 +25220,14 @@
             ]
           }
         },
+        "locked_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
         "budget_credits": {
           "title": "Budget credits",
           "type": "integer"
@@ -25289,6 +25410,9 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "agent_constraints": {
+          "$ref": "#/definitions/AgentEpochConstraints"
         },
         "must_pass_summary": {
           "$ref": "#/definitions/AgentFixMustPassSummary"
@@ -31614,6 +31738,63 @@
           "type": "boolean"
         }
       }
+    },
+    "CaseReproduction": {
+      "required": [
+        "status",
+        "trials",
+        "passed",
+        "failed",
+        "errored"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "reproduced",
+            "not_reproduced",
+            "inconclusive",
+            "failed"
+          ]
+        },
+        "trials": {
+          "title": "Trials",
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer",
+          "minimum": 0
+        },
+        "errored": {
+          "title": "Errored",
+          "type": "integer",
+          "minimum": 0
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "completed_at": {
+          "title": "Completed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "Cleanup": {
       "required": [
@@ -38942,6 +39123,37 @@
       },
       "x-nullable": true
     },
+    "EvidenceErrorFeedPick": {
+      "required": [
+        "cluster_id",
+        "source_id"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "maxLength": 320,
+          "minLength": 1
+        },
+        "unit": {
+          "title": "Unit",
+          "type": "string",
+          "enum": [
+            "session",
+            "call",
+            "trace"
+          ],
+          "default": "trace"
+        }
+      }
+    },
     "EvidenceExpectedDrafts": {
       "description": "The unsaved changes the review saw (GET drafts); none means the suite is saved with the cases.",
       "required": [
@@ -39043,7 +39255,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "created_at": {
@@ -39277,7 +39491,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "project_id": {
@@ -39326,6 +39542,39 @@
           "title": "Production",
           "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
           "type": "boolean"
+        },
+        "picks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceErrorFeedPick"
+          }
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "scenario_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 2000,
+          "minItems": 1
+        },
+        "variations_per_case": {
+          "title": "Variations per case",
+          "type": "integer",
+          "default": 3,
+          "maximum": 5,
+          "minimum": 1
+        },
+        "reproduce": {
+          "title": "Reproduce",
+          "type": "boolean",
+          "default": true
         },
         "goal": {
           "title": "Goal",
@@ -39432,7 +39681,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "source_name": {
@@ -39530,7 +39781,9 @@
             "call",
             "trace",
             "transcript",
-            "dataset"
+            "dataset",
+            "error_feed",
+            "failing_case"
           ]
         },
         "source_name": {
@@ -39569,6 +39822,20 @@
           "title": "Drafting",
           "description": "True while a batch drafts or more wait for theirs.",
           "type": "boolean"
+        },
+        "reproducing": {
+          "title": "Reproducing",
+          "type": "boolean",
+          "default": false
+        },
+        "reproduce_trials": {
+          "title": "Reproduce trials",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0
+        },
+        "reproduce_progress": {
+          "$ref": "#/definitions/EvidenceReproduceProgress"
         },
         "goal": {
           "title": "Goal",
@@ -39954,6 +40221,49 @@
         }
       }
     },
+    "EvidenceReproduceProgress": {
+      "required": [
+        "total",
+        "done",
+        "reproduced",
+        "not_reproduced",
+        "inconclusive",
+        "failed"
+      ],
+      "type": "object",
+      "properties": {
+        "total": {
+          "title": "Total",
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "title": "Done",
+          "type": "integer",
+          "minimum": 0
+        },
+        "reproduced": {
+          "title": "Reproduced",
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_reproduced": {
+          "title": "Not reproduced",
+          "type": "integer",
+          "minimum": 0
+        },
+        "inconclusive": {
+          "title": "Inconclusive",
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "EvidenceReviewCase": {
       "required": [
         "id",
@@ -39986,6 +40296,26 @@
           "title": "Source ref",
           "description": "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
           "type": "string"
+        },
+        "source_unit": {
+          "title": "Source unit",
+          "type": "string"
+        },
+        "source_issue": {
+          "$ref": "#/definitions/EvidenceSourceIssue"
+        },
+        "source_run_id": {
+          "title": "Source run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "source_scenario_key": {
+          "title": "Source scenario key",
+          "type": "string"
+        },
+        "reproduction": {
+          "$ref": "#/definitions/CaseReproduction"
         },
         "name": {
           "title": "Name",
@@ -40025,7 +40355,6 @@
         },
         "reason": {
           "title": "Reason",
-          "description": "A rejected case's reason, as the person gave it.",
           "type": "string"
         },
         "scenario_name": {
@@ -40044,7 +40373,6 @@
         },
         "variant": {
           "title": "Variant",
-          "description": "0 for the source; 1 and 2 for generated variants.",
           "type": "integer",
           "minimum": 0
         },
@@ -40061,7 +40389,6 @@
           "x-nullable": true
         },
         "sources": {
-          "description": "Its own source, then the sources merged into it.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/EvidenceSourceRef"
@@ -40205,8 +40532,32 @@
         }
       }
     },
+    "EvidenceSourceIssue": {
+      "required": [
+        "cluster_id",
+        "project_id",
+        "title"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "x-nullable": true
+    },
     "EvidenceSourceRef": {
-      "description": "Its own source, then the sources merged into it.",
       "required": [
         "case_id",
         "source_id",
@@ -70191,6 +70542,134 @@
           "type": "string",
           "default": "",
           "maxLength": 500
+        },
+        "require_note_without_evidence": {
+          "title": "Require note without evidence",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "SkillsHubSkillAttachedAgent": {
+      "required": [
+        "agent_id",
+        "agent_name",
+        "agent_version_id",
+        "agent_version_number",
+        "source",
+        "observe_project",
+        "selector",
+        "selector_kind",
+        "label",
+        "resolved_version_id",
+        "resolved_version_number",
+        "display",
+        "attached_at"
+      ],
+      "type": "object",
+      "properties": {
+        "agent_id": {
+          "title": "Agent id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_name": {
+          "title": "Agent name",
+          "type": "string",
+          "minLength": 1
+        },
+        "agent_version_id": {
+          "title": "Agent version id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "agent_version_number": {
+          "title": "Agent version number",
+          "type": "integer"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "managed_by_environment": {
+          "title": "Managed by environment",
+          "type": "boolean",
+          "default": false
+        },
+        "observe_project": {
+          "required": [
+            "id",
+            "name"
+          ],
+          "type": "object",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "title": "Name",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "x-nullable": true
+        },
+        "selector": {
+          "$ref": "#/definitions/SkillsHubSkillAttachedAgentSelector"
+        },
+        "selector_kind": {
+          "title": "Selector kind",
+          "type": "string",
+          "enum": [
+            "label",
+            "version"
+          ]
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "resolved_version_id": {
+          "title": "Resolved version id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "resolved_version_number": {
+          "title": "Resolved version number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "display": {
+          "title": "Display",
+          "type": "string",
+          "minLength": 1
+        },
+        "attached_at": {
+          "title": "Attached at",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "SkillsHubSkillAttachedAgentSelector": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1
+        },
+        "version_id": {
+          "title": "Version id",
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -70300,6 +70779,11 @@
           "type": "integer",
           "readOnly": true,
           "x-nullable": true
+        },
+        "used_by": {
+          "title": "Used by",
+          "type": "integer",
+          "readOnly": true
         },
         "source": {
           "title": "Source",
@@ -70413,6 +70897,13 @@
         },
         "permissions": {
           "$ref": "#/definitions/SkillsHubSkillPermissions"
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkillsHubSkillAttachedAgent"
+          },
+          "readOnly": true
         }
       }
     },
@@ -70580,6 +71071,11 @@
           "type": "integer",
           "readOnly": true,
           "x-nullable": true
+        },
+        "used_by": {
+          "title": "Used by",
+          "type": "integer",
+          "readOnly": true
         }
       }
     },

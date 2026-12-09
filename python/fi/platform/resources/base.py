@@ -241,14 +241,14 @@ class SimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -3531,14 +3531,14 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_RESOLVE, path=path, query=query, body=body, model=models.SkillsHubManifest, options=options)
 
-    def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
+    def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, require_note_without_evidence: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
         """
 
         PUT /model-hub/skills/{skill_id}/labels/{label}/
         """
         path = {'skill_id': skill_id, 'label': label}
         query = {**(extra_query or {})}
-        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, **(extra_body or {})}
+        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return self._t.call(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
 
     def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:
@@ -3933,14 +3933,14 @@ class AsyncSimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     async def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -7223,14 +7223,14 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_RESOLVE, path=path, query=query, body=body, model=models.SkillsHubManifest, options=options)
 
-    async def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
+    async def set_label(self, skill_id: str, label: str, *, version: int, expected_release_revision: int | None | NotGiven = NOT_GIVEN, expected_version: int | None | NotGiven = NOT_GIVEN, expected_digest: str | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, require_note_without_evidence: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLabelOut:
         """
 
         PUT /model-hub/skills/{skill_id}/labels/{label}/
         """
         path = {'skill_id': skill_id, 'label': label}
         query = {**(extra_query or {})}
-        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, **(extra_body or {})}
+        body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
 
     async def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:

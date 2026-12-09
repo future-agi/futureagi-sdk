@@ -1869,7 +1869,7 @@ const result = await client.simulation.environments.evidenceImports.create("your
 client.simulation.environments.evidence_imports.create(
     id: str,
     *,
-    source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset'],
+    source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'],
     project_id: str | None | NotGiven = NOT_GIVEN,
     ids: list[str] | None | NotGiven = NOT_GIVEN,
     selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -1878,6 +1878,11 @@ client.simulation.environments.evidence_imports.create(
     columns: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     transcripts: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     production: bool | None | NotGiven = NOT_GIVEN,
+    picks: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    run_id: str | None | NotGiven = NOT_GIVEN,
+    scenario_keys: list[str] | None | NotGiven = NOT_GIVEN,
+    variations_per_case: int | None | NotGiven = NOT_GIVEN,
+    reproduce: bool | None | NotGiven = NOT_GIVEN,
     goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN,
     starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN,
     suite: str | None | NotGiven = NOT_GIVEN,
@@ -1892,7 +1897,7 @@ client.simulation.environments.evidence_imports.create(
 client.simulation.environments.evidenceImports.create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport>
 
 export interface SimulationEnvironmentsEvidenceImportsCreateParams {
-  source_kind: "session" | "call" | "trace" | "transcript" | "dataset";
+  source_kind: "session" | "call" | "trace" | "transcript" | "dataset" | "error_feed" | "failing_case";
   project_id?: string | null;
   ids?: Array<string> | null;
   selection?: Record<string, unknown> | null;
@@ -1901,6 +1906,11 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   columns?: Record<string, unknown> | null;
   transcripts?: Array<Record<string, unknown>> | null;
   production?: boolean | null;
+  picks?: Array<Record<string, unknown>> | null;
+  run_id?: string | null;
+  scenario_keys?: Array<string> | null;
+  variations_per_case?: number | null;
+  reproduce?: boolean | null;
   goal?: "reproduce" | "preserve" | "variants" | null;
   starting_data?: "synthetic" | "conversation" | "blocked" | null;
   suite?: string | null;
@@ -1915,7 +1925,7 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="source_kind" type="string" required enum={["session", "call", "trace", "transcript", "dataset"]} />
+<ParamField body="source_kind" type="string" required enum={["session", "call", "trace", "transcript", "dataset", "error_feed", "failing_case"]} />
 <ParamField body="project_id" type="string" optional />
 <ParamField body="ids" type="string[]" optional />
 <ParamField body="selection" type="object" optional />
@@ -1924,6 +1934,11 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
 <ParamField body="columns" type="object" optional />
 <ParamField body="transcripts" type="object[]" optional />
 <ParamField body="production" type="boolean" optional />
+<ParamField body="picks" type="object[]" optional />
+<ParamField body="run_id" type="string" optional />
+<ParamField body="scenario_keys" type="string[]" optional />
+<ParamField body="variations_per_case" type="integer" optional />
+<ParamField body="reproduce" type="boolean" optional />
 <ParamField body="goal" type="string" optional enum={["reproduce", "preserve", "variants"]} />
 <ParamField body="starting_data" type="string" optional enum={["synthetic", "conversation", "blocked"]} />
 <ParamField body="suite" type="string" optional />

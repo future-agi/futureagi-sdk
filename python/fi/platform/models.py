@@ -177,8 +177,26 @@ class AgentDefinitionResponse(_Model):
     livekit_max_concurrency: Optional[Any] = Field(default=None)
 
 
+class AgentEpochConstraints(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['budget_credits', 'cost_margin_pct', 'locked_paths', 'reply_latency_margin_pct', 'surfaces'])
+    surfaces: Optional[List[Optional[str]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
+    model: Optional[AgentEpochModelConstraint] = Field(default=None)
+    budget_credits: Optional[int] = Field(default=None)
+    max_minutes: Optional[int] = Field(default=None)
+    cost_margin_pct: Optional[int] = Field(default=None)
+    reply_latency_margin_pct: Optional[int] = Field(default=None)
+
+
+class AgentEpochModelConstraint(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['approved', 'mode'])
+    mode: Optional[str] = Field(default=None)  # one of: locked, approved
+    approved: Optional[List[Optional[str]]] = Field(default=None)
+
+
 class AgentFixAgent(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'name', 'version_id'])
+    id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)
     version_id: Optional[str] = Field(default=None)
@@ -388,11 +406,13 @@ class AgentFixIssueBaseline(_Model):
 class AgentFixIssueDefaults(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['budget_credits', 'budget_credits_max', 'cost_margin_pct', 'max_minutes_max', 'reply_latency_margin_pct', 'surfaces'])
     surfaces: Optional[List[Optional[AgentFixLaunchSurface]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
     budget_credits: Optional[int] = Field(default=None)
     budget_credits_max: Optional[int] = Field(default=None)
     max_minutes_max: Optional[int] = Field(default=None)
     reply_latency_margin_pct: Optional[int] = Field(default=None)
     cost_margin_pct: Optional[int] = Field(default=None)
+    agent_constraints: Optional[AgentEpochConstraints] = Field(default=None)
 
 
 class AgentFixIssueDiagnosis(_Model):
@@ -477,6 +497,7 @@ class AgentFixIssuePlan(_Model):
     linked_agent: Optional[AgentFixIssueLinkedAgent] = Field(default=None)
     agent_editable: Optional[bool] = Field(default=None)
     diagnosis: Optional[AgentFixIssueDiagnosis] = Field(default=None)
+    rca_fix: Optional[str] = Field(default=None)
     fit_warnings: Optional[List[Optional[AgentFixIssueFitWarning]]] = Field(default=None)
 
 
@@ -525,6 +546,7 @@ class AgentFixLaunchBlocked(_Model):
 class AgentFixLaunchDefaults(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_calls_unmeasured', 'agent_cost_metered', 'allowed_models', 'budget_credits', 'cost_margin_pct', 'max_minutes', 'reply_latency_margin_pct', 'surfaces'])
     surfaces: Optional[List[Optional[str]]] = Field(default=None)
+    locked_paths: Optional[List[Optional[str]]] = Field(default=None)
     budget_credits: Optional[int] = Field(default=None)
     max_minutes: Optional[int] = Field(default=None)
     allowed_models: Optional[List[Optional[str]]] = Field(default=None)
@@ -568,6 +590,7 @@ class AgentFixLaunchOptions(_Model):
     ship: Optional[AgentFixShipReadiness] = Field(default=None)
     held_back_from: Optional[str] = Field(default=None)  # one of: locked_version, sample
     locked_version_label: Optional[str] = Field(default=None)
+    agent_constraints: Optional[AgentEpochConstraints] = Field(default=None)
     must_pass_summary: Optional[AgentFixMustPassSummary] = Field(default=None)
 
 
@@ -1375,6 +1398,17 @@ class CaptureCoverage(_Model):
     source_summary_present: Optional[bool] = Field(default=None)
     request_count: Optional[int] = Field(default=None)
     coverage_unknown: Optional[bool] = Field(default=None)
+
+
+class CaseReproduction(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['errored', 'failed', 'passed', 'status', 'trials'])
+    status: Optional[str] = Field(default=None)  # one of: pending, running, reproduced, not_reproduced, inconclusive, failed
+    trials: Optional[int] = Field(default=None)
+    passed: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+    errored: Optional[int] = Field(default=None)
+    run_id: Optional[str] = Field(default=None)
+    completed_at: Optional[str] = Field(default=None)
 
 
 class Cleanup(_Model):
@@ -2317,7 +2351,7 @@ class EvidenceImport(_Model):
     project_id: Optional[str] = Field(default=None)
     dataset_id: Optional[str] = Field(default=None)
     agent_version_id: Optional[str] = Field(default=None)
-    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset
+    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset, error_feed, failing_case
     created_at: Optional[str] = Field(default=None)
     simulated: Optional[bool] = Field(default=None)
     production: Optional[bool] = Field(default=None)
@@ -2361,7 +2395,7 @@ class EvidenceImportCase(_Model):
 class EvidenceImportListItem(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['added_count', 'can_discard', 'case_count', 'created_at', 'drafted_count', 'id', 'queued_count', 'source_available', 'source_kind', 'status'])
     id: Optional[str] = Field(default=None)
-    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset
+    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset, error_feed, failing_case
     source_name: Optional[str] = Field(default=None)
     source_available: Optional[bool] = Field(default=None)
     case_count: Optional[int] = Field(default=None)
@@ -2376,7 +2410,7 @@ class EvidenceImportListItem(_Model):
 class EvidenceImportReview(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['cases', 'created_at', 'drafting', 'goal', 'id', 'production', 'simulated', 'source_kind', 'starting_data', 'suite', 'tags'])
     id: Optional[str] = Field(default=None)
-    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset
+    source_kind: Optional[str] = Field(default=None)  # one of: session, call, trace, transcript, dataset, error_feed, failing_case
     source_name: Optional[str] = Field(default=None)
     project_id: Optional[str] = Field(default=None)
     dataset_id: Optional[str] = Field(default=None)
@@ -2384,6 +2418,9 @@ class EvidenceImportReview(_Model):
     production: Optional[bool] = Field(default=None)
     simulated: Optional[bool] = Field(default=None)
     drafting: Optional[bool] = Field(default=None)
+    reproducing: Optional[bool] = Field(default=None)
+    reproduce_trials: Optional[int] = Field(default=None)
+    reproduce_progress: Optional[EvidenceReproduceProgress] = Field(default=None)
     goal: Optional[str] = Field(default=None)  # one of: reproduce, preserve, variants
     starting_data: Optional[str] = Field(default=None)  # one of: synthetic, conversation, blocked
     suite: Optional[str] = Field(default=None)
@@ -2463,11 +2500,26 @@ class EvidenceRedactionFinding(_Model):
     replacement: Optional[str] = Field(default=None)
 
 
+class EvidenceReproduceProgress(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['done', 'failed', 'inconclusive', 'not_reproduced', 'reproduced', 'total'])
+    total: Optional[int] = Field(default=None)
+    done: Optional[int] = Field(default=None)
+    reproduced: Optional[int] = Field(default=None)
+    not_reproduced: Optional[int] = Field(default=None)
+    inconclusive: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+
+
 class EvidenceReviewCase(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'name', 'reason', 'reason_code', 'scenario_name', 'shows', 'source_id', 'source_ref', 'sources', 'status', 'variant'])
     id: Optional[str] = Field(default=None)
     source_id: Optional[str] = Field(default=None)
     source_ref: Optional[str] = Field(default=None)
+    source_unit: Optional[str] = Field(default=None)
+    source_issue: Optional[EvidenceSourceIssue] = Field(default=None)
+    source_run_id: Optional[str] = Field(default=None)
+    source_scenario_key: Optional[str] = Field(default=None)
+    reproduction: Optional[CaseReproduction] = Field(default=None)
     name: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
     reason_code: Optional[str] = Field(default=None)  # one of: , no_starting_state, not_drafted, builder_changed_environment, drafting_failed, timed_out, unreadable_draft, no_version
@@ -2478,6 +2530,13 @@ class EvidenceReviewCase(_Model):
     variant_of: Optional[str] = Field(default=None)
     merged_into: Optional[str] = Field(default=None)
     sources: Optional[List[Optional[EvidenceSourceRef]]] = Field(default=None)
+
+
+class EvidenceSourceIssue(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['cluster_id', 'project_id', 'title'])
+    cluster_id: Optional[str] = Field(default=None)
+    project_id: Optional[str] = Field(default=None)
+    title: Optional[str] = Field(default=None)
 
 
 class EvidenceSourceRef(_Model):
@@ -6883,6 +6942,29 @@ class SkillsHubRequested(_Model):
     version: Optional[int] = Field(default=None)
 
 
+class SkillsHubSkillAttachedAgent(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_id', 'agent_name', 'agent_version_id', 'agent_version_number', 'attached_at', 'display', 'selector_kind'])
+    agent_id: Optional[str] = Field(default=None)
+    agent_name: Optional[str] = Field(default=None)
+    agent_version_id: Optional[str] = Field(default=None)
+    agent_version_number: Optional[int] = Field(default=None)
+    source: Optional[str] = Field(default=None)
+    managed_by_environment: Optional[bool] = Field(default=None)
+    observe_project: Optional[Dict[str, Any]] = Field(default=None)
+    selector: Optional[SkillsHubSkillAttachedAgentSelector] = Field(default=None)
+    selector_kind: Optional[str] = Field(default=None)  # one of: label, version
+    label: Optional[str] = Field(default=None)
+    resolved_version_id: Optional[str] = Field(default=None)
+    resolved_version_number: Optional[int] = Field(default=None)
+    display: Optional[str] = Field(default=None)
+    attached_at: Optional[str] = Field(default=None)
+
+
+class SkillsHubSkillAttachedAgentSelector(_Model):
+    label: Optional[str] = Field(default=None)
+    version_id: Optional[str] = Field(default=None)
+
+
 class SkillsHubSkillDetail(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'description', 'id', 'labels', 'name', 'protected_label_names', 'release_revision', 'source', 'tags', 'updated_at'])
     release_revision: Optional[int] = Field(default=None)
@@ -6899,11 +6981,13 @@ class SkillsHubSkillDetail(_Model):
     created_at: Optional[str] = Field(default=None)
     fetches_7d: Optional[int] = Field(default=None)
     file_count: Optional[int] = Field(default=None)
+    used_by: Optional[int] = Field(default=None)
     source: Optional[Any] = Field(default=None)
     created_by: Optional[Dict[str, Any]] = Field(default=None)
     latest: Optional[Dict[str, Any]] = Field(default=None)
     drafts: Optional[List[Optional[SkillsHubDraftSummary]]] = Field(default=None)
     permissions: Optional[SkillsHubSkillPermissions] = Field(default=None)
+    agents: Optional[List[Optional[SkillsHubSkillAttachedAgent]]] = Field(default=None)
 
 
 class SkillsHubSkillPermissions(_Model):
@@ -6929,6 +7013,7 @@ class SkillsHubSkillSummary(_Model):
     created_at: Optional[str] = Field(default=None)
     fetches_7d: Optional[int] = Field(default=None)
     file_count: Optional[int] = Field(default=None)
+    used_by: Optional[int] = Field(default=None)
 
 
 class SpanListColumnConfig(_Model):
@@ -7706,6 +7791,8 @@ AgentDefinitionDetailResponse.model_rebuild()
 AgentDefinitionEditResponse.model_rebuild()
 AgentDefinitionListResponse.model_rebuild()
 AgentDefinitionResponse.model_rebuild()
+AgentEpochConstraints.model_rebuild()
+AgentEpochModelConstraint.model_rebuild()
 AgentFixAgent.model_rebuild()
 AgentFixAttemptTier.model_rebuild()
 AgentFixAttemptVerdict.model_rebuild()
@@ -7809,6 +7896,7 @@ CallWorkerStep.model_rebuild()
 CallWorkerTurn.model_rebuild()
 CallWorkersResponse.model_rebuild()
 CaptureCoverage.model_rebuild()
+CaseReproduction.model_rebuild()
 Cleanup.model_rebuild()
 Column.model_rebuild()
 CostBreakdown.model_rebuild()
@@ -7906,7 +7994,9 @@ EvidencePart.model_rebuild()
 EvidenceProgress.model_rebuild()
 EvidenceRedaction.model_rebuild()
 EvidenceRedactionFinding.model_rebuild()
+EvidenceReproduceProgress.model_rebuild()
 EvidenceReviewCase.model_rebuild()
+EvidenceSourceIssue.model_rebuild()
 EvidenceSourceRef.model_rebuild()
 EvidenceToolCall.model_rebuild()
 EvidenceToolCalls.model_rebuild()
@@ -8324,6 +8414,8 @@ SkillsHubManifest.model_rebuild()
 SkillsHubManifestFile.model_rebuild()
 SkillsHubPushResult.model_rebuild()
 SkillsHubRequested.model_rebuild()
+SkillsHubSkillAttachedAgent.model_rebuild()
+SkillsHubSkillAttachedAgentSelector.model_rebuild()
 SkillsHubSkillDetail.model_rebuild()
 SkillsHubSkillPermissions.model_rebuild()
 SkillsHubSkillSummary.model_rebuild()
@@ -8401,6 +8493,8 @@ __all__ = [
     'AgentDefinitionEditResponse',
     'AgentDefinitionListResponse',
     'AgentDefinitionResponse',
+    'AgentEpochConstraints',
+    'AgentEpochModelConstraint',
     'AgentFixAgent',
     'AgentFixAttemptTier',
     'AgentFixAttemptVerdict',
@@ -8504,6 +8598,7 @@ __all__ = [
     'CallWorkerTurn',
     'CallWorkersResponse',
     'CaptureCoverage',
+    'CaseReproduction',
     'Cleanup',
     'Column',
     'CostBreakdown',
@@ -8601,7 +8696,9 @@ __all__ = [
     'EvidenceProgress',
     'EvidenceRedaction',
     'EvidenceRedactionFinding',
+    'EvidenceReproduceProgress',
     'EvidenceReviewCase',
+    'EvidenceSourceIssue',
     'EvidenceSourceRef',
     'EvidenceToolCall',
     'EvidenceToolCalls',
@@ -9019,6 +9116,8 @@ __all__ = [
     'SkillsHubManifestFile',
     'SkillsHubPushResult',
     'SkillsHubRequested',
+    'SkillsHubSkillAttachedAgent',
+    'SkillsHubSkillAttachedAgentSelector',
     'SkillsHubSkillDetail',
     'SkillsHubSkillPermissions',
     'SkillsHubSkillSummary',
