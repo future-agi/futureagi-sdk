@@ -2274,6 +2274,7 @@ class DesignReview(_Model):
     brief: Optional[DesignBrief] = Field(default=None)
     actors: Optional[List[Optional[DesignActor]]] = Field(default=None)
     unsupported: Optional[List[Optional[DesignUnsupported]]] = Field(default=None)
+    untestable_rules: Optional[List[Optional[DesignUntestableRule]]] = Field(default=None)
     edits: Optional[List[Optional[DesignEdit]]] = Field(default=None)
     revision: Optional[str] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
@@ -2330,6 +2331,14 @@ class DesignUnsupported(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['reaches', 'removed', 'tool'])
     tool: Optional[str] = Field(default=None)
     reaches: Optional[List[Optional[str]]] = Field(default=None)
+    removed: Optional[bool] = Field(default=None)
+
+
+class DesignUntestableRule(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['reason', 'text'])
+    id: Optional[str] = Field(default=None)
+    text: Optional[str] = Field(default=None)
+    reason: Optional[str] = Field(default=None)
     removed: Optional[bool] = Field(default=None)
 
 
@@ -4110,6 +4119,9 @@ class HarnessDraftItem(_Model):
     created_at: Optional[str] = Field(default=None)
     created_by: Optional[HarnessVersionPerson] = Field(default=None)
     origin: Optional[str] = Field(default=None)
+    source_kind: Optional[str] = Field(default=None)  # one of: bundle, platform
+    bundle_digest: Optional[str] = Field(default=None)
+    built_at: Optional[str] = Field(default=None)
     summary: Optional[str] = Field(default=None)
     hash: Optional[str] = Field(default=None)
     parent_id: Optional[str] = Field(default=None)
@@ -4329,6 +4341,7 @@ class HarnessEnvironmentContract(_Model):
     real_use_case_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
     hard_constraints: Optional[List[Optional[str]]] = Field(default=None)
     hard_constraint_details: Optional[List[Optional[HarnessEnvironmentContractItem]]] = Field(default=None)
+    untestable_rules: Optional[List[Optional[DesignUntestableRule]]] = Field(default=None)
     runtime: Optional[Any] = Field(default=None)
     dependencies: Optional[List[Optional[Any]]] = Field(default=None)
     runtime_dependencies: Optional[List[Optional[Any]]] = Field(default=None)
@@ -5458,6 +5471,9 @@ class HarnessVersion(_Model):
     created_at: Optional[str] = Field(default=None)
     created_by: Optional[HarnessVersionPerson] = Field(default=None)
     origin: Optional[str] = Field(default=None)
+    source_kind: Optional[str] = Field(default=None)  # one of: bundle, platform
+    bundle_digest: Optional[str] = Field(default=None)
+    built_at: Optional[str] = Field(default=None)
     summary: Optional[str] = Field(default=None)
     hash: Optional[str] = Field(default=None)
     parent_id: Optional[str] = Field(default=None)
@@ -6704,7 +6720,7 @@ class RunEnvironmentRef(_Model):
 
 
 class RunExecution(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['connected_calls', 'id', 'name', 'ordinal', 'run_test_id', 'status'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['connected_calls', 'id', 'name', 'run_test_id', 'status'])
     id: Optional[str] = Field(default=None)
     run_test_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -6759,6 +6775,7 @@ class RunFixRun(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'label'])
     id: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
+    source_execution_id: Optional[str] = Field(default=None)
 
 
 class RunGroup(_Model):
@@ -8650,6 +8667,7 @@ DesignTable.model_rebuild()
 DesignTool.model_rebuild()
 DesignToolArg.model_rebuild()
 DesignUnsupported.model_rebuild()
+DesignUntestableRule.model_rebuild()
 DesignUseCase.model_rebuild()
 Distributions.model_rebuild()
 EnvironmentVersionRef.model_rebuild()
@@ -9423,6 +9441,7 @@ __all__ = [
     'DesignTool',
     'DesignToolArg',
     'DesignUnsupported',
+    'DesignUntestableRule',
     'DesignUseCase',
     'Distributions',
     'EnvironmentVersionRef',

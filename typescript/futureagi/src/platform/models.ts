@@ -2099,6 +2099,7 @@ export interface DesignReview {
   brief?: DesignBrief | null;
   actors?: Array<DesignActor | null> | null;
   unsupported?: Array<DesignUnsupported | null> | null;
+  untestable_rules?: Array<DesignUntestableRule | null> | null;
   edits?: Array<DesignEdit | null> | null;
   revision?: string | null;
   created_at?: string | null;
@@ -2150,6 +2151,13 @@ export interface DesignToolArg {
 export interface DesignUnsupported {
   tool?: string | null;
   reaches?: Array<string | null> | null;
+  removed?: boolean | null;
+}
+
+export interface DesignUntestableRule {
+  id?: string | null;
+  text?: string | null;
+  reason?: string | null;
   removed?: boolean | null;
 }
 
@@ -3779,6 +3787,9 @@ export interface HarnessDraftItem {
   created_at?: string | null;
   created_by?: HarnessVersionPerson | null;
   origin?: string | null;
+  source_kind?: string | null; // one of: bundle, platform
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary?: string | null;
   hash?: string | null;
   parent_id?: string | null;
@@ -3980,6 +3991,7 @@ export interface HarnessEnvironmentContract {
   real_use_case_details?: Array<HarnessEnvironmentContractItem | null> | null;
   hard_constraints?: Array<string | null> | null;
   hard_constraint_details?: Array<HarnessEnvironmentContractItem | null> | null;
+  untestable_rules?: Array<DesignUntestableRule | null> | null;
   runtime?: unknown | null;
   dependencies?: Array<unknown | null> | null;
   runtime_dependencies?: Array<unknown | null> | null;
@@ -5010,6 +5022,9 @@ export interface HarnessVersion {
   created_at?: string | null;
   created_by?: HarnessVersionPerson | null;
   origin?: string | null;
+  source_kind?: string | null; // one of: bundle, platform
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary?: string | null;
   hash?: string | null;
   parent_id?: string | null;
@@ -6198,6 +6213,7 @@ export interface RunFacets {
 export interface RunFixRun {
   id?: string | null;
   label?: string | null;
+  source_execution_id?: string | null;
 }
 
 export interface RunGroup {
