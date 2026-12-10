@@ -14,7 +14,6 @@ def fixture():
         MANIFEST: json.dumps(old),
         'python/pyproject.toml': '[tool.poetry]\nname = "futureagi"\nversion = "0.6.14"\n',
         'python/fi/__init__.py': '__version__ = "0.6.14"  # x-release-please-version\nfrom pkgutil import extend_path\n',
-        'python/CHANGELOG.md': None,
         'typescript/futureagi/package.json': json.dumps({'name': '@future-agi/sdk', 'version': '0.1.2', 'scripts': {'build': 'tsc'}}),
         'typescript/futureagi/package-lock.json': json.dumps({
             'name': '@future-agi/sdk', 'version': '0.1.2', 'lockfileVersion': 3,
@@ -24,7 +23,6 @@ def fixture():
             },
         }),
         'typescript/futureagi/src/telemetry/version.ts': 'export const SDK_VERSION = "0.1.2"; // x-release-please-version\n',
-        'typescript/futureagi/CHANGELOG.md': None,
     }
     after = {key: (value.replace('0.6.14', '0.7.0').replace('0.1.2', '0.2.0') if value else '# Changelog\n\nNew version.') for key, value in before.items()}
     after[MANIFEST] = json.dumps(new)
@@ -136,9 +134,19 @@ class VersionDiffTests(unittest.TestCase):
 
     def test_rejects_file_deletion(self):
         before, after = fixture()
-        after['python/CHANGELOG.md'] = None
+        after['python/pyproject.toml'] = None
         with self.assertRaises(GuardError):
             validate_version_changes(before, after)
+
+    def test_rejects_changelog_in_version_pr(self):
+        for path in ('python/CHANGELOG.md', 'typescript/futureagi/CHANGELOG.md', 'CHANGELOG.md'):
+            for added in (False, True):
+                with self.subTest(path=path, added=added):
+                    before, after = fixture()
+                    before[path] = None if added else '# Changelog\n'
+                    after[path] = '# Changelog\n\nNew version.'
+                    with self.assertRaisesRegex(GuardError, 'CHANGELOG'):
+                        validate_version_changes(before, after)
 
     def test_rejects_new_manifest_package(self):
         before, after = fixture()
@@ -334,6 +342,20 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(github.approve(1, 'futureagi-release-bot[bot]'), 'head')
         self.assertEqual(github.posts[0][1]['commit_id'], 'head')
         self.assertEqual(github.posts[0][1]['event'], 'APPROVE')
+
+    def test_never_approves_a_version_pr_that_writes_a_changelog(self):
+        github = FakeGitHub()
+        # A python-only bump keeps the diff under the size limit, so the
+        # refusal comes from the CHANGELOG rule rather than truncation.
+        for path in PACKAGES['typescript/futureagi']:
+            del github.before[path]; del github.after[path]
+        github.after[MANIFEST] = json.dumps({'python': '0.7.0', 'typescript/futureagi': '0.1.2'})
+        github.before['python/CHANGELOG.md'] = '# Changelog\n'
+        github.after['python/CHANGELOG.md'] = '# Changelog\n\nNew version.'
+        github.pr['changed_files'] = len(github.after)
+        with self.assertRaisesRegex(GuardError, 'CHANGELOG'):
+            github.approve(1, 'futureagi-release-bot[bot]')
+        self.assertEqual(github.posts, [])
 
     def test_existing_approval_is_not_duplicated(self):
         github = FakeGitHub(); github.already_approved = True
