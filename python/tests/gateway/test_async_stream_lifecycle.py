@@ -11,7 +11,7 @@ import respx
 from pydantic import ValidationError
 
 from fi.gateway import APIConnectionError, AsyncGateway, Gateway
-from fi.gateway._base_client import AsyncBaseClient
+from fi.gateway._base_client import AsyncBaseClient, SyncBaseClient
 from fi.gateway._exceptions import StreamError
 from fi.gateway.callbacks.base import CallbackHandler
 from fi.gateway.types.completion import Completion
@@ -171,6 +171,26 @@ def test_async_responses_json_body_failure_is_reported_as_an_error():
                     await stream.__anext__()
         assert sess.request_count == 0
         assert seen.events == ["request_start", "stream_start", "error:ValidationError"]
+
+    asyncio.run(scenario())
+
+
+@respx.mock
+def test_async_responses_json_body_that_cannot_be_decoded_is_reported_as_an_error():
+    respx.post(f"{BASE}/v1/responses").mock(
+        return_value=httpx.Response(200, content=b"{not json", headers={"content-type": "application/json"})
+    )
+
+    async def scenario():
+        seen = _StreamSeen()
+        async with AsyncGateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+            async with gw.session(name="s") as sess:
+                stream = await gw.responses.create(model="m", input="q", stream=True)
+                with pytest.raises(json.JSONDecodeError):
+                    await stream.__anext__()
+                await stream.aclose()  # already closed by the failure: no second report
+        assert sess.request_count == 0
+        assert seen.events == ["request_start", "stream_start", "error:JSONDecodeError"]
 
     asyncio.run(scenario())
 
@@ -399,5 +419,173 @@ def test_async_stream_error_event_mid_stream_is_one_error_and_counts_zero():
                 await stream.aclose()
                 assert sess.request_count == 0
                 assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+
+    asyncio.run(scenario())
+
+
+class _FailingBody(httpx.SyncByteStream):
+    """Sends its first bytes (if any), then raises `error` while the stream is open."""
+
+    def __init__(self, first: bytes, error: BaseException) -> None:
+        self._first = first
+        self._error = error
+        self.closed = False
+
+    def __iter__(self):
+        if self._first:
+            yield self._first
+        raise self._error
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _AsyncFailingBody(httpx.AsyncByteStream):
+    """Async `_FailingBody`."""
+
+    def __init__(self, first: bytes, error: BaseException) -> None:
+        self._first = first
+        self._error = error
+        self.closed = False
+
+    async def __aiter__(self):
+        if self._first:
+            yield self._first
+        raise self._error
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _serve_sync(monkeypatch, response: httpx.Response) -> None:
+    def stream_request(self, options, agentcc_params=None):
+        return response
+
+    monkeypatch.setattr(SyncBaseClient, "_stream_request", stream_request)
+
+
+def _serve_async(monkeypatch, response: httpx.Response) -> None:
+    async def stream_request(self, options, agentcc_params=None):
+        return response
+
+    monkeypatch.setattr(AsyncBaseClient, "_stream_request", stream_request)
+
+
+def test_sync_stream_interrupted_during_iteration_is_an_error_and_counts_zero(monkeypatch):
+    body = _FailingBody(_sse(_chunk("a"), done=False), KeyboardInterrupt())
+    response = httpx.Response(200, headers=SSE_HEADERS, stream=body)
+    _serve_sync(monkeypatch, response)
+    seen = _StreamSeen()
+    got: list = []
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+        with gw.session(name="s") as sess:
+            stream = gw.chat.completions.create(model="m", messages=MSG, stream=True)
+            with pytest.raises(KeyboardInterrupt):  # propagated, not swallowed
+                for chunk in stream:
+                    got.append(chunk)
+            stream.close()  # already closed by the interrupt: no second report
+
+    assert len(got) == 1
+    assert (sess.request_count, sess.total_cost) == (0, 0)
+    assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+    assert body.closed and response.is_closed
+
+
+def test_sync_cache_hit_interrupted_during_read_is_an_error_and_counts_zero(monkeypatch):
+    body = _FailingBody(b"", KeyboardInterrupt())
+    response = httpx.Response(200, headers={"content-type": "application/json", "x-agentcc-cost": "0.5"}, stream=body)
+    _serve_sync(monkeypatch, response)
+    seen = _StreamSeen()
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+        with gw.session(name="s") as sess:
+            with pytest.raises(KeyboardInterrupt):  # propagated, not swallowed
+                gw.chat.completions.create(model="m", messages=MSG, stream=True)
+
+    assert (sess.request_count, sess.total_cost) == (0, 0)
+    assert seen.events == ["request_start", "error:StreamError"]
+    assert body.closed and response.is_closed
+
+
+# An error in the body after `response.completed` has been handed out is still raised to the
+# caller, but the request is finished: it is counted and `on_error` does not fire.
+
+
+def test_sync_responses_transport_error_after_completed_event_counts_once(monkeypatch):
+    body = _FailingBody(_sse(*_RESPONSES_EVENTS, done=False), httpx.ReadError("connection reset"))
+    response = httpx.Response(200, headers=RESPONSES_HEADERS, stream=body)
+    _serve_sync(monkeypatch, response)
+    seen = _StreamSeen()
+    types: list = []
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+        with gw.session(name="s") as sess:
+            stream = gw.responses.create(model="m", input="q", stream=True)
+            with pytest.raises(StreamError, match="Stream interrupted"):
+                for event in stream:
+                    types.append(event.type)
+            stream.close()
+
+    assert types == ["response.output_text.delta", "response.completed"]
+    assert sess.request_count == 1
+    assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "stream_end:2", "request_end:200:0.1"]
+    assert body.closed and response.is_closed
+
+
+def test_async_responses_transport_error_after_completed_event_counts_once(monkeypatch):
+    body = _AsyncFailingBody(_sse(*_RESPONSES_EVENTS, done=False), httpx.ReadError("connection reset"))
+    response = httpx.Response(200, headers=RESPONSES_HEADERS, stream=body)
+    _serve_async(monkeypatch, response)
+
+    async def scenario():
+        seen = _StreamSeen()
+        types: list = []
+        async with AsyncGateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+            async with gw.session(name="s") as sess:
+                stream = await gw.responses.create(model="m", input="q", stream=True)
+                with pytest.raises(StreamError, match="Stream interrupted"):
+                    async for event in stream:
+                        types.append(event.type)
+                await stream.aclose()
+                assert types == ["response.output_text.delta", "response.completed"]
+                assert sess.request_count == 1
+                assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "stream_end:2", "request_end:200:0.1"]
+                assert body.closed and response.is_closed
+
+    asyncio.run(scenario())
+
+
+_ERROR_AFTER_COMPLETED = _sse(*_RESPONSES_EVENTS, {"error": {"message": "boom", "type": "server_error"}}, done=False)
+
+
+@respx.mock
+def test_sync_responses_error_event_after_completed_event_counts_once():
+    respx.post(f"{BASE}/v1/responses").mock(return_value=httpx.Response(200, content=_ERROR_AFTER_COMPLETED, headers=RESPONSES_HEADERS))
+    seen = _StreamSeen()
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+        with gw.session(name="s") as sess:
+            stream = gw.responses.create(model="m", input="q", stream=True)
+            with pytest.raises(StreamError, match="Stream error"):
+                for _ in stream:
+                    pass
+            stream.close()
+
+    assert sess.request_count == 1
+    assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "stream_end:2", "request_end:200:0.1"]
+
+
+@respx.mock
+def test_async_responses_error_event_after_completed_event_counts_once():
+    respx.post(f"{BASE}/v1/responses").mock(return_value=httpx.Response(200, content=_ERROR_AFTER_COMPLETED, headers=RESPONSES_HEADERS))
+
+    async def scenario():
+        seen = _StreamSeen()
+        async with AsyncGateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+            async with gw.session(name="s") as sess:
+                stream = await gw.responses.create(model="m", input="q", stream=True)
+                with pytest.raises(StreamError, match="Stream error"):
+                    async for _ in stream:
+                        pass
+                await stream.aclose()
+                assert sess.request_count == 1
+                assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "stream_end:2", "request_end:200:0.1"]
 
     asyncio.run(scenario())

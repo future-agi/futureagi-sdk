@@ -207,7 +207,8 @@ class Stream:
 
     `on_chunk` is called with every event; `on_finish` once, when the stream closes. It gets no
     error only when the stream was read to its end (or, for the Responses API, past its
-    `response.completed` event); a failed stream passes its error, and one
+    `response.completed` event: an error in the body after that event is still raised to the
+    caller, but the request counts as finished); a failed stream passes its error, and one
     closed before its end (closed early, a loop that stopped, cancellation, KeyboardInterrupt)
     passes a `StreamError`, so it is not reported as a finished request. The client uses them
     for callbacks and session accounting; `usage` and `chunk_count` are what was seen by then.
@@ -240,8 +241,10 @@ class Stream:
             self._is_cache_hit = True
             try:
                 body = _json.loads(response.read())
-            except Exception as e:
-                self._error = e
+            except BaseException as e:
+                # An interrupt (KeyboardInterrupt) during the read is reported like a stream
+                # closed before its end, and still propagates.
+                self._error = e if isinstance(e, Exception) else StreamError("Stream closed before it finished")
                 # A cleanup failure must not mask the read or decode error.
                 with contextlib.suppress(Exception):
                     self.close()
@@ -305,11 +308,16 @@ class Stream:
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
         except StreamError as e:
-            self._error = e
+            # After `response.completed` the request is finished: a later error is still raised
+            # to the caller but is not reported as a failed request.
+            if not self._completed:
+                self._error = e
             raise
         except Exception as e:
-            self._error = StreamError(f"Stream interrupted: {e}")
-            raise self._error from e
+            error = StreamError(f"Stream interrupted: {e}")
+            if not self._completed:
+                self._error = error
+            raise error from e
         finally:
             # Normal completion, an error, or the caller stopping early: the connection goes
             # back to the pool either way.
@@ -473,11 +481,16 @@ class AsyncStream:
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
         except StreamError as e:
-            self._error = e
+            # After `response.completed` the request is finished: a later error is still raised
+            # to the caller but is not reported as a failed request.
+            if not self._completed:
+                self._error = e
             raise
         except Exception as e:
-            self._error = StreamError(f"Stream interrupted: {e}")
-            raise self._error from e
+            error = StreamError(f"Stream interrupted: {e}")
+            if not self._completed:
+                self._error = error
+            raise error from e
         finally:
             await self.aclose()
 
