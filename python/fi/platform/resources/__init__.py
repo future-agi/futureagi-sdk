@@ -27,6 +27,7 @@ from .evals import AsyncEvals, Evals
 from .experiments import AsyncExperiments, Experiments
 from .file_knowledge_bases import AsyncFileKnowledgeBases, FileKnowledgeBases
 from .gateway import AsyncGateway, Gateway
+from .integrations import AsyncIntegrations, Integrations
 from .knowledge_bases import AsyncKnowledgeBases, KnowledgeBases
 from .models import AsyncModels, Models
 from .optimizations import AsyncOptimizations, Optimizations
@@ -62,6 +63,7 @@ class Resources(ResourceSet):
     experiments: Experiments
     file_knowledge_bases: FileKnowledgeBases
     gateway: Gateway
+    integrations: Integrations
     knowledge_bases: KnowledgeBases
     models: Models
     optimizations: Optimizations
@@ -78,7 +80,7 @@ class Resources(ResourceSet):
     traces: Traces
     usage: Usage
     workspaces: Workspaces
-    _resources: Dict[str, type] = {'account': Account, 'agents': Agents, 'alerts': Alerts, 'annotation_queues': AnnotationQueues, 'annotations': Annotations, 'context_credentials': ContextCredentials, 'contexts': Contexts, 'dashboards': Dashboards, 'datasets': Datasets, 'error_clusters': ErrorClusters, 'evals': Evals, 'experiments': Experiments, 'file_knowledge_bases': FileKnowledgeBases, 'gateway': Gateway, 'knowledge_bases': KnowledgeBases, 'models': Models, 'optimizations': Optimizations, 'projects': Projects, 'prompts': Prompts, 'provider_keys': ProviderKeys, 'scores': Scores, 'sessions': Sessions, 'simulation': Simulation, 'skill_consumption': SkillConsumption, 'skills': Skills, 'spans': Spans, 'sql': Sql, 'traces': Traces, 'usage': Usage, 'workspaces': Workspaces}
+    _resources: Dict[str, type] = {'account': Account, 'agents': Agents, 'alerts': Alerts, 'annotation_queues': AnnotationQueues, 'annotations': Annotations, 'context_credentials': ContextCredentials, 'contexts': Contexts, 'dashboards': Dashboards, 'datasets': Datasets, 'error_clusters': ErrorClusters, 'evals': Evals, 'experiments': Experiments, 'file_knowledge_bases': FileKnowledgeBases, 'gateway': Gateway, 'integrations': Integrations, 'knowledge_bases': KnowledgeBases, 'models': Models, 'optimizations': Optimizations, 'projects': Projects, 'prompts': Prompts, 'provider_keys': ProviderKeys, 'scores': Scores, 'sessions': Sessions, 'simulation': Simulation, 'skill_consumption': SkillConsumption, 'skills': Skills, 'spans': Spans, 'sql': Sql, 'traces': Traces, 'usage': Usage, 'workspaces': Workspaces}
 
 
 class AsyncResources(ResourceSet):
@@ -98,6 +100,7 @@ class AsyncResources(ResourceSet):
     experiments: AsyncExperiments
     file_knowledge_bases: AsyncFileKnowledgeBases
     gateway: AsyncGateway
+    integrations: AsyncIntegrations
     knowledge_bases: AsyncKnowledgeBases
     models: AsyncModels
     optimizations: AsyncOptimizations
@@ -114,7 +117,7 @@ class AsyncResources(ResourceSet):
     traces: AsyncTraces
     usage: AsyncUsage
     workspaces: AsyncWorkspaces
-    _resources: Dict[str, type] = {'account': AsyncAccount, 'agents': AsyncAgents, 'alerts': AsyncAlerts, 'annotation_queues': AsyncAnnotationQueues, 'annotations': AsyncAnnotations, 'context_credentials': AsyncContextCredentials, 'contexts': AsyncContexts, 'dashboards': AsyncDashboards, 'datasets': AsyncDatasets, 'error_clusters': AsyncErrorClusters, 'evals': AsyncEvals, 'experiments': AsyncExperiments, 'file_knowledge_bases': AsyncFileKnowledgeBases, 'gateway': AsyncGateway, 'knowledge_bases': AsyncKnowledgeBases, 'models': AsyncModels, 'optimizations': AsyncOptimizations, 'projects': AsyncProjects, 'prompts': AsyncPrompts, 'provider_keys': AsyncProviderKeys, 'scores': AsyncScores, 'sessions': AsyncSessions, 'simulation': AsyncSimulation, 'skill_consumption': AsyncSkillConsumption, 'skills': AsyncSkills, 'spans': AsyncSpans, 'sql': AsyncSql, 'traces': AsyncTraces, 'usage': AsyncUsage, 'workspaces': AsyncWorkspaces}
+    _resources: Dict[str, type] = {'account': AsyncAccount, 'agents': AsyncAgents, 'alerts': AsyncAlerts, 'annotation_queues': AsyncAnnotationQueues, 'annotations': AsyncAnnotations, 'context_credentials': AsyncContextCredentials, 'contexts': AsyncContexts, 'dashboards': AsyncDashboards, 'datasets': AsyncDatasets, 'error_clusters': AsyncErrorClusters, 'evals': AsyncEvals, 'experiments': AsyncExperiments, 'file_knowledge_bases': AsyncFileKnowledgeBases, 'gateway': AsyncGateway, 'integrations': AsyncIntegrations, 'knowledge_bases': AsyncKnowledgeBases, 'models': AsyncModels, 'optimizations': AsyncOptimizations, 'projects': AsyncProjects, 'prompts': AsyncPrompts, 'provider_keys': AsyncProviderKeys, 'scores': AsyncScores, 'sessions': AsyncSessions, 'simulation': AsyncSimulation, 'skill_consumption': AsyncSkillConsumption, 'skills': AsyncSkills, 'spans': AsyncSpans, 'sql': AsyncSql, 'traces': AsyncTraces, 'usage': AsyncUsage, 'workspaces': AsyncWorkspaces}
 
 
 __all__ = [
@@ -134,6 +137,7 @@ __all__ = [
     'Experiments',
     'FileKnowledgeBases',
     'Gateway',
+    'Integrations',
     'KnowledgeBases',
     'Models',
     'Optimizations',
@@ -164,6 +168,7 @@ __all__ = [
     'AsyncExperiments',
     'AsyncFileKnowledgeBases',
     'AsyncGateway',
+    'AsyncIntegrations',
     'AsyncKnowledgeBases',
     'AsyncModels',
     'AsyncOptimizations',
