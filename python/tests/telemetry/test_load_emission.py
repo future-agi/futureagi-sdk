@@ -5,8 +5,11 @@ def loads(exporter):
     return [span for span in exporter.get_finished_spans() if span.name == "skill.load"]
 
 
-@pytest.mark.parametrize("path,root", [("SKILL.md", True), ("reference/policy.md", False)])
-def test_first_file_and_dedup(tracing, make_snapshot, path, root):
+@pytest.mark.parametrize("path,root,ordinals,vias", [
+    ("SKILL.md", True, [[0], [1]], ["sdk.read_file", "sdk.read_all"]),
+    ("reference/policy.md", False, [[1], [0]], ["sdk.read_file", "sdk.read_file"]),
+])
+def test_first_file_and_dedup(tracing, make_snapshot, path, root, ordinals, vias):
     tracer, exporter, _ = tracing
     snapshot, source = make_snapshot()
     assert not exporter.get_finished_spans()
@@ -15,7 +18,10 @@ def test_first_file_and_dedup(tracing, make_snapshot, path, root):
         snapshot.read_file("SKILL.md")
         snapshot.read_all()
     spans = loads(exporter)
-    assert len(spans) == 1
+    assert len(spans) == 2
+    for i, item in enumerate(spans):
+        assert list(item.attributes["fi.skill.files_read.ordinal"]) == ordinals[i]
+        assert item.attributes["fi.skill.load.via"] == vias[i]
     span = spans[0]
     assert span.parent.span_id == parent.get_span_context().span_id
     assert span.instrumentation_scope.name == "futureagi.skills"
@@ -51,6 +57,7 @@ def test_read_all_is_one_boundary(tracing, make_snapshot, monkeypatch):
     assert len(exporter.get_finished_spans()) == 2  # Request plus one load.
     assert len(loads(exporter)) == 1
     assert loads(exporter)[0].attributes["fi.skill.load.via"] == "sdk.read_all"
+    assert list(loads(exporter)[0].attributes["fi.skill.files_read.ordinal"]) == [0, 1]
     assert source.calls == ["resolve"] + [item.path for item in snapshot.manifest.files]
 
 

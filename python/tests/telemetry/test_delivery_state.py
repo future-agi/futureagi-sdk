@@ -110,10 +110,11 @@ def test_history_across_modes(pair, make_snapshot, monkeypatch, control, scoped,
         assert "fi.skills.count" not in parent.attributes
         snapshot.read_file("SKILL.md")
     loads = [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
-    assert [s.attributes.get("fi.skill.load.evidence") for s in loads] == [None, "delivered", "declared", "delivered"]
+    evidence = [s.attributes.get("fi.skill.load.evidence") for s in loads]
+    assert evidence == [None, "delivered", "delivered", "declared", "delivered"]
     assert loads[0].attributes["error.type"] == "integrity"
     assert loads[1].attributes["fi.skill.load.root_file"] is False
-    assert loads[1].context.trace_id != loads[3].context.trace_id
+    assert loads[1].context.trace_id != loads[4].context.trace_id
 
 
 @pytest.mark.parametrize("control", ["env", "configured"])
@@ -139,7 +140,7 @@ def test_context_is_current_even_if_event_already_sent(pair, make_snapshot, monk
                 with tracer.start_as_current_span("visibility") as peek:
                     assert peek.attributes.get("fi.skills.version_ids") == ((skill.identity.version_id,) if middle == "on" else None)
                 skill.read_file("SKILL.md")
-                assert len([s for s in exporter.get_finished_spans() if s.name == "skill.load"]) == 1
+                assert len([s for s in exporter.get_finished_spans() if s.name == "skill.load"]) == 2
                 with tracer.start_as_current_span("after-repeat") as peek:
                     assert peek.attributes["fi.skills.version_ids"] == (skill.identity.version_id,)
             set_mode(control, "on", monkeypatch)
