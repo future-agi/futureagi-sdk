@@ -130,12 +130,16 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
             detail = None
             try:
                 detail = response.json()
-                error_code = detail.get("error_code") if isinstance(detail, dict) else None
             except Exception:
-                error_code = None
+                detail = None
 
-            if error_code == "TEMPLATE_ALREADY_EXIST":
-                raise TemplateAlreadyExists(detail.get("name", "<unknown>"))
+            # The server's error envelope puts the code at the top level ("code"), and keeps a dict "result"
+            # with "error_code" and "name" when the view gives one; older servers send "error_code" at the top.
+            if isinstance(detail, dict):
+                result = detail.get("result") if isinstance(detail.get("result"), dict) else {}
+                codes = (detail.get("code"), detail.get("error_code"), result.get("error_code"))
+                if "TEMPLATE_ALREADY_EXIST" in codes:
+                    raise TemplateAlreadyExists(detail.get("name") or result.get("name") or "<unknown>")
 
             # Handle specific "No version found for label" error from get-by-name
             if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
@@ -166,6 +170,13 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
 
 # "No version 'v2' found for this template" (and "... for template 'x'").
 _MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
+
+# The by-name route's answer when more than one template has the name ("... get() returned more than one
+# PromptTemplate -- it returned 2!").
+_DUPLICATE_NAMES = "returned more than one PromptTemplate"
+
+# The server's message when it refuses to create a template under a name it already has.
+_TEMPLATE_EXISTS_TEXT = "A template with this name already exists."
 
 
 def _template_name_param(response) -> str:
@@ -314,9 +325,18 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if template and not template.id:
             try:
                 self.template = self._fetch_template_by_name(template.name)
-            except Exception as e:
+            except TemplateNotFound:
                 logger.warning(
                     "Template not found in the backend. Create a new template before running."
+                )
+                self.template = template
+            except Exception as exc:
+                # The constructor raises nothing for a lookup that failed (a refused plain-http request included).
+                # This is not read as "not found": create() looks the name up again and raises the error.
+                logger.warning(
+                    "Could not check whether template '%s' exists in the backend (%s).",
+                    template.name,
+                    type(exc).__name__,
                 )
                 self.template = template
         else:
@@ -373,6 +393,21 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if self.template.id:
             raise TemplateAlreadyExists(self.template.name)
 
+        if self.template.name:
+            # Only a definite "not found" lets the create go ahead. A name the server holds more than once is
+            # reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request,
+            # a transport failure, a server error) is raised as it is and nothing is created.
+            try:
+                self._fetch_template_by_name(self.template.name)
+            except TemplateNotFound:
+                pass
+            except SDKException as exc:
+                if type(exc) is SDKException and _DUPLICATE_NAMES in str(exc):
+                    raise TemplateAlreadyExists(self.template.name) from exc
+                raise
+            else:
+                raise TemplateAlreadyExists(self.template.name)
+
         method = HttpMethod.POST
         url = self._base_url + "/" + Routes.create_template.value
 
@@ -400,14 +435,24 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             "placeholders": placeholders,
         }
 
-        response = self.request(
-            config=RequestConfig(
-                method=method,
-                url=url,
-                json=json,
-            ),
-            response_handler=PromptResponseHandler,
-        )
+        try:
+            response = self.request(
+                config=RequestConfig(
+                    method=method,
+                    url=url,
+                    json=json,
+                ),
+                response_handler=PromptResponseHandler,
+            )
+        except TemplateAlreadyExists as exc:
+            if exc.template_name == "<unknown>":
+                raise TemplateAlreadyExists(self.template.name) from exc
+            raise
+        except SDKException as exc:
+            # A server that refuses a duplicate name with only the message text (no code) means the same thing.
+            if type(exc) is SDKException and str(exc) == _TEMPLATE_EXISTS_TEXT:
+                raise TemplateAlreadyExists(self.template.name) from exc
+            raise
 
         self.template.id = response["id"]
         self.template.name = response["name"]
@@ -522,7 +567,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             tmpl: PromptTemplate = client.request(
                 config=RequestConfig(
                     method=HttpMethod.GET,
-                    url=client._base_url + "/" + Routes.prompt_label_get_by_name.value,
+                    url=client._base_url + "/" + Routes.get_template_by_name.value,
                     params={"name": name},
                 ),
                 response_handler=PromptResponseHandler,
@@ -543,11 +588,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     # Keep existing methods but update them to work with PromptTemplate
     def _fetch_template_by_name(self, name: str) -> PromptTemplate:
-        """Fetch template configuration by exact name using dedicated endpoint"""
+        """Fetch a template by exact name alone (the server's default version, else its latest one).
+
+        The label route answers a name without a label or version with HTTP 400, so it is not used here.
+        """
         response = self.request(
             config=RequestConfig(
                 method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.prompt_label_get_by_name.value,
+                url=self._base_url + "/" + Routes.get_template_by_name.value,
                 params={"name": name},
             ),
             response_handler=PromptResponseHandler,

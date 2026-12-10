@@ -274,14 +274,18 @@ export class Prompt extends APIKeyAuth {
   public static async deleteTemplateByName(name: string, options: APIKeyAuthConfig = {}): Promise<boolean> {
     const client = new APIKeyAuth(options);
     try {
+      // The lookup by name alone: the label route answers a name without a label or version with HTTP 400.
       const tmpl = (await client.request(
         {
           method: HttpMethod.GET,
-          url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
+          url: `${client.baseUrl}/${Routes.get_template_by_name}`,
           params: { name },
         } as RequestConfig,
         PromptResponseHandler,
       )) as PromptTemplate;
+      if (!tmpl?.id) {
+        throw new SDKException(`The server returned no id for template '${name}'; nothing was deleted.`);
+      }
 
       await client.request(
         {
