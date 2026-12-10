@@ -10,6 +10,7 @@ import time
 import uuid
 import warnings
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
@@ -299,8 +300,11 @@ class Config:
     def headers(self, options: RequestOptions | None = None) -> dict[str, str]:
         self.validate_headers(self.default_headers)
         self.validate_headers(options.headers if options else None)
-        from fi import __version__
-        headers = {"User-Agent": f"futureagi-python/{__version__}"}
+        try:
+            sdk_version = version("futureagi")
+        except PackageNotFoundError:
+            sdk_version = "0.0.0"
+        headers = {"User-Agent": f"futureagi-python/{sdk_version}"}
         if isinstance(self.auth, ContextAuth):
             headers["Authorization"] = f"Context {self.auth.credential}"
         else:

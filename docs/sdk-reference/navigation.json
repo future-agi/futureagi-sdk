@@ -206,6 +206,19 @@
           "href": "/docs/sdk/reference/skills-models"
         }
       ]
+    },
+    {
+      "title": "Other",
+      "items": [
+        {
+          "title": "Integrations",
+          "href": "/docs/sdk/reference/integrations"
+        },
+        {
+          "title": "Response models",
+          "href": "/docs/sdk/reference/other-models"
+        }
+      ]
     }
   ]
 }
