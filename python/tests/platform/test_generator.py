@@ -35,6 +35,13 @@ def _with(op_id: str, **changes) -> dict:
     return catalog
 
 
+def _fresh_contract() -> dict:
+    """The contract as committed. A load adds the definitions it synthesizes to the spec it is
+    given, and other tests load CONTRACT itself, so a test that changes a synthesizing fix starts
+    from this copy, whatever ran before it."""
+    return json.loads((ROOT / "sdkgen" / "contracts" / "swagger.json").read_text())
+
+
 def test_committed_outputs_are_up_to_date():
     stale = [
         str(p.relative_to(ROOT))
@@ -322,6 +329,93 @@ def test_request_fixes_replace_what_the_contract_gets_wrong():
         "evaluation_configs",
         "placeholders",
     }
+    # returns {field: Definition}: the synthesized response nests the contract's own model, and
+    # `definitions` declares the member object the contract has no definition for.
+    assert ops["evals.groups.get"].returns == {"$ref": "#/definitions/EvalsGroupsGetResult"}
+    detail = CONTRACT["definitions"]["EvalsGroupsGetResult"]["properties"]
+    assert detail["eval_group"] == {"$ref": "#/definitions/EvalGroup"}
+    assert detail["members"] == {"type": "array", "items": {"$ref": "#/definitions/EvalGroupMember"}}
+    assert set(detail) == {"eval_group", "members", "required_keys", "models", "function_params_requirements"}
+    member = CONTRACT["definitions"]["EvalGroupMember"]
+    assert member["x-contract-fix"] == "evals.groups.get"
+    assert member["properties"]["name"] == {"type": "string"}
+    assert set(member["properties"]) == {
+        "eval_template_id",
+        "name",
+        "description",
+        "added_on",
+        "added_by",
+        "tags",
+        "required_keys",
+        "optional_keys",
+        "models",
+    }
+
+
+def test_a_synthesized_response_can_nest_contract_and_declared_definitions():
+    fix = {
+        "returns": {"group": "EvalGroup", "groups": "EvalGroup[]", "n": "integer", "rows": "CatalogOnlyMember[]"},
+        "definitions": {"CatalogOnlyMember": {"label": "string", "group": "EvalGroup"}},
+        "note": "n",
+    }
+    contract = _fresh_contract()
+    ops = {o.id: o for o in generate.load(contract, _with("evals.groups.get", contract_fix=fix))}
+    assert ops["evals.groups.get"].returns == {"$ref": "#/definitions/EvalsGroupsGetResult"}
+    props = contract["definitions"]["EvalsGroupsGetResult"]["properties"]
+    assert props["group"] == {"$ref": "#/definitions/EvalGroup"}
+    assert props["groups"] == {"type": "array", "items": {"$ref": "#/definitions/EvalGroup"}}
+    assert props["n"] == {"type": "integer"}
+    assert props["rows"] == {"type": "array", "items": {"$ref": "#/definitions/CatalogOnlyMember"}}
+    assert contract["definitions"]["CatalogOnlyMember"]["properties"] == {
+        "label": {"type": "string"},
+        "group": {"$ref": "#/definitions/EvalGroup"},
+    }
+    # Loading the same catalog into the same contract again finds identical definitions.
+    generate.load(contract, _with("evals.groups.get", contract_fix=fix))
+
+
+@pytest.mark.parametrize(
+    "fix, message",
+    [
+        ({"returns": {"x": "NopeDefinition"}, "note": "n"}, "not one of"),
+        # Another operation's synthesized result is not a contract definition: prompts.run comes
+        # earlier in the catalog, so PromptsRunResult is in the spec when evals.groups.get loads.
+        ({"returns": {"x": "PromptsRunResult"}, "note": "n"}, "not one of"),
+        ({"returns": {"x": "PromptsRunResult[]"}, "note": "n"}, "not one of"),
+        (
+            {"returns": {"x": "PromptsRunResult"}, "definitions": {"PromptsRunResult": {"a": "string"}}, "note": "n"},
+            "definitions would generate PromptsRunResult, which the contract already defines differently",
+        ),
+        (
+            {"returns": {"x": "EvalGroup"}, "definitions": {"EvalGroup": {"name": "string"}}, "note": "n"},
+            "definitions.EvalGroup is stale",
+        ),
+        (
+            {"returns": {"x": "string"}, "definitions": {"CatalogOnlyMember": {"name": "string"}}, "note": "n"},
+            "not used by contract_fix.returns",
+        ),
+        (
+            {"returns": "DashboardDetail", "definitions": {"CatalogOnlyMember": {"name": "string"}}, "note": "n"},
+            "definitions needs",
+        ),
+        (
+            {"returns": {"x": "CatalogOnlyMember"}, "definitions": {"CatalogOnlyMember": {"x": "NopeDefinition"}}, "note": "n"},
+            "not one of",
+        ),
+        # A declared name may not shadow a primitive type or be an invalid identifier.
+        (
+            {"returns": {"x": "string"}, "definitions": {"string": {"name": "string"}}, "note": "n"},
+            "must be a CamelCase identifier",
+        ),
+        (
+            {"returns": {"x": "Eval-Member"}, "definitions": {"Eval-Member": {"name": "string"}}, "note": "n"},
+            "must be a CamelCase identifier",
+        ),
+    ],
+)
+def test_a_synthesized_response_rejects_names_it_may_not_use(fix, message):
+    with pytest.raises(generate.CatalogError, match=message):
+        generate.load(_fresh_contract(), _with("evals.groups.get", contract_fix=fix))
 
 
 def test_patch_bodies_are_partial_unless_the_catalog_says_otherwise():
