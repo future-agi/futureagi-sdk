@@ -216,6 +216,24 @@ def test_sync_stream_loop_stopped_early_is_an_error_and_counts_zero():
 
 
 @respx.mock
+def test_sync_chat_stream_stopped_after_finish_reason_is_an_early_close():
+    # Chat streams have no terminal event: a usage chunk may follow the finish_reason chunk, so
+    # stopping there, before `[DONE]`, is an early close.
+    respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
+    seen = _StreamSeen()
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
+        with gw.session(name="s") as sess:
+            stream = gw.chat.completions.create(model="m", messages=MSG, stream=True)
+            for chunk in stream:
+                if chunk.choices and chunk.choices[0].finish_reason:
+                    break
+            stream.close()
+
+    assert (sess.request_count, sess.total_cost) == (0, 0)
+    assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "error:StreamError"]
+
+
+@respx.mock
 def test_async_stream_loop_stopped_early_is_an_error_and_counts_zero():
     respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
 

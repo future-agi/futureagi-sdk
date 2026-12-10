@@ -71,7 +71,9 @@ Changes from upstream:
     before its end (closed early, a loop that stopped, cancellation), is an error, not a request;
     a Responses stream is finished once its `response.completed` event has been handed out: the
     stream counts as finished, and an error later in the body is still raised to the caller but
-    is not reported through `on_error`);
+    is not reported through `on_error`; a chat or legacy completions stream has no such event
+    and is finished only at `[DONE]` or the end of its body, so stopping after the chunk that
+    carries `finish_reason` is an early close, because a usage chunk may still follow);
   - async `responses.create(stream=True)` and `completions.create(stream=True)` built an
     `AsyncStream` directly, so they had no callbacks and no session accounting; they go through
     `_open_stream` now, like chat. A JSON stream body that cannot be read, decoded or validated is

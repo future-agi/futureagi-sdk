@@ -185,7 +185,9 @@ def _usage_of(chunk: Any) -> Usage | None:
 
 
 # The Responses API's terminal event: once it has been handed out the request is finished, even
-# if the caller stops reading before the body ends.
+# if the caller stops reading before the body ends. Chat and legacy completions streams have no
+# terminal event: a usage chunk may follow the chunk carrying finish_reason, so they are finished
+# only at `[DONE]` or the end of the body.
 _TERMINAL_EVENT_TYPES = frozenset({"response.completed"})
 
 
@@ -241,7 +243,7 @@ class Stream:
             self._is_cache_hit = True
             try:
                 body = _json.loads(response.read())
-            except BaseException as e:
+            except BaseException as e:  # noqa: BLE001 - an interrupt must also close the response and report the request
                 # An interrupt (KeyboardInterrupt) during the read is reported like a stream
                 # closed before its end, and still propagates.
                 self._error = e if isinstance(e, Exception) else StreamError("Stream closed before it finished")
