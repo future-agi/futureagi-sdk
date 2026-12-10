@@ -386,7 +386,8 @@ def example_4_prompt_columns_and_evaluation():
         print("Adding evaluation...")
         dataset = dataset.add_evaluation(
             name="response_length_check",
-            eval_template="LengthGreaterThan",
+            eval_template="length_greater_than",
+            model="turing_flash",
             required_keys_to_column_names={
                 "text": "ai_response"
             },
@@ -499,7 +500,8 @@ def example_5_optimization():
         print("Adding evaluation for optimization...")
         dataset = dataset.add_evaluation(
             name="response_quality_check",
-            eval_template="LengthGreaterThan",
+            eval_template="length_greater_than",
+            model="turing_flash",
             required_keys_to_column_names={
                 "text": "optimized_response"
             },

@@ -139,12 +139,12 @@ platform calls remain untraced. Do not treat this draft as cloud-qualified.
 
 ### TypeScript/JavaScript
 ```bash
-npm install @futureagi/sdk
+npm install @future-agi/sdk
 # or
-pnpm add @futureagi/sdk
+pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python >= 3.6 | Node.js >= 14
+**Requirements:** Python 3.9.1 or newer (the package declares `Requires-Python >3.9`) | Node.js >= 18
 
 ---
 
@@ -236,6 +236,7 @@ dataset = dataset.add_rows(rows=rows)
 dataset.add_evaluation(
     name="factual_accuracy",
     eval_template="is_factually_consistent",
+    model="turing_flash",
     required_keys_to_column_names={
         "input": "user_query",
         "output": "ai_response",
@@ -384,7 +385,7 @@ print(reply.choices[0].message.content)
 | Language | Package | Status |
 |----------|---------|--------|
 | **Python** | `futureagi` | ✅ Full Support |
-| **TypeScript/JavaScript** | `@futureagi/sdk` | ✅ Full Support |
+| **TypeScript/JavaScript** | `@future-agi/sdk` | ✅ Full Support |
 | **REST API** | cURL/HTTP | ✅ Available |
 
 ---
