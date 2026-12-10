@@ -232,6 +232,8 @@ jobs:
       && needs.python.result != 'failure' && needs.typescript.result != 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The release app key is read only inside this main-only environment.
+    environment: release-bot
     # A docs hiccup never fails a publication: re-run docs' sdk-reference-sync by hand.
     continue-on-error: true
     steps:

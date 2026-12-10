@@ -1,10 +1,9 @@
 name: Promote dev to main
 
-# Prepare the promotion PR, but never authorize publication from a dev push.
-# A person chooses when to merge dev into main; main then releases automatically.
+# Prepare the promotion PR only when a person dispatches this workflow from main.
+# A person chooses when to merge dev into main, and a person approves and merges
+# the version PR that release-please then opens.
 on:
-  push:
-    branches: [dev]
   workflow_dispatch:
 
 permissions:
@@ -18,6 +17,8 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # The release app key is read only inside this main-only environment.
+    environment: release-bot
     steps:
       - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349  # v2.2.2
         id: app-token
@@ -39,7 +40,7 @@ jobs:
             fi
             gh pr create --base main --head dev \
               --title 'chore: release dev to main' \
-              --body 'Promote reviewed changes with a merge commit to retain their Conventional Commit history. After main CI and E2E pass, SDK versioning and publication are automatic. This promotion requires human review and is never auto-approved by the release workflow.'
+              --body 'Promote reviewed changes with a merge commit to retain their Conventional Commit history. After main CI and E2E pass, release-please opens a version PR; a person approves and merges it, and publication then follows. This promotion requires human review and is never auto-approved by the release workflow.'
             number=$(gh pr list --base main --head dev --state open --json number --jq '.[0].number')
           fi
           # Remove auto-merge left by the previous sync-only promotion policy.

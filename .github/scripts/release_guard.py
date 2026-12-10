@@ -178,15 +178,16 @@ class GitHub:
     def reconcile(self, bot, wait_seconds=120):
         """Recover an unchanged release PR after a failed run without bypassing its guard.
 
-        The app may update only its validated version branch, never main. The
-        separate approval step validates the updated diff again with a review token.
+        The app may update only its validated version branch, never main.
+        Returns (number, head): head is the commit the final full guard validated,
+        or (None, None) when no version PR is open. Approval and merge stay with a person.
         """
         owner = self.repo.split('/')[0]
         head_filter = urllib.parse.quote(f'{owner}:{RELEASE_BRANCH}', safe='')
         prs = self.api(f'pulls?state=open&base=main&head={head_filter}&per_page=100')
         require(len(prs) <= 1, 'Expected at most one open manifest release PR')
         if not prs:
-            return None
+            return None, None
         number = prs[0]['number']
         head = self.validate_pr(number, bot, require_current=False)
         main = self.main_sha()
@@ -205,8 +206,7 @@ class GitHub:
                     break
                 require(time.monotonic() < deadline, 'Timed out waiting for the release branch to update')
                 time.sleep(5)
-        self.validate_pr(number, bot)  # full guard again, after any update
-        return number
+        return number, self.validate_pr(number, bot)  # full guard again, after any update
 
     def approve(self, number, bot):
         head = self.validate_pr(number, bot)
@@ -267,8 +267,9 @@ def main():
         ready = (not args.sha or args.sha == sha) and github.checks_passed(sha)
         output('ready', 'true' if ready else 'false')
     elif args.action == 'reconcile':
-        number = github.reconcile(args.bot)
+        number, head = github.reconcile(args.bot)
         output('number', '' if number is None else str(number))
+        output('head', head or '')
     elif args.action == 'approve':
         require(args.number is not None, '--number is required')
         output('head', github.approve(args.number, args.bot))
