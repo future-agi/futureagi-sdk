@@ -370,6 +370,64 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 `sdkgen/generator/` is one module per concern: `catalog.py` loads and validates (every emitter starts from its `Op` list), `python.py` and `typescript.py` only emit text, and `__init__.py` maps outputs to paths. Adding a surface is a new emitter plus one entry in `build()`.
 
+### Bundle uploads and secret comparison
+
+The operation descriptions in `catalog/operations.yaml` are the source for both
+SDKs' method documentation and the generated reference. Regenerate them with
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
+includes product TH-11282.
+
+`upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
+`scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.
+It returns `bundle_artifact_id`, `digest`, `source_digest` and `generator_version`.
+Pass the artifact ID with `kind: "bundle"` to job creation. The server limit is
+200 MiB by default (`HARNESS_BUNDLE_UPLOAD_MAX_BYTES`); the SDK has no local size
+check, and Python buffers the file in memory. Use a 600 s timeout for large uploads:
+
+```python
+from fi.platform import RequestOptions
+
+with open("authoring.tar.gz", "rb") as archive:
+    bundle = client.simulation.jobs.upload_bundle(
+        file=("authoring.tar.gz", archive), options=RequestOptions(timeout=600),
+    )
+statuses = client.simulation.environments.secrets.compare(
+    environment_id, values={"API_TOKEN": candidate},
+).model_dump()
+if statuses["API_TOKEN"] == "unchanged":
+    pass  # A rerun can reuse the existing credentials.
+```
+
+TypeScript uses `{timeout: 600000}` (milliseconds) as the last options argument.
+Bundle upload HTTP 422 codes are `bundle_too_large`, `bundle_archive_invalid`,
+`bundle_unsafe_path`, `bundle_unexpected_path`, `bundle_authoring_missing`,
+`bundle_schema_unsupported`, `bundle_file_mismatch` and `bundle_unlisted_file`.
+Subsequent job creation can return 404 `bundle_not_found` or 409
+`bundle_version_mismatch`, with `expected` as a list of accepted generator
+versions and `got` as the uploaded version. Read codes from `APIError.code`.
+Uploads are limited to 6 per user per minute; comparisons to 30. HTTP 429 includes
+`Retry-After`; the SDK retries up to its configured limit. Upload POST timeouts
+and 5xx responses are not automatically retried.
+
+`upload_secret_file(file=..., environment_name=...)` uploads a credential file
+without placing its contents in job JSON. The limit is 5 MiB per file (HTTP 413
+above it). Valid non-reserved environment names are accepted; runner-reserved
+names and `SIMULATOR_*` are rejected. On the hosted provider,
+`GOOGLE_APPLICATION_CREDENTIALS` requires UTF-8 service-account JSON with `type`,
+`project_id`, `client_email` and `private_key`, and returns the name
+`GOOGLE_APPLICATION_CREDENTIALS_JSON`. Other allowed names accept arbitrary
+credential files. It returns `environment_name`, `secret_ref` and `size` in bytes;
+pass the returned name and reference in `simulation.jobs.set_secret_values`'s
+`files` to attach it to an agent version.
+
+Before reruns, `secrets.compare(environment_id, values=...)` compares string
+candidates against the outstanding agent-version request, falling back to the
+default agent version. It does not mutate secrets or start a run. The response
+contains per-name `new` / `unchanged` / `different` statuses, never values or
+fingerprints. Python returns `HarnessSecretCompareResponse`; use `.model_dump()`
+to read its per-name statuses. These responses are untyped in both SDKs.
+Never log the candidate values.
+
 ## Responses that don't match the contract
 
 Live testing showed the contract is often wrong about responses. The SDK handles this in three layers:

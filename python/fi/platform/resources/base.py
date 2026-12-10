@@ -766,6 +766,22 @@ class SimulationEnvironmentsScratchDesignResource(Resource):
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_UNDO_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
 
 
+class SimulationEnvironmentsSecretsResource(Resource):
+    """`client.simulation.environments.secrets`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: SyncTransport
+
+    def compare(self, id: str, *, values: Dict[str, Any], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretCompareResponse:
+        """Compare candidate secret values before reruns to avoid resubmitting unchanged credentials. Compares against the outstanding agent-version request, falling back to the environment's default agent version; does not change secrets or start a run. Returns a map from each submitted name to new, unchanged or different, never secret values or fingerprints. Candidate values must be strings. Rate limited per user to 30 requests/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit.
+
+        POST /simulate/api/harness-environments/{id}/secrets/compare/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'values': values, **(extra_body or {})}
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, path=path, query=query, body=body, model=models.HarnessSecretCompareResponse, options=options)
+
+
 class SimulationEnvironmentsVersionsResource(Resource):
     """`client.simulation.environments.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -1992,8 +2008,9 @@ class SimulationEnvironmentsResource(Resource):
     scenario_tags: SimulationEnvironmentsScenarioTagsResource
     scenarios: SimulationEnvironmentsScenariosResource
     scratch_design: SimulationEnvironmentsScratchDesignResource
+    secrets: SimulationEnvironmentsSecretsResource
     versions: SimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'design_review': SimulationEnvironmentsDesignReviewResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenario_tags': SimulationEnvironmentsScenarioTagsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'scratch_design': SimulationEnvironmentsScratchDesignResource, 'versions': SimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': SimulationEnvironmentsActorsResource, 'design_review': SimulationEnvironmentsDesignReviewResource, 'drafts': SimulationEnvironmentsDraftsResource, 'evaluations': SimulationEnvironmentsEvaluationsResource, 'evidence_imports': SimulationEnvironmentsEvidenceImportsResource, 'nudges': SimulationEnvironmentsNudgesResource, 'readiness': SimulationEnvironmentsReadinessResource, 'runs': SimulationEnvironmentsRunsResource, 'scenario_tags': SimulationEnvironmentsScenarioTagsResource, 'scenarios': SimulationEnvironmentsScenariosResource, 'scratch_design': SimulationEnvironmentsScratchDesignResource, 'secrets': SimulationEnvironmentsSecretsResource, 'versions': SimulationEnvironmentsVersionsResource}
 
     def compare_runs(self, id: str, *, runs: str, search: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, ordering: Literal['movement', 'scenario'] | None | NotGiven = NOT_GIVEN, group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCompareRuns:
         """Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
@@ -2422,8 +2439,19 @@ class SimulationJobsResource(Resource):
         body = {'environment_values': environment_values, 'environment_id': environment_id, 'files': files, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_JOBS_SET_SECRET_VALUES, path=path, query=query, body=body, model=models.HarnessAgentCredentialsResponse, options=options)
 
+    def upload_bundle(self, *, file: FileInput, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessBundleUploadResponse:
+        """Upload a local authoring archive containing contract.json, scenarios/, handlers/, optional schema.sql and environment-bundle/ for a Bundle V2 job. Returns bundle_artifact_id, digest, source_digest and generator_version; pass bundle_artifact_id with kind=bundle when creating the job. The platform re-certifies the bundle before running it. The server upload limit defaults to 200 MiB, configurable through HARNESS_BUNDLE_UPLOAD_MAX_BYTES; the SDK performs no local size check and Python buffers the file in memory. For large archives, use a 600 s client timeout: options=RequestOptions(timeout=600) in Python, or {timeout: 600000} as the last options argument in TypeScript (milliseconds). HTTP 422 codes are bundle_too_large, bundle_archive_invalid, bundle_unsafe_path, bundle_unexpected_path, bundle_authoring_missing, bundle_schema_unsupported, bundle_file_mismatch and bundle_unlisted_file. Rate limited per user to 6 uploads/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit. POST timeouts and 5xx responses are not automatically retried. Subsequent job creation can return 404 bundle_not_found or 409 bundle_version_mismatch, whose expected field is a list of accepted generator versions and got is the uploaded version. Error codes are exposed as APIError.code.
+
+        POST /simulate/api/harness-jobs/bundles/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        files = {'file': file}
+        return self._t.call(_ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, path=path, query=query, body=body, files=files, model=models.HarnessBundleUploadResponse, options=options)
+
     def upload_secret_file(self, *, file: FileInput, environment_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretFileUploadResponse:
-        """Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
+        """Upload a credential file for an environment without embedding its contents in job JSON. environment_name names the variable that will point to the mounted file; use a valid, non-reserved environment variable name (runner-reserved names and SIMULATOR_* are rejected). The limit is 5 MiB per file; larger files return HTTP 413. On the hosted provider, GOOGLE_APPLICATION_CREDENTIALS requires UTF-8 service-account JSON containing type, project_id, client_email and private_key, and the returned environment_name is GOOGLE_APPLICATION_CREDENTIALS_JSON. Other allowed names accept arbitrary credential files. Returns environment_name, secret_ref and size in bytes; pass the returned name and secret_ref in simulation.jobs.set_secret_values files to attach it to an agent version.
 
         POST /simulate/api/harness-jobs/secret-files/
         """
@@ -4863,6 +4891,22 @@ class AsyncSimulationEnvironmentsScratchDesignResource(Resource):
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SCRATCH_DESIGN_UNDO_EDIT, path=path, query=query, body=body, model=models.ScratchDesignEdits, options=options)
 
 
+class AsyncSimulationEnvironmentsSecretsResource(Resource):
+    """`client.simulation.environments.secrets`. Subclass to add methods; override `_children` to swap a nested resource."""
+
+    _t: AsyncTransport
+
+    async def compare(self, id: str, *, values: Dict[str, Any], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretCompareResponse:
+        """Compare candidate secret values before reruns to avoid resubmitting unchanged credentials. Compares against the outstanding agent-version request, falling back to the environment's default agent version; does not change secrets or start a run. Returns a map from each submitted name to new, unchanged or different, never secret values or fingerprints. Candidate values must be strings. Rate limited per user to 30 requests/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit.
+
+        POST /simulate/api/harness-environments/{id}/secrets/compare/
+        """
+        path = {'id': id}
+        query = {**(extra_query or {})}
+        body = {'values': values, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, path=path, query=query, body=body, model=models.HarnessSecretCompareResponse, options=options)
+
+
 class AsyncSimulationEnvironmentsVersionsResource(Resource):
     """`client.simulation.environments.versions`. Subclass to add methods; override `_children` to swap a nested resource."""
 
@@ -6089,8 +6133,9 @@ class AsyncSimulationEnvironmentsResource(Resource):
     scenario_tags: AsyncSimulationEnvironmentsScenarioTagsResource
     scenarios: AsyncSimulationEnvironmentsScenariosResource
     scratch_design: AsyncSimulationEnvironmentsScratchDesignResource
+    secrets: AsyncSimulationEnvironmentsSecretsResource
     versions: AsyncSimulationEnvironmentsVersionsResource
-    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'design_review': AsyncSimulationEnvironmentsDesignReviewResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenario_tags': AsyncSimulationEnvironmentsScenarioTagsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'scratch_design': AsyncSimulationEnvironmentsScratchDesignResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
+    _children: Dict[str, type] = {'actors': AsyncSimulationEnvironmentsActorsResource, 'design_review': AsyncSimulationEnvironmentsDesignReviewResource, 'drafts': AsyncSimulationEnvironmentsDraftsResource, 'evaluations': AsyncSimulationEnvironmentsEvaluationsResource, 'evidence_imports': AsyncSimulationEnvironmentsEvidenceImportsResource, 'nudges': AsyncSimulationEnvironmentsNudgesResource, 'readiness': AsyncSimulationEnvironmentsReadinessResource, 'runs': AsyncSimulationEnvironmentsRunsResource, 'scenario_tags': AsyncSimulationEnvironmentsScenarioTagsResource, 'scenarios': AsyncSimulationEnvironmentsScenariosResource, 'scratch_design': AsyncSimulationEnvironmentsScratchDesignResource, 'secrets': AsyncSimulationEnvironmentsSecretsResource, 'versions': AsyncSimulationEnvironmentsVersionsResource}
 
     async def compare_runs(self, id: str, *, runs: str, search: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, ordering: Literal['movement', 'scenario'] | None | NotGiven = NOT_GIVEN, group_by: Literal['', 'goal', 'sub_goal', 'accent', 'age', 'attack', 'task', 'status'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessCompareRuns:
         """Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it. Returns one page (page, page_size) with the runs, columns and facets it compares.
@@ -6519,8 +6564,19 @@ class AsyncSimulationJobsResource(Resource):
         body = {'environment_values': environment_values, 'environment_id': environment_id, 'files': files, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_SET_SECRET_VALUES, path=path, query=query, body=body, model=models.HarnessAgentCredentialsResponse, options=options)
 
+    async def upload_bundle(self, *, file: FileInput, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessBundleUploadResponse:
+        """Upload a local authoring archive containing contract.json, scenarios/, handlers/, optional schema.sql and environment-bundle/ for a Bundle V2 job. Returns bundle_artifact_id, digest, source_digest and generator_version; pass bundle_artifact_id with kind=bundle when creating the job. The platform re-certifies the bundle before running it. The server upload limit defaults to 200 MiB, configurable through HARNESS_BUNDLE_UPLOAD_MAX_BYTES; the SDK performs no local size check and Python buffers the file in memory. For large archives, use a 600 s client timeout: options=RequestOptions(timeout=600) in Python, or {timeout: 600000} as the last options argument in TypeScript (milliseconds). HTTP 422 codes are bundle_too_large, bundle_archive_invalid, bundle_unsafe_path, bundle_unexpected_path, bundle_authoring_missing, bundle_schema_unsupported, bundle_file_mismatch and bundle_unlisted_file. Rate limited per user to 6 uploads/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit. POST timeouts and 5xx responses are not automatically retried. Subsequent job creation can return 404 bundle_not_found or 409 bundle_version_mismatch, whose expected field is a list of accepted generator versions and got is the uploaded version. Error codes are exposed as APIError.code.
+
+        POST /simulate/api/harness-jobs/bundles/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {**(extra_body or {})}
+        files = {'file': file}
+        return await self._t.acall(_ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, path=path, query=query, body=body, files=files, model=models.HarnessBundleUploadResponse, options=options)
+
     async def upload_secret_file(self, *, file: FileInput, environment_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSecretFileUploadResponse:
-        """Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
+        """Upload a credential file for an environment without embedding its contents in job JSON. environment_name names the variable that will point to the mounted file; use a valid, non-reserved environment variable name (runner-reserved names and SIMULATOR_* are rejected). The limit is 5 MiB per file; larger files return HTTP 413. On the hosted provider, GOOGLE_APPLICATION_CREDENTIALS requires UTF-8 service-account JSON containing type, project_id, client_email and private_key, and the returned environment_name is GOOGLE_APPLICATION_CREDENTIALS_JSON. Other allowed names accept arbitrary credential files. Returns environment_name, secret_ref and size in bytes; pass the returned name and secret_ref in simulation.jobs.set_secret_values files to attach it to an agent version.
 
         POST /simulate/api/harness-jobs/secret-files/
         """
@@ -8287,6 +8343,7 @@ __all__ = [
     'SimulationEnvironmentsScenarioTagsResource',
     'SimulationEnvironmentsScenariosResource',
     'SimulationEnvironmentsScratchDesignResource',
+    'SimulationEnvironmentsSecretsResource',
     'SimulationEnvironmentsVersionsResource',
     'SimulationEpochsResource',
     'SimulationEpochsCandidatesResource',
@@ -8373,6 +8430,7 @@ __all__ = [
     'AsyncSimulationEnvironmentsScenarioTagsResource',
     'AsyncSimulationEnvironmentsScenariosResource',
     'AsyncSimulationEnvironmentsScratchDesignResource',
+    'AsyncSimulationEnvironmentsSecretsResource',
     'AsyncSimulationEnvironmentsVersionsResource',
     'AsyncSimulationEpochsResource',
     'AsyncSimulationEpochsCandidatesResource',

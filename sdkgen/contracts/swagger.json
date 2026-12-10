@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "c919f428c0a06834aee458e69a9ea1cc778dd450",
-      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
-      "mcp_sha256": "d605b244a031784dd499d879a51926306f9e3cfd05cb1c3a7aa19a629c7f34fa",
-      "tools_yaml_sha256": "1087b79f09b2242737bda3a2c8a15ab9ef4a2604144439d7a30e7610aeea83cc",
+      "backend_commit": "0948a2717cbffc6376eebadf5a2fb164034b0d92",
+      "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9",
+      "mcp_sha256": "08e8e9c95424e435992e7315da8c28c967108e6f086c6cc0e294439464cf25b7",
+      "tools_yaml_sha256": "b85e8b467e2c23830fcf126d18613e71955728d957b28c109d0665e667f84c8e",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "c919f428c0a06834aee458e69a9ea1cc778dd450",
-      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
-      "mcp_sha256": "d605b244a031784dd499d879a51926306f9e3cfd05cb1c3a7aa19a629c7f34fa",
-      "tools_yaml_sha256": "1087b79f09b2242737bda3a2c8a15ab9ef4a2604144439d7a30e7610aeea83cc",
+      "backend_commit": "0948a2717cbffc6376eebadf5a2fb164034b0d92",
+      "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9",
+      "mcp_sha256": "08e8e9c95424e435992e7315da8c28c967108e6f086c6cc0e294439464cf25b7",
+      "tools_yaml_sha256": "b85e8b467e2c23830fcf126d18613e71955728d957b28c109d0665e667f84c8e",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "c919f428c0a06834aee458e69a9ea1cc778dd450",
-      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7",
-      "mcp_sha256": "d605b244a031784dd499d879a51926306f9e3cfd05cb1c3a7aa19a629c7f34fa",
-      "tools_yaml_sha256": "1087b79f09b2242737bda3a2c8a15ab9ef4a2604144439d7a30e7610aeea83cc",
+      "backend_commit": "0948a2717cbffc6376eebadf5a2fb164034b0d92",
+      "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9",
+      "mcp_sha256": "08e8e9c95424e435992e7315da8c28c967108e6f086c6cc0e294439464cf25b7",
+      "tools_yaml_sha256": "b85e8b467e2c23830fcf126d18613e71955728d957b28c109d0665e667f84c8e",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -118,9 +118,9 @@
       ]
     },
     "other": {
-      "sdk_commit": "71e97fe39d01def3820819047d582125aa3c7bc0",
-      "slice_sha256": "681f8663ba2ef8227450c31e6fe6238d919fd9824c6dc26a92b1ede98b8396fa",
-      "openapi_sha256": "c0723aabe8da53271909d68de5d65b241ef87594b735709103f6e7d89f72ecb7"
+      "sdk_commit": "695882b8af9ffa3088392f1d5dbd2942a1ce62f6",
+      "slice_sha256": "8d632a155d5ac750fa9bacb883d3f84debf2f0ba290aab7922f2585b675ffe5d",
+      "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9"
     }
   },
   "paths": {
@@ -16740,6 +16740,56 @@
         "x-runtime-response-validation": true
       }
     },
+    "/simulate/api/harness-environments/{id}/secrets/compare/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "post": {
+        "operationId": "simulate_api_harness-environments_secrets_secret_compare",
+        "summary": "The environments surface: list, delete, and start a simulation.",
+        "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/HarnessSecretCompare"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/HarnessSecretCompareResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
     "/simulate/api/harness-environments/{id}/versions/": {
       "parameters": [
         {
@@ -17327,6 +17377,51 @@
         "x-runtime-response-validation": true
       }
     },
+    "/simulate/api/harness-jobs/bundles/": {
+      "parameters": [],
+      "post": {
+        "operationId": "simulate_api_harness-jobs_bundle_upload",
+        "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
+        "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "formData",
+            "description": "Environment authoring archive.",
+            "required": true,
+            "type": "file"
+          }
+        ],
+        "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
+          "201": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/HarnessBundleUploadResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "consumes": [
+          "multipart/form-data"
+        ],
+        "tags": [
+          "simulate"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
     "/simulate/api/harness-jobs/preflight/": {
       "parameters": [],
       "post": {
@@ -17389,7 +17484,8 @@
             "in": "formData",
             "description": "Environment variable that will point to the mounted file.",
             "required": true,
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           }
         ],
         "responses": {
@@ -17417,7 +17513,9 @@
         ],
         "tags": [
           "simulate"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/simulate/api/harness-jobs/secret-values/": {
@@ -39325,6 +39423,13 @@
             "$ref": "#/definitions/DesignUnsupported"
           }
         },
+        "untestable_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesignUntestableRule"
+          },
+          "default": []
+        },
         "edits": {
           "type": "array",
           "items": {
@@ -39594,6 +39699,35 @@
           "type": "boolean"
         }
       }
+    },
+    "DesignUntestableRule": {
+      "required": [
+        "text",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "default": ""
+        },
+        "text": {
+          "title": "Text",
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "removed": {
+          "title": "Removed",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "x-nullable": true
     },
     "DesignUseCase": {
       "required": [
@@ -47879,6 +48013,37 @@
         }
       }
     },
+    "HarnessBundleUploadResponse": {
+      "required": [
+        "bundle_artifact_id",
+        "digest",
+        "source_digest",
+        "generator_version"
+      ],
+      "type": "object",
+      "properties": {
+        "bundle_artifact_id": {
+          "title": "Bundle artifact id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_digest": {
+          "title": "Source digest",
+          "type": "string",
+          "minLength": 1
+        },
+        "generator_version": {
+          "title": "Generator version",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "HarnessCandidates": {
       "description": "The versions Validate built; send them to Save once validation is ready.",
       "required": [
@@ -51090,6 +51255,27 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "source_kind": {
+          "title": "Source kind",
+          "type": "string",
+          "enum": [
+            "bundle",
+            "platform"
+          ],
+          "x-nullable": true
+        },
+        "bundle_digest": {
+          "title": "Bundle digest",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "built_at": {
+          "title": "Built at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
         "summary": {
           "title": "Summary",
           "type": "string"
@@ -52322,6 +52508,13 @@
           },
           "x-nullable": true
         },
+        "untestable_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesignUntestableRule"
+          },
+          "x-nullable": true
+        },
         "runtime": {
           "title": "Runtime",
           "type": "object",
@@ -52626,6 +52819,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/HarnessEnvironmentContractItem"
+          },
+          "x-nullable": true
+        },
+        "untestable_rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesignUntestableRule"
           },
           "x-nullable": true
         },
@@ -60579,6 +60779,33 @@
         }
       }
     },
+    "HarnessSecretCompare": {
+      "required": [
+        "values"
+      ],
+      "type": "object",
+      "properties": {
+        "values": {
+          "title": "Values",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "HarnessSecretCompareResponse": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "new",
+          "unchanged",
+          "different"
+        ]
+      }
+    },
     "HarnessSecretFileUploadResponse": {
       "required": [
         "environment_name",
@@ -60599,7 +60826,7 @@
         "size": {
           "title": "Size",
           "type": "integer",
-          "minimum": 1
+          "minimum": 0
         }
       }
     },
@@ -60719,6 +60946,7 @@
           "enum": [
             "github",
             "archive",
+            "bundle",
             "remote",
             "provider"
           ]
@@ -60765,6 +60993,12 @@
         },
         "archive_artifact_id": {
           "title": "Archive artifact id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "bundle_artifact_id": {
+          "title": "Bundle artifact id",
           "type": "string",
           "format": "uuid",
           "x-nullable": true
@@ -61640,6 +61874,27 @@
           "title": "Origin",
           "type": "string",
           "minLength": 1,
+          "x-nullable": true
+        },
+        "source_kind": {
+          "title": "Source kind",
+          "type": "string",
+          "enum": [
+            "bundle",
+            "platform"
+          ],
+          "x-nullable": true
+        },
+        "bundle_digest": {
+          "title": "Bundle digest",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "built_at": {
+          "title": "Built at",
+          "type": "string",
+          "format": "date-time",
           "x-nullable": true
         },
         "summary": {
@@ -70877,7 +71132,8 @@
         },
         "ordinal": {
           "title": "Ordinal",
-          "type": "integer"
+          "type": "integer",
+          "x-nullable": true
         },
         "agent_version": {
           "title": "Agent version",
@@ -71089,6 +71345,12 @@
         "label": {
           "title": "Label",
           "type": "string"
+        },
+        "source_execution_id": {
+          "title": "Source execution id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
         }
       },
       "x-nullable": true

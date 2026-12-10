@@ -980,6 +980,7 @@ def test_simulation_environments_and_jobs(client):
     for call in (
         lambda: environments.get(env),
         lambda: environments.rename(env, name="renamed"),
+        lambda: environments.secrets.compare(env, values={}),
         lambda: environments.run_plan(env),
         lambda: environments.run(env, scenario_ids=["1"]),
         lambda: environments.versions.list(env),
@@ -1004,6 +1005,9 @@ def test_simulation_environments_and_jobs(client):
             call()
 
     jobs = client.simulation.jobs
+    # Bytes that are not an archive are refused before storage or job creation.
+    refused_with(lambda: jobs.upload_bundle(file=("invalid.tgz", b"not-an-archive")),
+                 422, error="bundle_archive_invalid")
     for call in (
         lambda: jobs.get(env),
         lambda: jobs.send_message(env, content="Docker", client_request_id="sdk-live"),
@@ -1086,8 +1090,8 @@ def test_simulation_environments_and_jobs(client):
     allow(lambda: client.simulation.executions.call_traces(other, call_execution_id=env), 404, 503)
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
-    # A SIMULATOR_ name is refused both before product TH-11282 (hosted: only
-    # GOOGLE_APPLICATION_CREDENTIALS, 422) and after it (any name but SIMULATOR_*, 400).
+    # Any credential file is accepted under an agent's own name; SIMULATOR_ names stay reserved
+    # for platform-managed credentials (product TH-11282).
     with pytest.raises(fi.APIError) as refused:
         jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="SIMULATOR_RESERVED")
     assert refused.value.status_code in (400, 422)

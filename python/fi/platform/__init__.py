@@ -1,6 +1,6 @@
 """One client for the Future AGI platform, generated from the API contract.
 
-    from fi import Client          # or: from fi.platform import Client
+    from fi.platform import Client
     client = Client()              # FI_API_KEY / FI_SECRET_KEY / FI_BASE_URL
     for ds in client.datasets.list():
         print(ds.name)

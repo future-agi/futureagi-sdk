@@ -1997,6 +1997,11 @@ export interface SimulationEnvironmentsScratchDesignImpactParams {
   index: number;
 }
 
+export interface SimulationEnvironmentsSecretsCompareParams {
+  /** Values */
+  values: Record<string, unknown>;
+}
+
 export interface SimulationEnvironmentsVersionsCreateAgentParams {
   /** Archive artifact id */
   archive_artifact_id?: string | null;
@@ -2304,6 +2309,11 @@ export interface SimulationJobsSetSecretValuesParams {
   /** Environment id */
   environment_id: string;
   files?: Array<Record<string, unknown>> | null;
+}
+
+export interface SimulationJobsUploadBundleParams {
+  /** Environment authoring archive. */
+  file: FileInput;
 }
 
 export interface SimulationJobsUploadSecretFileParams {
@@ -3607,6 +3617,21 @@ export class SimulationEnvironmentsScratchDesignResource extends Resource {
 }
 
 /**
+ * `client.simulation.environments.secrets`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationEnvironmentsSecretsResource extends Resource {
+
+  /**
+   * Compare candidate secret values before reruns to avoid resubmitting unchanged credentials. Compares against the outstanding agent-version request, falling back to the environment's default agent version; does not change secrets or start a run. Returns a map from each submitted name to new, unchanged or different, never secret values or fingerprints. Candidate values must be strings. Rate limited per user to 30 requests/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit.
+   *
+   * POST /simulate/api/harness-environments/{id}/secrets/compare/
+   */
+  compare(id: string, params: SimulationEnvironmentsSecretsCompareParams, options?: RequestOptions): Promise<models.HarnessSecretCompareResponse> {
+    return this._t.call<models.HarnessSecretCompareResponse>(ops.OP_SIMULATION_ENVIRONMENTS_SECRETS_COMPARE, { path: { id: id }, query: {}, body: { values: params.values } }, options);
+  }
+}
+
+/**
  * `client.simulation.environments.versions`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationEnvironmentsVersionsResource extends Resource {
@@ -4745,6 +4770,7 @@ export class SimulationEnvironmentsResource extends Resource {
   scenarioTags: SimulationEnvironmentsScenarioTagsResource;
   scenarios: SimulationEnvironmentsScenariosResource;
   scratchDesign: SimulationEnvironmentsScratchDesignResource;
+  secrets: SimulationEnvironmentsSecretsResource;
   versions: SimulationEnvironmentsVersionsResource;
 
   constructor(transport: Transport) {
@@ -4760,6 +4786,7 @@ export class SimulationEnvironmentsResource extends Resource {
     this.scenarioTags = new SimulationEnvironmentsScenarioTagsResource(transport);
     this.scenarios = new SimulationEnvironmentsScenariosResource(transport);
     this.scratchDesign = new SimulationEnvironmentsScratchDesignResource(transport);
+    this.secrets = new SimulationEnvironmentsSecretsResource(transport);
     this.versions = new SimulationEnvironmentsVersionsResource(transport);
   }
 
@@ -5166,7 +5193,16 @@ export class SimulationJobsResource extends Resource {
   }
 
   /**
-   * Stage a credential file for an environment (today only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON, as environment_name GOOGLE_APPLICATION_CREDENTIALS; anything else returns 422); pass the returned secret_ref in simulation.jobs.set_secret_values files.
+   * Upload a local authoring archive containing contract.json, scenarios/, handlers/, optional schema.sql and environment-bundle/ for a Bundle V2 job. Returns bundle_artifact_id, digest, source_digest and generator_version; pass bundle_artifact_id with kind=bundle when creating the job. The platform re-certifies the bundle before running it. The server upload limit defaults to 200 MiB, configurable through HARNESS_BUNDLE_UPLOAD_MAX_BYTES; the SDK performs no local size check and Python buffers the file in memory. For large archives, use a 600 s client timeout: options=RequestOptions(timeout=600) in Python, or {timeout: 600000} as the last options argument in TypeScript (milliseconds). HTTP 422 codes are bundle_too_large, bundle_archive_invalid, bundle_unsafe_path, bundle_unexpected_path, bundle_authoring_missing, bundle_schema_unsupported, bundle_file_mismatch and bundle_unlisted_file. Rate limited per user to 6 uploads/minute; HTTP 429 includes Retry-After and is retried by the SDK up to the configured retry limit. POST timeouts and 5xx responses are not automatically retried. Subsequent job creation can return 404 bundle_not_found or 409 bundle_version_mismatch, whose expected field is a list of accepted generator versions and got is the uploaded version. Error codes are exposed as APIError.code.
+   *
+   * POST /simulate/api/harness-jobs/bundles/
+   */
+  uploadBundle(params: SimulationJobsUploadBundleParams, options?: RequestOptions): Promise<models.HarnessBundleUploadResponse> {
+    return this._t.call<models.HarnessBundleUploadResponse>(ops.OP_SIMULATION_JOBS_UPLOAD_BUNDLE, { path: {}, query: {}, body: {}, files: { file: params.file } }, options);
+  }
+
+  /**
+   * Upload a credential file for an environment without embedding its contents in job JSON. environment_name names the variable that will point to the mounted file; use a valid, non-reserved environment variable name (runner-reserved names and SIMULATOR_* are rejected). The limit is 5 MiB per file; larger files return HTTP 413. On the hosted provider, GOOGLE_APPLICATION_CREDENTIALS requires UTF-8 service-account JSON containing type, project_id, client_email and private_key, and the returned environment_name is GOOGLE_APPLICATION_CREDENTIALS_JSON. Other allowed names accept arbitrary credential files. Returns environment_name, secret_ref and size in bytes; pass the returned name and secret_ref in simulation.jobs.set_secret_values files to attach it to an agent version.
    *
    * POST /simulate/api/harness-jobs/secret-files/
    */
