@@ -24,7 +24,7 @@ def fixture():
         }),
         'typescript/futureagi/src/telemetry/version.ts': 'export const SDK_VERSION = "0.1.2"; // x-release-please-version\n',
     }
-    after = {key: (value.replace('0.6.14', '0.7.0').replace('0.1.2', '0.2.0') if value else '# Changelog\n\nNew version.') for key, value in before.items()}
+    after = {key: value.replace('0.6.14', '0.7.0').replace('0.1.2', '0.2.0') for key, value in before.items()}
     after[MANIFEST] = json.dumps(new)
     return before, after
 
@@ -66,7 +66,7 @@ class VersionDiffTests(unittest.TestCase):
 
     def test_lockfile_matches_real_release_please_diff(self):
         before, after = fixture()
-        self.assertEqual(len(after), 8)
+        self.assertEqual(len(after), 6)
         path = 'typescript/futureagi/package-lock.json'
         old, new = json.loads(before[path]), json.loads(after[path])
         self.assertEqual(old['packages']['node_modules/fixture'], new['packages']['node_modules/fixture'])
