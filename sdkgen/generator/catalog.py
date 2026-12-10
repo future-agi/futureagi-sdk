@@ -267,7 +267,8 @@ def _apply_request_fix(op_id: str, fix: dict | None, params: list[Param]) -> lis
                                wrong serializer altogether (drf-yasg often shows the response
                                serializer as the request body)
     body_required: [name]      overrides which body fields are required
-    query: {name: type}        adds query parameters the contract leaves out
+    query: {name: type}        adds query parameters the contract leaves out; a query parameter
+                               the contract has may only be listed to rename its argument (`as`)
     A value may be {type: T, as: argument_name} when the wire name makes a poor argument.
 
     Each fix is checked against the contract: once the backend has fixed its contract, a fix
@@ -303,9 +304,16 @@ def _apply_request_fix(op_id: str, fix: dict | None, params: list[Param]) -> lis
         for p in body:
             p.required = p.name in fix["body_required"]
     for name, kind in fix.get("query", {}).items():
-        if any(p.location == "query" and p.name == name for p in params):
+        patched = _fix_field(op_id, name, kind, "query")
+        current = next((p for p in params if p.location == "query" and p.name == name), None)
+        if current is not None and patched.arg_name in (None, current.arg_name):
             raise CatalogError(f"{op_id}: contract_fix.query.{name} is stale: the contract has that query parameter")
-        params.append(_fix_field(op_id, name, kind, "query"))
+        if current is not None:
+            # Only the argument is renamed (e.g. a query `id` beside a path `id`); the contract's
+            # schema, required flag and description stay.
+            current.arg_name = patched.arg_name
+            continue
+        params.append(patched)
     return params
 
 
