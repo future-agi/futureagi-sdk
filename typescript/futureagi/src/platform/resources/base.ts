@@ -4432,8 +4432,8 @@ export class EvalsGroupsResource extends Resource {
    *
    * GET /model-hub/eval-groups/{id}/
    */
-  get(id: string, params: EvalsGroupsGetParams = {}, options?: RequestOptions): Promise<models.EvalGroup> {
-    return this._t.call<models.EvalGroup>(ops.OP_EVALS_GROUPS_GET, { path: { id: id }, query: { name: params.name } }, options);
+  get(id: string, params: EvalsGroupsGetParams = {}, options?: RequestOptions): Promise<models.EvalsGroupsGetResult> {
+    return this._t.call<models.EvalsGroupsGetResult>(ops.OP_EVALS_GROUPS_GET, { path: { id: id }, query: { name: params.name } }, options);
   }
 
   /**

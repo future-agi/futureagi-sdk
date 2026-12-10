@@ -335,11 +335,11 @@ client.evals.groups.get(
     name: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.EvalGroup
+) -> models.EvalsGroupsGetResult
 ```
 
 ```typescript TypeScript
-client.evals.groups.get(id: string, params: EvalsGroupsGetParams = {}, options?: RequestOptions): Promise<models.EvalGroup>
+client.evals.groups.get(id: string, params: EvalsGroupsGetParams = {}, options?: RequestOptions): Promise<models.EvalsGroupsGetResult>
 
 export interface EvalsGroupsGetParams {
   name?: string | null;
@@ -357,7 +357,7 @@ export interface EvalsGroupsGetParams {
 
 #### Returns
 
-[`EvalGroup`](/docs/sdk/reference/datasets-evals-models#evalgroup).
+[`EvalsGroupsGetResult`](/docs/sdk/reference/datasets-evals-models#evalsgroupsgetresult).
 
 ### evals.groups.list
 

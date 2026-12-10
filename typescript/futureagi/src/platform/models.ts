@@ -2226,6 +2226,18 @@ export interface EvalGroup {
   is_sample?: boolean | null;
 }
 
+export interface EvalGroupMember {
+  eval_template_id?: string | null;
+  name?: string | null;
+  description?: string | null;
+  added_on?: string | null;
+  added_by?: string | null;
+  tags?: Array<string | null> | null;
+  required_keys?: Array<unknown | null> | null;
+  optional_keys?: Array<unknown | null> | null;
+  models?: Array<unknown | null> | null;
+}
+
 export interface EvalListResult {
   evals?: Array<unknown | null> | null;
   eval_recommendations?: Array<string | null> | null;
@@ -2391,6 +2403,14 @@ export interface EvalTemplateUpdateResponseResult {
 
 export interface EvalsConfigsCreateResult {
   id?: string | null;
+}
+
+export interface EvalsGroupsGetResult {
+  eval_group?: EvalGroup | null;
+  members?: Array<EvalGroupMember | null> | null;
+  required_keys?: Array<string | null> | null;
+  models?: Array<unknown | null> | null;
+  function_params_requirements?: unknown | null;
 }
 
 export interface EvaluationColumn {

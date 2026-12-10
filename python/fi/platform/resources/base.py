@@ -1644,7 +1644,7 @@ class EvalsGroupsResource(Resource):
 
     _t: SyncTransport
 
-    def get(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalGroup:
+    def get(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsGroupsGetResult:
         """Return an evaluation group by its identifier.
 
         GET /model-hub/eval-groups/{id}/
@@ -1652,7 +1652,7 @@ class EvalsGroupsResource(Resource):
         path = {'id': id}
         query = {'name': name, **(extra_query or {})}
         body = None
-        return self._t.call(_ops.OP_EVALS_GROUPS_GET, path=path, query=query, body=body, model=models.EvalGroup, options=options)
+        return self._t.call(_ops.OP_EVALS_GROUPS_GET, path=path, query=query, body=body, model=models.EvalsGroupsGetResult, options=options)
 
     def list(self, *, name: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """List evaluation groups in the current workspace.
@@ -5769,7 +5769,7 @@ class AsyncEvalsGroupsResource(Resource):
 
     _t: AsyncTransport
 
-    async def get(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalGroup:
+    async def get(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsGroupsGetResult:
         """Return an evaluation group by its identifier.
 
         GET /model-hub/eval-groups/{id}/
@@ -5777,7 +5777,7 @@ class AsyncEvalsGroupsResource(Resource):
         path = {'id': id}
         query = {'name': name, **(extra_query or {})}
         body = None
-        return await self._t.acall(_ops.OP_EVALS_GROUPS_GET, path=path, query=query, body=body, model=models.EvalGroup, options=options)
+        return await self._t.acall(_ops.OP_EVALS_GROUPS_GET, path=path, query=query, body=body, model=models.EvalsGroupsGetResult, options=options)
 
     async def list(self, *, name: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """List evaluation groups in the current workspace.
