@@ -12,13 +12,14 @@ from typing import Sequence
 from fi.context.__main__ import Registry, read_local
 from fi.context.doctor import doctor
 from fi.context.journal import Authorization, parse_plan, recover, write_plan
-from fi.context.lock import InstallationError
+from fi.context.lock import InstallationError, check_install_inventory
 from fi.context.materialize import inspect_plan
 from fi.context.snapshot import ResolutionExpiredError
 from fi.platform import APIConnectionError, APIError
 
 from .client import SkillsClient
 from .installer import (
+    MAX_SKILL_FILES,
     apply_skill_plan,
     from_verified_snapshot,
     plan_install_skill,
@@ -131,11 +132,11 @@ def execute(args: argparse.Namespace) -> tuple[dict[str, object], int]:
                     label, version = None, current.version
                 else:
                     label, version = current.requested.label, current.requested.version
-            verified = (
-                SkillsClient(registry.client)
-                .resolve(args.name, label=label, version=version)
-                .read_all()
+            resolved = SkillsClient(registry.client).resolve(
+                args.name, label=label, version=version
             )
+            check_install_inventory(resolved.manifest.files, MAX_SKILL_FILES)
+            verified = resolved.read_all()
             bundle = from_verified_snapshot(
                 verified,
                 origin=registry.origin,

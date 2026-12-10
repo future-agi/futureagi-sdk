@@ -305,6 +305,17 @@ def test_builder_rejects_malformed_input():
         assert not valid(bad, 200)
 
 
+def test_ordinal_999_of_a_1000_file_skill_is_exported(tracing):
+    tracer, exporter, _ = tracing
+    paths = ["SKILL.md"] + [f"ref/f{i:03d}.md" for i in range(999)]
+    snapshot, texts = snapshot_of(paths)
+    with tracer.start_as_current_span("request"):
+        assert snapshot.read_file("ref/f998.md") == texts["ref/f998.md"]
+    (span,) = loads(exporter)
+    assert ordinals(span) == [999]
+    assert DROPPED not in span.attributes
+
+
 @pytest.mark.parametrize("name", ["version_paths", "files_read_attrs"])
 def test_builder_failure_keeps_bytes(tracing, monkeypatch, caplog, name):
     tracer, exporter, _ = tracing

@@ -18,7 +18,11 @@ from fi.context import (
 )
 from fi.context.snapshot import (
     ChunkCollector,
+    FileMetadata,
     ManifestCollector,
+    ResolutionLease,
+    SnapshotIdentity,
+    SnapshotManifest,
     VerifiedSnapshot,
     manifest_digest,
 )
@@ -588,14 +592,63 @@ def test_manifest_inventory_boundaries(case):
         ContextClient(platform).resolve("fixture")
 
 
+SKILL_ROOT = "---\nname: fixture\ndescription: Use when checking synthetic policy.\n---\nPolicy.\n"
+
+
 def wide_skill(count):
     fixture = Fixture(kind="skill")
     fixture.files = {
-        "SKILL.md": "root",
-        **{f"references/{i}.txt": "" for i in range(count - 1)},
+        "SKILL.md": SKILL_ROOT,
+        **{f"references/{i}.txt": f"wide {i}\n" for i in range(count - 1)},
     }
     fixture.rehash()
     return fixture
+
+
+def wide_context(count):
+    fixture = Fixture()
+    files = {
+        "AGENTS.md": "Wide context root.\n",
+        **{f"references/w{i:04d}.md": f"wide {i}\n" for i in range(count - 2)},
+    }
+    descriptor = {
+        "schema": 1,
+        "kind": "agent_context",
+        "name": "fixture",
+        "entrypoint": "AGENTS.md",
+        "owned_paths": sorted(files),
+        "links": [],
+    }
+    files[".futureagi/context.json"] = json.dumps(
+        descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    fixture.files = files
+    fixture.rehash()
+    return fixture
+
+
+def direct_manifest(count):
+    files = {
+        "SKILL.md": SKILL_ROOT,
+        **{f"references/d{i:04d}.txt": f"direct {i}\n" for i in range(count - 1)},
+    }
+    metadata = tuple(
+        FileMetadata(
+            path,
+            hashlib.sha256(text.encode()).hexdigest(),
+            len(text.encode()),
+        )
+        for path, text in sorted(files.items())
+    )
+    manifest = SnapshotManifest(
+        SnapshotIdentity(
+            "skill", RESOURCE, "fixture", 7, VERSION, manifest_digest(metadata)
+        ),
+        {"label": "production"},
+        ResolutionLease(LEASE, datetime.now(timezone.utc) + timedelta(minutes=10)),
+        metadata,
+    )
+    return manifest, files
 
 
 @pytest.mark.parametrize("count", [200, 201, 1000])
@@ -613,6 +666,60 @@ def test_file_inventory_over_maximum_is_refused():
     fixture = wide_skill(1001)
     with pytest.raises(SnapshotIntegrityError, match="Invalid file count"):
         ManifestCollector(fixture.page(), kind="skill")
+
+
+@pytest.mark.parametrize("count", [201, 1000])
+def test_public_context_reader_reads_wide_inventory(count):
+    fixture = wide_context(count)
+    with client(fixture) as platform:
+        snapshot = ContextClient(platform).resolve("fixture")
+        verified = snapshot.read_all()
+    last = sorted(fixture.files)[-1]
+    offsets = [
+        int(request.url.params["file_offset"])
+        for request in fixture.requests
+        if request.url.path.endswith("manifest/")
+    ]
+    assert len(snapshot.manifest.files) == count
+    assert offsets == list(range(25, count, 25))
+    assert 200 in offsets
+    assert dict(verified.files) == fixture.files
+    assert verified.files[last] == fixture.files[last]
+
+
+@pytest.mark.parametrize("count", [201, 1000])
+def test_public_skill_reader_reads_wide_inventory(count):
+    fixture = wide_skill(count)
+    offsets = []
+
+    class Source:
+        def resolve(self, *, name, selector):
+            return fixture.page()
+
+        def manifest(self, identity, *, offset, options):
+            offsets.append(offset)
+            return fixture.page(offset)
+
+        def chunk(self, identity, *, path, offset, options):
+            return fixture.chunk(path, offset)
+
+    snapshot = SkillsClient(Source()).resolve("fixture")
+    verified = snapshot.read_all()
+    last = sorted(fixture.files)[-1]
+    assert len(snapshot.manifest.files) == count
+    assert offsets == list(range(25, count, 25))
+    assert dict(verified.files) == fixture.files
+    assert verified.files[last] == fixture.files[last]
+
+
+@pytest.mark.parametrize("count", [1000, 1001])
+def test_verified_snapshot_guards_count_without_collector(count):
+    manifest, files = direct_manifest(count)
+    if count == 1000:
+        assert len(VerifiedSnapshot(manifest, files).files) == count
+    else:
+        with pytest.raises(SnapshotIntegrityError, match="inventory mismatch"):
+            VerifiedSnapshot(manifest, files)
 
 
 def test_surrogate_paths_and_forged_verified_manifest_fail():
