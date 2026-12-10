@@ -343,6 +343,21 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(github.posts[0][1]['commit_id'], 'head')
         self.assertEqual(github.posts[0][1]['event'], 'APPROVE')
 
+    def test_approves_a_single_package_bump(self):
+        for package, other in (('python', 'typescript/futureagi'), ('typescript/futureagi', 'python')):
+            with self.subTest(package=package):
+                github = FakeGitHub()
+                for path in PACKAGES[other]:
+                    del github.before[path]; del github.after[path]
+                versions = json.loads(github.before[MANIFEST])
+                versions[package] = json.loads(github.after[MANIFEST])[package]
+                github.after[MANIFEST] = json.dumps(versions)
+                github.pr['changed_files'] = len(github.after)
+                self.assertEqual(github.approve(1, 'futureagi-release-bot[bot]'), 'head')
+                self.assertEqual(len(github.posts), 1)
+                self.assertEqual(github.posts[0][1]['commit_id'], 'head')
+                self.assertEqual(github.posts[0][1]['event'], 'APPROVE')
+
     def test_never_approves_a_version_pr_that_writes_a_changelog(self):
         github = FakeGitHub()
         # A python-only bump keeps the diff under the size limit, so the
