@@ -478,6 +478,7 @@ client.skills.set_label(
     expected_digest: str | None | NotGiven = NOT_GIVEN,
     evidence_run_id: str | None | NotGiven = NOT_GIVEN,
     note: str | None | NotGiven = NOT_GIVEN,
+    require_note_without_evidence: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -494,6 +495,7 @@ export interface SkillsSetLabelParams {
   expected_digest?: string | null;
   evidence_run_id?: string | null;
   note?: string | null;
+  require_note_without_evidence?: boolean | null;
 }
 ```
 
@@ -513,6 +515,7 @@ export interface SkillsSetLabelParams {
 <ParamField body="expected_digest" type="string" optional />
 <ParamField body="evidence_run_id" type="string" optional />
 <ParamField body="note" type="string" optional />
+<ParamField body="require_note_without_evidence" type="boolean" optional />
 
 #### Returns
 
