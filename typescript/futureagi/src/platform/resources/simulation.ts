@@ -13,8 +13,16 @@
 // Each returns the last thing it read; none of them treats a failed outcome as an error (read
 // `status.state` or the returned status). A wait that runs out of time throws `WaitTimeoutError`.
 
+import { NotFoundError } from "../errors";
 import type * as models from "../models";
-import { SimulationResource } from "./base";
+import type { RequestOptions, Transport } from "../transport";
+import {
+  SimulationResource,
+  SimulationRlEvaluationsResource,
+  SimulationRlRunsResource,
+  type SimulationRlEvaluationsCreateParams,
+  type SimulationRlRunsCreateParams,
+} from "./base";
 
 // The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
 export const JOB_TERMINAL: ReadonlySet<string> = new Set(["completed", "failed", "canceled"]);
@@ -117,8 +125,79 @@ async function poll<T>(read: () => Promise<T>, done: (value: T) => boolean, what
   }
 }
 
+/** Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys). */
+export type RlRunPolicy = {
+  base_url: string;
+  api_key: string;
+};
+
+/**
+ * Trainer endpoint passed to RL evaluations; `model` is required in `policy_only` mode
+ * and omitted in `hosted_agent` mode.
+ */
+export type RlEvalPolicy = {
+  base_url: string;
+  api_key: string;
+  model?: string;
+};
+
+class RlEvaluationsResource extends SimulationRlEvaluationsResource {
+  override async create(
+    params: Omit<SimulationRlEvaluationsCreateParams, "policy"> & { policy: RlEvalPolicy },
+    options?: RequestOptions,
+  ): Promise<models.RlEvaluation> {
+    const cleaned: SimulationRlEvaluationsCreateParams = {
+      ...params,
+      env_name: params.env_name ?? undefined,
+      trials: params.trials ?? undefined,
+      agent_prompt: params.agent_prompt ?? undefined,
+    };
+    try {
+      return await super.create(cleaned, options);
+    } catch (err) {
+      if (err instanceof NotFoundError && err.code === null) {
+        throw new NotFoundError("this server does not support RL evaluations yet", err.status, err.body, err.requestId);
+      }
+      throw err;
+    }
+  }
+
+  override async get(evaluationId: string, options?: RequestOptions): Promise<models.RlEvaluation> {
+    try {
+      return await super.get(evaluationId, options);
+    } catch (err) {
+      if (err instanceof NotFoundError && err.code === null) {
+        throw new NotFoundError("this server does not support RL evaluations yet", err.status, err.body, err.requestId);
+      }
+      throw err;
+    }
+  }
+}
+
+class RlRunsResource extends SimulationRlRunsResource {
+  override create(
+    params: Omit<SimulationRlRunsCreateParams, "policy"> & { policy: RlRunPolicy },
+    options?: RequestOptions,
+  ): Promise<models.RlRun> {
+    return super.create(
+      {
+        ...params,
+        env_name: params.env_name ?? undefined,
+        task_specs: params.task_specs ?? undefined,
+        trials: params.trials ?? undefined,
+      },
+      options,
+    );
+  }
+}
+
 /** `client.simulation`: every generated `simulation.*` method, plus the hand-written additions in this file. */
 export class Simulation extends SimulationResource {
+  constructor(transport: Transport) {
+    super(transport);
+    this.rl.evaluations = new RlEvaluationsResource(transport);
+    this.rl.runs = new RlRunsResource(transport);
+  }
   /**
    * Poll a harness job (an environment build, or a run's job) until it is completed, failed or
    * canceled and its builder chat is idle (see `conversationBusy`), or until the builder asks a
