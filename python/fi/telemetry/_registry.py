@@ -14,6 +14,10 @@ class History:
     failures: set = field(default_factory=set)
     contexts: set = field(default_factory=set)
     files_read: dict = field(default_factory=dict)
+    # Per (version, evidence): sha256 digests of the unmanaged paths already counted,
+    # never the paths. Empty unless a batch held one; SDK reads of a path outside the
+    # version fail before delivery.
+    files_unmanaged: dict = field(default_factory=dict)
 
 
 @dataclass

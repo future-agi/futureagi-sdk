@@ -1,4 +1,6 @@
 """files_read: ordinals of managed files per read batch, never paths."""
+import dataclasses
+import gc
 import getpass
 import hashlib
 import json
@@ -22,7 +24,7 @@ from fi.context.snapshot import (
     manifest_digest,
 )
 from fi.telemetry import _files_read, _hooks, configure, declare_skill
-from fi.telemetry._registry import Registry, registry
+from fi.telemetry._registry import registry
 
 VECTORS = Path(__file__).resolve().parent / "vectors" / "files_read_v1.json"
 TS_VECTORS = (Path(__file__).resolve().parents[3] / "typescript/futureagi/src/__tests__"
@@ -90,10 +92,10 @@ def metadata_of(texts):
     return tuple(items)
 
 
-def snapshot_of(paths, *, digest_override=None):
+def snapshot_of(paths, *, digest_override=None, version_id=VERSION_ID):
     texts = {path: f"synthetic file {i}" for i, path in enumerate(paths)}
     metadata = metadata_of(texts)
-    identity = SnapshotIdentity("skill", SKILL_ID, "refund", 3, VERSION_ID,
+    identity = SnapshotIdentity("skill", SKILL_ID, "refund", 3, version_id,
                                 digest_override or manifest_digest(metadata))
     source = Source()
     source.files = texts
@@ -148,19 +150,39 @@ class TwoLinkSource(Source):
         return page
 
 
-def assert_no_path(exporter, size):
+def caller_owned(snapshot):
+    """The same snapshot through the public constructor, with a caller-owned file list."""
+    files = list(snapshot.manifest.files)
+    manifest = dataclasses.replace(snapshot.manifest, files=files)
+    return ContextSnapshot(manifest, snapshot._source), files
+
+
+EARLIER = FileMetadata(".earlier.md", hashlib.sha256(b"x").hexdigest(), 1)
+
+
+def assert_no_path(exporter, size, manifest):
     banned = ["/", "\\", "-notes", os.path.expanduser("~"), *FUZZ["extensions"]]
     banned += [word for key in ("dirs", "owners", "customers") for word in FUZZ[key]]
     user = getpass.getuser()
     if len(user) >= 3 and not re.fullmatch(r"[0-9a-fA-F]+", user):
         banned.append(user)
     banned = [word.lower() for word in banned]
+    # The actual per-file content hashes of the fixture must appear in no exported key
+    # or string value. The aggregate manifest digest is legitimate and distinct.
+    hashes = {item.sha256 for item in manifest.files}
+    assert len(hashes) == len(manifest.files)
+    assert manifest.identity.digest.split(":", 1)[1] not in hashes
+    digests = []
     seen = []
     for span in exporter.get_finished_spans():
         for key, value in span.attributes.items():
+            assert not [item for item in hashes if item in key.lower()], key
+            if key.endswith(".digest"):
+                digests.append(value)
             for item in value if isinstance(value, tuple) else (value,):
                 if isinstance(item, str):
                     assert not [word for word in banned if word in item.lower()], key
+                    assert not [found for found in hashes if found in item.lower()], key
             if key.startswith(PREFIX):
                 assert key in (DROPPED, ORDINAL, UNMANAGED)
             if key == ORDINAL:
@@ -170,6 +192,11 @@ def assert_no_path(exporter, size):
                 assert type(value) is int
     assert len(seen) == len(set(seen))
     assert set(seen) == set(range(size))
+    # The scan did see hash-shaped values: the aggregate digests, none a file hash.
+    assert digests
+    for value in digests:
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", value)
+        assert value.split(":", 1)[1] not in hashes
 
 
 def test_fixture_constants():
@@ -331,7 +358,9 @@ def test_builder_failure_keeps_bytes(tracing, monkeypatch, caplog, name):
 @pytest.mark.parametrize("order", ["singles_first", "read_all_first"])
 def test_no_path_in_any_attribute_fuzzed(tracing, order):
     tracer, exporter, _ = tracing
-    snapshot, _ = snapshot_of(CORPUS)
+    snapshot, texts = snapshot_of(CORPUS)
+    assert {item.sha256 for item in snapshot.manifest.files} == {
+        hashlib.sha256(text.encode()).hexdigest() for text in texts.values()}
     version = sorted(CORPUS)
     with tracer.start_as_current_span("request"):
         if order == "read_all_first":
@@ -349,7 +378,7 @@ def test_no_path_in_any_attribute_fuzzed(tracing, order):
             snapshot.read_all()
             assert len(loads(exporter)) == before
     assert len(loads(exporter)) == (90 if order == "read_all_first" else 121)
-    assert_no_path(exporter, len(CORPUS))
+    assert_no_path(exporter, len(CORPUS), snapshot.manifest)
 
 
 def test_no_path_fuzzed_linked_context(tracing):
@@ -363,7 +392,7 @@ def test_no_path_fuzzed_linked_context(tracing):
     spans = exporter.get_finished_spans()
     assert len([span for span in spans if span.name == "context.load"]) == 1
     assert [len(ordinals(span)) for span in loads(exporter)] == [1] * len(CORPUS)
-    assert_no_path(exporter, len(CORPUS))
+    assert_no_path(exporter, len(CORPUS), context.manifest)
 
 
 def test_no_path_fuzzed_deepagents(tracing):
@@ -378,7 +407,7 @@ def test_no_path_fuzzed_deepagents(tracing):
             backend.read(path)
         backend.download_files(paths[60:])
     assert [len(ordinals(span)) for span in loads(exporter)] == [1] * len(CORPUS)
-    assert_no_path(exporter, len(CORPUS))
+    assert_no_path(exporter, len(CORPUS), verified.manifest)
 
 
 def test_unmanaged_builder_yields_only_count():
@@ -507,12 +536,17 @@ def test_load_only_shares_files_read_history(tracing, make_snapshot):
     tracer, exporter, provider = tracing
     snapshot, _ = make_snapshot()
     configure(skills_tracing="load_only", tracer_provider=provider)
-    with tracer.start_as_current_span("request"):
+    with tracer.start_as_current_span("request") as request:
         snapshot.read_file("reference/policy.md")
         assert [ordinals(span) for span in loads(exporter)] == [[1]]
+        assert "fi.skills.version_ids" not in request.attributes
         configure(skills_tracing="on", tracer_provider=provider)
         snapshot.read_file("reference/policy.md")
         assert len(loads(exporter)) == 1
+        # A successful repeated read adds no load but still propagates the version.
+        assert request.attributes["fi.skills.version_ids"] == (snapshot.identity.version_id,)
+        with tracer.start_as_current_span("following") as child:
+            assert child.attributes["fi.skills.version_ids"] == (snapshot.identity.version_id,)
         snapshot.read_file("SKILL.md")
     assert [ordinals(span) for span in loads(exporter)] == [[1], [0]]
 
@@ -524,11 +558,147 @@ def test_unverified_manifest_emits_nothing(tracing):
     verified, _ = snapshot_of(paths)
     with tracer.start_as_current_span("request") as request:
         assert unverified.read_file("SKILL.md") == texts["SKILL.md"]
+        assert unverified.read_file("reference/policy.md") == texts["reference/policy.md"]
         assert loads(exporter) == []
         assert history(request).files_read == {}
+        # The rejected version reaches neither the parent nor a following span.
+        assert "fi.skills.version_ids" not in request.attributes
+        with tracer.start_as_current_span("following") as child:
+            assert "fi.skills.version_ids" not in child.attributes
         verified.read_file("SKILL.md")
+        with tracer.start_as_current_span("after") as child:
+            assert child.attributes["fi.skills.version_ids"] == (VERSION_ID,)
     (span,) = loads(exporter)
     assert ordinals(span) == [0]
+
+
+@pytest.mark.parametrize("scope", ["same_trace", "fresh_trace"])
+def test_caller_owned_manifest_is_verified_on_each_read(tracing, scope):
+    tracer, exporter, _ = tracing
+    snapshot, texts = snapshot_of(["SKILL.md", "reference/policy.md"])
+    caller, files = caller_owned(snapshot)
+    with tracer.start_as_current_span("first") as first:
+        assert caller.read_file("SKILL.md") == texts["SKILL.md"]
+        assert [ordinals(span) for span in loads(exporter)] == [[0]]
+        if scope == "same_trace":
+            files.insert(0, EARLIER)  # sorts before both: would shift policy to ordinal 2
+            assert caller.read_file("reference/policy.md") == texts["reference/policy.md"]
+            assert len(loads(exporter)) == 1
+            assert history(first).files_read == {(VERSION_ID, "delivered"): 1}
+    if scope == "fresh_trace":
+        files.insert(0, EARLIER)
+        with tracer.start_as_current_span("second") as second:
+            assert caller.read_file("reference/policy.md") == texts["reference/policy.md"]
+            assert "fi.skills.version_ids" not in second.attributes
+        assert len(loads(exporter)) == 1
+    # Restored to the published inventory, it verifies again.
+    files.remove(EARLIER)
+    with tracer.start_as_current_span("third"):
+        caller.read_file("reference/policy.md")
+    assert [ordinals(span) for span in loads(exporter)] == [[0], [1]]
+
+
+def test_caller_owned_context_manifest_changed_after_read_all(tracing):
+    tracer, exporter, _ = tracing
+    context, files = caller_owned(context_of(["SKILL.md", "reference/policy.md"]))
+    path = "skills/refund/reference/policy.md"
+    with tracer.start_as_current_span("request") as request:
+        context.read_all()
+        files.insert(0, EARLIER)
+        context.read_file(path)
+        assert loads(exporter) == []
+        assert "fi.skills.version_ids" not in request.attributes
+        with tracer.start_as_current_span("following") as child:
+            assert "fi.skills.version_ids" not in child.attributes
+        files.remove(EARLIER)
+        context.read_file(path)
+        with tracer.start_as_current_span("after") as child:
+            assert child.attributes["fi.skills.version_ids"] == (VERSION_ID,)
+    (span,) = loads(exporter)
+    assert ordinals(span) == [1]
+
+
+def test_unmanaged_paths_are_counted_once_per_version(tracing, monkeypatch):
+    tracer, exporter, _ = tracing
+    snapshot, _ = snapshot_of(["SKILL.md", "reference/policy.md"])
+    # SDK reads cannot reach a path outside the version; narrow the version instead.
+    monkeypatch.setattr(_hooks, "version_paths", lambda files, mount="": ("SKILL.md",))
+    with tracer.start_as_current_span("request") as request:
+        snapshot.read_file("reference/policy.md")
+        snapshot.read_file("reference/policy.md")
+        state = history(request)
+    (span,) = loads(exporter)
+    assert span.attributes[UNMANAGED] == 1
+    assert ORDINAL not in span.attributes
+    # History keeps a digest of the unmanaged path, never the path itself.
+    path_digest = hashlib.sha256(b"reference/policy.md").hexdigest()
+    assert state.files_unmanaged == {(VERSION_ID, "delivered"): frozenset({path_digest})}
+    assert "reference/policy.md" not in repr(state.files_unmanaged)
+    assert state.files_read == {}
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_ordinal_marked_reported_only_when_the_span_kept_it(tracing, limit):
+    from opentelemetry.sdk.trace import SpanLimits, TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    tracer, exporter, provider = tracing
+    snapshot, _ = snapshot_of(["SKILL.md", "reference/policy.md"])
+    limited_exporter = InMemorySpanExporter()
+    limited = TracerProvider(span_limits=SpanLimits(max_span_attributes=limit))
+    limited.add_span_processor(SimpleSpanProcessor(limited_exporter))
+    try:
+        with tracer.start_as_current_span("request") as request:
+            configure(tracer_provider=limited)
+            snapshot.read_file("reference/policy.md")
+            (first,) = [span for span in limited_exporter.get_finished_spans()
+                        if span.name == "skill.load"]
+            # The version identity has the highest priority, then the file evidence.
+            assert first.attributes["fi.skill.version_id"] == VERSION_ID
+            if limit == 1:
+                assert ORDINAL not in first.attributes
+                assert history(request).files_read == {}
+            else:
+                assert dict(first.attributes) == {"fi.skill.version_id": VERSION_ID, ORDINAL: (1,)}
+                assert history(request).files_read == {(VERSION_ID, "delivered"): 1 << 1}
+            # A retry in the same trace on an unrestricted provider reports a dropped
+            # ordinal once, and a kept ordinal not again.
+            configure(tracer_provider=provider)
+            snapshot.read_file("reference/policy.md")
+            assert history(request).files_read == {(VERSION_ID, "delivered"): 1 << 1}
+            snapshot.read_file("reference/policy.md")
+    finally:
+        configure(tracer_provider=provider)
+        limited.shutdown()
+    if limit == 1:
+        (span,) = loads(exporter)
+        assert ordinals(span) == [1]
+        assert span.attributes["fi.skill.version_id"] == VERSION_ID
+    else:
+        assert loads(exporter) == []
+
+
+def test_only_a_file_load_uses_the_priority_order(tracing):
+    tracer, exporter, _ = tracing
+    snapshot, _texts = snapshot_of(["SKILL.md", "reference/policy.md"])
+    context = context_of(["SKILL.md"])
+    with tracer.start_as_current_span("request"):
+        context.read_file("AGENTS.md")
+        snapshot.read_file("reference/policy.md")
+        declare_skill(snapshot)
+    (context_load,) = [span for span in exporter.get_finished_spans()
+                       if span.name == "context.load"]
+    delivered, declared = loads(exporter)
+    # A skill.load with files_read writes the version identity and file evidence last.
+    keys = list(delivered.attributes)
+    assert keys == sorted(keys, key=lambda key: (_hooks._rank(key), key), reverse=True)
+    assert keys[-1] == "fi.skill.version_id"
+    # Every other load keeps the earlier order: fi.skill.* first, each group sorted.
+    for span in (context_load, declared):
+        keys = list(span.attributes)
+        assert keys == sorted(keys, key=lambda key: (not key.startswith("fi.skill."), key))
 
 
 def test_files_read_history_is_one_bitmask(tracing):
@@ -541,20 +711,83 @@ def test_files_read_history_is_one_bitmask(tracing):
     assert len(loads(exporter)) == 200
     state = history(request)
     assert state.files_read == {(VERSION_ID, "delivered"): (1 << 200) - 1}
+    assert state.files_unmanaged == {}
     assert state.loads == set()
     assert sys.getsizeof(state.files_read[(VERSION_ID, "delivered")]) <= 64
 
-    traces = Registry()
-    owners = [traces.owner(i) for i in range(4096)]
-    tracemalloc.start()
+
+def test_history_retained_by_real_reads_across_versions(tracing):
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import (
+        SimpleSpanProcessor,
+        SpanExporter,
+        SpanExportResult,
+    )
+
+    class Discard(SpanExporter):
+        """Counts finished skill.load spans and keeps no span."""
+
+        def __init__(self):
+            self.count = 0
+
+        def export(self, spans):
+            self.count += len([span for span in spans if span.name == "skill.load"])
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self):
+            pass
+
+    paths = ["SKILL.md"] + [f"ref/f{i:03d}.md" for i in range(199)]
+    refund, _ = snapshot_of(paths)
+    billing, _ = snapshot_of(paths, version_id=BILLING_VERSION)
+    unverified, _ = snapshot_of(paths, digest_override="sha256:" + "0" * 64)
+    last = "ref/f198.md"  # ordinal 199: each entry is a full 200-bit mask
+    traces = registry.capacity
+    discard = Discard()
+    lean = TracerProvider()
+    lean.add_span_processor(SimpleSpanProcessor(discard))
+    tracer = lean.get_tracer("memory")
+    # load_only: both runs keep the same per-trace view, so the difference is History.
+    configure(skills_tracing="load_only", tracer_provider=lean)
+
+    def run(snapshots, count):
+        registry._entries.clear()
+        gc.collect()
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            for _ in range(count):
+                with tracer.start_as_current_span("request"):
+                    for snapshot in snapshots:
+                        snapshot.read_file(last)
+            gc.collect()
+            return tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+
     try:
-        before = tracemalloc.get_traced_memory()[0]
-        for i, owner in enumerate(owners):
-            owner.history.files_read[(VERSION_ID, "delivered")] = (1 << 200) - 1 - i
-        growth = tracemalloc.get_traced_memory()[0] - before
+        run([unverified, refund, billing], 8)  # warm-up outside the measurement
+        empty = run([unverified, unverified], traces)
+        assert len(registry._entries) == traces
+        exported = discard.count
+        populated = run([refund, billing], traces)
+        assert discard.count - exported == 2 * traces
+        owners = [state for _, state in registry._entries.values()]
+        assert len(owners) == traces
+        mask = 1 << 199
+        for state in owners:
+            assert state.history.files_read == {
+                (VERSION_ID, "delivered"): mask, (BILLING_VERSION, "delivered"): mask}
+            assert state.history.files_unmanaged == {}
+            assert state.history.loads == set()
     finally:
-        tracemalloc.stop()
-    assert growth < 4 * 1024 * 1024
+        configure()
+        lean.shutdown()
+        registry._entries.clear()
+    # The measurement sees the populated histories. The budget is generous and
+    # untuned; a per-trace copy of the 200-path list (over 1.6 KiB per trace) exceeds it.
+    assert populated > empty
+    assert populated - empty < 4 * 1024 * 1024
 
 
 def test_traceai_pair_keeps_32_ordinals(pair, monkeypatch):

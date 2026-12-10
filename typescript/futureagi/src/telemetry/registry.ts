@@ -1,11 +1,40 @@
 import { publishedSource } from "./agent-name";
 import { allowlisted, Attributes, REGISTRY_KEY } from "./otel";
 
-class History {
+export interface FileHistory {
+  readonly filesRead: Map<string, bigint>;
+  // Per version and evidence: sha256 digests of the unmanaged paths already counted,
+  // never the paths. Empty unless a batch held one; SDK reads of a path outside the
+  // version fail before delivery.
+  readonly filesUnmanaged: Map<string, ReadonlySet<string>>;
+}
+class History implements FileHistory {
   readonly loads = new Set<string>();
   readonly failures = new Set<string>();
   readonly contexts = new Set<string>();
   readonly filesRead = new Map<string, bigint>();
+  readonly filesUnmanaged = new Map<string, ReadonlySet<string>>();
+}
+const FILE_HISTORY_KEYS = ["filesRead", "filesUnmanaged"] as const;
+const detached = new WeakMap<object, FileHistory>();
+function complete(history: Partial<Record<keyof FileHistory, unknown>>): boolean {
+  return FILE_HISTORY_KEYS.every((key) => history[key] instanceof Map);
+}
+/** Per-file read state of a history. A history created by an earlier SDK version on
+ * the shared v1 registry (or in its explicit scope) has no per-file maps: add them
+ * in place, so every SDK copy that shares the history also shares them. */
+export function fileHistory(history: object): FileHistory {
+  const own = history as Partial<Record<keyof FileHistory, unknown>>;
+  if (complete(own)) return own as FileHistory;
+  if (Object.isExtensible(history))
+    for (const key of FILE_HISTORY_KEYS)
+      if (!(key in history)) Object.defineProperty(history, key, { value: new Map(), enumerable: true });
+  if (complete(own)) return own as FileHistory;
+  const found = detached.get(history);
+  if (found) return found;
+  const created: FileHistory = { filesRead: new Map(), filesUnmanaged: new Map() };
+  detached.set(history, created);
+  return created;
 }
 
 export class ScopeState {
