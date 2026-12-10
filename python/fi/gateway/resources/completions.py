@@ -220,9 +220,6 @@ class AsyncCompletions:
         )
 
         if stream is True or (stream is not NOT_GIVEN and stream):
-            from fi.gateway._streaming import AsyncStream
-
-            response = await self._client._get_base_client()._stream_request(opts, agentcc_params)
-            return AsyncStream(response, Completion)
+            return await self._client._get_base_client()._open_stream(opts, agentcc_params, Completion)
 
         return await self._client._get_base_client()._request_with_retry(opts, Completion, agentcc_params)

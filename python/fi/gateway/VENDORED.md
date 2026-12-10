@@ -67,8 +67,9 @@ Changes from upstream:
     counted in the session nor reported to the callbacks; `_open_stream` wraps it with the same
     `on_request_start` / `on_request_end` / `on_error` as a plain call plus the stream callbacks,
     and credits the session captured when the request started once the stream closes (tokens
-    from the last usage event, cost from the response headers; a stream closed early counts the
-    request with no tokens; a failed one is an error, not a request);
+    from the last usage event, cost from the response headers; a failed stream, or one closed
+    before its end (closed early, a loop that stopped, cancellation), is an error, not a request;
+    a Responses stream is finished once its `response.completed` event has been handed out);
   - `strict_schema()` removed every dictionary key named `default`, so a user model with a field
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
