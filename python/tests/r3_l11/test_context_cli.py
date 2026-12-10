@@ -9,7 +9,9 @@ from uuid import UUID
 import httpx
 import pytest
 from fi.context import __main__ as cli
-from fi.context.lock import CONTEXT_LOCK, parse_lock
+from fi.context.campaigns import target_plan
+from fi.context.lock import CONTEXT_LOCK, InstallationError, parse_lock
+from fi.context.materialize import inspect_plan, plan_remove
 from fi.platform import Client
 from fi.skills.__main__ import main as skills_main
 from test_materializer import apply, bundle, plan
@@ -211,3 +213,91 @@ def test_restore_from_git_refuses_unvalidated_or_unknown_commits(project, monkey
 def test_lock_from_git_cannot_be_combined_with_an_explicit_lock(project, capsys):
     assert cli.main(["restore", "--project", str(project), "--lock", "x.json", "--lock-from-git", "0" * 40, "--apply", "--quiescent"]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "invalid_arguments"
+
+
+# Windows-1252 curly quotes (0x92) are not valid UTF-8.
+CP1252_RULES = b"Team rules \x92quoted\x92\n"
+UTF8_RULES = "Règles de l’équipe 🚀\n".encode()
+
+
+@pytest.mark.parametrize(("profile", "name"), [("codex", "AGENTS.md"), ("claude-code", "AGENTS.md"), ("claude-code", "CLAUDE.md")])
+def test_non_utf8_local_instructions_are_refused_at_adoption(project, profile, name):
+    (project / name).write_bytes(CP1252_RULES)
+    with pytest.raises(InstallationError) as error:
+        plan(bundle(), project, profile=profile, adopt_local=True)
+    assert (error.value.code, error.value.exit_code) == ("runtime_incompatible", 7)
+    assert "UTF-8" in str(error.value)
+    assert [path.name for path in project.iterdir()] == [name]
+    assert (project / name).read_bytes() == CP1252_RULES
+
+
+def test_cli_plan_refuses_non_utf8_agents_md_instead_of_integrity_failure(project, tmp_path, monkeypatch, capsys):
+    (project / "AGENTS.md").write_bytes(CP1252_RULES)
+    stub_registry(monkeypatch, bundle())
+    output = tmp_path / "plan.json"
+    code = cli.main(["plan", "--name", "team-policy", "--client", "codex", "--project", str(project), "--adopt-local", "--allow-preview", "--out", str(output)])
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert code == 7
+    assert error["code"] == "runtime_incompatible"
+    assert "UTF-8" in error["message"]
+    assert not output.exists()
+    assert [path.name for path in project.iterdir()] == ["AGENTS.md"]
+    assert (project / "AGENTS.md").read_bytes() == CP1252_RULES
+
+
+@pytest.mark.parametrize(("profile", "name"), [("codex", "AGENTS.md"), ("claude-code", "CLAUDE.md")])
+def test_non_ascii_utf8_local_instructions_still_plan_diff_export_and_apply(project, tmp_path, capsys, profile, name):
+    (project / name).write_bytes(UTF8_RULES)
+    prepared = plan(bundle(), project, profile=profile, adopt_local=True)
+    diffs = {row["path"]: row["diff"] for row in inspect_plan(prepared, include_diff=True)["diffs"]}
+    assert "é" in diffs[name] and "🚀" in diffs[name]
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_bytes(prepared.to_bytes())
+    assert cli.main(["inspect", "--plan", str(plan_file), "--diff"]) == 0
+    shown = {row["path"]: row["diff"] for row in json.loads(capsys.readouterr().out)["diffs"]}
+    assert shown[name] == diffs[name]
+    exported = target_plan(prepared, repository_id="1", base_commit="0" * 40, binding_revision=1, campaign_revision=1)
+    row = next(row for row in exported["changes"] if row["path"] == name)
+    assert row["ownership"] == "adopted"
+    assert "é" in row["diff_preview"] and "🚀" in row["diff_preview"]
+    apply(prepared)
+    assert (project / name).read_bytes().endswith(UTF8_RULES)
+
+
+def test_non_utf8_local_edit_after_install_refuses_update_and_remove_plans(project):
+    apply(plan(bundle(), project))
+    agents = project / "AGENTS.md"
+    agents.write_bytes(agents.read_bytes() + CP1252_RULES)
+    files = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    for make in (
+        lambda: plan(bundle(version=2), project, operation="update"),
+        lambda: plan_remove(project=project),
+    ):
+        with pytest.raises(InstallationError) as error:
+            make()
+        assert (error.value.code, error.value.exit_code) == ("runtime_incompatible", 7)
+        assert "UTF-8" in str(error.value)
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == files
+
+
+@pytest.mark.parametrize(("prefix", "suffix"), [
+    (CP1252_RULES, b""),
+    # "é" (C3 A9) split across the managed block: each side alone is not UTF-8, the two joined are.
+    (b"Team rules \xc3", b"\xa9quipe\n"),
+], ids=["invalid-prefix", "character-split-across-block"])
+def test_non_utf8_text_around_the_block_refuses_update_and_remove_plans(project, prefix, suffix):
+    apply(plan(bundle(), project))
+    agents = project / "AGENTS.md"
+    agents.write_bytes(prefix + agents.read_bytes() + suffix)
+    if suffix:
+        (prefix + suffix).decode("utf-8")  # joined, the split character decodes
+    files = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    for make in (
+        lambda: plan(bundle(version=2), project, operation="update"),
+        lambda: plan_remove(project=project),
+    ):
+        with pytest.raises(InstallationError) as error:
+            make()
+        assert (error.value.code, error.value.exit_code) == ("runtime_incompatible", 7)
+        assert "UTF-8" in str(error.value)
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == files

@@ -330,13 +330,28 @@ def raw_operation(method: str, path: str, *, unwrap: str | None = "result", mult
     )
 
 
+_DOT_SEGMENTS = frozenset({".", "..", "%2e", "%2e%2e", ".%2e", "%2e."})
+
+
+def _path_segment(where: str, name: str, value: Any) -> str:
+    """One path parameter as it goes into the URL: quoted, and refused when it would not stay a segment of its own.
+    `where` names the call in the error (an operation id)."""
+    # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+    if not str(value if value is not None else "").strip():
+        raise ValueError(f"{where}: {name} is empty")
+    segment = quote(str(value), safe="")
+    # quote() leaves "." as it is, and URL normalisation removes a "." segment and resolves a ".." segment
+    # (also when written %2E) against the one before it, so the request could reach the parent route instead
+    # (a child's DELETE would go to its parent's DELETE).
+    if segment.lower() in _DOT_SEGMENTS:
+        raise ValueError(f'{where}: {name} cannot be "." or ".."')
+    return segment
+
+
 def _url(op: Operation, path: dict | None) -> str:
     url = op.path
     for name, value in (path or {}).items():
-        # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
-        if not str(value if value is not None else "").strip():
-            raise ValueError(f"{op.id}: {name} is empty")
-        url = url.replace("{" + name + "}", quote(str(value), safe=""))
+        url = url.replace("{" + name + "}", _path_segment(op.id, name, value))
     return url
 
 

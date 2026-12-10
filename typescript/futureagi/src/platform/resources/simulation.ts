@@ -14,6 +14,7 @@
 // `status.state` or the returned status). A wait that runs out of time throws `WaitTimeoutError`.
 
 import type * as models from "../models";
+import { pathSegment } from "../transport";
 import { SimulationResource } from "./base";
 
 // The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
@@ -149,10 +150,11 @@ export class Simulation extends SimulationResource {
     if (!executionId) {
       return { job, executionStatus: null };
     }
+    const executionPath = `/simulate/test-executions/${pathSegment("simulation.waitForRun", "testExecutionId", executionId)}/`;
     const every = opts?.pollIntervalMs ?? 5000;
     const status = await poll(
       async () => {
-        const value = field(await this._t.raw("GET", `/simulate/test-executions/${encodeURIComponent(executionId)}/`, { query: { limit: 1 } }), "status");
+        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }), "status");
         return typeof value === "string" ? value : "";
       },
       // An execution without a status cannot be waited on (the CLI's pollRun returns then too).

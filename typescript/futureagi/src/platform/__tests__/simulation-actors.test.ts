@@ -99,6 +99,99 @@ describe("simulation environment actors", () => {
     expect(seen).toEqual([]);
   });
 
+  // A "." or ".." id would be resolved away by URL parsing, and the request would reach the environment's own route.
+  const refused: Array<[string, RegExp, RegExp]> = [
+    [".", /actor_id cannot be "\." or "\.\."/, /import_id cannot be "\." or "\.\."/],
+    ["..", /actor_id cannot be "\." or "\.\."/, /import_id cannot be "\." or "\.\."/],
+    ["", /actor_id is empty/, /import_id is empty/],
+  ];
+  test.each(refused)("actors.delete and evidenceImports.discard refuse the id %j before any request", async (bad, actorError, importError) => {
+    const { fetch, seen } = recording();
+    const environments = client(fetch).simulation.environments;
+
+    const deleting = environments.actors.delete(ENV, bad, { expected_revision: 3 });
+    await expect(deleting).rejects.toThrow(TypeError);
+    await expect(deleting).rejects.toThrow(actorError);
+    const discarding = environments.evidenceImports.discard(ENV, bad);
+    await expect(discarding).rejects.toThrow(TypeError);
+    await expect(discarding).rejects.toThrow(importError);
+    expect(seen).toEqual([]);
+  });
+
+  test("the other actor and evidence-import calls refuse a dot-segment id before any request", async () => {
+    const { fetch, seen } = recording();
+    const c = client(fetch);
+    const environments = c.simulation.environments;
+
+    await expect(environments.actors.get(ENV, "..")).rejects.toThrow(TypeError);
+    await expect(environments.actors.update(ENV, ".", { changes: { goal: "x" } })).rejects.toThrow(TypeError);
+    await expect(environments.evidenceImports.get(ENV, "..")).rejects.toThrow(TypeError);
+    await expect(environments.evidenceImports.draft(ENV, ".")).rejects.toThrow(TypeError);
+    // the first id of a path as well
+    await expect(environments.actors.delete("..", "caller")).rejects.toThrow(/id cannot be "\." or "\.\."/);
+    await expect(c.knowledgeBases.delete("..")).rejects.toThrow(TypeError);
+    await expect(c.knowledgeBases.delete(".")).rejects.toThrow(TypeError);
+    expect(seen).toEqual([]);
+  });
+
+  test("ids with dots that are not a whole dot segment are sent in their own segment", async () => {
+    const { fetch, seen } = recording();
+    const environments = client(fetch).simulation.environments;
+
+    await environments.actors.delete(ENV, "a.b", { expected_revision: 3 });
+    await environments.actors.delete(ENV, "...");
+    await environments.evidenceImports.discard(ENV, "a.b");
+    // a "%2e%2e" given as the id is encoded as text ("%252e%252e"), so it stays one segment
+    await environments.evidenceImports.discard(ENV, "%2e%2e");
+
+    expect(seen.map((s) => [s.method, s.path])).toEqual([
+      ["DELETE", H + "actors/a.b/"],
+      ["DELETE", H + "actors/.../"],
+      ["DELETE", H + "evidence-imports/a.b/"],
+      ["DELETE", H + "evidence-imports/%252e%252e/"],
+    ]);
+    expect(seen[0].query.get("expected_revision")).toBe("3");
+  });
+
+  // A run whose job has already settled (one job read) and whose execution reads as graded.
+  const JOB = "/simulate/api/harness-jobs/j1/";
+  function settledRun(executionId?: string): { fetch: FetchLike; paths: string[] } {
+    const paths: string[] = [];
+    const fetch: FetchLike = async (url) => {
+      const path = new URL(url).pathname;
+      paths.push(path);
+      const body =
+        path === JOB
+          ? { status: true, result: { job: { job_id: "j1", ...(executionId ? { test_execution_id: executionId } : {}) }, status: { state: "completed" } } }
+          : { status: "completed" };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    return { fetch, paths };
+  }
+  const FAST = { pollIntervalMs: 1 };
+
+  test.each(["..", "."])("waitForRun refuses the execution id %j before reading the execution", async (bad) => {
+    const given = settledRun();
+    const giving = client(given.fetch).simulation.waitForRun("j1", { ...FAST, testExecutionId: bad });
+    await expect(giving).rejects.toThrow(TypeError);
+    await expect(giving).rejects.toThrow(/testExecutionId cannot be "\." or "\.\."/);
+    expect(given.paths).toEqual([JOB]);
+
+    // the job's own test_execution_id as well
+    const fromJob = settledRun(bad);
+    await expect(client(fromJob.fetch).simulation.waitForRun("j1", FAST)).rejects.toThrow(/testExecutionId cannot be "\." or "\.\."/);
+    expect(fromJob.paths).toEqual([JOB]);
+  });
+
+  test("waitForRun sends an execution id with a slash as one encoded segment", async () => {
+    const { fetch, paths } = settledRun();
+
+    const run = await client(fetch).simulation.waitForRun("j1", { ...FAST, testExecutionId: "a/b" });
+
+    expect(run.executionStatus).toBe("completed");
+    expect(paths).toEqual([JOB, "/simulate/test-executions/a%2Fb/"]);
+  });
+
   test("a run sends its seed", async () => {
     const { fetch, seen } = recording();
 
