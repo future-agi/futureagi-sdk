@@ -421,6 +421,21 @@ def test_unmanaged_builder_yields_only_count():
         assert word not in text
 
 
+def test_unmanaged_lone_surrogate_paths_are_counted_by_distinct_digests():
+    # A path decoded with surrogateescape can hold a lone surrogate; its digest must
+    # not raise, and two such paths must stay two unmanaged paths.
+    reads = ("notes/\udc80.md", "notes/\udcff.md", "notes/\ud800.md")
+    built = _files_read.files_read_attrs(("SKILL.md",), reads)
+    assert built.attrs == {UNMANAGED: 3}
+    assert built.new_unmanaged == frozenset(
+        hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest() for path in reads
+    )
+    assert len(built.new_unmanaged) == 3
+    assert not any("notes" in key for key in built.new_unmanaged)
+    again = _files_read.files_read_attrs(("SKILL.md",), reads, unmanaged_seen=built.new_unmanaged)
+    assert again is None or UNMANAGED not in again.attrs
+
+
 def test_unmanaged_sdk_read_is_failure_without_files_read(tracing):
     tracer, exporter, _ = tracing
     snapshot, _ = snapshot_of(vector("unmanaged_only_builder")["files"])
