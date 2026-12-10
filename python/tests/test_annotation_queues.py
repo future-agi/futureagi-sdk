@@ -413,6 +413,26 @@ class TestItems:
         assert config.params["page"] == 2
         assert config.params["page_size"] == 10
 
+    def test_list_items_assigned_to_me_is_forwarded(self, client, mock_request):
+        mock_request.return_value = []
+        client.list_items("q1", assigned_to="me")
+        config = mock_request.call_args[0][0]
+        assert config.params["assigned_to"] == "me"
+
+    def test_list_items_without_assigned_to_omits_param(self, client, mock_request):
+        mock_request.return_value = []
+        client.list_items("q1")
+        client.list_items("q1", assigned_to="")
+        assert mock_request.call_count == 2
+        for call in mock_request.call_args_list:
+            assert "assigned_to" not in call[0][0].params
+
+    @pytest.mark.parametrize("identity", [{"queue_id": "q1"}, {"queue_name": "Q"}])
+    def test_list_items_assigned_to_other_user_raises(self, client, mock_request, identity):
+        with pytest.raises(ValueError, match="assigned_to supports only 'me'"):
+            client.list_items(**identity, assigned_to="user-123")
+        mock_request.assert_not_called()
+
     def test_remove_items(self, client, mock_request):
         mock_request.return_value = {"removed": 2}
         client.remove_items("q1", item_ids=["i1", "i2"])

@@ -398,6 +398,21 @@ describe('AnnotationQueue', () => {
             expect(config.params.page).toBe(2);
             expect(config.params.page_size).toBe(10);
         });
+
+        it('should forward assignedTo "me"', async () => {
+            mockRequest.mockResolvedValueOnce([]);
+
+            await client.listItems('q1', { assignedTo: 'me' });
+
+            const config = mockRequest.mock.calls[0][0];
+            expect(config.params.assigned_to).toBe('me');
+        });
+
+        it('should reject assignedTo other than "me" without sending a request', async () => {
+            await expect(client.listItems('q1', { assignedTo: 'user-123' })).rejects.toThrow(SDKException);
+
+            expect(mockRequest).not.toHaveBeenCalled();
+        });
     });
 
     describe('removeItems', () => {

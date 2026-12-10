@@ -656,7 +656,14 @@ class AnnotationQueue(APIKeyAuth):
         page_size: int = 50,
         timeout: Optional[int] = None,
     ) -> List[QueueItem]:
-        """List items in a queue with optional filters."""
+        """List items in a queue with optional filters.
+
+        The server filters by assignee only for ``assigned_to="me"``, so that is
+        the only value accepted; any other value raises ``ValueError`` before a
+        request is sent. Omit ``assigned_to`` to list items for all assignees.
+        """
+        if assigned_to and assigned_to != "me":
+            raise ValueError("assigned_to supports only 'me'; the server does not filter by other users")
         if not queue_id and not queue_name:
             raise ValueError("Provide either queue_id or queue_name")
         resolved_id = queue_id or self._get_queue_id_from_name(queue_name)
