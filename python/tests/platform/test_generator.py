@@ -161,7 +161,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # and scratch design review, build retry, scenario tags, agent connect lookups and agent
     # version code and compatibility reads): 243. Product c919f428c0 adds archive_agent and the
     # three integration source reads (list_integration_connections, list_source_repositories,
-    # list_source_branches): 247 in all, the product's whole MCP catalog.
+    # list_source_branches): 247. Plus 2 RL run tools: 249 in all.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -172,7 +172,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 247
+    assert len(names) == 249
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"

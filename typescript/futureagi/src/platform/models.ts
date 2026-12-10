@@ -5866,6 +5866,108 @@ export interface Risk {
   scenario_key?: string | null;
 }
 
+export interface RlEpisode {
+  episode_id?: string | null;
+  task_spec?: string | null;
+  trial_index?: number | null;
+  finished?: boolean | null;
+  reward?: number | null;
+  grading?: RlEpisodeGrading | null;
+  transcript?: Array<RlTranscriptLine | null> | null;
+  policy_calls?: number | null;
+}
+
+export interface RlEpisodeGrading {
+  graded?: boolean | null;
+  status?: string | null;
+  code?: string | null;
+  detail?: string | null;
+  reward_definition?: string | null;
+  provenance?: RlProvenance | null;
+  observations?: RlObservations | null;
+}
+
+export interface RlEvaluation {
+  evaluation_id?: string | null;
+  env_name?: string | null;
+  checkpoint_id?: string | null;
+  mode?: string | null;
+  split?: string | null;
+  state?: string | null;
+  stop_reason?: string | null;
+  trials_per_task?: number | null;
+  test_tasks?: number | null;
+  total?: number | null;
+  graded?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  ungraded?: number | null;
+  running?: number | null;
+  waiting?: number | null;
+  ungraded_by?: unknown | null;
+  pass_rate?: number | null;
+  pass_rate_wilson_95?: Array<number | null> | null;
+  coverage_too_low?: boolean | null;
+  limited_validation?: boolean | null;
+  test_exposures?: number | null;
+  reward_definition?: string | null;
+  provenance?: RlEvaluationProvenance | null;
+  created_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface RlEvaluationProvenance {
+  environment?: RlReleaseRef | null;
+  suite?: RlReleaseRef | null;
+}
+
+export interface RlObservations {
+  sub_goals?: unknown | null;
+}
+
+export interface RlPolicyView {
+  base_url?: string | null;
+}
+
+export interface RlProvenance {
+  environment?: RlReleaseRef | null;
+  suite?: RlReleaseRef | null;
+  task?: string | null;
+  split?: string | null;
+}
+
+export interface RlReleaseRef {
+  name?: string | null;
+  digest?: string | null;
+}
+
+export interface RlRun {
+  run_id?: string | null;
+  env_name?: string | null;
+  split?: string | null;
+  task_specs?: Array<string | null> | null;
+  trials?: number | null;
+  episodes?: number | null;
+  policy?: RlPolicyView | null;
+  state?: string | null;
+}
+
+export interface RlRunEpisodes {
+  run_id?: string | null;
+  env_name?: string | null;
+  split?: string | null;
+  task_specs?: Array<string | null> | null;
+  trials?: number | null;
+  episodes?: Array<RlEpisode | null> | null;
+  policy?: RlPolicyView | null;
+  state?: string | null;
+}
+
+export interface RlTranscriptLine {
+  role?: string | null;
+  content?: string | null;
+}
+
 export interface RouteCell {
   state?: string | null; // one of: step, failed, refused, no_answer, cut_off, repeated, absent
   step?: number | null;

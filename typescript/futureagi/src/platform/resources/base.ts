@@ -2555,6 +2555,33 @@ export interface SimulationPersonasUpdateParams {
   verbosity?: "brief" | "balanced" | "detailed" | null;
 }
 
+export interface SimulationRlEvaluationsCreateParams {
+  /** Checkpoint id */
+  checkpoint_id: string;
+  /** Mode */
+  mode: "policy_only" | "hosted_agent";
+  policy: Record<string, unknown>;
+  /** Env name */
+  env_name?: string | null;
+  /** Trials */
+  trials?: number | null;
+  /** Agent prompt */
+  agent_prompt?: string | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
+}
+
+export interface SimulationRlRunsCreateParams {
+  policy: Record<string, unknown>;
+  /** Env name */
+  env_name?: string | null;
+  task_specs?: Array<string> | null;
+  /** Trials */
+  trials?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
+}
+
 export interface SimulationScenariosCreateParams {
   /** Name */
   name: string;
@@ -3796,6 +3823,54 @@ export class SimulationJobsScenariosResource extends Resource {
    */
   list(id: string, params: SimulationJobsScenariosListParams = {}, options?: RequestOptions): Promise<unknown> {
     return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, { path: { id: id }, query: { page: params.page, limit: params.limit, search: params.search, ordering: params.ordering, group_by: params.group_by, lifecycle: params.lifecycle, must_pass: params.must_pass, named_suite_id: params.named_suite_id, quality_review: params.quality_review, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, name: params.name, name_not: params.name_not, use_case: params.use_case, use_case_not: params.use_case_not, instruction: params.instruction, instruction_not: params.instruction_not, "persona.name": params["persona.name"], "persona.name_not": params["persona.name_not"], "persona.accent": params["persona.accent"], "persona.accent_not": params["persona.accent_not"], "persona.languages": params["persona.languages"], "persona.languages_not": params["persona.languages_not"], "persona.age_group": params["persona.age_group"], "persona.age_group_not": params["persona.age_group_not"], "persona.gender": params["persona.gender"], "persona.gender_not": params["persona.gender_not"], "persona.location": params["persona.location"], "persona.location_not": params["persona.location_not"], "persona.personality": params["persona.personality"], "persona.personality_not": params["persona.personality_not"], "persona.communication_style": params["persona.communication_style"], "persona.communication_style_not": params["persona.communication_style_not"], background_noise: params.background_noise, background_noise_not: params.background_noise_not, actors: params.actors, actors_not: params.actors_not, "coverage.overlay": params["coverage.overlay"], "coverage.overlay_not": params["coverage.overlay_not"], "coverage.overlay_intensity": params["coverage.overlay_intensity"], "coverage.overlay_intensity_not": params["coverage.overlay_intensity_not"], "coverage.task": params["coverage.task"], "coverage.task_not": params["coverage.task_not"], sub_goals: params.sub_goals, sub_goals_not: params.sub_goals_not, keywords: params.keywords, keywords_not: params.keywords_not, status: params.status, status_not: params.status_not } }, options);
+  }
+}
+
+/**
+ * `client.simulation.rl.evaluations`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationRlEvaluationsResource extends Resource {
+
+  /**
+   * Start a blind evaluation of a checkpoint on the environment's whole test split.
+   *
+   * POST /simulate/api/rl/v1/evaluations/
+   */
+  create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation> {
+    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt } }, withIdempotencyKey(options, params.idempotencyKey));
+  }
+
+  /**
+   * Return an RL evaluation's counts and range; never a task.
+   *
+   * GET /simulate/api/rl/v1/evaluations/{evaluation_id}/
+   */
+  get(evaluationId: string, options?: RequestOptions): Promise<models.RlEvaluation> {
+    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_GET, { path: { evaluation_id: evaluationId }, query: {} }, options);
+  }
+}
+
+/**
+ * `client.simulation.rl.runs`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationRlRunsResource extends Resource {
+
+  /**
+   * Start a train-split RL run whose agent calls the trainer's model.
+   *
+   * POST /simulate/api/rl/v1/runs/
+   */
+  create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials } }, withIdempotencyKey(options, params.idempotencyKey));
+  }
+
+  /**
+   * Return an RL run's episodes and state.
+   *
+   * GET /simulate/api/rl/v1/runs/{run_id}/episodes/
+   */
+  episodes(runId: string, options?: RequestOptions): Promise<models.RlRunEpisodes> {
+    return this._t.call<models.RlRunEpisodes>(ops.OP_SIMULATION_RL_RUNS_EPISODES, { path: { run_id: runId }, query: {} }, options);
   }
 }
 
@@ -5197,6 +5272,20 @@ export class SimulationPersonasResource extends Resource {
 }
 
 /**
+ * `client.simulation.rl`. Subclass to add methods; reassign a child in the constructor to swap it.
+ */
+export class SimulationRlResource extends Resource {
+  evaluations: SimulationRlEvaluationsResource;
+  runs: SimulationRlRunsResource;
+
+  constructor(transport: Transport) {
+    super(transport);
+    this.evaluations = new SimulationRlEvaluationsResource(transport);
+    this.runs = new SimulationRlRunsResource(transport);
+  }
+}
+
+/**
  * `client.simulation.scenarios`. Subclass to add methods; reassign a child in the constructor to swap it.
  */
 export class SimulationScenariosResource extends Resource {
@@ -6449,6 +6538,7 @@ export class SimulationResource extends Resource {
   issueEpochs: SimulationIssueEpochsResource;
   jobs: SimulationJobsResource;
   personas: SimulationPersonasResource;
+  rl: SimulationRlResource;
   scenarios: SimulationScenariosResource;
   tests: SimulationTestsResource;
 
@@ -6461,6 +6551,7 @@ export class SimulationResource extends Resource {
     this.issueEpochs = new SimulationIssueEpochsResource(transport);
     this.jobs = new SimulationJobsResource(transport);
     this.personas = new SimulationPersonasResource(transport);
+    this.rl = new SimulationRlResource(transport);
     this.scenarios = new SimulationScenariosResource(transport);
     this.tests = new SimulationTestsResource(transport);
   }

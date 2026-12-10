@@ -1178,6 +1178,44 @@ def test_issue_epochs(client):
         refused_with(call, 404, error="not_found", message="Not found")
 
 
+def _paired_has_rl_evaluations() -> bool:
+    contract_path = os.environ.get("FI_PAIRED_PRODUCT_CONTRACT", "")
+    if not contract_path:
+        return False
+    try:
+        paths = json.loads(Path(contract_path).read_text()).get("paths", {})
+    except (OSError, json.JSONDecodeError):
+        return False
+    return "/simulate/api/rl/v1/evaluations/" in paths
+
+
+def test_rl_v1_operations(client):
+    """RL v1 runs and evaluations endpoints.
+
+    Runs return 404 (environment_not_found / run_not_found) on a standalone stack without a
+    seeded RL environment. When the paired product contract has the evaluations route, require
+    the coded 404; otherwise allow unrouted 404 (code None) until the backend has it.
+    """
+    rl = client.simulation.rl
+    run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
+    run_policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test"}
+    eval_policy = {**run_policy, "model": "live-test"}
+    # runs are on every backend this suite pairs with: the exact coded 404s
+    refused_with(lambda: rl.runs.create(env_name=_name("rl-env"), policy=run_policy, trials=1), 404, error="environment_not_found")
+    refused_with(lambda: rl.runs.episodes(run_id), 404, error="run_not_found")
+    require_coded = _paired_has_rl_evaluations()
+    for call, code in (
+        (lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=eval_policy, env_name=_name("rl-env"), trials=1), "environment_not_found"),
+        (lambda: rl.evaluations.get(eval_id), "evaluation_not_found"),
+    ):
+        if require_coded:
+            refused_with(call, 404, error=code)
+        else:
+            with pytest.raises(fi.NotFoundError) as caught:
+                call()
+            assert caught.value.code in (None, code), (caught.value.code, caught.value.body)
+
+
 # The product checks the job's callback host against private hosts before it writes a job
 # (_validate_known_hosted_egress, simulate/services/harness_provider.py:359-412 and
 # _PRIVATE_HOST_PATTERNS, hosted_harness_gateway.py:2093-2097 at product 788e1101). With

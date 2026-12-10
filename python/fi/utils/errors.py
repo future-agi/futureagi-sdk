@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
+from enum import Enum, unique
 from typing import Optional, Union, List
 
 from .constants import (
@@ -7,8 +8,34 @@ from .constants import (
     MAX_NUMBER_OF_EMBEDDINGS,
     SECRET_KEY_ENVVAR_NAME,
 )
-from .types import Environments, ModelTypes
-from ._http_guard import ERROR_CODE as _INSECURE_HTTP_ORIGIN
+
+# Keep in sync with fi.utils._http_guard.ERROR_CODE without importing httpx here.
+_INSECURE_HTTP_ORIGIN = "insecure_http_origin"
+
+
+# Define the shared enums here so importing errors never loads dataframe helpers.
+# fi.utils.types re-exports them; retain that public module path for existing pickles.
+class ModelTypes(Enum):
+    """Model types for dataset"""
+
+    __module__ = "fi.utils.types"
+
+    GENERATIVE_LLM = "GenerativeLLM"
+    GENERATIVE_IMAGE = "GenerativeImage"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+@unique
+class Environments(Enum):
+    __module__ = "fi.utils.types"
+
+    TRAINING = 1
+    VALIDATION = 2
+    PRODUCTION = 3
+    CORPUS = 4
 
 
 class SDKException(Exception):
