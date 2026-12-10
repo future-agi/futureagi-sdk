@@ -268,7 +268,7 @@ class ReconcileGitHub(FakeGitHub):
 class ReconciliationTests(unittest.TestCase):
     def test_unchanged_pr_recovers_from_failed_prior_run(self):
         github = ReconcileGitHub()
-        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), 1)
+        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), (1, 'updated'))
         self.assertEqual(github.puts, [{'expected_head_sha': 'head'}])
         self.assertEqual(github.pr['head']['sha'], 'updated')
         self.assertEqual(github.posts, [], 'The app reconciles; it does not submit reviews')
@@ -280,18 +280,18 @@ class ReconciliationTests(unittest.TestCase):
         github.pr['base']['sha'] = 'newbase'  # API may already report current main
         github.main_added_import = '\nfrom typing import TYPE_CHECKING\n'
         github.main_before['python/fi/__init__.py'] += github.main_added_import
-        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), 1)
+        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), (1, 'updated'))
         self.assertIn('from typing import TYPE_CHECKING', github.after['python/fi/__init__.py'])
         self.assertEqual(github.approve(1, 'futureagi-release-bot[bot]'), 'updated')
 
     def test_current_version_pr_needs_no_update(self):
         github = ReconcileGitHub(); github.current_main = 'base'
-        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), 1)
+        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), (1, 'head'))
         self.assertEqual(github.puts, [])
 
     def test_no_outstanding_pr_is_noop(self):
         github = ReconcileGitHub(); github.candidates = []
-        self.assertIsNone(github.reconcile('futureagi-release-bot[bot]'))
+        self.assertEqual(github.reconcile('futureagi-release-bot[bot]'), (None, None))
         self.assertEqual(github.puts, [])
 
     def test_multiple_candidates_fail_closed(self):
