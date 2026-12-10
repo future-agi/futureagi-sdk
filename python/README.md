@@ -248,6 +248,8 @@ dataset.add_evaluation(
 print("✓ Dataset created with automated evaluations")
 ```
 
+`turing_flash` is a Future AGI Turing model. A self-hosted deployment without Turing models refuses it, so pass a model your deployment provides instead.
+
 ### 🎨 Prompt Workbench
 
 Version control and A/B test your prompts:
