@@ -239,8 +239,15 @@ Common subclasses include:
 
 Preview source build only. The current registry version does not certify these APIs.
 
-A load is recorded on the first read of any file of a skill version inside a
-recording trace. **Loaded** means verified bytes were given to the app, not that
+A load is recorded on the first read of **each** file of a skill version inside
+a recording trace. A read of a supporting file alone has
+`fi.skill.load.root_file=false`. The SDK emits one `skill.load` per read that
+reaches new files of a version, per evidence level, per scope; a `readAll` is
+one load. Declarations are recorded once per version. Each load lists the newly
+read files as `fi.skill.files_read.ordinal`: positions in the published
+version's path-sorted file list, at most 32 per load, with
+`fi.skill.files_read.dropped_count` for the rest. No file path, name or content
+hash is sent. **Loaded** means verified bytes were given to the app, not that
 a model followed them. Fetches, linked skills, delivery and loads are different
 facts. A cached snapshot is not evidence of a new load until application code
 reads or explicitly reports it during a traced request.

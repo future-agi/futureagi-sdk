@@ -14,7 +14,8 @@ interface TelemetryStatus {
   last_load: { name: string; version: number; evidence: string; time: string } | null;
 }
 
-export const LOAD_RULE = "A load is recorded on the first read of any file of a skill version inside a trace";
+export const LOAD_RULE = "A load is recorded on the first read of each file of a skill version per evidence inside a trace; "
+  + "a declaration is recorded once per version";
 let lastLoad: { name: string; version: number; evidence: string; time: string } | null = null;
 const logged = new Set<string>();
 export function recordLastLoad(name: string, version: number, evidence: string): void {

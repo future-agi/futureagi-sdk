@@ -5,18 +5,36 @@ import sys
 from time import time_ns
 
 from . import _agent_name, _otel, _status
+from ._files_read import ORDINAL, checked_files_read, files_read_attrs, version_paths
 from ._identity import (
     LocalModificationError,
     context_attrs,
     error_type,
     identity_attrs,
     linked_attrs,
+    linked_mount,
     selector_attrs,
     verified_links,
 )
 from ._registry import registry
 
 _EMPTY_CARRIER = _otel.carrier({})
+
+
+def _manifest_verified(manifest):
+    """files_read only for a manifest that hashes to its identity digest.
+
+    The result is cached per manifest.
+    """
+    verified = getattr(manifest, "_telemetry_manifest_verified", None)
+    if verified is None:
+        from fi.context.snapshot import manifest_digest
+        verified = manifest_digest(manifest.files) == manifest.identity.digest
+        try:
+            object.__setattr__(manifest, "_telemetry_manifest_verified", verified)
+        except (AttributeError, TypeError):
+            pass  # Not cacheable: recompute on the next read.
+    return verified
 
 
 def _scope_attrs(state, span, *, linked_context=None):
@@ -47,6 +65,10 @@ def _scope_attrs(state, span, *, linked_context=None):
 def _emit(name, attrs, provider, start, *, failed=False):
     if provider is None:
         return False
+    files_read = checked_files_read(attrs)
+    if files_read is None:
+        # Malformed files_read: no span, so nothing is recorded as reported.
+        return False
     trace = sys.modules["opentelemetry.trace"]
     tracer = provider.get_tracer("futureagi.context" if name == "context.load" else "futureagi.skills")
     # Identity fields have priority over optional carrier attributes at the cap.
@@ -56,9 +78,12 @@ def _emit(name, attrs, provider, start, *, failed=False):
         # OTel accepts homogeneous arrays and numbers as attributes. The
         # agent identity fields on a load are strings, regardless of which
         # host or scope supplied them. Reject one bad field, not the receipt.
-        if key in (_agent_name.NAME, "gen_ai.agent.id") and not isinstance(value, str):
+        if key in files_read:
+            value = files_read[key]
+        elif (key in (_agent_name.NAME, "gen_ai.agent.id")
+              and not isinstance(value, str)):
             continue
-        if isinstance(value, str):
+        elif isinstance(value, str):
             value = value.encode("utf-8", errors="replace")[:256].decode("utf-8", errors="ignore")
         elif isinstance(value, (tuple, list)):
             items = value[:32]
@@ -180,6 +205,7 @@ class Read:
             if mode == "on":
                 _otel.install(self.provider)
             linked_context = None
+            mount = ""
             if snapshot.identity.kind == "agent_context" and self.path in (None, "AGENTS.md") and error is None:
                 load_context(snapshot, state, self.current, self.provider, self.start, mode)
                 return
@@ -199,6 +225,7 @@ class Read:
                     requested, root = snapshot.manifest.requested, True
                 else:
                     skill, requested, root = linked
+                    mount = linked_mount(snapshot, self.path)
                     linked_context = snapshot
                     skill["fi.skill.via_context.version_id"] = snapshot.identity.version_id
                 via = self.via or "context.read"
@@ -221,9 +248,26 @@ class Read:
             if snapshot.identity.kind == "skill":
                 attrs["fi.skill.files"] = len(snapshot.manifest.files)
                 attrs["fi.skill.bytes"] = sum(item.size_bytes for item in snapshot.manifest.files)
-            if key not in state.history.loads and _emit("skill.load", attrs, self.provider, self.start):
-                state.history.loads.add(key)
-                _status.recorded(attrs, self.evidence)
+            if self.evidence == "declared":
+                if (key not in state.history.loads
+                        and _emit("skill.load", attrs, self.provider, self.start)):
+                    state.history.loads.add(key)
+                    _status.recorded(attrs, self.evidence)
+            elif _manifest_verified(snapshot.manifest):
+                recorded = state.history.files_read.get(key, 0)
+                version = version_paths(snapshot.manifest.files, mount)
+                reads = version if self.path is None else (self.path[len(mount):],)
+                built = files_read_attrs(version, reads, recorded)
+                checked = None if built is None else checked_files_read(built.attrs)
+                # Only the checked files_read keys are written, and the recorded bits come
+                # from the checked ordinals, so a builder result can add nothing else.
+                if checked and set(built.attrs) <= set(checked):
+                    bits = 0
+                    for ordinal in checked.get(ORDINAL, ()):
+                        bits |= 1 << ordinal
+                    if _emit("skill.load", {**attrs, **checked}, self.provider, self.start):
+                        state.history.files_read[key] = recorded | bits
+                        _status.recorded(attrs, self.evidence)
             if mode == "on":
                 state.add_skill(attrs)
                 _enrich(state, self.current, mode)

@@ -5,6 +5,7 @@ class History {
   readonly loads = new Set<string>();
   readonly failures = new Set<string>();
   readonly contexts = new Set<string>();
+  readonly filesRead = new Map<string, bigint>();
 }
 
 export class ScopeState {

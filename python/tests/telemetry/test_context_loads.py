@@ -10,7 +10,7 @@ def test_context_read_all_links_not_loads(tracing, make_snapshot):
         snapshot.read_file("skills/refund/SKILL.md")
     contexts = [s for s in exporter.get_finished_spans() if s.name == "context.load"]
     loads = [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
-    assert len(contexts) == len(loads) == 1
+    assert len(contexts) == 1 and len(loads) == 2
     assert len(contexts[0].attributes["fi.context.linked_skill_version_ids"]) == 1
     attrs = loads[0].attributes
     assert attrs["fi.skill.load.via"] == "context.read"
@@ -18,6 +18,9 @@ def test_context_read_all_links_not_loads(tracing, make_snapshot):
     assert attrs["fi.skill.requested_version"] == 3
     assert attrs["fi.skill.via_context.version_id"] == snapshot.identity.version_id
     assert attrs["gen_ai.agent.name"] == "support"
+    assert list(attrs["fi.skill.files_read.ordinal"]) == [1]
+    assert loads[1].attributes["fi.skill.load.root_file"] is True
+    assert list(loads[1].attributes["fi.skill.files_read.ordinal"]) == [0]
 
 
 def test_declaration_has_distinct_evidence(tracing, make_snapshot):
@@ -30,6 +33,8 @@ def test_declaration_has_distinct_evidence(tracing, make_snapshot):
             declare_skill(snapshot)
     loads = [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
     assert [s.attributes["fi.skill.load.evidence"] for s in loads] == ["declared", "delivered"]
+    assert "fi.skill.files_read.ordinal" not in loads[0].attributes
+    assert list(loads[1].attributes["fi.skill.files_read.ordinal"]) == [0, 1]
 
 
 def test_verified_lock_declaration(tracing, make_snapshot):
