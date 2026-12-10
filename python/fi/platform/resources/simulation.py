@@ -18,9 +18,21 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional, TypedDict
 
-from .base import AsyncSimulationResource, SimulationResource
+from .. import models
+from .._errors import NotFoundError
+from .._transport import NOT_GIVEN, NotGiven, RequestOptions
+from .base import (
+    AsyncSimulationResource,
+    AsyncSimulationRlEvaluationsResource,
+    AsyncSimulationRlResource,
+    AsyncSimulationRlRunsResource,
+    SimulationResource,
+    SimulationRlEvaluationsResource,
+    SimulationRlResource,
+    SimulationRlRunsResource,
+)
 
 # The same terminal states as the CLI (internal/cli/sim_runs_status.go, sim_runs_insights.go).
 JOB_TERMINAL = frozenset({"completed", "failed", "canceled"})
@@ -116,8 +128,191 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
+class RlRunPolicy(TypedDict):
+    """Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys)."""
+
+    base_url: str
+    api_key: str
+
+
+class _RlEvalPolicyRequired(TypedDict):
+    base_url: str
+    api_key: str
+
+
+class RlEvalPolicy(_RlEvalPolicyRequired, total=False):
+    """Trainer endpoint passed to RL evaluations; ``model`` is required in ``policy_only`` mode and omitted in ``hosted_agent`` mode."""
+
+    model: str
+
+
+def _raise_if_unrouted_rl_eval_404(exc: NotFoundError) -> None:
+    if exc.code is None:
+        raise NotFoundError("this server does not support RL evaluations yet", response=exc.response, body=exc.body) from exc
+
+
+class _RlEvaluationsResource(SimulationRlEvaluationsResource):
+    def create(
+        self,
+        *,
+        checkpoint_id: str,
+        mode: Literal["policy_only", "hosted_agent"],
+        policy: RlEvalPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
+        try:
+            return super().create(
+                checkpoint_id=checkpoint_id,
+                mode=mode,
+                policy=dict(policy),
+                env_name=NOT_GIVEN if env_name is None else env_name,
+                trials=NOT_GIVEN if trials is None else trials,
+                agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                idempotency_key=idempotency_key,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                options=options,
+            )
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+    def get(
+        self,
+        evaluation_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
+        try:
+            return super().get(evaluation_id, extra_query=extra_query, options=options)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+
+class _RlRunsResource(SimulationRlRunsResource):
+    def create(
+        self,
+        *,
+        policy: RlRunPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        task_specs: list[str] | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlRun:
+        return super().create(
+            policy=dict(policy),
+            env_name=NOT_GIVEN if env_name is None else env_name,
+            task_specs=NOT_GIVEN if task_specs is None else task_specs,
+            trials=NOT_GIVEN if trials is None else trials,
+            idempotency_key=idempotency_key,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            options=options,
+        )
+
+
+class _SimulationRlResource(SimulationRlResource):
+    _children: Dict[str, type] = {
+        **SimulationRlResource._children,
+        "evaluations": _RlEvaluationsResource,
+        "runs": _RlRunsResource,
+    }
+
+
+class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
+    async def create(
+        self,
+        *,
+        checkpoint_id: str,
+        mode: Literal["policy_only", "hosted_agent"],
+        policy: RlEvalPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
+        try:
+            return await super().create(
+                checkpoint_id=checkpoint_id,
+                mode=mode,
+                policy=dict(policy),
+                env_name=NOT_GIVEN if env_name is None else env_name,
+                trials=NOT_GIVEN if trials is None else trials,
+                agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                idempotency_key=idempotency_key,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                options=options,
+            )
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+    async def get(
+        self,
+        evaluation_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlEvaluation:
+        try:
+            return await super().get(evaluation_id, extra_query=extra_query, options=options)
+        except NotFoundError as exc:
+            _raise_if_unrouted_rl_eval_404(exc)
+            raise
+
+
+class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
+    async def create(
+        self,
+        *,
+        policy: RlRunPolicy,
+        env_name: str | None | NotGiven = NOT_GIVEN,
+        task_specs: list[str] | None | NotGiven = NOT_GIVEN,
+        trials: int | None | NotGiven = NOT_GIVEN,
+        idempotency_key: str | None = None,
+        extra_query: Dict[str, Any] | None = None,
+        extra_body: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.RlRun:
+        return await super().create(
+            policy=dict(policy),
+            env_name=NOT_GIVEN if env_name is None else env_name,
+            task_specs=NOT_GIVEN if task_specs is None else task_specs,
+            trials=NOT_GIVEN if trials is None else trials,
+            idempotency_key=idempotency_key,
+            extra_query=extra_query,
+            extra_body=extra_body,
+            options=options,
+        )
+
+
+class _AsyncSimulationRlResource(AsyncSimulationRlResource):
+    _children: Dict[str, type] = {
+        **AsyncSimulationRlResource._children,
+        "evaluations": _AsyncRlEvaluationsResource,
+        "runs": _AsyncRlRunsResource,
+    }
+
+
 class Simulation(SimulationResource):
     """`client.simulation`: every generated `simulation.*` method, plus the hand-written additions in this module."""
+
+    _children: Dict[str, type] = {**SimulationResource._children, "rl": _SimulationRlResource}
 
     def wait_for_job(self, job_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """Poll a harness job (an environment build, or a run's job) until it is completed, failed
@@ -170,6 +365,8 @@ class Simulation(SimulationResource):
 
 class AsyncSimulation(AsyncSimulationResource):
     """`client.simulation` for `AsyncClient`: the same methods as `Simulation`, awaited."""
+
+    _children: Dict[str, type] = {**AsyncSimulationResource._children, "rl": _AsyncSimulationRlResource}
 
     async def wait_for_job(self, job_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """See `Simulation.wait_for_job`."""
