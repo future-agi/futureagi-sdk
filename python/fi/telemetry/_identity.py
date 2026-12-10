@@ -65,6 +65,13 @@ def linked_attrs(snapshot, path):
     return None
 
 
+def linked_mount(snapshot, path):
+    for link in verified_links(snapshot):
+        if path.startswith(link["mount"]):
+            return link["mount"]
+    return None
+
+
 class LocalModificationError(Exception):
     """The installed skill's files no longer match the version that was installed."""
 

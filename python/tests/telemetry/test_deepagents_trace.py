@@ -16,10 +16,13 @@ def test_adapter_evidence_and_nonread_methods(tracing, make_snapshot):
         backend.read("/skills/refund/reference/policy.md")
         backend.download_files(["/skills/refund/SKILL.md"])
     loads = [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
-    assert len(loads) == 1
+    assert len(loads) == 2
     assert loads[0].attributes["fi.skill.load.evidence"] == "agent_read"
     assert loads[0].attributes["fi.skill.load.root_file"] is False
     assert loads[0].attributes["fi.skill.load.cached"] is True
+    assert list(loads[0].attributes["fi.skill.files_read.ordinal"]) == [1]
+    assert loads[1].attributes["fi.skill.load.root_file"] is True
+    assert list(loads[1].attributes["fi.skill.files_read.ordinal"]) == [0]
 
 
 def test_adapter_denial_never_gets_skill_identity(tracing, make_snapshot):
