@@ -2,13 +2,13 @@
 
 ## Release boundary
 
-Only changes merged to `main` are eligible for a public SDK release. A push to `dev` prepares a promotion PR but never approves or auto-merges it. Merge promotions with a merge commit to preserve Conventional Commit history. After a release, bring main's version commits back to dev before the next promotion; the existing up-to-date protection remains enabled.
+Only changes merged to `main` are eligible for a public SDK release. A person dispatches **Promote dev to main** from `main` to prepare a promotion PR; nothing approves or auto-merges it. Merge promotions with a merge commit to preserve Conventional Commit history. After a release, bring main's version commits back to dev before the next promotion; the existing up-to-date protection remains enabled.
 
 Once both **CI** and **E2E** succeed on the current `main` push:
 
 1. `release-please.yml` uses the release app to create or update a version PR.
-2. `release_guard.py` verifies the app author, same-repository release branch, up-to-date main base, exact head, complete diff, and version-only changes. GitHub Actions approves that machine-generated PR, not ordinary code PRs.
-3. The release app enables normal auto-merge. Required **CI Pass** and **E2E Tests Pass** still gate merging; no admin bypass is used.
+2. `release_guard.py` verifies the app author, same-repository release branch, up-to-date main base, exact head, complete diff, and version-only changes. The workflow does not approve or merge the PR.
+3. A person reviews, approves and merges the version PR. Required **CI Pass** and **E2E Tests Pass** still gate merging; no admin bypass is used.
 4. After the version commit lands on main and its own main-push checks succeed, release-please creates the package tags and GitHub releases.
 5. The workflow sends a `repository_dispatch` event to `publish.yml` on main for each new tag. This avoids reusable-workflow identity differences between PyPI and npm. Publication independently resolves a real tag, verifies main ancestry, and waits up to 65 minutes for its exact commit's main-push checks if main advanced during release preparation. Failed checks stop publication; passing checks allow building that immutable commit.
 6. PyPI and npm exchange the GitHub Actions OIDC identity for short-lived publisher credentials. The published version is reinstalled from its registry and smoke-tested.
@@ -24,12 +24,10 @@ Configuration does not publish a version. Do not dispatch publication merely to 
 - Install the existing `futureagi-release-bot` app on **future-agi/futureagi-sdk**, with Contents and Pull requests write access. Do not create a broad personal access token.
 - Set repository variable `RELEASE_BOT_APP_ID` to the app ID. A secret of the same name is also supported for compatibility.
 - Set repository secret `RELEASE_BOT_PRIVATE_KEY` from the app's private-key file. Never commit it or paste it into a PR/log. An existing selected-repository organization secret may be shared instead.
-- Enable repository **Allow auto-merge**.
-- Enable **Allow GitHub Actions to create and approve pull requests**. Keep default workflow permissions read-only. Only the release job requests `pull-requests: write`; its script refuses human PRs, forks, dev promotions, code/workflow edits, unexpected paths, file deletions, inconsistent version bumps, stale bases, and changed heads.
+- Create environment **release-bot**, allowing deployments only from branch **main**, with no required reviewers. The release, promotion and docs-dispatch jobs read the release app key only inside it. Keep `RELEASE_BOT_PRIVATE_KEY` (and `RELEASE_BOT_APP_ID`, if stored as a secret) as environment secrets there, and remove the repository-level and organization-level copies once these workflows are on main.
+- Keep **Allow GitHub Actions to create and approve pull requests** off and default workflow permissions read-only. No release job requests `pull-requests: write`. The guard refuses human PRs, forks, dev promotions, code/workflow edits, unexpected paths, file deletions, inconsistent version bumps, stale bases, and changed heads.
 - Keep `CI Pass` and `E2E Tests Pass` required on dev/main. Keep the organization's review rule and stale-review dismissal. Do not exempt the release app from required checks.
 - Create environments **pypi** and **npm**, allowing deployments only from branch **main**. No per-release environment approval is needed because main is the reviewed boundary and the publish guard verifies the tagged commit. Do not allow arbitrary branches or tags to use these environments.
-
-GitHub Actions approvals must also be allowed by the organization's Actions policy. If the repository setting is denied, an organization administrator must permit it; the workflow must not use a PAT/admin bypass to work around that denial.
 
 ### PyPI — `futureagi`
 
@@ -68,7 +66,7 @@ The chain **backend contract → SDK → docs** has three links, each owned by t
 
 Backend-side compatibility runs in the monorepo's `e2e-ci.yml`: every backend PR and `dev`/`main` push boots the stack and runs this repository's live suites (`python/tests/platform`, `src/platform/__tests__/live.test.ts`) at a resolved SDK commit, so a backend change that breaks the SDKs fails there first. SDK PRs test against the pinned backend release in `e2e.yml`.
 
-## Guarded approval scope
+## Version PR guard scope
 
 Only this same-repository branch is eligible: `release-please--branches--main`, opened by the configured release app and targeting `main`.
 
@@ -81,14 +79,14 @@ Allowed changes:
 - `typescript/futureagi/package-lock.json`: only the top-level `version` and `packages[""].version`, matching the manifest. Dependency versions, constraints, integrity hashes, resolved URLs, scripts, and all other lockfile content must remain unchanged.
 - No `CHANGELOG.md`: `release-please-config.json` sets `skip-changelog`, release notes live in each GitHub Release, and the guard refuses a version PR that writes any `CHANGELOG.md`.
 
-No application code, dependency updates, scripts, workflow edits, renamed/deleted files, or new packages are automatically approved. A changed version must match all of that package's version files. Approval is bound to the validated head SHA; organization stale-review dismissal invalidates it on subsequent pushes.
+The guard refuses application code, dependency updates, scripts, workflow edits, renamed/deleted files, and new packages. A changed version must match all of that package's version files. The guard validates one exact head; a person approves and merges the version PR.
 
 The generator/transport SDK tests are separate from these release-authorization tests. `CI Pass` depends on both.
 
 ## Recovery
 
 - **No release PR:** inspect `release-please` and the main CI/E2E runs. Missing bot credentials fail clearly. An old workflow event, a failing/running main suite, or a newer main commit skips release preparation until the relevant successful completion event.
-- **Version PR rejected by the guard:** read the failure; do not override it. A release requiring a source or dependency change belongs in a normally reviewed PR. After an authorized guard fix reaches main and its checks pass, the next run also discovers an unchanged existing bot version PR (not only `prs_created` outputs). It validates that PR before any update, brings the bot branch up to date through GitHub's expected-head update API, and validates the updated diff again before the separate approval step. Conflicts, changed heads, newer main commits, and unexpected code fail closed. A manually dispatched retry on main uses the same path.
+- **Version PR rejected by the guard:** read the failure; do not override it. A release requiring a source or dependency change belongs in a normally reviewed PR. After an authorized guard fix reaches main and its checks pass, the next run also discovers an unchanged existing bot version PR (not only `prs_created` outputs). It validates that PR before any update, brings the bot branch up to date through GitHub's expected-head update API, and validates the updated diff again. A person then approves and merges it. Conflicts, changed heads, newer main commits, and unexpected code fail closed. A manually dispatched retry on main uses the same path.
 - **Required check pending:** fix the check/ref alignment. Do not disable required checks or add a bypass.
 - **Registry upload fails:** fix the registry trusted publisher and dispatch **Publish** on **main**, supplying the existing exact tag (`python-vX.Y.Z` or `typescript-vX.Y.Z`). The guard still verifies ancestry and checks. Existing registry versions are not overwritten.
 - **Release creation succeeded but the caller was interrupted:** retry **Publish** with that tag; release-please may correctly report no new release on its own rerun.
@@ -103,4 +101,4 @@ python -m unittest discover -s .github/scripts -p 'test_*.py' -v
 actionlint .github/workflows/*.yml
 ```
 
-The tests use synthetic API responses and assert that invalid author/branch/diff/version/check states cannot create an approval. Actual registry OIDC authorization can be confirmed only once the owner has configured the publishers and a real release is intentionally made. A dry run is not a claim of successful publication.
+The guard tests use synthetic API responses and assert that invalid author/branch/diff/version/check states cannot pass the guard. `test_release_workflows.py` checks the release workflows themselves: every action pinned to a full commit SHA, no automatic approval or merge of the version PR, dispatch-only promotion, publication through the `sdk-release-publish` dispatch, and the `release-bot` environment on every job that mints the release app token. Actual registry OIDC authorization can be confirmed only once the owner has configured the publishers and a real release is intentionally made. A dry run is not a claim of successful publication.
