@@ -19,6 +19,7 @@ if TYPE_CHECKING:  # pragma: no cover
 # ---------------------------------------------------------------------------
 
 DEFAULT_TTL_SEC = 60 * 5  # 5 minutes
+MAX_TTL_SEC = 60 * 60 * 24  # one day: the largest ttl_sec Prompt.get_template_by_name accepts
 DEFAULT_REFRESH_WORKERS = 2
 
 logger = logging.getLogger("fi.prompt.cache")
@@ -125,6 +126,9 @@ class PromptCache:
         self._store: Dict[str, _CacheItem] = {}
         self._lock = threading.Lock()  # protects _store mutations
         self._refreshing_keys: set[str] = set()
+        # For each key with a refresh in flight, how many times it was discarded or invalidated since that refresh
+        # started; the refresh stores its result only when there were none. Entries are dropped when it ends.
+        self._discards: Dict[str, int] = {}
         self._tm = _TaskManager(max_workers)
 
     # ------------------------------- helpers ----------------------------
@@ -161,15 +165,24 @@ class PromptCache:
             self._store[key] = _CacheItem(template, ttl_sec)
 
     def discard(self, key: str) -> None:
-        """Remove exactly ``key``, if cached."""
+        """Remove exactly ``key``, if cached. A refresh of ``key`` already in flight then stores nothing."""
         with self._lock:
             self._store.pop(key, None)
+            self._count_discard(key)
 
     def invalidate(self, key_prefix: str):
         with self._lock:
             to_delete = [k for k in self._store if k.startswith(key_prefix)]
             for k in to_delete:
                 del self._store[k]
+            for k in self._refreshing_keys:
+                if k.startswith(key_prefix):
+                    self._count_discard(k)
+
+    def _count_discard(self, key: str) -> None:
+        # Called with self._lock held.
+        if key in self._refreshing_keys:
+            self._discards[key] = self._discards.get(key, 0) + 1
 
     # -------------------------- refresh management ---------------------
 
@@ -193,7 +206,9 @@ class PromptCache:
 
         A worker calls ``fetch_fn`` and stores what it returns under ``key`` for ``ttl_sec`` seconds (the cache's
         TTL when ``None``). When ``fetch_fn`` returns ``None`` nothing is stored; when it raises, the worker logs
-        the error and the cache keeps whatever ``fetch_fn`` left under ``key``.
+        the error and the cache keeps whatever ``fetch_fn`` left under ``key``. When ``key`` is discarded or
+        invalidated after the refresh was scheduled (for example because another call learnt that the template is
+        gone), what ``fetch_fn`` returns is not stored either.
 
         Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
         no workers, or this process was forked from the one that started them); else ``True``.
@@ -204,15 +219,20 @@ class PromptCache:
             if key in self._refreshing_keys:
                 return True
             self._refreshing_keys.add(key)
+            self._discards.pop(key, None)
 
         def _task():
             try:
                 tpl = fetch_fn()
-                if tpl is not None:
-                    self.set(key, tpl, ttl_sec=ttl_sec)
+                item_ttl = self._ttl_sec if ttl_sec is None else ttl_sec
+                # Checked and stored under one lock, so a discard cannot land between the two.
+                with self._lock:
+                    if tpl is not None and not self._discards.get(key):
+                        self._store[key] = _CacheItem(tpl, item_ttl)
             finally:
                 with self._lock:
                     self._refreshing_keys.discard(key)
+                    self._discards.pop(key, None)
 
         self._tm.submit(_task)
         return True

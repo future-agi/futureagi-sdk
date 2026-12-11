@@ -154,12 +154,36 @@ def test_other_refusals_drop_the_stale_prompt_and_reach_the_next_call(server, fa
         fetch("label")
 
 
-@pytest.mark.parametrize("options", [{}, {"allow_default_fallback": True}], ids=["strict", "allow-default-fallback"])
-def test_a_denied_production_label_does_not_fall_back_to_the_default_version(server, options):
+@pytest.fixture
+def warnings(monkeypatch):
+    seen = []
+    # The SDK logger does not propagate to the root logger, so caplog cannot see it.
+    monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: seen.append(message % args))
+    return seen
+
+
+def test_a_denied_production_label_does_not_fall_back_to_the_default_version(server):
     server.failure = InvalidAuthError
     with pytest.raises(InvalidAuthError):
-        fetch("default", **options)
+        fetch("default")
     assert [params.get("label") for _, params in server.calls] == ["production"]
+
+
+def test_allow_default_fallback_follows_a_missing_label_but_not_a_denial(server, warnings):
+    # A missing label: the default version is fetched, with a warning that names the flag.
+    server.failure = lambda: TemplateNotFound("Label 'production'")
+    with pytest.raises(TemplateNotFound):
+        fetch("default", allow_default_fallback=True)  # the fake server answers every route with the failure
+    assert [params for _, params in server.calls] == [{"name": "support", "label": "production"}, {"name": "support"}]
+    assert len(warnings) == 1 and "allow_default_fallback" in warnings[0], warnings
+
+    # A denial of the same lookup: raised as it is, the default version is not asked for, and nothing is logged.
+    del server.calls[:]
+    server.failure = InvalidAuthError
+    with pytest.raises(InvalidAuthError):
+        fetch("default", allow_default_fallback=True)
+    assert [params.get("label") for _, params in server.calls] == ["production"]
+    assert len(warnings) == 1, warnings
 
 
 # --------------------------------------------------- real responses through the transport
@@ -184,10 +208,10 @@ def _bad_request(text):
 def _seed_expired(lookup, allow_default_fallback=False):
     client = APIKeyAuth(fi_api_key=KEYS["fi_api_key"], fi_secret_key=KEYS["fi_secret_key"], fi_base_url=KEYS["fi_base_url"])
     try:
-        selector = prompt_cache.make_key("support", **LOOKUPS[lookup])
-        if allow_default_fallback:
-            selector += "|default-fallback"
-        key = f"{selector}|scope:{prompt_client._template_cache_scope(client)}"
+        selector = LOOKUPS[lookup]
+        key = prompt_client._template_cache_key(
+            client, "support", selector.get("version"), selector.get("label"), allow_default_fallback
+        )
     finally:
         client.close()
     prompt_cache.set(key, PromptTemplate(id=TEMPLATE_ID, name="support", version="v2"))
@@ -295,10 +319,23 @@ def test_the_servers_missing_label_answer_returns_the_fallback(monkeypatch):
     assert prompt_cache._store == {}
 
 
-def test_the_servers_missing_label_answer_fetches_the_default_version_when_allowed(monkeypatch):
+def test_the_servers_missing_label_answer_fetches_the_default_version_when_allowed(monkeypatch, warnings):
     seen = _serve(monkeypatch, [_NO_PRODUCTION_LABEL, _DEFAULT_VERSION])
 
     prompt = fetch("default", allow_default_fallback=True)
 
     assert (prompt.template.id, prompt.template.version) == (TEMPLATE_ID, "v1")
     assert seen == [_PRODUCTION_LOOKUP, ("get-template-by-name", {"name": "support"})]
+    # The default version is used with a warning that names the flag.
+    assert len(warnings) == 1 and "allow_default_fallback" in warnings[0], warnings
+
+
+def test_a_bad_request_for_the_production_label_does_not_fall_back_to_the_default_version(monkeypatch):
+    # Only an answer that the label or template does not exist leads to the default version; another 400 is raised.
+    seen = _serve(monkeypatch, [(400, _bad_request("Invalid label name"))])
+
+    with pytest.raises(SDKException) as error:
+        fetch("default", allow_default_fallback=True)
+
+    assert type(error.value) is SDKException
+    assert seen == [_PRODUCTION_LOOKUP]

@@ -18,7 +18,7 @@ import requests
 import fi.prompt.client as prompt_client
 from fi.api.auth import APIKeyAuth
 from fi.prompt import Prompt
-from fi.prompt.cache import PromptCache, prompt_cache
+from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.types import PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateNotFound
 from fi.utils.routes import Routes
@@ -154,13 +154,21 @@ def test_a_fallback_template_is_returned_with_a_warning_and_not_cached(server, w
     [{"allow_default_fallback": True}, {"fallback": PromptTemplate(name="support")}],
     ids=["allow-default-fallback", "fallback"],
 )
-def test_only_a_missing_template_falls_back(server, failure, options):
-    server.production = failure
+def test_only_a_missing_template_falls_back(server, warnings, failure, options):
+    # A missing label falls back, with a warning.
+    server.production = missing_label
+    fetch(**options)
+    assert len(warnings) == 1, warnings
+    prompt_cache._store.clear()
+    del server.calls[:]
 
+    # Any other failure of the same lookup is raised: nothing more is fetched and nothing is logged.
+    server.production = failure
     with pytest.raises(type(failure())):
         fetch(**options)
 
     assert server.routes() == [("label", "production")]
+    assert len(warnings) == 1, warnings
 
 
 def test_a_call_without_the_flag_is_not_served_the_default_version_another_call_cached(server):
@@ -312,8 +320,114 @@ def test_a_copy_expired_for_longer_than_its_ttl_is_fetched_in_the_foreground(ser
 
 def test_with_a_zero_ttl_the_next_call_fetches_in_the_foreground(server):
     assert fetch(ttl_sec=0).template.version == "v2"
+    assert prompt_cache._store == {}  # a call with ttl_sec=0 stores nothing
     server.production = "v3"
 
     assert fetch(ttl_sec=0).template.version == "v3"
     assert server.routes() == [("label", "production"), ("label", "production")]
     assert prompt_cache._refreshing_keys == set()
+    assert prompt_cache._store == {}
+
+
+def test_a_zero_ttl_call_does_not_use_a_copy_another_call_cached(server):
+    assert fetch().template.version == "v2"
+    server.production = "v3"
+
+    # Another call's copy is fresh, but a call with ttl_sec=0 fetches itself and leaves that copy as it is.
+    assert fetch(ttl_sec=0).template.version == "v3"
+    (item,) = prompt_cache._store.values()
+    assert item.value.version == "v2"
+
+    # Nor does it return that copy, once expired, when its own fetch gets no answer.
+    expire_cache()
+    server.production = lambda: requests.ConnectionError("connection reset")
+    with pytest.raises(requests.ConnectionError):
+        fetch(ttl_sec=0)
+    assert prompt_cache._refreshing_keys == set()
+
+
+@pytest.mark.parametrize(
+    "ttl_sec",
+    [-1, float("nan"), float("inf"), float("-inf"), MAX_TTL_SEC + 1, 10**12],
+    ids=["negative", "nan", "infinite", "negative-infinite", "over-one-day", "huge"],
+)
+def test_an_unusable_ttl_is_rejected_before_any_request(server, ttl_sec):
+    # The message names the accepted range, up to one day.
+    with pytest.raises(ValueError, match=f"ttl_sec .*{MAX_TTL_SEC}"):
+        fetch(ttl_sec=ttl_sec)
+
+    assert server.calls == []
+    assert prompt_cache._store == {}
+
+
+def test_a_ttl_of_one_day_is_accepted_and_one_second_more_is_not(server):
+    with pytest.raises(ValueError):
+        fetch(ttl_sec=MAX_TTL_SEC + 1)
+    assert server.calls == []
+
+    fetch(ttl_sec=MAX_TTL_SEC)
+
+    (item,) = prompt_cache._store.values()
+    assert item.ttl_sec == MAX_TTL_SEC
+
+
+def test_calls_during_a_refresh_in_flight_start_no_other_refresh(server, monkeypatch):
+    assert fetch().template.version == "v2"
+    expire_cache()
+    tasks = capture_refreshes(monkeypatch)
+
+    # Each call after expiry answers with the cached copy; only the first one schedules a refresh.
+    for _ in range(3):
+        assert fetch().template.version == "v2"
+    assert len(tasks) == 1
+
+    server.production = "v3"
+    before = len(server.calls)
+    tasks[0]()
+    assert len(server.calls) == before + 1
+    assert fetch().template.version == "v3"
+
+
+def test_a_refresh_does_not_restore_a_template_a_later_call_found_gone(server, monkeypatch):
+    assert fetch().template.version == "v2"
+    expire_cache()
+    tasks = capture_refreshes(monkeypatch)
+    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    (task,) = tasks
+
+    # Past the stale window, the next call fetches in the foreground and learns that the template is gone.
+    expire_cache(past_window=True)
+    server.production = missing_label
+    with pytest.raises(TemplateNotFound):
+        fetch()
+    assert prompt_cache._store == {}
+
+    # The refresh started before that answer and gets the template as it was before the deletion.
+    server.production = "v2"
+    task()
+    assert prompt_cache._store == {}
+
+    # So the next call asks the server again rather than being served the deleted template.
+    server.production = missing_label
+    with pytest.raises(TemplateNotFound):
+        fetch()
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        (dict(name="support", version="v9"), dict(name="support|v:v9")),
+        (dict(name="support", label="beta"), dict(name="support|label:beta")),
+        (dict(name="support", allow_default_fallback=True), dict(name="support|default-fallback")),
+    ],
+    ids=["version", "label", "default-fallback"],
+)
+def test_a_bar_in_a_template_name_does_not_share_a_cache_entry_with_another_lookup(server, first, second):
+    assert Prompt.get_template_by_name(**first, **KEYS).template.version == "v2"
+    server.production = "v3"
+    before = len(server.calls)
+
+    # The second lookup is a different template; it is fetched, not served the first lookup's copy.
+    assert Prompt.get_template_by_name(**second, **KEYS).template.version == "v3"
+    assert len(server.calls) == before + 1
+    assert len(prompt_cache._store) == 2
