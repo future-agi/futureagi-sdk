@@ -312,11 +312,12 @@ class TestCreateHeaders:
             cache_ttl=100,
             cache_namespace="ns",
             cache_force_refresh=True,
-            guardrail_policy="pg-1",
+            guardrail_policy="strict",
             properties={"org": "acme"},
         )
         # Only headers the gateway reads are sent. Config headers override individual params for
-        # cache; "pg-1" is a policy id, not a guardrail mode, so no X-Guardrail-Policy is sent.
+        # cache; "strict" is a guardrail mode, sent as X-Guardrail-Policy (a policy id such as
+        # "pg-1" raises ValueError, see test_header_contract).
         assert headers == {
             "Authorization": "Bearer sk-all",
             "x-agentcc-trace-id": "t-1",
@@ -325,6 +326,7 @@ class TestCreateHeaders:
             "x-agentcc-cache-ttl": "300s",
             "x-agentcc-cache-namespace": "ns",
             "x-agentcc-cache-force-refresh": "true",
+            "X-Guardrail-Policy": "strict",
         }
 
 

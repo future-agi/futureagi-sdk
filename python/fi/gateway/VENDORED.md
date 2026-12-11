@@ -92,11 +92,21 @@ Changes from upstream:
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
     longer sent. `create_headers(guardrail_policy=)` sends `X-Guardrail-Policy` when the value is
-    `log-only`, `disabled` or `strict` (the only values the gateway accepts), and warns otherwise.
-    The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; unchanged;
+    `log-only`, `disabled` or `strict` (the only values the gateway accepts); (review, 2026-12-06)
+    any other value raises the same `ValueError` as the per-request parameter below (it used to
+    warn and return the headers without it). The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; (review,
+    2026-12-03) it sent any value as given. A mode is still sent, and replaces an
+    `X-Guardrail-Policy` from `default_headers` whatever the case of its name (one header goes
+    out). (review, 2026-12-06) Any other value raises `ValueError`, on every call, before anything
+    is sent; the message names the three modes and not the value. Leaving the header out instead
+    let a `default_headers` policy such as `disabled` go out in its place, so a request asking for
+    `"STRICT"` ran with guardrails off where the base code got a 400 from the gateway;
   - the cache TTL was sent as a bare number (`"300"`), which the gateway's duration parser
     ignores; a number is now sent as seconds with a unit (`"300s"`), strings such as `"10m"` as
     given. A float `request_timeout` is sent as whole milliseconds (the gateway ignores `"30.5"`);
+    (review, 2026-12-03) a `request_timeout` the gateway ignores (a string with a unit such as
+    `"30s"`, a bool, a value below 1) is not sent, and the `agentcc` logger warns once; a timeout
+    header from `default_headers` or the `GatewayConfig` still applies to that request;
   - `x-agentcc-sdk-version` is no longer sent (no reader; the version is in `User-Agent`);
   - `health_check`, `check_valid_key` and `return_raw_request` remove a trailing `/v1` like the
     clients (they called `/v1/v1/...`); `health_check` reads `FI_GATEWAY_*` before `AGENTCC_*` and
@@ -119,6 +129,12 @@ Changes from upstream:
     `CacheConfig(ttl="1h")` was dropped, and the gateway then used the key's or organisation's TTL or
     its configured default (5 minutes when none is set). (An unsent namespace is `default` on the gateway, so the namespace change
     has no effect there.)
+  - (review, 2026-12-03) `with_options(extra_headers=)` merges into the parent's `default_headers`
+    case-insensitively, like the request path, so a later name replaces an earlier one whatever its
+    case; `extra_headers` given as an iterator of (name, value) pairs is read once into a dict when
+    the request is built, so a retry sends it too; `clean_base_url` also removes surrounding
+    whitespace and a query string or fragment; a session's warning for `name` / `path` says that the
+    value stays local, on the `Session`.
 
 Tests are in `tests/gateway/` (upstream `sdk/python/tests`, same rewrite). `test_gateway_live.py` runs
 against a real gateway when `FI_GATEWAY_URL` / `FI_GATEWAY_API_KEY` are set (see its docstring).

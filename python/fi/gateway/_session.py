@@ -20,8 +20,10 @@ class Session:
 
     Args:
         session_id: Unique identifier. Auto-generated UUID if not provided.
-        name: Optional human-readable label for the session (kept locally, not sent).
-        path: Hierarchical path, starts at ``/`` (kept locally, not sent).
+        name: Optional human-readable label for the session. It stays local (``Session.name``) and is
+            not sent to the gateway; the first request made with a name set logs a warning saying so.
+        path: Hierarchical path, starts at ``/``. It stays local (``Session.path``) and is not sent to
+            the gateway; the first request made below ``/`` logs a warning saying so.
         metadata: Arbitrary key-value metadata (kept locally, not sent; use ``request_metadata``
             for metadata the gateway records).
     """
@@ -71,9 +73,17 @@ class Session:
         from fi.gateway._header_contract import warn_not_sent
 
         if self.name is not None:
-            warn_not_sent("session name", "x-agentcc-session-name")
+            warn_not_sent(
+                "session name",
+                "x-agentcc-session-name",
+                "The name stays local, on the Session (Session.name).",
+            )
         if self.path != "/":
-            warn_not_sent("session path (Session.step)", "x-agentcc-session-path")
+            warn_not_sent(
+                "session path (Session.step)",
+                "x-agentcc-session-path",
+                "The path stays local, on the Session (Session.path).",
+            )
         if self.metadata:
             warn_not_sent(
                 "session metadata",
@@ -120,7 +130,7 @@ class SessionContext:
 
         with client.session(name="research") as sess:
             sess.step("search")
-            client.chat.completions.create(...)  # session headers auto-attached
+            client.chat.completions.create(...)  # sends x-agentcc-session-id; the name stays local
     """
 
     def __init__(
