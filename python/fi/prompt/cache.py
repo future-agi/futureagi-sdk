@@ -32,14 +32,19 @@ logger = logging.getLogger("fi.prompt.cache")
 class _CacheItem:
     """A wrapper around the cached PromptTemplate with expiry metadata."""
 
-    __slots__ = ("value", "expiry")
+    __slots__ = ("value", "expiry", "ttl_sec")
 
     def __init__(self, value: "PromptTemplate", ttl_sec: int):
         self.value: "PromptTemplate" = value
         self.expiry: float = time.time() + ttl_sec
+        self.ttl_sec: float = max(ttl_sec, 0)
 
     def is_stale(self) -> bool:
         return time.time() >= self.expiry
+
+    def within_stale_window(self) -> bool:
+        """Whether the value has been expired for less than its own TTL (or has not expired)."""
+        return time.time() < self.expiry + self.ttl_sec
 
 
 # ---------------------------------------------------------------------------
@@ -168,22 +173,49 @@ class PromptCache:
 
     # -------------------------- refresh management ---------------------
 
-    def refresh_async(self, key: str, fetch_fn: Callable[[], "PromptTemplate"]):
-        """Schedule a refresh if one is not already in-flight."""
+    def get_stale_in_window(self, key: str) -> Tuple[Optional["PromptTemplate"], bool]:
+        """Return the cached value even if stale (``None`` when ``key`` is not cached), and whether it has been
+        expired for less than its own TTL, so that it may still be served while it is fetched again."""
+        with self._lock:
+            item = self._store.get(key)
+            if item is None:
+                return None, False
+            return item.value, item.within_stale_window()
+
+    def refresh_async(
+        self,
+        key: str,
+        fetch_fn: Callable[[], Optional["PromptTemplate"]],
+        *,
+        ttl_sec: Optional[int] = None,
+    ) -> bool:
+        """Schedule a refresh if one is not already in-flight.
+
+        A worker calls ``fetch_fn`` and stores what it returns under ``key`` for ``ttl_sec`` seconds (the cache's
+        TTL when ``None``). When ``fetch_fn`` returns ``None`` nothing is stored; when it raises, the worker logs
+        the error and the cache keeps whatever ``fetch_fn`` left under ``key``.
+
+        Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
+        no workers, or this process was forked from the one that started them); else ``True``.
+        """
+        if not any(worker.is_alive() for worker in self._tm._workers):
+            return False
         with self._lock:
             if key in self._refreshing_keys:
-                return
+                return True
             self._refreshing_keys.add(key)
 
         def _task():
             try:
                 tpl = fetch_fn()
-                self.set(key, tpl)
+                if tpl is not None:
+                    self.set(key, tpl, ttl_sec=ttl_sec)
             finally:
                 with self._lock:
                     self._refreshing_keys.discard(key)
 
         self._tm.submit(_task)
+        return True
 
 
 # Global singleton --------------------------------------------------------
