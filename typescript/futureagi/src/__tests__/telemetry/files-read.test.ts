@@ -557,6 +557,30 @@ it("unmanaged paths are counted once per version", async () => {
   expect(loads()[0].attributes[ORDINAL]).toBeUndefined();
 });
 
+it("unmanaged paths are marked seen only when the span kept unmanaged_count", async () => {
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  jest.spyOn(filesReadModule, "versionPaths").mockReturnValue(["SKILL.md"]);
+  const limitedExporter = new InMemorySpanExporter();
+  // Room for the version identity only: unmanaged_count is dropped.
+  const limited = new BasicTracerProvider({ spanLimits: { attributeCountLimit: 1 }, spanProcessors: [new SimpleSpanProcessor(limitedExporter)] });
+  try {
+    await request(async () => {
+      configure({ skillsTracing: "on", tracerProvider: limited });
+      await snapshot.readFile("reference/policy.md");
+      const first = limitedExporter.getFinishedSpans().filter((span) => span.name === "skill.load");
+      expect(first).toHaveLength(1);
+      expect(first[0].attributes).toEqual({ "fi.skill.version_id": VERSION });
+      expect(currentHistory().filesUnmanaged.size).toBe(0);
+      // A later read on an unrestricted provider still counts the path.
+      configure({ skillsTracing: "on", tracerProvider: provider });
+      await snapshot.readFile("reference/policy.md");
+      expect([...currentHistory().filesUnmanaged.keys()]).toEqual([`${VERSION}:delivered`]);
+    });
+  } finally { await limited.shutdown(); }
+  expect(loads()).toHaveLength(1);
+  expect(loads()[0].attributes[UNMANAGED]).toBe(1);
+});
+
 it.each([1, 2])("an ordinal is marked reported only when the span kept it (limit %i)", async (limit) => {
   const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
   const limitedExporter = new InMemorySpanExporter();
