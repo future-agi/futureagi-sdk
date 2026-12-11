@@ -102,7 +102,7 @@ def test_missing_label_preserves_specialized_error():
 
 @pytest.mark.parametrize(
     "status, exception",
-    [(403, InvalidAuthError), (404, TemplateNotFound), (500, requests.HTTPError)],
+    [(401, InvalidAuthError), (403, InvalidAuthError), (404, TemplateNotFound), (500, requests.HTTPError)],
 )
 def test_other_error_statuses_preserve_exception(status, exception):
     response = response_with_body(b"not json", status=status)

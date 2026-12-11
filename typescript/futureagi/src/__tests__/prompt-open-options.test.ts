@@ -8,6 +8,12 @@
 // insecure_http_origin before any connection is made, and open() rejects with that error (code at top level) instead
 // of reading the refused lookup as "not found" and going on to create.
 //
+// Only a lookup that answers "not found" lets open() go on to create. Any other failure of the lookup (a 401 or 403, a
+// server error, a dropped connection, any other bad request) is raised as it is and no create request is sent; a name
+// the server holds more than once is raised as TemplateAlreadyExists. A duplicate refusal from the create request is
+// raised as TemplateAlreadyExists for the name of the template, whichever field of the error body carries its code, or
+// when the body carries only the server's message for it.
+//
 // Every listener here is on the loopback address. The host name below resolves to 127.0.0.1 through a lookup shim, so
 // a request to it counts as a request to a host that is not loopback while its bytes land in a listener of this file.
 // The proxy variables point at a second listener (with no exemptions), which records any request that goes through
@@ -20,6 +26,7 @@ import * as net from "node:net";
 import { HttpClient } from "../api/auth";
 import { Prompt } from "../prompt/client";
 import { PromptTemplate } from "../prompt/types";
+import { InvalidAuthError, SDKException, ServerError, TemplateAlreadyExists } from "../utils/errors";
 
 /** Milliseconds from a monotonic clock. */
 const clockMs = (): number => Number(process.hrtime.bigint()) / 1e6;
@@ -63,6 +70,8 @@ afterAll(() => {
 interface Reply {
   status: number;
   body: string;
+  /** Close the connection with no answer at all. */
+  drop?: true;
 }
 
 interface Sink {
@@ -74,7 +83,14 @@ interface Sink {
   close(): Promise<void>;
 }
 
-const STATUS_TEXT: Record<number, string> = { 200: "OK", 400: "Bad Request", 404: "Not Found" };
+const STATUS_TEXT: Record<number, string> = {
+  200: "OK",
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  500: "Internal Server Error",
+};
 
 /** A raw listener that records every connection and byte, and answers each request with `respond(method, path)`
  * (one request per connection, Connection: close). */
@@ -106,6 +122,10 @@ async function sink(respond: (method: string, path: string) => Reply): Promise<S
       }
       requests.push(`${method} ${path}`);
       const reply = respond(method, path);
+      if (reply.drop) {
+        socket.destroy();
+        return;
+      }
       socket.end(
         `HTTP/1.1 ${reply.status} ${STATUS_TEXT[reply.status] ?? "Status"}\r\nContent-Type: application/json\r\n` +
           `Content-Length: ${Buffer.byteLength(reply.body)}\r\nConnection: close\r\n\r\n${reply.body}`,
@@ -430,6 +450,123 @@ describe("without the option, FI_ALLOW_INSECURE_HTTP=1 lets Prompt.open() reach 
       targetCarriesKeys: true,
       proxyConnections: 0,
       proxyKeyBytes: 0,
+    });
+  });
+});
+
+// --- only "not found" from the lookup lets open() create ------------------------------------------------------
+
+/** The server's error envelope for a bad request with `text`. */
+const badRequest = (text: string): Reply =>
+  json(400, { status: false, type: "invalid_request_error", code: "bad_request", detail: text, message: text, error: text, result: text });
+
+/** The by-name route's answer for a name the server does not have. */
+const NAME_NOT_FOUND = badRequest("Failed to retrieve template: No PromptTemplate matches the given query.");
+const ALREADY_EXISTS_TEXT = "A template with this name already exists.";
+
+/** Both lookups answer `reply`; a create request is answered with a new template. */
+const lookupsAnswer = (reply: Reply) => (method: string, path: string): Reply => {
+  if (method === "POST" && path === CREATE_ROUTE) return json(200, { result: { id: "tpl-created", name: "created", template_version: "v1" } });
+  if (method === "GET" && (path === LABEL_ROUTE || path === BY_NAME_ROUTE)) return reply;
+  return json(404, { result: "not here" });
+};
+
+/** The label lookup answers 404 and the lookup by name answers `byName`; the create request is answered with `create`. */
+const byNameThenCreate = (byName: Reply, create: Reply) => (method: string, path: string): Reply => {
+  if (method === "POST" && path === CREATE_ROUTE) return create;
+  if (method === "GET" && path === BY_NAME_ROUTE) return byName;
+  return json(404, { result: "not here" });
+};
+
+/** What open() did, as the caller, the client and the listener saw it. */
+async function openOutcome(respond: (method: string, path: string) => Reply) {
+  const name = `tpl-${randomBytes(4).toString("hex")}`;
+  const sinks = await setUp(respond);
+  const keys = [marker("pok"), marker("pos")];
+  const client = prompt(template({ name }), keys, sinks.baseUrl, {});
+  const outcome = await settleWithin(client.open(), BOUND_MS);
+  const error = outcome.settled && outcome.rejected ? outcome.error : undefined;
+  const summary = {
+    settled: outcome.settled,
+    rejected: outcome.settled && outcome.rejected,
+    lookedUp: sinks.target.requests.some((line) => line === `GET ${LABEL_ROUTE}`),
+    createAttempts: sent.filter((line) => line.startsWith("POST ") && line.includes(CREATE_ROUTE)).length,
+    createsReceived: sinks.target.requests.filter((line) => line === `POST ${CREATE_ROUTE}`).length,
+    templateId: client.template?.id,
+  };
+  if (process.env.FI_TEST_TRACE) console.log(JSON.stringify({ ...summary, error: String(error), received: sinks.target.requests, sent }));
+  return { name, error, summary };
+}
+
+const NOTHING_CREATED = { settled: true, rejected: true, lookedUp: true, createAttempts: 0, createsReceived: 0, templateId: undefined };
+
+const LOOKUP_FAILURES: Array<[string, Reply, (error: unknown) => boolean]> = [
+  ["401", json(401, { detail: "Authentication credentials were not provided." }), (error) => error instanceof InvalidAuthError],
+  ["403", json(403, { detail: "You do not have permission to perform this action." }), (error) => error instanceof InvalidAuthError],
+  ["500", json(500, { detail: "server error" }), (error) => error instanceof ServerError],
+  // A connection closed with no answer: the transport's own error, not an SDK error made from it.
+  ["a dropped connection", { status: 0, body: "", drop: true }, (error) => error instanceof Error && !(error instanceof SDKException)],
+  // The by-name route puts this prefix on every error it catches; alone it is not a "not found".
+  [
+    "another bad request",
+    badRequest("Failed to retrieve template: database is busy"),
+    (error) => error instanceof SDKException && error.constructor === SDKException,
+  ],
+];
+
+describe("Prompt.open() creates only after the lookup answers that the name is not found", () => {
+  test.each(LOOKUP_FAILURES)("a lookup answered with %s rejects with that error and no create request is sent", async (_label, reply, expected) => {
+    const { error, summary } = await openOutcome(lookupsAnswer(reply));
+    expect({ ...summary, expectedError: expected(error), alreadyExists: error instanceof TemplateAlreadyExists }).toEqual({
+      ...NOTHING_CREATED,
+      expectedError: true,
+      alreadyExists: false,
+    });
+  });
+
+  test("a name the server holds more than once rejects with TemplateAlreadyExists and no create request is sent", async () => {
+    const held = badRequest("Failed to retrieve template: get() returned more than one PromptTemplate -- it returned 2!");
+    const { name, error, summary } = await openOutcome(byNameThenCreate(held, json(200, { result: { id: "tpl-created", name: "x" } })));
+    expect({ ...summary, alreadyExists: error instanceof TemplateAlreadyExists, templateName: (error as TemplateAlreadyExists)?.templateName }).toEqual({
+      ...NOTHING_CREATED,
+      alreadyExists: true,
+      templateName: name,
+    });
+  });
+
+  test("control: the by-name route's not-found answer lets open() create the template once", async () => {
+    const { summary } = await openOutcome(
+      byNameThenCreate(NAME_NOT_FOUND, json(200, { result: { id: "tpl-created", name: "created", template_version: "v1" } })),
+    );
+    expect(summary).toEqual({ settled: true, rejected: false, lookedUp: true, createAttempts: 1, createsReceived: 1, templateId: "tpl-created" });
+  });
+});
+
+const DUPLICATE_REFUSALS: Array<[string, Record<string, unknown>]> = [
+  // The current envelope: the code at the top level, the result a plain message.
+  ["the code at the top level", { status: false, type: "invalid_request_error", code: "TEMPLATE_ALREADY_EXIST", message: ALREADY_EXISTS_TEXT, result: ALREADY_EXISTS_TEXT }],
+  // The code at the top level and no message at all.
+  ["only the code at the top level", { status: false, code: "TEMPLATE_ALREADY_EXIST" }],
+  // A dict result that carries the code and the name, under another top-level code.
+  ["the code in a dict result", { status: false, code: "bad_request", result: { error_code: "TEMPLATE_ALREADY_EXIST", message: ALREADY_EXISTS_TEXT } }],
+  // The older body, here without a name: open() names the template it was asked to create.
+  ["the older error_code field", { error_code: "TEMPLATE_ALREADY_EXIST" }],
+  // Only the message text, under the default code for a bad request.
+  ["only the message", { status: false, code: "invalid", message: ALREADY_EXISTS_TEXT, result: ALREADY_EXISTS_TEXT }],
+];
+
+describe("Prompt.open() raises a duplicate refusal from the create request as TemplateAlreadyExists", () => {
+  test.each(DUPLICATE_REFUSALS)("a refusal with %s", async (_label, body) => {
+    const { name, error, summary } = await openOutcome(byNameThenCreate(NAME_NOT_FOUND, json(400, body)));
+    expect({ ...summary, alreadyExists: error instanceof TemplateAlreadyExists, templateName: (error as TemplateAlreadyExists)?.templateName }).toEqual({
+      settled: true,
+      rejected: true,
+      lookedUp: true,
+      createAttempts: 1,
+      createsReceived: 1,
+      templateId: undefined,
+      alreadyExists: true,
+      templateName: name,
     });
   });
 });
