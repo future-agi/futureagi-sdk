@@ -368,6 +368,22 @@ it("an unmanaged builder batch yields only the count", () => {
   for (const word of ["private", "customer", "notes", "outside", "/"]) expect(text).not.toContain(word);
 });
 
+it("distinct lone-surrogate unmanaged paths keep distinct keys, as in Python", () => {
+  const low = "a\ud800b";
+  const high = "a\udc00b";
+  expect(filesReadModule.unmanagedKey(low)).not.toBe(filesReadModule.unmanagedKey(high));
+  // Python's rule: sha256(path.encode("utf-8", "surrogatepass")); a lone surrogate is 3 bytes.
+  const python = (bytes: number[]) => createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+  expect(filesReadModule.unmanagedKey(low)).toBe(python([0x61, 0xed, 0xa0, 0x80, 0x62]));
+  expect(filesReadModule.unmanagedKey(high)).toBe(python([0x61, 0xed, 0xb0, 0x80, 0x62]));
+  // Well-formed text, including a valid pair, hashes as plain UTF-8.
+  expect(filesReadModule.unmanagedKey("ref/é😀.md"))
+    .toBe(createHash("sha256").update("ref/é😀.md", "utf8").digest("hex"));
+  // The builder counts the two paths separately.
+  const built = filesReadAttrs(["SKILL.md"], [low, high, low]);
+  expect(built?.attrs[UNMANAGED]).toBe(2);
+});
+
 it("an unmanaged SDK read is a failure without files_read", async () => {
   const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
   await request(async () => {

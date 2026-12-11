@@ -695,6 +695,41 @@ def test_ordinal_marked_reported_only_when_the_span_kept_it(tracing, limit):
         assert loads(exporter) == []
 
 
+def test_unmanaged_marked_seen_only_when_the_span_kept_the_count(tracing, monkeypatch):
+    from opentelemetry.sdk.trace import SpanLimits, TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    tracer, exporter, provider = tracing
+    snapshot, _ = snapshot_of(["SKILL.md", "reference/policy.md"])
+    monkeypatch.setattr(_hooks, "version_paths", lambda files, mount="": ("SKILL.md",))
+    limited_exporter = InMemorySpanExporter()
+    limited = TracerProvider(span_limits=SpanLimits(max_span_attributes=1))
+    limited.add_span_processor(SimpleSpanProcessor(limited_exporter))
+    try:
+        with tracer.start_as_current_span("request") as request:
+            configure(tracer_provider=limited)
+            snapshot.read_file("reference/policy.md")
+            (first,) = [span for span in limited_exporter.get_finished_spans()
+                        if span.name == "skill.load"]
+            # Only the version identity fits: the count was dropped, so nothing is seen.
+            assert UNMANAGED not in first.attributes
+            assert history(request).files_unmanaged == {}
+            # A retry on an unrestricted provider still reports the path once.
+            configure(tracer_provider=provider)
+            snapshot.read_file("reference/policy.md")
+            snapshot.read_file("reference/policy.md")
+            path_digest = hashlib.sha256(b"reference/policy.md").hexdigest()
+            assert history(request).files_unmanaged == {
+                (VERSION_ID, "delivered"): frozenset({path_digest})}
+    finally:
+        configure(tracer_provider=provider)
+        limited.shutdown()
+    (span,) = loads(exporter)
+    assert span.attributes[UNMANAGED] == 1
+
+
 def test_only_a_file_load_uses_the_priority_order(tracing):
     tracer, exporter, _ = tracing
     snapshot, _texts = snapshot_of(["SKILL.md", "reference/policy.md"])

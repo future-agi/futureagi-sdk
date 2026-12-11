@@ -71,9 +71,22 @@ function validVersion(version: readonly unknown[]): version is readonly string[]
   return version.length >= 1 && version.length <= MAX_FILES && version.every((path) => typeof path === "string")
     && version.every((path, i) => i === 0 || codepointOrder(version[i - 1] as string, path as string) < 0);
 }
-/** The stable digest kept in memory for an unmanaged path; the path is not kept. */
+/** UTF-8 bytes of a path as Python path.encode("utf-8", "surrogatepass") gives them:
+ * a lone surrogate is its 3-byte form, not U+FFFD, so distinct lone surrogates stay distinct. */
+function surrogatePassBytes(path: string): Buffer {
+  const chunks: Buffer[] = [];
+  for (const char of path) {
+    const code = char.codePointAt(0)!;
+    chunks.push(code >= 0xd800 && code <= 0xdfff
+      ? Buffer.from([0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f)])
+      : Buffer.from(char, "utf8"));
+  }
+  return Buffer.concat(chunks);
+}
+/** The stable digest kept in memory for an unmanaged path; the path is not kept.
+ * Same value as Python's sha256 of path.encode("utf-8", "surrogatepass"). */
 export function unmanagedKey(path: string): string {
-  return createHash("sha256").update(path, "utf8").digest("hex");
+  return createHash("sha256").update(surrogatePassBytes(path)).digest("hex");
 }
 /** One read batch -> Built, or undefined when nothing is new or the input is malformed.
  * unmanagedSeen holds the unmanagedKey digests already counted. */
