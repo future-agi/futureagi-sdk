@@ -165,7 +165,14 @@ class LabelListResponseHandler extends ResponseHandler<AnnotationLabel[]> {
 function buildUrl(base: string, route: string, params: Record<string, string> = {}): string {
     let url = `${base}/${route}`;
     for (const [key, val] of Object.entries(params)) {
-        url = url.replace(`{${key}}`, encodeURIComponent(val));
+        const raw = String(val ?? '');
+        if (!raw.trim()) {
+            throw new TypeError(`Path parameter '${key}' must not be empty`);
+        }
+        if (raw === '.' || raw === '..') {
+            throw new TypeError(`Path parameter '${key}' must not be '.' or '..'`);
+        }
+        url = url.replace(`{${key}}`, encodeURIComponent(raw));
     }
     return url;
 }

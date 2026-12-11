@@ -1,0 +1,584 @@
+"""Typed Pydantic v2 models for the Future AGI Fleet SDK (``fi.fleet``).
+
+All models use ``extra="allow"`` and ``populate_by_name=True`` so additive fields
+returned by Omega Console, Workforce, and Studio Agent Server parse cleanly
+without breaking client code.
+"""
+
+from __future__ import annotations
+
+# typing aliases (not ``X | None``): Pydantic evaluates model field annotations
+# at runtime, and this package supports Python 3.9+.
+from typing import Any, Dict, List, Optional
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+
+TERMINAL_RUN_STATUSES = frozenset(
+    {
+        "done",
+        "completed",
+        "succeeded",
+        "error",
+        "failed",
+        "canceled",
+        "cancelled",
+        "denied",
+    }
+)
+
+WAITING_RUN_STATUSES = frozenset(
+    {
+        "waiting_approval",
+        "awaiting_approval",
+        "waiting",
+        "paused",
+        "interrupted",
+    }
+)
+
+
+class _FleetModel(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+
+class FleetAgent(_FleetModel):
+    """A managed Fleet agent across Omega Console, Workforce, or Studio."""
+
+    id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("id", "agentId", "agent_id", "entryId", "name"),
+    )
+    name: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("name", "id", "agentId", "agent_id"),
+    )
+    role: Optional[str] = None
+    purpose: Optional[str] = None
+    responsibilities: List[str] = Field(default_factory=list)
+    status: Optional[str] = None
+    work_mode: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("workMode", "work_mode"),
+    )
+    model_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("modelId", "model_id"),
+    )
+    deployed_model_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("deployedModelId", "deployed_model_id"),
+    )
+    version: Optional[int] = None
+    deployed_version: Optional[int] = Field(
+        default=None,
+        validation_alias=AliasChoices("deployedVersion", "deployed_version"),
+    )
+    markdown: Optional[str] = None
+    owner_account_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("ownerAccountId", "owner_account_id"),
+    )
+    archived: Optional[bool] = None
+    unattended: Optional[bool] = None
+    has_active_work: Optional[bool] = Field(
+        default=None,
+        validation_alias=AliasChoices("hasActiveWork", "has_active_work"),
+    )
+    current_work: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("currentWork", "current_work"),
+    )
+    capabilities: Optional[Dict[str, Any]] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+    updated_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("updatedAt", "updated_at"),
+    )
+
+    @model_validator(mode="after")
+    def _sync_identity(self) -> "FleetAgent":
+        if self.id is None and self.name is not None:
+            self.id = self.name
+        elif self.name is None and self.id is not None:
+            self.name = self.id
+        return self
+
+
+class FleetRun(_FleetModel):
+    """A durable agent run (Console run, Workspace conversation, or Studio run)."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "id", "runId", "run_id", "conversationId", "conversation_id"
+        ),
+    )
+    agent_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "agentId", "agent_id", "agentName", "agent_name", "entry", "entryId"
+        ),
+    )
+    conversation_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "conversationId", "conversation_id", "threadId", "thread_id"
+        ),
+    )
+    status: Optional[str] = None
+    title: Optional[str] = None
+    input: Optional[Any] = None
+    output: Optional[Any] = None
+    messages: List[Dict[str, Any]] = Field(default_factory=list)
+    steps: List[Dict[str, Any]] = Field(default_factory=list)
+    events: List[Dict[str, Any]] = Field(default_factory=list)
+    spend: Optional[Dict[str, Any]] = None
+    cost_usd: Optional[float] = Field(
+        default=None,
+        validation_alias=AliasChoices("costUsd", "cost_usd"),
+    )
+    tokens: Optional[int] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    error: Optional[Any] = None
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+    updated_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("updatedAt", "updated_at"),
+    )
+    completed_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("completedAt", "completed_at"),
+    )
+
+    @property
+    def is_terminal(self) -> bool:
+        return (self.status or "").lower() in TERMINAL_RUN_STATUSES
+
+    @property
+    def is_waiting(self) -> bool:
+        return (self.status or "").lower() in WAITING_RUN_STATUSES
+
+
+class FleetEvent(_FleetModel):
+    """One streamed SSE event emitted by an active Fleet run."""
+
+    id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("id", "eventId", "event_id"),
+    )
+    seq: Optional[int] = None
+    type: str = Field(
+        default="message",
+        validation_alias=AliasChoices("type", "event"),
+    )
+    run_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "runId", "run_id", "conversationId", "conversation_id"
+        ),
+    )
+    message_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("messageId", "message_id"),
+    )
+    step_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("stepId", "step_id"),
+    )
+    role: Optional[str] = None
+    delta: Optional[str] = None
+    chunk: Optional[str] = None
+    status: Optional[str] = None
+    message: Optional[Any] = None
+    step: Optional[Dict[str, Any]] = None
+    approval: Optional[Dict[str, Any]] = None
+    approval_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("approvalId", "approval_id"),
+    )
+    decision: Optional[str] = None
+    cost_usd: Optional[float] = Field(
+        default=None,
+        validation_alias=AliasChoices("costUsd", "cost_usd"),
+    )
+    tokens: Optional[int] = None
+    data: Optional[Any] = None
+    timestamp: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("timestamp", "at", "createdAt", "created_at"),
+    )
+    raw: Optional[str] = None
+
+
+class FleetApproval(_FleetModel):
+    """A pending or decided human-in-the-loop approval record."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "id", "approvalId", "approval_id", "interruptId", "interrupt_id"
+        ),
+    )
+    conversation_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "conversationId", "conversation_id", "threadId", "thread_id"
+        ),
+    )
+    run_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("runId", "run_id"),
+    )
+    agent_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("agentId", "agent_id"),
+    )
+    status: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("status", "state"),
+    )
+    tool: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("tool", "toolName", "tool_name", "action"),
+    )
+    arguments: Optional[Dict[str, Any]] = None
+    summary: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("summary", "description", "prompt"),
+    )
+    decision: Optional[str] = None
+    reason: Optional[str] = None
+    allowed: List[str] = Field(default_factory=list)
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+    decided_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("decidedAt", "decided_at"),
+    )
+    expires_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("expiresAt", "expires_at"),
+    )
+
+
+class FleetApprovalDecision(_FleetModel):
+    """Result of approving or rejecting a Fleet approval."""
+
+    approval_id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "approvalId", "approval_id", "id", "interruptId", "interrupt_id"
+        ),
+    )
+    decision: str = ""
+    status: Optional[str] = None
+    reason: Optional[str] = None
+    at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("at", "decidedAt", "decided_at"),
+    )
+    duplicate: bool = False
+    decided_by: Optional[Any] = Field(
+        default=None,
+        validation_alias=AliasChoices("decidedBy", "decided_by"),
+    )
+    grant: Optional[Dict[str, Any]] = None
+
+
+class FleetSchedule(_FleetModel):
+    """A recurring Fleet schedule or Studio cron."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices("id", "scheduleId", "schedule_id", "cronId"),
+    )
+    title: Optional[str] = None
+    prompt: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("prompt", "input"),
+    )
+    cadence: Optional[Any] = Field(
+        default=None,
+        validation_alias=AliasChoices("cadence", "schedule"),
+    )
+    enabled: Optional[bool] = None
+    paused: Optional[bool] = None
+    agent_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("agentId", "agent_id", "entry"),
+    )
+    kind: Optional[str] = None
+    next_run_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("nextRunAt", "next_run_at"),
+    )
+    last_run_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("lastRunAt", "last_run_at"),
+    )
+    runs: List[Dict[str, Any]] = Field(default_factory=list)
+    duplicate: Optional[bool] = None
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+    updated_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("updatedAt", "updated_at"),
+    )
+
+
+class FleetTrigger(_FleetModel):
+    """A signed webhook trigger bound to a Fleet agent."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices("id", "triggerId", "trigger_id"),
+    )
+    agent_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("agentId", "agent_id"),
+    )
+    protocol: Optional[str] = None
+    version: Optional[int] = None
+    has_secret: Optional[bool] = Field(
+        default=None,
+        validation_alias=AliasChoices("hasSecret", "has_secret"),
+    )
+    # Returned once on create/rotate; excluded from repr so logs do not leak it.
+    secret: Optional[str] = Field(default=None, repr=False)
+    previous_secret_valid_until: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "previousSecretValidUntil", "previous_secret_valid_until"
+        ),
+    )
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+    updated_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("updatedAt", "updated_at"),
+    )
+
+
+class FleetTriggerReceipt(_FleetModel):
+    """Audit receipt returned by signed trigger delivery or receipt listing."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices("id", "receiptId", "receipt_id"),
+    )
+    at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("at", "timestamp", "createdAt", "created_at"),
+    )
+    status: Optional[str] = None
+    stages: List[str] = Field(default_factory=list)
+    secret: Optional[str] = None
+    reason: Optional[str] = None
+    run_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("runId", "run_id"),
+    )
+    conversation_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("conversationId", "conversation_id"),
+    )
+
+
+class FleetBudgetCap(_FleetModel):
+    """One authoritative cost-cap row inside a budget snapshot."""
+
+    cap_id: str = Field(
+        default="",
+        validation_alias=AliasChoices("capId", "cap_id", "id"),
+    )
+    scope: Optional[Dict[str, Any]] = None
+    window: Optional[Dict[str, Any]] = None
+    availability: Optional[str] = None
+    unit: Optional[str] = None
+    limit: Optional[int] = None
+    policy_revision: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("policyRevision", "policy_revision"),
+    )
+    editable: Optional[bool] = None
+    constraints: Optional[Dict[str, Any]] = None
+    existing_runs: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("existingRuns", "existing_runs"),
+    )
+    reason: Optional[str] = None
+
+
+class FleetBudgetSnapshot(_FleetModel):
+    """Authoritative cost-cap snapshot returned by ``/workspace/cost-caps``."""
+
+    subject: Optional[Dict[str, Any]] = None
+    selection: Optional[Dict[str, Any]] = None
+    source: Optional[Dict[str, Any]] = None
+    availability: Optional[str] = None
+    revision: Optional[str] = None
+    caps: List[FleetBudgetCap] = Field(default_factory=list)
+    propagation: Optional[Dict[str, Any]] = None
+
+
+class FleetForkResult(_FleetModel):
+    """Result of forking or rewinding a Fleet run."""
+
+    id: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "id",
+            "runId",
+            "run_id",
+            "conversationId",
+            "conversation_id",
+            "threadId",
+            "thread_id",
+        ),
+    )
+    source_run_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "sourceRunId",
+            "source_run_id",
+            "sourceConversationId",
+            "parentConversationId",
+            "parentRunId",
+        ),
+    )
+    conversation_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("conversationId", "conversation_id"),
+    )
+    thread_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("threadId", "thread_id"),
+    )
+    checkpoint_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("checkpointId", "checkpoint_id"),
+    )
+    up_to_message_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("upToMessageId", "up_to_message_id"),
+    )
+    step: Optional[int] = None
+    status: Optional[str] = None
+    conversation: Optional[Dict[str, Any]] = None
+    run: Optional[FleetRun] = None
+    duplicate: Optional[bool] = None
+    created_at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("createdAt", "created_at"),
+    )
+
+    @model_validator(mode="after")
+    def _backfill_id(self) -> "FleetForkResult":
+        if not self.id:
+            if self.run and self.run.id:
+                self.id = self.run.id
+            elif isinstance(self.conversation, dict) and isinstance(
+                self.conversation.get("id"), str
+            ):
+                self.id = self.conversation["id"]
+            elif self.conversation_id:
+                self.id = self.conversation_id
+            elif self.thread_id:
+                self.id = self.thread_id
+        return self
+
+
+class FleetControlResult(_FleetModel):
+    """Result of pausing or resuming an agent or run."""
+
+    ok: bool = True
+    action: Optional[str] = None
+    target: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "target", "id", "agentId", "agent_id", "conversationId", "runId", "name"
+        ),
+    )
+    target_kind: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("targetKind", "target_kind"),
+    )
+    status: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("status", "processStatus", "runStatus"),
+    )
+    reason: Optional[str] = None
+    process_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("processId", "process_id"),
+    )
+    agent: Optional[FleetAgent] = None
+    at: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("at", "updatedAt", "updated_at"),
+    )
+
+
+class FleetLogEntry(_FleetModel):
+    """One log, step, or transcript entry for a Fleet run."""
+
+    id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("id", "stepId", "step_id", "messageId", "eventId"),
+    )
+    seq: Optional[int] = None
+    timestamp: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "timestamp", "at", "occurredAt", "createdAt", "created_at"
+        ),
+    )
+    level: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("level", "severity", "stream"),
+    )
+    type: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("type", "kind", "role"),
+    )
+    message: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("message", "content", "text", "summary", "chunk"),
+    )
+    step_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("stepId", "step_id"),
+    )
+    data: Optional[Dict[str, Any]] = None
+
+
+__all__ = [
+    "FleetAgent",
+    "FleetApproval",
+    "FleetApprovalDecision",
+    "FleetBudgetCap",
+    "FleetBudgetSnapshot",
+    "FleetControlResult",
+    "FleetEvent",
+    "FleetForkResult",
+    "FleetLogEntry",
+    "FleetRun",
+    "FleetSchedule",
+    "FleetTrigger",
+    "FleetTriggerReceipt",
+    "TERMINAL_RUN_STATUSES",
+    "WAITING_RUN_STATUSES",
+]

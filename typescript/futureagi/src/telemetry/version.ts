@@ -1,1 +1,1 @@
-export const SDK_VERSION = "0.3.1"; // x-release-please-version
+export const SDK_VERSION = "0.4.1"; // x-release-please-version

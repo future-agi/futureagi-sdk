@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class HttpMethod(Enum):
@@ -67,4 +67,4 @@ class ModelProvider(str, Enum):
 
 class ApiKey(BaseModel):
     provider: Optional[ModelProvider] = None
-    key: Optional[str] = None
+    key: Optional[str] = Field(default=None, repr=False)

@@ -1,0 +1,900 @@
+"""Sync and async Sandbox clients built on the shared `fi.platform` transport (OME-99)."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+from urllib.parse import quote
+
+from fi.platform import APIError, AsyncClient, Client, NotFoundError, RequestOptions
+
+
+@dataclass(frozen=True)
+class ExecResult:
+    """Result returned by `Sandbox.exec(...)`."""
+
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: int = 0
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+
+def _parse_exec_result(payload: Any) -> ExecResult:
+    if not isinstance(payload, Mapping):
+        return ExecResult(stdout=str(payload or ""), stderr="", exit_code=0, raw={})
+    raw_exit = payload.get("exit_code")
+    if raw_exit is None:
+        raw_exit = payload.get("exitCode")
+    if raw_exit is None:
+        raw_exit = payload.get("code", 0)
+    try:
+        exit_code = int(raw_exit)
+    except (TypeError, ValueError):
+        exit_code = 0
+    return ExecResult(
+        stdout=str(payload.get("stdout") or ""),
+        stderr=str(payload.get("stderr") or ""),
+        exit_code=exit_code,
+        raw=dict(payload),
+    )
+
+
+def _build_create_payload(
+    *,
+    template: Optional[str] = None,
+    image: Optional[str] = None,
+    size: Optional[str] = None,
+    cpu: Optional[int] = None,
+    memory_mb: Optional[int] = None,
+    memory_gb: Optional[float] = None,
+    name: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+    metadata: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    body: Dict[str, Any] = {}
+    if template is not None:
+        body["template"] = template
+    if image is not None:
+        body["image"] = image
+    if size is not None:
+        body["size"] = size
+    if name is not None:
+        body["name"] = name
+    if env is not None:
+        body["env"] = dict(env)
+    if metadata is not None:
+        body["metadata"] = dict(metadata)
+    limits: Dict[str, Any] = {}
+    if cpu is not None:
+        limits["cpus"] = cpu
+    if memory_mb is not None:
+        limits["memoryMb"] = int(memory_mb)
+    elif memory_gb is not None:
+        limits["memoryMb"] = int(round(float(memory_gb) * 1024))
+    if limits:
+        body["limits"] = limits
+    return body
+
+
+def _unwrap_sandbox_record(payload: Any, fallback_id: str = "") -> Dict[str, Any]:
+    if isinstance(payload, Mapping) and isinstance(payload.get("sandbox"), Mapping):
+        return dict(payload["sandbox"])
+    if isinstance(payload, Mapping):
+        return dict(payload)
+    return {"id": fallback_id} if fallback_id else {}
+
+
+class SandboxError(RuntimeError):
+    """Base error raised by Sandbox client operations."""
+
+
+class SandboxNotFoundError(SandboxError):
+    """The addressed sandbox or snapshot was not found."""
+
+
+class SandboxHibernatedError(SandboxError):
+    """The sandbox is hibernated and must be resumed first."""
+
+
+def _scrub_secret_text(text: str, secrets: Sequence[str]) -> str:
+    out = text
+    for secret in secrets:
+        if secret and len(secret) >= 4:
+            out = out.replace(secret, "[REDACTED]")
+    return out
+
+
+def _client_secrets(client: Any) -> List[str]:
+    cfg = getattr(getattr(client, "_transport", None), "config", None)
+    vals: List[str] = []
+    if cfg is not None:
+        for attr in ("api_key", "secret_key"):
+            v = getattr(cfg, attr, None)
+            if isinstance(v, str) and v:
+                vals.append(v)
+    return vals
+
+
+def _extract_templates(settings_payload: Mapping[str, Any]) -> Dict[str, List[Any]]:
+    caps = settings_payload.get("capabilities")
+    source = caps if isinstance(caps, Mapping) else settings_payload
+    return {
+        "templates": list(source.get("templates") or []),
+        "sizes": list(source.get("sizes") or []),
+    }
+
+
+def _normalize_activity_page(payload: Any) -> Dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {"activity": [], "cursor": None}
+    raw_entries = payload.get("activity")
+    if raw_entries is None:
+        raw_entries = payload.get("items") or payload.get("entries") or []
+    entries = [dict(e) if isinstance(e, Mapping) else {"message": str(e)} for e in raw_entries]
+
+    # Sort chronologically when timestamps exist while preserving relative order for ties.
+    def _sort_key(item: tuple[int, Dict[str, Any]]) -> tuple[int, str, int]:
+        idx, entry = item
+        ts = entry.get("timestamp") or entry.get("at") or entry.get("created_at")
+        if isinstance(ts, str) and ts:
+            return (0, ts, idx)
+        return (1, "", idx)
+
+    if any(isinstance(e.get("timestamp") or e.get("at") or e.get("created_at"), str) for e in entries):
+        entries = [e for _, e in sorted(enumerate(entries), key=_sort_key)]
+
+    cursor = payload.get("cursor")
+    if cursor is None:
+        cursor = payload.get("next_cursor")
+    return {"activity": entries, "cursor": cursor}
+
+
+def _validate_count(count: int) -> int:
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > 10:
+        raise ValueError("count must be an integer between 1 and 10")
+    return count
+
+
+def _map_api_error(exc: APIError, target: str, secrets: Sequence[str]) -> SandboxError:
+    safe_target = _scrub_secret_text(target, secrets)
+    msg = _scrub_secret_text(str(exc), secrets)
+    if isinstance(exc, NotFoundError) or exc.status_code == 404:
+        return SandboxNotFoundError(f"{safe_target}: {msg}")
+    if exc.status_code == 409 and "hibernat" in msg.lower():
+        return SandboxHibernatedError(f"{safe_target}: {msg}")
+    return SandboxError(f"{safe_target}: {msg}")
+
+
+class Sandboxes:
+    """Low-level sync resource client for `/workspace/sandboxes` endpoints."""
+
+    def __init__(self, client: Optional[Client] = None) -> None:
+        self._owns_client = client is None
+        self._client = client or Client()
+
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def _raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Optional[Dict[str, Any]] = None,
+        body: Optional[Dict[str, Any]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Any:
+        return self._client._transport.raw(
+            method, path, query=query, body=body, unwrap=None, options=options
+        )
+
+    def list(
+        self,
+        *,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        query: Dict[str, Any] = {}
+        if limit is not None:
+            query["limit"] = limit
+        if cursor is not None:
+            query["cursor"] = cursor
+        res = self._raw("GET", "/workspace/sandboxes", query=query or None, options=options)
+        return dict(res) if isinstance(res, Mapping) else {"sandboxes": []}
+
+    def get(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw("GET", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
+        return _unwrap_sandbox_record(res, fallback_id=sandbox_id)
+
+    def create(
+        self,
+        *,
+        template: Optional[str] = "python",
+        image: Optional[str] = None,
+        size: Optional[str] = None,
+        cpu: Optional[int] = None,
+        memory_mb: Optional[int] = None,
+        memory_gb: Optional[float] = None,
+        name: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        body = _build_create_payload(
+            template=template,
+            image=image,
+            size=size,
+            cpu=cpu,
+            memory_mb=memory_mb,
+            memory_gb=memory_gb,
+            name=name,
+            env=env,
+            metadata=metadata,
+        )
+        res = self._raw("POST", "/workspace/sandboxes", body=body, options=options)
+        return _unwrap_sandbox_record(res)
+
+    def exec(
+        self,
+        sandbox_id: str,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        body: Dict[str, Any] = {"command": command}
+        if cwd is not None:
+            body["cwd"] = cwd
+        if env is not None:
+            body["env"] = dict(env)
+        if timeout_seconds is not None:
+            body["timeoutSeconds"] = timeout_seconds
+        res = self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/exec",
+            body=body,
+            options=options,
+        )
+        return _parse_exec_result(res)
+
+    def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "deleted": True}
+
+    def activity(
+        self,
+        sandbox_id: str,
+        *,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        query: Dict[str, Any] = {}
+        if cursor is not None:
+            query["cursor"] = cursor
+        if limit is not None:
+            query["limit"] = limit
+        res = self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/activity",
+            query=query or None,
+            options=options,
+        )
+        return _normalize_activity_page(res)
+
+    def snapshots_create(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots",
+            body={},
+            options=options,
+        )
+        if isinstance(res, Mapping) and isinstance(res.get("snapshot"), Mapping):
+            return dict(res["snapshot"])
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    def snapshots_list(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> List[Dict[str, Any]]:
+        res = self._raw("GET", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots", options=options)
+        if isinstance(res, Mapping) and isinstance(res.get("snapshots"), list):
+            return [dict(s) for s in res["snapshots"] if isinstance(s, Mapping)]
+        return []
+
+    def snapshots_restore(
+        self,
+        sandbox_id: str,
+        snapshot_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots/{quote(snapshot_id, safe='')}/restore",
+            body={},
+            options=options,
+        )
+        if isinstance(res, Mapping) and isinstance(res.get("sandbox"), Mapping):
+            return dict(res["sandbox"])
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    def hibernate(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/hibernate",
+            body={},
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "hibernated"}
+
+    def pause(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `hibernate`: stop a sandbox and keep its files."""
+        return self.hibernate(sandbox_id, options=options)
+
+    def resume(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/resume",
+            body={},
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
+
+    def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = self._raw("GET", "/workspace/sandboxes/settings", options=options)
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    def templates(self, *, options: Optional[RequestOptions] = None) -> Dict[str, List[Any]]:
+        """List the workspace's templates and sizes."""
+        return _extract_templates(self.settings(options=options))
+
+
+class Sandbox:
+    """High-level sync handle for a single sandbox."""
+
+    def __init__(
+        self,
+        sandbox_id: str,
+        sandboxes: Sandboxes,
+        info: Optional[Dict[str, Any]] = None,
+        *,
+        _owns_sandboxes: bool = False,
+        _delete_on_exit: bool = False,
+    ) -> None:
+        self.id = sandbox_id
+        self._sandboxes = sandboxes
+        self.info: Dict[str, Any] = dict(info) if info else {"id": sandbox_id}
+        self._owns_sandboxes = _owns_sandboxes
+        self._delete_on_exit = _delete_on_exit
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        template: Optional[str] = "python",
+        image: Optional[str] = None,
+        size: Optional[str] = None,
+        cpu: Optional[int] = None,
+        memory_mb: Optional[int] = None,
+        memory_gb: Optional[float] = None,
+        name: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        client: Optional[Client] = None,
+        auto_delete: bool = True,
+        options: Optional[RequestOptions] = None,
+    ) -> "Sandbox":
+        api = Sandboxes(client)
+        secrets = _client_secrets(api._client)
+        try:
+            record = api.create(
+                template=template,
+                image=image,
+                size=size,
+                cpu=cpu,
+                memory_mb=memory_mb,
+                memory_gb=memory_gb,
+                name=name,
+                env=env,
+                metadata=metadata,
+                options=options,
+            )
+        except APIError as exc:
+            api.close()
+            raise _map_api_error(exc, "sandbox create", secrets) from exc
+        sb_id = str(record.get("id") or record.get("sandbox_id") or "")
+        if not sb_id:
+            api.close()
+            raise SandboxError("sandbox create returned no id")
+        return cls(sb_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=auto_delete)
+
+    @classmethod
+    def connect(
+        cls,
+        sandbox_id: str,
+        *,
+        client: Optional[Client] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> "Sandbox":
+        api = Sandboxes(client)
+        secrets = _client_secrets(api._client)
+        try:
+            record = api.get(sandbox_id, options=options)
+        except APIError as exc:
+            api.close()
+            raise _map_api_error(exc, f"sandbox {sandbox_id}", secrets) from exc
+        return cls(sandbox_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=False)
+
+    def __enter__(self) -> "Sandbox":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if self._delete_on_exit:
+                self.delete()
+        finally:
+            if self._owns_sandboxes:
+                self._sandboxes.close()
+
+    def exec(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        with self._target():
+            return self._sandboxes.exec(
+                self.id,
+                command,
+                cwd=cwd,
+                env=env,
+                timeout_seconds=timeout_seconds,
+                options=options,
+            )
+
+    def delete(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return self._sandboxes.delete(self.id, options=options)
+
+    def terminate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `delete()`."""
+        return self.delete(options=options)
+
+    @classmethod
+    def templates(cls, *, client: Optional[Client] = None) -> Dict[str, List[Any]]:
+        api = Sandboxes(client)
+        try:
+            return api.templates()
+        finally:
+            api.close()
+
+    @contextmanager
+    def _target(self, snapshot_id: Optional[str] = None):
+        target = f"sandbox {self.id}"
+        if snapshot_id is not None:
+            target += f", snapshot {snapshot_id}"
+        secrets = _client_secrets(self._sandboxes._client)
+        try:
+            yield
+        except APIError as exc:
+            raise _map_api_error(exc, target, secrets) from exc
+
+    def logs(
+        self,
+        *,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Read chronological activity entries for this sandbox."""
+        with self._target():
+            return self._sandboxes.activity(self.id, cursor=cursor, limit=limit, options=options)
+
+    def fork(
+        self,
+        snapshot_id: Optional[str] = None,
+        *,
+        count: int = 1,
+        options: Optional[RequestOptions] = None,
+    ) -> List["Sandbox"]:
+        """Create `count` (1..10) new sandboxes from `snapshot_id`, or take a fresh snapshot first."""
+        n = _validate_count(count)
+        snap_id = snapshot_id
+        if snap_id is None:
+            with self._target():
+                snap = self._sandboxes.snapshots_create(self.id, options=options)
+            snap_id = str(snap.get("id") or snap.get("snapshot_id") or "")
+            if not snap_id:
+                raise SandboxError(f"sandbox {self.id}: snapshot creation returned no id")
+        copies: List[Sandbox] = []
+        with self._target(snap_id):
+            for _ in range(n):
+                restored = self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
+                new_id = str(restored.get("id") or restored.get("sandbox_id") or "")
+                copies.append(Sandbox(new_id, self._sandboxes, info=restored))
+        return copies
+
+    def hibernate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return self._sandboxes.hibernate(self.id, options=options)
+
+    def pause(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `hibernate`: stop a sandbox and keep its files."""
+        return self.hibernate(options=options)
+
+    def resume(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return self._sandboxes.resume(self.id, options=options)
+
+
+class AsyncSandboxes:
+    """Low-level async resource client for `/workspace/sandboxes` endpoints."""
+
+    def __init__(self, client: Optional[AsyncClient] = None) -> None:
+        self._owns_client = client is None
+        self._client = client or AsyncClient()
+
+    async def close(self) -> None:
+        if self._owns_client:
+            await self._client.close()
+
+    async def _raw(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Optional[Dict[str, Any]] = None,
+        body: Optional[Dict[str, Any]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Any:
+        return await self._client._transport.raw(
+            method, path, query=query, body=body, unwrap=None, options=options
+        )
+
+    async def list(
+        self,
+        *,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        query: Dict[str, Any] = {}
+        if limit is not None:
+            query["limit"] = limit
+        if cursor is not None:
+            query["cursor"] = cursor
+        res = await self._raw("GET", "/workspace/sandboxes", query=query or None, options=options)
+        return dict(res) if isinstance(res, Mapping) else {"sandboxes": []}
+
+    async def get(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw("GET", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
+        return _unwrap_sandbox_record(res, fallback_id=sandbox_id)
+
+    async def create(
+        self,
+        *,
+        template: Optional[str] = "python",
+        image: Optional[str] = None,
+        size: Optional[str] = None,
+        cpu: Optional[int] = None,
+        memory_mb: Optional[int] = None,
+        memory_gb: Optional[float] = None,
+        name: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        body = _build_create_payload(
+            template=template,
+            image=image,
+            size=size,
+            cpu=cpu,
+            memory_mb=memory_mb,
+            memory_gb=memory_gb,
+            name=name,
+            env=env,
+            metadata=metadata,
+        )
+        res = await self._raw("POST", "/workspace/sandboxes", body=body, options=options)
+        return _unwrap_sandbox_record(res)
+
+    async def exec(
+        self,
+        sandbox_id: str,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        body: Dict[str, Any] = {"command": command}
+        if cwd is not None:
+            body["cwd"] = cwd
+        if env is not None:
+            body["env"] = dict(env)
+        if timeout_seconds is not None:
+            body["timeoutSeconds"] = timeout_seconds
+        res = await self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/exec",
+            body=body,
+            options=options,
+        )
+        return _parse_exec_result(res)
+
+    async def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "deleted": True}
+
+    async def activity(
+        self,
+        sandbox_id: str,
+        *,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        query: Dict[str, Any] = {}
+        if cursor is not None:
+            query["cursor"] = cursor
+        if limit is not None:
+            query["limit"] = limit
+        res = await self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/activity",
+            query=query or None,
+            options=options,
+        )
+        return _normalize_activity_page(res)
+
+    async def snapshots_create(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots",
+            body={},
+            options=options,
+        )
+        if isinstance(res, Mapping) and isinstance(res.get("snapshot"), Mapping):
+            return dict(res["snapshot"])
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    async def snapshots_list(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> List[Dict[str, Any]]:
+        res = await self._raw("GET", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots", options=options)
+        if isinstance(res, Mapping) and isinstance(res.get("snapshots"), list):
+            return [dict(s) for s in res["snapshots"] if isinstance(s, Mapping)]
+        return []
+
+    async def snapshots_restore(
+        self,
+        sandbox_id: str,
+        snapshot_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = await self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/snapshots/{quote(snapshot_id, safe='')}/restore",
+            body={},
+            options=options,
+        )
+        if isinstance(res, Mapping) and isinstance(res.get("sandbox"), Mapping):
+            return dict(res["sandbox"])
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    async def hibernate(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/hibernate",
+            body={},
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "hibernated"}
+
+    async def pause(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `hibernate`: stop a sandbox and keep its files."""
+        return await self.hibernate(sandbox_id, options=options)
+
+    async def resume(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw(
+            "POST",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/resume",
+            body={},
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
+
+    async def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        res = await self._raw("GET", "/workspace/sandboxes/settings", options=options)
+        return dict(res) if isinstance(res, Mapping) else {}
+
+    async def templates(self, *, options: Optional[RequestOptions] = None) -> Dict[str, List[Any]]:
+        """List the workspace's templates and sizes."""
+        return _extract_templates(await self.settings(options=options))
+
+
+class AsyncSandbox:
+    """High-level async handle for a single sandbox."""
+
+    def __init__(
+        self,
+        sandbox_id: str,
+        sandboxes: AsyncSandboxes,
+        info: Optional[Dict[str, Any]] = None,
+        *,
+        _owns_sandboxes: bool = False,
+        _delete_on_exit: bool = False,
+    ) -> None:
+        self.id = sandbox_id
+        self._sandboxes = sandboxes
+        self.info: Dict[str, Any] = dict(info) if info else {"id": sandbox_id}
+        self._owns_sandboxes = _owns_sandboxes
+        self._delete_on_exit = _delete_on_exit
+
+    @classmethod
+    async def create(
+        cls,
+        *,
+        template: Optional[str] = "python",
+        image: Optional[str] = None,
+        size: Optional[str] = None,
+        cpu: Optional[int] = None,
+        memory_mb: Optional[int] = None,
+        memory_gb: Optional[float] = None,
+        name: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        client: Optional[AsyncClient] = None,
+        auto_delete: bool = True,
+        options: Optional[RequestOptions] = None,
+    ) -> "AsyncSandbox":
+        api = AsyncSandboxes(client)
+        secrets = _client_secrets(api._client)
+        try:
+            record = await api.create(
+                template=template,
+                image=image,
+                size=size,
+                cpu=cpu,
+                memory_mb=memory_mb,
+                memory_gb=memory_gb,
+                name=name,
+                env=env,
+                metadata=metadata,
+                options=options,
+            )
+        except APIError as exc:
+            await api.close()
+            raise _map_api_error(exc, "sandbox create", secrets) from exc
+        sb_id = str(record.get("id") or record.get("sandbox_id") or "")
+        if not sb_id:
+            await api.close()
+            raise SandboxError("sandbox create returned no id")
+        return cls(sb_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=auto_delete)
+
+    @classmethod
+    async def connect(
+        cls,
+        sandbox_id: str,
+        *,
+        client: Optional[AsyncClient] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> "AsyncSandbox":
+        api = AsyncSandboxes(client)
+        secrets = _client_secrets(api._client)
+        try:
+            record = await api.get(sandbox_id, options=options)
+        except APIError as exc:
+            await api.close()
+            raise _map_api_error(exc, f"sandbox {sandbox_id}", secrets) from exc
+        return cls(sandbox_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=False)
+
+    async def __aenter__(self) -> "AsyncSandbox":
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if self._delete_on_exit:
+                await self.delete()
+        finally:
+            if self._owns_sandboxes:
+                await self._sandboxes.close()
+
+    async def exec(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        with self._target():
+            return await self._sandboxes.exec(
+                self.id,
+                command,
+                cwd=cwd,
+                env=env,
+                timeout_seconds=timeout_seconds,
+                options=options,
+            )
+
+    async def delete(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return await self._sandboxes.delete(self.id, options=options)
+
+    async def terminate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `delete()`."""
+        return await self.delete(options=options)
+
+    @classmethod
+    async def templates(cls, *, client: Optional[AsyncClient] = None) -> Dict[str, List[Any]]:
+        api = AsyncSandboxes(client)
+        try:
+            return await api.templates()
+        finally:
+            await api.close()
+
+    @contextmanager
+    def _target(self, snapshot_id: Optional[str] = None):
+        target = f"sandbox {self.id}"
+        if snapshot_id is not None:
+            target += f", snapshot {snapshot_id}"
+        secrets = _client_secrets(self._sandboxes._client)
+        try:
+            yield
+        except APIError as exc:
+            raise _map_api_error(exc, target, secrets) from exc
+
+    async def logs(
+        self,
+        *,
+        cursor: Optional[str] = None,
+        limit: Optional[int] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Read chronological activity entries for this sandbox."""
+        with self._target():
+            return await self._sandboxes.activity(self.id, cursor=cursor, limit=limit, options=options)
+
+    async def fork(
+        self,
+        snapshot_id: Optional[str] = None,
+        *,
+        count: int = 1,
+        options: Optional[RequestOptions] = None,
+    ) -> List["AsyncSandbox"]:
+        """Create `count` (1..10) new sandboxes from `snapshot_id`, or take a fresh snapshot first."""
+        n = _validate_count(count)
+        snap_id = snapshot_id
+        if snap_id is None:
+            with self._target():
+                snap = await self._sandboxes.snapshots_create(self.id, options=options)
+            snap_id = str(snap.get("id") or snap.get("snapshot_id") or "")
+            if not snap_id:
+                raise SandboxError(f"sandbox {self.id}: snapshot creation returned no id")
+        copies: List[AsyncSandbox] = []
+        with self._target(snap_id):
+            for _ in range(n):
+                restored = await self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
+                new_id = str(restored.get("id") or restored.get("sandbox_id") or "")
+                copies.append(AsyncSandbox(new_id, self._sandboxes, info=restored))
+        return copies
+
+    async def hibernate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return await self._sandboxes.hibernate(self.id, options=options)
+
+    async def pause(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        """Alias for `hibernate`: stop a sandbox and keep its files."""
+        return await self.hibernate(options=options)
+
+    async def resume(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
+        with self._target():
+            return await self._sandboxes.resume(self.id, options=options)

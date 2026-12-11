@@ -1,0 +1,35 @@
+"""Root `futureagi` CLI entry point."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Optional, Sequence
+
+from . import evals as evals_cmd
+from . import sandbox as sandbox_cmd
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="futureagi", description="Future AGI command-line interface.")
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    sandbox_cmd.register(subparsers)
+    evals_cmd.register(subparsers)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    handler = getattr(args, "handler", None)
+    if handler is None:
+        parser.print_help()
+        return 0
+    try:
+        return int(handler(args))
+    except Exception as exc:
+        from fi.platform._errors import FutureAGIError
+        if isinstance(exc, (FutureAGIError, ValueError)):
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        raise

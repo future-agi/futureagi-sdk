@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosRequestConfig, AxiosError, AxiosAdapter, AxiosHeaders, CanceledError, InternalAxiosRequestConfig } from 'axios';
+import FormDataNode from 'form-data';
 import { PassThrough, pipeline } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
@@ -746,9 +747,9 @@ export class HttpClient {
             ...(config.responseType ? { responseType: config.responseType } : {}),
         };
 
-        // Handle file uploads
+        // Handle file uploads using `form-data` so Node ReadStreams stream actual bytes with boundary headers
         if (config.files && Object.keys(config.files).length > 0) {
-            const formData = new FormData();
+            const formData = new FormDataNode();
             Object.entries(config.files).forEach(([key, file]) => {
                 formData.append(key, file);
             });
@@ -760,7 +761,7 @@ export class HttpClient {
             requestConfig.data = formData;
             requestConfig.headers = {
                 ...requestConfig.headers,
-                'Content-Type': 'multipart/form-data',
+                ...formData.getHeaders(),
             };
         }
 
@@ -792,12 +793,14 @@ export class HttpClient {
                     if (error instanceof DatasetNotFoundError || 
                         error instanceof InvalidAuthError ||
                         (error instanceof AxiosError && error.response?.status === 401)) {
+                        sanitizeAxiosError(error);
                         throw error;
                     }
 
                     // A request that got no HTTP response keeps its own error and code; a refusal is not sent again.
                     const unanswered = error instanceof AxiosError && !error.response;
                     if (error instanceof AxiosError && (unanswered || error.code === 'ERR_FR_TOO_MANY_REDIRECTS') && notRetried(error)) {
+                        sanitizeAxiosError(error);
                         throw error;
                     }
 
@@ -806,6 +809,7 @@ export class HttpClient {
                         if (error instanceof AxiosError && error.response) {
                             ResponseHandler._handleError(error.response);
                         }
+                        sanitizeAxiosError(error);
                         throw error;
                     }
 
@@ -908,6 +912,94 @@ export class APIKeyAuth extends HttpClient {
             'X-Api-Key': this._fiApiKey!,
             'X-Secret-Key': this._fiSecretKey!,
         };
+    }
+
+    toJSON(): Record<string, unknown> {
+        return {
+            baseUrl: this._baseUrl,
+            hasApiKey: Boolean(this._fiApiKey),
+            hasSecretKey: Boolean(this._fiSecretKey),
+        };
+    }
+
+    [Symbol.for('nodejs.util.inspect.custom')](): string {
+        return `${this.constructor.name}(baseUrl=${JSON.stringify(this._baseUrl)}, apiKey=[REDACTED], secretKey=[REDACTED])`;
+    }
+}
+
+const SENSITIVE_HEADER_NAMES = new Set([
+    'x-api-key',
+    'x-secret-key',
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+]);
+
+function redactHeadersInPlace(headers: unknown): void {
+    if (!headers || typeof headers !== 'object') {
+        return;
+    }
+    if (headers instanceof AxiosHeaders) {
+        for (const key of Object.keys(headers.toJSON())) {
+            if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+                headers.set(key, '[REDACTED]');
+            }
+        }
+        return;
+    }
+    const record = headers as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+        if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+            record[key] = '[REDACTED]';
+        }
+    }
+}
+
+/**
+ * Redact credential headers on an AxiosError in-place before rethrowing so
+ * console.error, util.inspect, JSON.stringify, and telemetry never leak keys.
+ */
+export function sanitizeAxiosError(error: unknown): void {
+    if (!(error instanceof AxiosError)) {
+        return;
+    }
+    if (error.config) {
+        if (error.config.headers) {
+            const clonedHeaders = error.config.headers instanceof AxiosHeaders
+                ? new AxiosHeaders(error.config.headers.toJSON() as any)
+                : { ...(error.config.headers as Record<string, unknown>) };
+            redactHeadersInPlace(clonedHeaders);
+            error.config = { ...error.config, headers: clonedHeaders as any };
+        }
+        if (error.config.auth) {
+            error.config = { ...error.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
+        }
+    }
+    if (error.response?.config) {
+        if (error.response.config.headers) {
+            const clonedHeaders = error.response.config.headers instanceof AxiosHeaders
+                ? new AxiosHeaders(error.response.config.headers.toJSON() as any)
+                : { ...(error.response.config.headers as Record<string, unknown>) };
+            redactHeadersInPlace(clonedHeaders);
+            error.response.config = { ...error.response.config, headers: clonedHeaders as any };
+        }
+        if (error.response.config.auth) {
+            error.response.config = { ...error.response.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
+        }
+    }
+    for (const holder of [error, error.response]) {
+        if (holder && typeof holder === 'object' && 'request' in holder && (holder as any).request !== undefined) {
+            try {
+                Object.defineProperty(holder, 'request', {
+                    value: (holder as any).request,
+                    enumerable: false,
+                    configurable: true,
+                    writable: true,
+                });
+            } catch {
+                // ignore if non-configurable
+            }
+        }
     }
 }
 

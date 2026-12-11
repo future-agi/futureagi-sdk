@@ -153,7 +153,27 @@ class Client(_SyncClientBase):
         self._transport = SyncTransport(
             _config(api_key, secret_key, base_url, timeout, max_retries, workspace_id, strict_responses, default_headers, auth, allow_insecure_http), http_client
         )
+        self._fleet_client: Any = None
         self._init_resources(self._transport)
+
+    @property
+    def fleet(self) -> Any:
+        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server."""
+        if self._fleet_client is None:
+            from fi.fleet import FleetClient
+
+            cfg = self._transport.config
+            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
+            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
+            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
+            self._fleet_client = FleetClient(
+                url=fleet_url,
+                api_key=fleet_key,
+                timeout=cfg.timeout,
+                max_retries=cfg.max_retries,
+                workspace_id=cfg.workspace_id,
+            )
+        return self._fleet_client
 
     def request(
         self,
@@ -178,6 +198,9 @@ class Client(_SyncClientBase):
         return self._transport.raw(method, path, query=query, body=body, files=files, unwrap=unwrap, multipart=multipart, decode=decode, options=options)
 
     def close(self) -> None:
+        if self._fleet_client is not None:
+            self._fleet_client.close()
+            self._fleet_client = None
         self._transport.close()
 
     def __enter__(self) -> "Client":
@@ -219,7 +242,27 @@ class AsyncClient(_AsyncClientBase):
         self._transport = AsyncTransport(
             _config(api_key, secret_key, base_url, timeout, max_retries, workspace_id, strict_responses, default_headers, auth, allow_insecure_http), http_client
         )
+        self._fleet_client: Any = None
         self._init_resources(self._transport)
+
+    @property
+    def fleet(self) -> Any:
+        """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server."""
+        if self._fleet_client is None:
+            from fi.fleet import AsyncFleetClient
+
+            cfg = self._transport.config
+            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
+            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
+            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
+            self._fleet_client = AsyncFleetClient(
+                url=fleet_url,
+                api_key=fleet_key,
+                timeout=cfg.timeout,
+                max_retries=cfg.max_retries,
+                workspace_id=cfg.workspace_id,
+            )
+        return self._fleet_client
 
     async def request(
         self,
@@ -238,6 +281,9 @@ class AsyncClient(_AsyncClientBase):
         return await self._transport.raw(method, path, query=query, body=body, files=files, unwrap=unwrap, multipart=multipart, decode=decode, options=options)
 
     async def aclose(self) -> None:
+        if self._fleet_client is not None:
+            await self._fleet_client.aclose()
+            self._fleet_client = None
         await self._transport.aclose()
 
     async def __aenter__(self) -> "AsyncClient":

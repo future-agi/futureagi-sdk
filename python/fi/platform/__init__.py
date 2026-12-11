@@ -33,7 +33,6 @@ from ._errors import (
 )
 from ._resource import Resource, ResourceSet
 from ._stability import BetaWarning
-
 if TYPE_CHECKING:
     from . import models as models
     from ._client import AsyncClient as AsyncClient
@@ -48,6 +47,14 @@ if TYPE_CHECKING:
     from ._transport import FileInput as FileInput
     from ._transport import NotGiven as NotGiven
     from ._transport import RequestOptions as RequestOptions
+    from .resources.evals import AsyncScoreTracesTask as AsyncScoreTracesTask
+    from .resources.evals import EvalRowScore as EvalRowScore
+    from .resources.evals import EvalRunError as EvalRunError
+    from .resources.evals import EvalRunResult as EvalRunResult
+    from .resources.evals import EvalRunSummary as EvalRunSummary
+    from .resources.evals import ScoreTracesError as ScoreTracesError
+    from .resources.evals import ScoreTracesTask as ScoreTracesTask
+    from .resources.evals import TraceScore as TraceScore
 
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "models": (".models", None),
@@ -63,6 +70,14 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "FileInput": ("._transport", "FileInput"),
     "NotGiven": ("._transport", "NotGiven"),
     "RequestOptions": ("._transport", "RequestOptions"),
+    "AsyncScoreTracesTask": (".resources.evals", "AsyncScoreTracesTask"),
+    "EvalRowScore": (".resources.evals", "EvalRowScore"),
+    "EvalRunError": (".resources.evals", "EvalRunError"),
+    "EvalRunResult": (".resources.evals", "EvalRunResult"),
+    "EvalRunSummary": (".resources.evals", "EvalRunSummary"),
+    "ScoreTracesError": (".resources.evals", "ScoreTracesError"),
+    "ScoreTracesTask": (".resources.evals", "ScoreTracesTask"),
+    "TraceScore": (".resources.evals", "TraceScore"),
 }
 
 
@@ -108,7 +123,15 @@ __all__ = [
     "ResourceSet",
     "ResponseShapeWarning",
     "ResponseValidationError",
+    "AsyncScoreTracesTask",
+    "EvalRowScore",
+    "EvalRunError",
+    "EvalRunResult",
+    "EvalRunSummary",
+    "ScoreTracesError",
+    "ScoreTracesTask",
     "SyncPager",
+    "TraceScore",
     "UnprocessableEntityError",
     "models",
 ]
