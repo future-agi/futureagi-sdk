@@ -55,6 +55,8 @@ otel = ["opentelemetry-api", "opentelemetry-sdk"]
 context-deepagents = ["deepagents"]
 
 [tool.poetry.group.dev.dependencies]
+# These are floors for local development. CI installs the exact tool
+# versions pinned in .github/ci-requirements.txt, which may be newer.
 pre-commit = "^4.0.1"
 pytest = "^8.3.3"
 pytest-cov = "^6.0.0"
