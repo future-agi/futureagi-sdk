@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fi.gateway.types.agentcc_metadata import AgentCCMetadata, RateLimitInfo
 from fi.gateway.types.audio import Transcription, Translation
-from fi.gateway.types.batch import BatchResponse
+from fi.gateway.types.batch import BatchCancelResponse, BatchResponse
 from fi.gateway.types.completion import Completion, CompletionChoice
 from fi.gateway.types.embedding import Embedding, EmbeddingResponse
 from fi.gateway.types.files import FileDeleted, FileList, FileObject
@@ -24,6 +24,7 @@ from fi.gateway.types.shared import ErrorBody, ErrorResponse, Usage
 
 __all__ = [
     "AgentCCMetadata",
+    "BatchCancelResponse",
     "BatchResponse",
     "Completion",
     "CompletionChoice",

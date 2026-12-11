@@ -1,4 +1,10 @@
-"""Batch resource — create, retrieve, cancel, and wait for batch jobs."""
+"""Batch resource — create, retrieve, cancel, and wait for batch jobs.
+
+Batches are an admin API on the gateway (``/-/batches``): calls need the gateway's admin
+credential and must come from a network the gateway allows for admin calls. An ordinary gateway
+key is refused. To call them, create a client with ``api_key=<gateway admin token>``; the SDK
+sends it as ``Authorization: Bearer <token>``.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +15,7 @@ import anyio
 
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._exceptions import APITimeoutError
-from fi.gateway.types.batch import BatchResponse
+from fi.gateway.types.batch import BatchCancelResponse, BatchResponse
 
 
 class Batches:
@@ -24,20 +30,22 @@ class Batches:
         *,
         max_concurrency: int = 10,
     ) -> BatchResponse:
-        """Create a batch job. POST /v1/batches."""
+        """Create a batch job. POST /-/batches."""
         body = {"requests": requests, "max_concurrency": max_concurrency}
-        opts = RequestOptions(method="POST", url="/v1/batches", body=body)
+        # Each create the gateway receives starts a new batch, so a failure after the request
+        # went out is raised rather than retried.
+        opts = RequestOptions(method="POST", url="/-/batches", body=body, idempotent=False)
         return self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
     def retrieve(self, batch_id: str) -> BatchResponse:
-        """Get batch status. GET /v1/batches/{batch_id}."""
-        opts = RequestOptions(method="GET", url=f"/v1/batches/{batch_id}")
+        """Get batch status. GET /-/batches/{batch_id}."""
+        opts = RequestOptions(method="GET", url=f"/-/batches/{batch_id}")
         return self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
-    def cancel(self, batch_id: str) -> BatchResponse:
-        """Cancel a batch job. POST /v1/batches/{batch_id}/cancel."""
-        opts = RequestOptions(method="POST", url=f"/v1/batches/{batch_id}/cancel")
-        return self._client._get_base_client()._request_with_retry(opts, BatchResponse)
+    def cancel(self, batch_id: str) -> BatchCancelResponse:
+        """Cancel a batch job. POST /-/batches/{batch_id}/cancel."""
+        opts = RequestOptions(method="POST", url=f"/-/batches/{batch_id}/cancel")
+        return self._client._get_base_client()._request_with_retry(opts, BatchCancelResponse)
 
     def wait(
         self,
@@ -82,20 +90,21 @@ class AsyncBatches:
         *,
         max_concurrency: int = 10,
     ) -> BatchResponse:
-        """Create a batch job. POST /v1/batches."""
+        """Create a batch job. POST /-/batches."""
         body = {"requests": requests, "max_concurrency": max_concurrency}
-        opts = RequestOptions(method="POST", url="/v1/batches", body=body)
+        # See Batches.create: a batch that may have been started is not sent again.
+        opts = RequestOptions(method="POST", url="/-/batches", body=body, idempotent=False)
         return await self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
     async def retrieve(self, batch_id: str) -> BatchResponse:
-        """Get batch status. GET /v1/batches/{batch_id}."""
-        opts = RequestOptions(method="GET", url=f"/v1/batches/{batch_id}")
+        """Get batch status. GET /-/batches/{batch_id}."""
+        opts = RequestOptions(method="GET", url=f"/-/batches/{batch_id}")
         return await self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
-    async def cancel(self, batch_id: str) -> BatchResponse:
-        """Cancel a batch job. POST /v1/batches/{batch_id}/cancel."""
-        opts = RequestOptions(method="POST", url=f"/v1/batches/{batch_id}/cancel")
-        return await self._client._get_base_client()._request_with_retry(opts, BatchResponse)
+    async def cancel(self, batch_id: str) -> BatchCancelResponse:
+        """Cancel a batch job. POST /-/batches/{batch_id}/cancel."""
+        opts = RequestOptions(method="POST", url=f"/-/batches/{batch_id}/cancel")
+        return await self._client._get_base_client()._request_with_retry(opts, BatchCancelResponse)
 
     async def wait(
         self,
