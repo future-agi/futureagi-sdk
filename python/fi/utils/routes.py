@@ -5,6 +5,7 @@ class Routes(str, Enum):
     healthcheck = "healthcheck"
 
     # logging
+    # The backend serves no such route; only the deprecated fi.client.Client.log() uses it.
     log_model = "sdk/api/v1/log/model/"
 
     # evaluation
