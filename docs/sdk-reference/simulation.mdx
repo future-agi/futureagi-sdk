@@ -8531,6 +8531,7 @@ client.simulation.rl.runs.create(
     env_name: str | None | NotGiven = NOT_GIVEN,
     task_specs: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
+    parallelism: int | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -8546,6 +8547,7 @@ export interface SimulationRlRunsCreateParams {
   env_name?: string | null;
   task_specs?: Array<string> | null;
   trials?: number | null;
+  parallelism?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -8559,6 +8561,7 @@ export interface SimulationRlRunsCreateParams {
 <ParamField body="env_name" type="string" optional />
 <ParamField body="task_specs" type="string[]" optional />
 <ParamField body="trials" type="integer" optional />
+<ParamField body="parallelism" type="integer" optional />
 
 #### Returns
 
@@ -8590,13 +8593,24 @@ const result = await client.simulation.rl.runs.episodes("your-run-id");
 client.simulation.rl.runs.episodes(
     run_id: str,
     *,
+    finished: bool | None | NotGiven = NOT_GIVEN,
+    limit: int | None | NotGiven = NOT_GIVEN,
+    offset: int | None | NotGiven = NOT_GIVEN,
+    include_tool_calls: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.RlRunEpisodes
 ```
 
 ```typescript TypeScript
-client.simulation.rl.runs.episodes(runId: string, options?: RequestOptions): Promise<models.RlRunEpisodes>
+client.simulation.rl.runs.episodes(runId: string, params: SimulationRlRunsEpisodesParams = {}, options?: RequestOptions): Promise<models.RlRunEpisodes>
+
+export interface SimulationRlRunsEpisodesParams {
+  finished?: boolean | null;
+  limit?: number | null;
+  offset?: number | null;
+  include_tool_calls?: boolean | null;
+}
 ```
 
 </Expandable>
@@ -8606,6 +8620,10 @@ client.simulation.rl.runs.episodes(runId: string, options?: RequestOptions): Pro
 <ParamField path="run_id" type="string" required>
   Positional argument `run_id`.
 </ParamField>
+<ParamField query="finished" type="boolean" optional />
+<ParamField query="limit" type="integer" optional />
+<ParamField query="offset" type="integer" optional />
+<ParamField query="include_tool_calls" type="boolean" optional />
 
 #### Returns
 
