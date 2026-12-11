@@ -48,7 +48,7 @@ PING_PATH = "/v1/ping"
 NAMES_PATH = "/model-hub/develops/get-datasets-names/"
 KB_PATH = "/model-hub/knowledge-base/"
 KB_LIST_PATH = "/model-hub/knowledge-base/list/"
-PROMPT_BY_NAME_PATH = "/model-hub/prompt-labels/get-by-name/"
+PROMPT_BY_NAME_PATH = "/model-hub/prompt-templates/get-template-by-name/"
 PROMPT_LIST_PATH = "/model-hub/prompt-templates/"
 
 
