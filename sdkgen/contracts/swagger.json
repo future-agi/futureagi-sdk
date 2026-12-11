@@ -108,10 +108,10 @@
       ]
     },
     "rl": {
-      "backend_commit": "03a69386517199b001c90c6b677c6e8fc1c2fddc",
-      "openapi_sha256": "f38deee799e41b252f73914ca5c2daf608d2c9bd3c09df612e58e14b31b2b201",
-      "mcp_sha256": "1c9a7749d198313cef6682f0186e4c2105e0065a1d44ec501ca4c8116747ea2f",
-      "tools_yaml_sha256": "13b355f07d9b55a60fdb2f2513fe0657991638da2e3780b87d649a7f94b4e43c",
+      "backend_commit": "d5d27ed56526ba6168ccb149db23a08d4f0ec302",
+      "openapi_sha256": "db4458c67c8879a404b5c451e4ac216fc61fddcf10ada3f4f717a824e9a32946",
+      "mcp_sha256": "4c4a0f4cd0d52bff8a21b38b1d6d7fd03bd3ed0166c3f97b05a0ba329d5c74d5",
+      "tools_yaml_sha256": "3e06c50a7979a369b244f8b32e5fca40a7367a2358a1e465c128c51edc869f1b",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
@@ -18824,7 +18824,7 @@
       "parameters": [],
       "post": {
         "operationId": "simulate_api_rl_v1_runs_create",
-        "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
+        "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
         "parameters": [
           {
             "name": "data",
@@ -18874,7 +18874,39 @@
       "get": {
         "operationId": "simulate_api_rl_v1_runs_episodes_list",
         "description": "",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "finished",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "x-nullable": true
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          {
+            "name": "include_tool_calls",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -18892,6 +18924,7 @@
         "tags": [
           "simulate"
         ],
+        "x-runtime-request-validation": true,
         "x-runtime-response-validation": true
       }
     },
@@ -68436,6 +68469,8 @@
         "episode_id",
         "task_spec",
         "trial_index",
+        "attempt_number",
+        "attempt_id",
         "finished",
         "reward",
         "grading",
@@ -68457,6 +68492,17 @@
         "trial_index": {
           "title": "Trial index",
           "type": "integer"
+        },
+        "attempt_number": {
+          "title": "Attempt number",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "attempt_id": {
+          "title": "Attempt id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "finished": {
           "title": "Finished",
@@ -68804,6 +68850,21 @@
           "title": "Api key",
           "type": "string",
           "minLength": 1
+        },
+        "url_mode": {
+          "title": "Url mode",
+          "type": "string",
+          "enum": [
+            "header",
+            "path"
+          ],
+          "default": "header"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
         }
       }
     },
@@ -68817,6 +68878,12 @@
           "title": "Base url",
           "type": "string",
           "minLength": 1
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -68873,9 +68940,12 @@
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
-        "state"
+        "state",
+        "cancel_reason",
+        "error"
       ],
       "type": "object",
       "properties": {
@@ -68903,6 +68973,10 @@
         },
         "trials": {
           "title": "Trials",
+          "type": "integer"
+        },
+        "parallelism": {
+          "title": "Parallelism",
           "type": "integer"
         },
         "episodes": {
@@ -68916,6 +68990,15 @@
           "title": "State",
           "type": "string",
           "minLength": 1
+        },
+        "cancel_reason": {
+          "title": "Cancel reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error": {
+          "$ref": "#/definitions/RlRunError"
         }
       }
     },
@@ -68926,9 +69009,15 @@
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
-        "state"
+        "state",
+        "cancel_reason",
+        "error",
+        "total",
+        "has_more",
+        "next_offset"
       ],
       "type": "object",
       "properties": {
@@ -68956,6 +69045,10 @@
         },
         "trials": {
           "title": "Trials",
+          "type": "integer"
+        },
+        "parallelism": {
+          "title": "Parallelism",
           "type": "integer"
         },
         "episodes": {
@@ -68971,8 +69064,50 @@
           "title": "State",
           "type": "string",
           "minLength": 1
+        },
+        "cancel_reason": {
+          "title": "Cancel reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error": {
+          "$ref": "#/definitions/RlRunError"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        },
+        "has_more": {
+          "title": "Has more",
+          "type": "boolean"
+        },
+        "next_offset": {
+          "title": "Next offset",
+          "type": "integer",
+          "x-nullable": true
         }
       }
+    },
+    "RlRunError": {
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
     },
     "RlRunRequest": {
       "required": [
@@ -68999,6 +69134,13 @@
           "maximum": 20,
           "minimum": 1
         },
+        "parallelism": {
+          "title": "Parallelism",
+          "type": "integer",
+          "maximum": 8,
+          "minimum": 1,
+          "x-nullable": true
+        },
         "policy": {
           "$ref": "#/definitions/RlPolicy"
         }
@@ -69019,6 +69161,17 @@
         "content": {
           "title": "Content",
           "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "tool_calls": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
         }
       },
       "x-nullable": true
