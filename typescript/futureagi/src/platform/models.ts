@@ -268,9 +268,9 @@ export interface AgentFixAttemptTier {
 export interface AgentFixAttemptVerdict {
   id?: string | null;
   number?: number | null;
-  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
   step?: string | null; // one of: variations, reproduce, search, verify, done
-  ending?: string | null; // one of: ready, no_improvement, not_reproduced, out_of_budget, failed
+  ending?: string | null; // one of: ready, no_improvement, not_reproduced, out_of_budget, out_of_time, failed
   failure?: AgentFixFailure | null;
   summary?: string | null;
   tiers?: Array<AgentFixAttemptTier | null> | null;
@@ -293,6 +293,7 @@ export interface AgentFixBaselineRun {
 export interface AgentFixCandidate {
   id?: string | null;
   attempt?: number | null;
+  display_number?: number | null;
   agent_version_id?: string | null;
   version_number?: number | null;
   summary?: string | null;
@@ -308,6 +309,7 @@ export interface AgentFixCandidate {
 export interface AgentFixCandidateDetail {
   id?: string | null;
   attempt?: number | null;
+  display_number?: number | null;
   agent_version_id?: string | null;
   version_number?: number | null;
   summary?: string | null;
@@ -469,6 +471,7 @@ export interface AgentFixIssueEpoch {
   step?: string | null; // one of: variations, reproduce, search, verify, done
   failure_code?: string | null;
   retryable?: boolean | null;
+  continuable?: boolean | null;
   limited_validation?: boolean | null;
   pull_request_url?: string | null;
 }
@@ -609,7 +612,9 @@ export interface AgentFixLaunchOptions {
   held_back_from?: string | null; // one of: locked_version, sample
   locked_version_label?: string | null;
   agent_constraints?: AgentEpochConstraints | null;
+  quotas?: AgentFixOrgQuotas | null;
   must_pass_summary?: AgentFixMustPassSummary | null;
+  excluded_without_sub_goal_count?: number | null;
 }
 
 export interface AgentFixLaunchScenario {
@@ -649,6 +654,18 @@ export interface AgentFixMustPassSummary {
   rerun_with_candidate?: number | null;
 }
 
+export interface AgentFixOrgQuotas {
+  running?: number | null;
+  max_running?: number | null;
+  queued?: number | null;
+  max_queued?: number | null;
+  monthly_runs_used?: number | null;
+  monthly_runs_limit?: number | null;
+  monthly_spend_credits?: number | null;
+  monthly_spend_limit_credits?: number | null;
+  remaining_spend_credits?: number | null;
+}
+
 export interface AgentFixOutsideAttempts {
   used?: number | null;
   max?: number | null;
@@ -680,6 +697,13 @@ export interface AgentFixPlan {
 
 export interface AgentFixPullRequest {
   pull_request_url?: string | null;
+}
+
+export interface AgentFixQueue {
+  position?: number | null;
+  ahead?: number | null;
+  reason?: string | null; // one of: org_limit, platform_capacity
+  estimated_wait_seconds?: number | null;
 }
 
 export interface AgentFixRecheckPreview {
@@ -749,7 +773,7 @@ export interface AgentFixRun {
   source_run_number?: number | null;
   base_agent_version_id?: string | null;
   agent?: AgentFixAgent | null;
-  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
   stage?: string | null;
   step?: string | null; // one of: variations, reproduce, search, verify, done
   plan?: AgentFixPlan | null;
@@ -765,6 +789,7 @@ export interface AgentFixRun {
   lineage_spent_credits?: number | null;
   lineage_budget_credits?: number | null;
   estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueue | null;
   notify_me?: boolean | null;
   agent_moved_on?: boolean | null;
   current_agent_version?: AgentFixCheckedVersion | null;
@@ -778,6 +803,7 @@ export interface AgentFixRun {
   issue?: AgentFixEpochIssue | null;
   from_issue?: boolean | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  variations_progress?: AgentFixVariationsProgress | null;
   candidates?: Array<AgentFixCandidate | null> | null;
   started_at?: string | null;
   finished_at?: string | null;
@@ -796,7 +822,7 @@ export interface AgentFixRunDetail {
   source_run_number?: number | null;
   base_agent_version_id?: string | null;
   agent?: AgentFixAgent | null;
-  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+  state?: string | null; // one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
   stage?: string | null;
   step?: string | null; // one of: variations, reproduce, search, verify, done
   plan?: AgentFixPlan | null;
@@ -812,6 +838,7 @@ export interface AgentFixRunDetail {
   lineage_spent_credits?: number | null;
   lineage_budget_credits?: number | null;
   estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueue | null;
   notify_me?: boolean | null;
   agent_moved_on?: boolean | null;
   current_agent_version?: AgentFixCheckedVersion | null;
@@ -825,6 +852,7 @@ export interface AgentFixRunDetail {
   issue?: AgentFixEpochIssue | null;
   from_issue?: boolean | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  variations_progress?: AgentFixVariationsProgress | null;
   candidates?: Array<AgentFixCandidateDetail | null> | null;
   started_at?: string | null;
   finished_at?: string | null;
@@ -844,6 +872,16 @@ export interface AgentFixShipReadiness {
 export interface AgentFixStoppedAtBudget {
   tried?: number | null;
   of?: number | null;
+}
+
+export interface AgentFixVariationsProgress {
+  phase?: string | null; // one of: writing, checking
+  target_count?: number | null;
+  submitted_count?: number | null;
+  written_count?: number | null;
+  checked_count?: number | null;
+  check_total?: number | null;
+  elapsed_seconds?: number | null;
 }
 
 export interface AgentFixVerdict {
@@ -5907,6 +5945,7 @@ export interface RlEvaluation {
   running?: number | null;
   waiting?: number | null;
   ungraded_by?: unknown | null;
+  per_task?: Array<RlEvaluationPerTask | null> | null;
   pass_rate?: number | null;
   pass_rate_wilson_95?: Array<number | null> | null;
   coverage_too_low?: boolean | null;
@@ -5916,6 +5955,14 @@ export interface RlEvaluation {
   provenance?: RlEvaluationProvenance | null;
   created_at?: string | null;
   ended_at?: string | null;
+}
+
+export interface RlEvaluationPerTask {
+  task_id?: string | null;
+  trials?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  ungraded?: number | null;
 }
 
 export interface RlEvaluationProvenance {
@@ -6996,6 +7043,28 @@ export interface SkillsContextVersionInspection {
   reason?: string | null;
 }
 
+export interface SkillsHubCheck {
+  code?: string | null;
+  severity?: string | null; // one of: error, warning, info
+  message?: string | null;
+  path?: string | null;
+  line?: number | null;
+  detail?: unknown | null;
+}
+
+export interface SkillsHubCheckSummary {
+  errors?: number | null;
+  warnings?: number | null;
+  infos?: number | null;
+}
+
+export interface SkillsHubChecksResult {
+  items?: Array<SkillsHubCheck | null> | null;
+  summary?: SkillsHubCheckSummary | null;
+  tokens?: SkillsHubTokens | null;
+  frontmatter?: unknown | null;
+}
+
 export interface SkillsHubDraftSummary {
   user?: Record<string, unknown> | null;
   updated_at?: string | null;
@@ -7060,6 +7129,46 @@ export interface SkillsHubManifestFile {
   size_bytes?: number | null;
   sha256?: string | null;
   content?: string | null;
+}
+
+export interface SkillsHubPushOutcome {
+  release_revision?: number | null;
+  evidence?: Record<string, unknown> | null;
+  skill?: SkillsHubSkillSummary | null;
+  version?: Record<string, unknown> | null;
+  unchanged?: boolean | null;
+  dry_run?: boolean | null;
+  action?: string | null; // one of: create, publish, unchanged
+  name?: string | null;
+  skill_id?: string | null;
+  head_version?: number | null;
+  head_digest?: string | null;
+  candidate_digest?: string | null;
+  next_version?: number | null;
+  labels?: Array<string | null> | null;
+  tags?: Array<string | null> | null;
+  file_count?: number | null;
+  total_bytes?: number | null;
+  changes?: Record<string, unknown> | null;
+  checks?: SkillsHubChecksResult | null;
+}
+
+export interface SkillsHubPushPreview {
+  dry_run?: boolean | null;
+  action?: string | null; // one of: create, publish, unchanged
+  name?: string | null;
+  skill_id?: string | null;
+  head_version?: number | null;
+  head_digest?: string | null;
+  release_revision?: number | null;
+  candidate_digest?: string | null;
+  next_version?: number | null;
+  labels?: Array<string | null> | null;
+  tags?: Array<string | null> | null;
+  file_count?: number | null;
+  total_bytes?: number | null;
+  changes?: Record<string, unknown> | null;
+  checks?: SkillsHubChecksResult | null;
 }
 
 export interface SkillsHubPushResult {
@@ -7143,6 +7252,12 @@ export interface SkillsHubSkillSummary {
   fetches_7d?: number | null;
   file_count?: number | null;
   used_by?: number | null;
+}
+
+export interface SkillsHubTokens {
+  metadata?: number | null;
+  skill_md?: number | null;
+  total?: number | null;
 }
 
 export interface SourceBranch {
