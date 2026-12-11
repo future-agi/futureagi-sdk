@@ -31,14 +31,17 @@ logger = logging.getLogger("fi.prompt.cache")
 
 
 class _CacheItem:
-    """A wrapper around the cached PromptTemplate with expiry metadata."""
+    """A wrapper around the cached PromptTemplate with expiry metadata.
 
-    __slots__ = ("value", "expiry", "ttl_sec")
+    ``generation`` orders the stores of one cache: an item stored later has a larger one."""
 
-    def __init__(self, value: "PromptTemplate", ttl_sec: int):
+    __slots__ = ("value", "expiry", "ttl_sec", "generation")
+
+    def __init__(self, value: "PromptTemplate", ttl_sec: int, generation: int = 0):
         self.value: "PromptTemplate" = value
         self.expiry: float = time.time() + ttl_sec
         self.ttl_sec: float = max(ttl_sec, 0)
+        self.generation: int = generation
 
     def is_stale(self) -> bool:
         return time.time() >= self.expiry
@@ -129,6 +132,8 @@ class PromptCache:
         # For each key with a refresh in flight, how many times it was discarded or invalidated since that refresh
         # started; the refresh stores its result only when there were none. Entries are dropped when it ends.
         self._discards: Dict[str, int] = {}
+        # The generation of the latest store; each store, by a caller or a refresh, takes the next one.
+        self._generation = 0
         self._tm = _TaskManager(max_workers)
 
     # ------------------------------- helpers ----------------------------
@@ -162,7 +167,12 @@ class PromptCache:
         if ttl_sec is None:
             ttl_sec = self._ttl_sec
         with self._lock:
-            self._store[key] = _CacheItem(template, ttl_sec)
+            self._put(key, template, ttl_sec)
+
+    def _put(self, key: str, template: "PromptTemplate", ttl_sec: int) -> None:
+        # Called with self._lock held.
+        self._generation += 1
+        self._store[key] = _CacheItem(template, ttl_sec, self._generation)
 
     def discard(self, key: str) -> None:
         """Remove exactly ``key``, if cached. A refresh of ``key`` already in flight then stores nothing."""
@@ -208,7 +218,8 @@ class PromptCache:
         TTL when ``None``). When ``fetch_fn`` returns ``None`` nothing is stored; when it raises, the worker logs
         the error and the cache keeps whatever ``fetch_fn`` left under ``key``. When ``key`` is discarded or
         invalidated after the refresh was scheduled (for example because another call learnt that the template is
-        gone), what ``fetch_fn`` returns is not stored either.
+        gone), what ``fetch_fn`` returns is not stored either. Nor is it when another value was stored under ``key``
+        after the refresh was scheduled: the refresh then leaves that value in place.
 
         Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
         no workers, or this process was forked from the one that started them); else ``True``.
@@ -220,15 +231,19 @@ class PromptCache:
                 return True
             self._refreshing_keys.add(key)
             self._discards.pop(key, None)
+            # Taken with the key marked as refreshing, so any store after this point has a larger generation.
+            started = self._generation
 
         def _task():
             try:
                 tpl = fetch_fn()
                 item_ttl = self._ttl_sec if ttl_sec is None else ttl_sec
-                # Checked and stored under one lock, so a discard cannot land between the two.
+                # Checked and stored under one lock, so a discard or a store cannot land between the two.
                 with self._lock:
-                    if tpl is not None and not self._discards.get(key):
-                        self._store[key] = _CacheItem(tpl, item_ttl)
+                    current = self._store.get(key)
+                    stored_since = current is not None and current.generation > started
+                    if tpl is not None and not self._discards.get(key) and not stored_since:
+                        self._put(key, tpl, item_ttl)
             finally:
                 with self._lock:
                     self._refreshing_keys.discard(key)

@@ -144,6 +144,52 @@ def test_a_fallback_template_is_returned_with_a_warning_and_not_cached(server, w
     assert fetch(fallback=given).template.version == "v2"
 
 
+def test_the_returned_fallback_is_a_deep_copy_of_the_one_given(server):
+    server.production = missing_label
+    given = PromptTemplate(
+        name="support",
+        messages=[{"role": "system", "content": "Fallback prompt."}],
+        metadata={"labels": ["production"]},
+    )
+
+    first = fetch(fallback=given).template
+
+    # Changing the returned template, down to its nested lists, leaves the caller's template as it was.
+    first.metadata["labels"].append("changed")
+    first.messages.append({"role": "user", "content": "Added later."})
+    first.name = "renamed"
+    assert given.metadata == {"labels": ["production"]}
+    assert len(given.messages) == 1
+    assert given.name == "support"
+
+    # Changing the caller's template afterwards leaves the one already returned as it was.
+    given.metadata["labels"].append("edited")
+    assert first.metadata == {"labels": ["production", "changed"]}
+
+    # Each call returns a copy of its own, made from the template as it is at that call.
+    second = fetch(fallback=given).template
+    assert second is not first and second is not given
+    assert second.metadata == {"labels": ["production", "edited"]}
+    assert second.metadata["labels"] is not given.metadata["labels"]
+    assert len(second.messages) == 1 and second.name == "support"
+    assert prompt_cache._store == {}
+
+
+@pytest.mark.parametrize(
+    "fallback",
+    [{"name": "support", "messages": []}, "Fallback prompt.", {}, ""],
+    ids=["dict", "string", "empty-dict", "empty-string"],
+)
+def test_a_fallback_that_is_not_a_prompt_template_is_rejected_before_any_request(server, fallback):
+    server.production = missing_label
+
+    with pytest.raises(TypeError, match="fallback must be a PromptTemplate"):
+        fetch(fallback=fallback)
+
+    assert server.calls == []
+    assert prompt_cache._store == {}
+
+
 @pytest.mark.parametrize(
     "failure",
     [InvalidAuthError, lambda: http_error(503), lambda: SDKException("Bad request – please verify request body.")],
@@ -411,6 +457,39 @@ def test_a_refresh_does_not_restore_a_template_a_later_call_found_gone(server, m
     server.production = missing_label
     with pytest.raises(TemplateNotFound):
         fetch()
+
+
+def test_a_refresh_does_not_replace_a_template_a_later_call_fetched_and_stored(server, monkeypatch):
+    assert fetch().template.version == "v2"
+    expire_cache()
+    tasks = capture_refreshes(monkeypatch)
+    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    (task,) = tasks
+
+    # Past the stale window, the next call fetches v3 in the foreground and stores it.
+    expire_cache(past_window=True)
+    server.production = "v3"
+    assert fetch().template.version == "v3"
+
+    # The refresh started before that store and gets the older v2: it does not replace the stored v3.
+    server.production = "v2"
+    before = len(server.calls)
+    task()
+    assert len(server.calls) == before + 1
+    (item,) = prompt_cache._store.values()
+    assert item.value.version == "v3" and not item.is_stale()
+    assert fetch().template.version == "v3"
+    assert len(server.calls) == before + 1  # answered from the cache
+
+    # A refresh started after that store still stores what it fetches.
+    expire_cache()
+    server.production = "v4"
+    assert fetch().template.version == "v3"
+    assert len(tasks) == 2
+    tasks[1]()
+    (item,) = prompt_cache._store.values()
+    assert item.value.version == "v4"
+    assert fetch().template.version == "v4"
 
 
 @pytest.mark.parametrize(
