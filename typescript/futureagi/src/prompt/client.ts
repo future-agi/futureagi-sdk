@@ -16,6 +16,19 @@ import {
 } from '../utils/errors';
 import { insecureHttpCause } from '../utils/plain-http';
 
+/** The error code of the server's refusal to create a template under a name it already has. */
+const TEMPLATE_EXISTS_CODE = 'TEMPLATE_ALREADY_EXIST';
+
+/** The server's message for the same refusal when it sends no code. */
+const TEMPLATE_EXISTS_TEXT = 'A template with this name already exists.';
+
+/** The server's answer for a template name it does not have. */
+const TEMPLATE_NOT_FOUND_TEXT = 'No PromptTemplate matches the given query';
+
+/** The by-name route's answer when more than one template has the name ("... get() returned more than one
+ * PromptTemplate -- it returned 2!"). */
+const DUPLICATE_NAMES_TEXT = 'returned more than one PromptTemplate';
+
 /**
  * Simple JSON handler – returns parsed JSON on success, handles common auth/not-found errors.
  */
@@ -143,17 +156,23 @@ class PromptResponseHandler extends ResponseHandler<
     }
     if (response.status === 400) {
       const detail = response.data ?? {};
-      const errorCode = detail.error_code;
-      // Map "template not found" phrasing used by backend to our TemplateNotFound exception
-      if (detail?.result && typeof detail.result === 'string') {
-        const lowercase = detail.result.toLowerCase();
-        if (lowercase.includes('no prompttemplate matches') || lowercase.includes('failed to retrieve template')) {
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        // The server's error envelope puts the code at the top level ("code"), and keeps a dict "result" with
+        // "error_code" and "name" when the view gives one; older servers send "error_code" at the top.
+        const result =
+          detail.result && typeof detail.result === 'object' && !Array.isArray(detail.result) ? detail.result : {};
+        if ([detail.code, detail.error_code, result.error_code].includes(TEMPLATE_EXISTS_CODE)) {
+          throw new TemplateAlreadyExists(detail.name || result.name || '<unknown>');
+        }
+
+        // The server reports a name it does not have as HTTP 400 with these words rather than 404. The
+        // "Failed to retrieve template" prefix alone is not a not-found: that route puts it on every error it catches.
+        const text = [detail.result, detail.message, detail.detail]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ');
+        if (text.includes(TEMPLATE_NOT_FOUND_TEXT)) {
           throw new TemplateNotFound('unknown');
         }
-      }
-
-      if (errorCode === 'TEMPLATE_ALREADY_EXIST') {
-        throw new TemplateAlreadyExists(detail.name ?? '<unknown>');
       }
 
       const msg =
@@ -361,11 +380,14 @@ export class Prompt extends APIKeyAuth {
       return this;
     }
 
-    // Attempt to fetch existing template by name; propagate any errors.
-    if (this.template.name) {
+    // Look the name up first. Only a definite "not found" lets the create go ahead. A name the server holds more than
+    // once is reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request, a
+    // transport failure, a server error) is raised as it is and nothing is created.
+    const name = this.template.name;
+    if (name) {
       try {
         // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup.
-        const remote = await lookupTemplateByName(this, this.template.name);
+        const remote = await lookupTemplateByName(this, name);
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
@@ -376,9 +398,13 @@ export class Prompt extends APIKeyAuth {
         if (refusal) {
           throw refusal;
         }
-        // In production, treat any error during lookup as "not found" and proceed to create
-        // This handles cases where the lookup endpoint is unstable but create works
-        // Template truly does not exist – proceed to create below
+        if (!(err instanceof TemplateNotFound)) {
+          if (err instanceof SDKException && err.constructor === SDKException && err.message.includes(DUPLICATE_NAMES_TEXT)) {
+            throw new TemplateAlreadyExists(name, undefined, err);
+          }
+          throw err;
+        }
+        // The server does not have the name: create it below.
       }
     }
 
@@ -418,6 +444,21 @@ export class Prompt extends APIKeyAuth {
         PromptResponseHandler,
       );
     } catch (error) {
+      if (error instanceof TemplateAlreadyExists) {
+        if (error.templateName === '<unknown>' && this.template.name) {
+          throw new TemplateAlreadyExists(this.template.name, undefined, error);
+        }
+        throw error;
+      }
+      // A server that refuses a duplicate name with only the message text (no code) means the same thing.
+      if (
+        error instanceof SDKException &&
+        error.constructor === SDKException &&
+        error.message === TEMPLATE_EXISTS_TEXT &&
+        this.template.name
+      ) {
+        throw new TemplateAlreadyExists(this.template.name, undefined, error);
+      }
       throw error;
     }
 

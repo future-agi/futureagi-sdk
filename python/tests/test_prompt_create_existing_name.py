@@ -160,6 +160,7 @@ def test_create_of_a_new_name_looks_it_up_by_name_and_creates_it_once(server):
 
 
 LOOKUP_FAILURES = {
+    "unauthenticated": ((401, {"detail": "Authentication credentials were not provided."}), InvalidAuthError),
     "denied": ((403, {"detail": "forbidden"}), InvalidAuthError),
     "server-error": ((500, {"detail": "server error"}), requests.HTTPError),
     "connection-error": (requests.ConnectionError, requests.ConnectionError),
@@ -264,3 +265,16 @@ def test_delete_template_by_name_looks_the_name_up_by_name_and_deletes_that_id(s
 
     assert [(method, path) for method, path, _ in server.received] == [("GET", BY_NAME_PATH), ("DELETE", DELETE_PATH)]
     assert server.received[0][2] == {"name": NAME}
+
+
+def test_delete_template_by_name_sends_no_delete_when_the_lookup_returns_no_id(server):
+    found_without_id = {key: value for key, value in _found_template().items() if key != "id"}
+    server.answers = {("GET", BY_NAME_PATH): (200, found_without_id), ("DELETE", DELETE_PATH): (204, {})}
+
+    with pytest.raises(SDKException) as error:
+        Prompt.delete_template_by_name(NAME, **KEYS)
+
+    assert type(error.value) is SDKException
+    assert "returned no id" in str(error.value)
+    assert [method for method, _ in server.attempts] == ["GET"], server.attempts
+    assert [(method, path) for method, path, _ in server.received] == [("GET", BY_NAME_PATH)]

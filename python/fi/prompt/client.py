@@ -122,7 +122,8 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
 
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         if response.status_code == 404:
             raise TemplateNotFound(_template_name_param(response))
@@ -330,7 +331,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     "Template not found in the backend. Create a new template before running."
                 )
                 self.template = template
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - logged here; create() repeats the lookup and raises the error
                 # The constructor raises nothing for a lookup that failed (a refused plain-http request included).
                 # This is not read as "not found": create() looks the name up again and raises the error.
                 logger.warning(
@@ -572,6 +573,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 ),
                 response_handler=PromptResponseHandler,
             )
+            if not getattr(tmpl, "id", None):
+                raise SDKException(f"The server returned no id for template '{name}'; nothing was deleted.")
 
             client.request(
                 config=RequestConfig(
