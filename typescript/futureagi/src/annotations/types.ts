@@ -51,6 +51,7 @@ export interface AnnotationOptions {
   fiApiKey?: string;
   fiSecretKey?: string;
   fiBaseUrl?: string;
+  /** Request timeout in milliseconds (default 200 000, i.e. 200 s). */
   timeout?: number;
   /** Send keyed requests over plain http to hosts that are not loopback (also FI_ALLOW_INSECURE_HTTP=1). */
   allowInsecureHttp?: boolean;
