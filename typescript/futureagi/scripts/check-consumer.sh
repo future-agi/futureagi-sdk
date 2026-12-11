@@ -30,6 +30,8 @@ cp "$pkg"/consumer/*.mts "$pkg"/consumer/*.mjs "$pkg"/consumer/tsconfig.json .
 # Every TypeScript example of the generated reference, and its documented imports, as one
 # more consumer module: an example that does not compile against the packed package fails here.
 node "$pkg/scripts/docs-examples.mjs" "$pkg/../../docs/sdk-reference" docs-examples.mts
+# The package README's prompt and API overview examples, compiled the same way.
+node "$pkg/scripts/readme-examples.mjs" "$pkg/README.md" .
 
 echo "consumer: NodeNext tsc against $tarball"
 npx tsc -p tsconfig.json

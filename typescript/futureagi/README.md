@@ -26,8 +26,8 @@ generative-AI models – all from code.
 ## Features
 
 • 📊 **Datasets** – create, mutate, download & evaluate tabular datasets.  
-• 📜 **Prompt templates** – full CRUD, versioning and execution of
-  templates (including OpenAI-style chat messages & variables).  
+• 📜 **Prompt templates** – full CRUD, versioning, local compilation and
+  execution of templates (including OpenAI-style chat messages & variables).  
 • 📚 **Knowledge-bases** – upload files, list and delete KB assets.  
 • ⚙️ **Utilities** – bounded executors, helper constants and strong
   TypeScript types for all request / response payloads.  
@@ -135,29 +135,38 @@ async function main() {
 }
 ```
 
-### 2. Create & execute a prompt template
+### 2. Create, compile & run a prompt template
 
 ```ts
-import { Prompt, MessageBase, ModelConfig } from '@future-agi/sdk';
+import { Client, Prompt, PromptTemplate, MessageBase, ModelConfig } from '@future-agi/sdk';
 
-const prompt = new Prompt();
+const prompt = new Prompt(new PromptTemplate({
+  name: 'translator',
+  messages: [
+    { role: 'system', content: 'You are a translator.' } as MessageBase,
+    { role: 'user',   content: 'Translate {{text}} to French.' } as MessageBase
+  ],
+  variable_names: { text: ['Good morning'] },
+  model_configuration: new ModelConfig({ model_name: 'gpt-4o-mini' })
+}));
 
-await prompt.createNewVersion({
-  template: {
-    name: 'translator',
-    messages: [
-      { role: 'system', content: 'You are a translator.' } as MessageBase,
-      { role: 'user',   content: 'Translate {{text}} to French.' } as MessageBase
-    ],
-    variable_names: { text: 'string' },
-    model_configuration: new ModelConfig({ model_name: 'gpt-3.5-turbo' })
-  }
-});
+// Creates the template, or adopts the existing one with the same name
+await prompt.open();
 
-// Run the template with variables
-const result = await prompt.template?.run({ text: 'Good morning' });
-console.log(result);
+// Fills {{text}} locally; no model call is made
+console.log(prompt.compile({ text: 'Good morning' }));
+
+// Run the prompt version on the platform
+const client = new Client();
+const id = prompt.template!.id!;
+const version = prompt.template?.version;
+await client.prompts.run(id, { version, variable_names: { text: ['Good morning'] }, is_run: 'prompt' });
+console.log(await client.prompts.runStatus(id, { template_version: version }));
 ```
+
+`compile()` runs locally. `client.prompts.run` starts an asynchronous run, and
+`client.prompts.runStatus` returns its output; see the `prompts.run` entry of the
+[SDK reference](https://github.com/future-agi/futureagi-sdk/blob/main/docs/sdk-reference/prompts.mdx).
 
 ### 3. Build a knowledge base
 
@@ -178,10 +187,15 @@ import {
   Dataset,          // datasets / evaluations
   KnowledgeBase,    // RAG knowledge-bases
   Prompt,           // prompt templates
-  constants,        // misc constants
-  errors            // rich error classes
+  SDKException,     // base class of SDK errors (InvalidAuthError, DatasetNotFoundError, ...)
+  InvalidAuthError,
+  DEFAULT_TIMEOUT,  // constants are flat named exports
+  API_KEY_ENVVAR_NAME
 } from '@future-agi/sdk';
 ```
+
+Constants and error classes are named exports of the package root; there are no
+`constants` or `errors` namespaces.
 
 See the full **TypeDoc API reference** at  
 <https://futureagi.com/docs/sdk/typescript>.

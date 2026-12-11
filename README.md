@@ -84,7 +84,7 @@ npm install @future-agi/sdk
 pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python >= 3.10 | Node.js >= 14
+**Requirements:** Python 3.9.1 or newer (the package declares `Requires-Python >3.9`) | Node.js >= 18
 
 ---
 
@@ -133,26 +133,26 @@ columns = [
 # Add data
 rows = [
     Row(order=1, cells=[
-            Cell(column_name="user_query", value="What is machine learning?"),
+        Cell(column_name="user_query", value="What is machine learning?"),
         Cell(column_name="ai_response", value="Machine learning is a subset of AI..."),
         Cell(column_name="quality_score", value=9),
     ]),
     Row(order=2, cells=[
-            Cell(column_name="user_query", value="Explain quantum computing"),
+        Cell(column_name="user_query", value="Explain quantum computing"),
         Cell(column_name="ai_response", value="Quantum computing uses quantum bits..."),
         Cell(column_name="quality_score", value=8),
     ]),
 ]
 
 # Push data and run evaluations
-    dataset = dataset.add_columns(columns=columns)
-    dataset = dataset.add_rows(rows=rows)
+dataset = dataset.add_columns(columns=columns)
+dataset = dataset.add_rows(rows=rows)
 
 # Add automated evaluation
 dataset.add_evaluation(
     name="factual_accuracy",
     eval_template="is_factually_consistent",
-    model="gpt-4o-mini",
+    model="turing_flash",
     required_keys_to_column_names={
         "input": "user_query",
         "output": "ai_response",
@@ -163,6 +163,8 @@ dataset.add_evaluation(
 
 print("✓ Dataset created with automated evaluations")
 ```
+
+`turing_flash` is a Future AGI Turing model. A self-hosted deployment without Turing models refuses it, so pass a model your deployment provides instead.
 
 ### 🎨 Prompt Workbench
 
