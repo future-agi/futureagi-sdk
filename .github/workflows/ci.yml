@@ -248,6 +248,8 @@ jobs:
         # src/kb and src/annotations carry jest suites that fail on dev as
         # well (pre-existing); they are not part of the gate until fixed.
         run: pnpm test -- src/platform
+      - name: Unit tests (prompt lookup by name)
+        run: pnpm test -- src/__tests__/prompt-template-by-name.test.ts src/__tests__/prompt-open-options.test.ts
       - name: Build (CJS, ESM, ESNext)
         run: pnpm run build
       - name: Skills, Context, telemetry and API keys (including installed package without the optional peer)

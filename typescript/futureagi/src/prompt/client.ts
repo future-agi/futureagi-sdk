@@ -103,15 +103,23 @@ class PromptResponseHandler extends ResponseHandler<
       throw new SDKException(`No template found with the given name: ${name}`);
     }
 
-    // GET template by ID endpoint 
+    // A GET returns the template, which the backend may wrap as { status, result: {...} }; a flat payload is used as
+    // is (as in the Python SDK). This also holds after a redirect, where the URL carries the query.
+    const wrapped = data?.result && typeof data.result === 'object' && !Array.isArray(data.result);
+    const body = wrapped ? data.result : data;
+
+    // GET template by ID endpoint
     if (method === HttpMethod.GET && !url.endsWith('/')) {
       // Heuristic: treat as single-template retrieval by ID
-      return this._toPromptTemplate(data);
+      return this._toPromptTemplate(body);
     }
 
-    // GET template by name endpoint – keep parity with Python SDK behaviour
-    if (method === HttpMethod.GET && url.includes(Routes.get_template_by_name)) {
-      return this._toPromptTemplate(data);
+    // GET template by name, or by name and version/label – keep parity with Python SDK behaviour.
+    if (
+      method === HttpMethod.GET &&
+      (url.includes(Routes.get_template_by_name) || url.includes(Routes.prompt_label_get_by_name))
+    ) {
+      return this._toPromptTemplate(body);
     }
 
     // POST create template endpoint returns { result: {...} }
