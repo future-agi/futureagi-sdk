@@ -14,6 +14,7 @@ from requests.exceptions import ConnectionError, Timeout
 from tqdm import tqdm
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.datasets.types import (
     Cell,
@@ -288,6 +289,7 @@ class Dataset(APIKeyAuth):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,

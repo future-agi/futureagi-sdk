@@ -1,6 +1,7 @@
 from typing import Dict, Optional
 
 from fi.api.auth import APIKeyAuth
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.utils.errors import SDKException
 from fi.utils.logging import logger
@@ -127,6 +128,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
         try:
             response = client.request(
@@ -160,6 +162,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
         try:
             params = {"template_name": template_name} if template_name else {"template_id": template_id}

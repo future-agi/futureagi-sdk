@@ -4,6 +4,7 @@ import {
   APIKeyAuthConfig,
   ResponseHandler,
 } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
@@ -240,7 +241,7 @@ export class Prompt extends APIKeyAuth {
    * List all prompt templates (raw JSON payload).
    */
   public static async listTemplates(options: APIKeyAuthConfig = {}): Promise<Record<string, any>> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const res = (await client.request({
         method: HttpMethod.GET,
@@ -259,7 +260,7 @@ export class Prompt extends APIKeyAuth {
     name: string,
     { label, version, ...options }: APIKeyAuthConfig & { label?: string; version?: string } = {},
   ): Promise<PromptTemplate> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       return await lookupTemplateByName(client, name, label, version);
     } finally {
@@ -272,7 +273,7 @@ export class Prompt extends APIKeyAuth {
    * Delete template by name (helper).
    */
   public static async deleteTemplateByName(name: string, options: APIKeyAuthConfig = {}): Promise<boolean> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const tmpl = (await client.request(
         {
@@ -337,7 +338,7 @@ export class Prompt extends APIKeyAuth {
     template?: PromptTemplate,
     options: APIKeyAuthConfig = {},
   ) {
-    super(options);
+    super({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
 
     if (template) {
       this.template = template;
