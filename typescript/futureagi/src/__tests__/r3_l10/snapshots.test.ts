@@ -241,7 +241,7 @@ test.each([false, true])(
 test.each([
   ["next_file_offset", null],
   ["next_file_offset", 0],
-  ["file_count", 201],
+  ["file_count", 1001],
   ["file_offset", 1],
   ["files", []],
   ["file_count", true],
@@ -525,14 +525,33 @@ test.each([
   );
 });
 
-test("maximum inventory is complete", () => {
+function wideSkill(count: number): Fixture {
   const fixture = new Fixture("skill");
   fixture.files = { "SKILL.md": "root" };
-  for (let i = 0; i < 199; i++) fixture.files[`references/${i}.txt`] = "";
+  for (let i = 0; i < count - 1; i++) fixture.files[`references/${i}.txt`] = "";
   fixture.rehash();
+  return fixture;
+}
+
+test.each([200, 201, 1000])("inventory of %s files is complete", (count) => {
+  const fixture = wideSkill(count);
   const pages = new ManifestCollector(fixture.page(), "skill");
   while (pages.nextOffset !== null) pages.add(fixture.page(pages.nextOffset));
-  expect(pages.finish().files).toHaveLength(200);
+  const manifest = pages.finish();
+  expect(manifest.files).toHaveLength(count);
+  expect(
+    Object.keys(new VerifiedSnapshot(manifest, fixture.files).files),
+  ).toHaveLength(count);
+});
+
+test("inventory over the maximum is refused", () => {
+  const fixture = wideSkill(1001);
+  expect(() => new ManifestCollector(fixture.page(), "skill")).toThrow(
+    /Invalid file count/,
+  );
+  expect(() => new ManifestCollector(fixture.page(), "skill")).toThrow(
+    SnapshotIntegrityError,
+  );
 });
 
 test("surrogate paths and forged verified manifests fail", async () => {

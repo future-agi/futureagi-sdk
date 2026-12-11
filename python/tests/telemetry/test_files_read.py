@@ -296,7 +296,7 @@ def test_builder_rejects_malformed_input():
     assert build(("b", "a"), ["a"]) is None
     assert build(("a", "a"), ["a"]) is None
     assert build((), ["a"]) is None
-    assert build(tuple(f"f{i:03d}" for i in range(201)), ["f000"]) is None
+    assert build(tuple(f"f{i:04d}" for i in range(1001)), ["f0000"]) is None
     assert build(("a",), [1]) is None
     assert build(("a",), ["a"], -1) is None
     assert valid((0,), 4)
