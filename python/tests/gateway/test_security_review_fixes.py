@@ -466,8 +466,9 @@ def test_a_stream_closed_early_or_failing_is_still_reported_once():
         next(iter(stream))
         stream.close()
         stream.close()  # idempotent
-    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (1, 0, 0.5)  # the request happened; no usage arrived
-    assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1", "request_end:200:0.5"]
+    # Closed before its end: an error, not a finished request, and nothing added to the session.
+    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (0, 0, 0)
+    assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
 
     respx.post(f"{BASE}/v1/chat/completions").mock(return_value=httpx.Response(200, content=b"data: not json\n\n", headers=headers))
     seen.events.clear()

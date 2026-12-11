@@ -67,8 +67,20 @@ Changes from upstream:
     counted in the session nor reported to the callbacks; `_open_stream` wraps it with the same
     `on_request_start` / `on_request_end` / `on_error` as a plain call plus the stream callbacks,
     and credits the session captured when the request started once the stream closes (tokens
-    from the last usage event, cost from the response headers; a stream closed early counts the
-    request with no tokens; a failed one is an error, not a request);
+    from the last usage event, cost from the response headers; a failed stream, or one closed
+    before its end (closed early, a loop that stopped, cancellation), is an error, not a request;
+    a Responses stream is finished once its `response.completed` event has been handed out: the
+    stream counts as finished, and an error later in the body is still raised to the caller but
+    is not reported through `on_error`; a chat or legacy completions stream has no such event
+    and is finished only at `[DONE]` or the end of its body, so stopping after the chunk that
+    carries `finish_reason` is an early close, because a usage chunk may still follow);
+  - async `responses.create(stream=True)` and `completions.create(stream=True)` built an
+    `AsyncStream` directly, so they had no callbacks and no session accounting; they go through
+    `_open_stream` now, like chat. A JSON stream body that cannot be read, decoded or validated is
+    reported through `on_error` (sync and async). A stream closed before its end is not counted in
+    the session and is reported through `on_error` with a `StreamError`; a `KeyboardInterrupt`
+    while the body is read takes the same path and still propagates (regression tests in
+    `tests/gateway/test_async_stream_lifecycle.py`);
   - `strict_schema()` removed every dictionary key named `default`, so a user model with a field
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
