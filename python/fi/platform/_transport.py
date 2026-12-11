@@ -73,10 +73,10 @@ def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: i
 
 
 def _reports_completed_batch(response: httpx.Response) -> bool:
-    """Whether a 429 says part of a batch already ran: `completed_results` (non-empty list) and an integer `failed_index`.
+    """Whether a 429 says part of a batch already ran: `completed_results` is a non-empty list.
 
-    Resending the same request would run those items again, so the caller gets the 429 with its body
-    and resumes from `failed_index` itself.
+    Resending the same request would run those items again, so the caller gets the 429 with its body.
+    `failed_index` is optional; when it is an integer the caller resumes from it, and it is in the body.
     """
     if response.status_code != 429:
         return False
@@ -86,8 +86,8 @@ def _reports_completed_batch(response: httpx.Response) -> bool:
         return False
     if not isinstance(body, dict):
         return False
-    completed, index = body.get("completed_results"), body.get("failed_index")
-    return isinstance(completed, list) and len(completed) > 0 and isinstance(index, int) and not isinstance(index, bool)
+    completed = body.get("completed_results")
+    return isinstance(completed, list) and len(completed) > 0
 
 
 @dataclass(frozen=True)

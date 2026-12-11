@@ -219,14 +219,32 @@ describe("retries", () => {
   });
 
   test.each([
+    { status: false, completed_results: [{ eval_id: "eval-0" }] },
+    { status: false, completed_results: [{ eval_id: "eval-0" }], failed_index: null },
+  ])("a 429 with completed items and no failed_index is returned with its body, not resent: %j", async (partial) => {
+    const { fetch, calls } = fake(json(429, partial), json(200, { status: true, result: {} }));
+    const failure = await client(fetch, { maxRetries: 2 })
+      .request("POST", "/sdk/api/v1/new-eval/", { body: { inputs: { input: ["a", "b"], output: ["A", "B"] }, is_async: false } })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RateLimitError);
+    expect((failure as RateLimitError).body).toEqual(partial);
+    expect(calls).toHaveLength(1);
+  });
+
+  test.each([
     {},
     { completed_results: [], failed_index: 0 },
-    { completed_results: [{ eval_id: "eval-0" }] },
-    { completed_results: [{ eval_id: "eval-0" }], failed_index: "1" },
+    { completed_results: [] },
     { completed_results: "eval-0", failed_index: 1 },
     { result: { completed_results: [{ eval_id: "eval-0" }], failed_index: 1 } },
   ])("a 429 without completed batch items is still retried: %j", async (body) => {
     const { fetch, calls } = fake(json(429, body, { "retry-after": "0" }), json(200, { status: true, result: { ok: 1 } }));
+    expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} })).toEqual({ ok: 1 });
+    expect(calls).toHaveLength(2);
+  });
+
+  test("a 429 whose body is a list is still retried", async () => {
+    const { fetch, calls } = fake(json(429, [1], { "retry-after": "0" }), json(200, { status: true, result: { ok: 1 } }));
     expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} })).toEqual({ ok: 1 });
     expect(calls).toHaveLength(2);
   });

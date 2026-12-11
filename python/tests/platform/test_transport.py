@@ -135,13 +135,51 @@ def test_async_429_with_completed_batch_items_is_not_resent():
     assert len(calls) == 1
 
 
+_NO_INDEX_BODIES = [
+    {"status": False, "completed_results": [{"eval_id": "eval-0"}]},
+    {"status": False, "completed_results": [{"eval_id": "eval-0"}], "failed_index": None},
+]
+
+
+@pytest.mark.parametrize("body", _NO_INDEX_BODIES)
+def test_429_with_completed_items_and_no_failed_index_is_not_resent(body):
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=body) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    with pytest.raises(fp.RateLimitError) as exc:
+        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+    assert len(calls) == 1
+    assert exc.value.body == body
+
+
+def test_async_429_with_completed_items_and_no_failed_index_is_not_resent():
+    calls: list[int] = []
+    body = _NO_INDEX_BODIES[0]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=body) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    async def scenario() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
+            with pytest.raises(fp.RateLimitError) as exc:
+                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+        assert exc.value.body == body
+
+    asyncio.run(scenario())
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "body",
     [
         {},
         {"completed_results": [], "failed_index": 0},
-        {"completed_results": [{"eval_id": "eval-0"}]},
-        {"completed_results": [{"eval_id": "eval-0"}], "failed_index": "1"},
+        {"completed_results": []},
         {"completed_results": "eval-0", "failed_index": 1},
         {"result": {"completed_results": [{"eval_id": "eval-0"}], "failed_index": 1}},
         [1],

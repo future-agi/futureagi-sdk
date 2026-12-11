@@ -187,21 +187,16 @@ function discard(response: Response): void {
 }
 
 /**
- * The body of a 429 that says part of a batch already ran (`completed_results` is a non-empty array and
- * `failed_index` an integer), else undefined. Resending the request would run those items again, so the
- * caller gets the error with its body and resumes from `failed_index` itself.
+ * The body of a 429 that says part of a batch already ran (`completed_results` is a non-empty array), else
+ * undefined. Resending the request would run those items again, so the caller gets the error with its body.
+ * `failed_index` is optional; when it is an integer the caller resumes from it, and it is in the body.
  */
 async function completedBatchBody(response: Response): Promise<string | undefined> {
   let text: string;
   try {
     text = await response.text();
     const body: unknown = JSON.parse(text);
-    if (
-      isRecord(body) &&
-      Array.isArray(body.completed_results) &&
-      body.completed_results.length > 0 &&
-      Number.isInteger(body.failed_index)
-    ) {
+    if (isRecord(body) && Array.isArray(body.completed_results) && body.completed_results.length > 0) {
       return text;
     }
   } catch {
