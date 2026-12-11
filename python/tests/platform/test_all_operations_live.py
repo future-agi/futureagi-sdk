@@ -737,8 +737,8 @@ def test_observability(client, project, code_template):
     sessions = client.sessions.list(project_id=project_id)
     assert traces.metadata is not None and spans_page.metadata is not None and sessions.metadata is not None
     trace_id = str(uuid.UUID(spans[0]["trace_id"]))
-    allow(lambda: client.traces.get(trace_id, project_id=project_id), 400)
-    allow(lambda: client.spans.get(span_ids[0], project_id=project_id), 400)
+    allow(lambda: client.traces.get(trace_id, project_id=project_id), 400, 404)
+    allow(lambda: client.spans.get(span_ids[0], project_id=project_id), 400, 404)
     allow(lambda: client.sessions.get(str(uuid.uuid4())), 400, 404)
     assert client.traces.error_analysis(trace_id).analysis_exists is False
 

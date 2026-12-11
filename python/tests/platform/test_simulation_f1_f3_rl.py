@@ -69,10 +69,14 @@ RUN_CREATE_PAYLOAD = {
     "episodes": 2,
     "policy": {"base_url": "https://trainer.test/v1"},
     "state": "running",
+    "parallelism": 1,
 }
 
 RUN_EPISODES_PAYLOAD = {
     **RUN_CREATE_PAYLOAD,
+    "total": 2,
+    "has_more": False,
+    "next_offset": None,
     "episodes": [
         {
             "episode_id": "ep-1",
