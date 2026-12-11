@@ -1028,24 +1028,24 @@ class SimulationRlRunsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'parallelism': parallelism, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
-    def episodes(self, run_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
+    def episodes(self, run_id: str, *, finished: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, include_tool_calls: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
         """Return an RL run's episodes and state.
 
         GET /simulate/api/rl/v1/runs/{run_id}/episodes/
         """
         path = {'run_id': run_id}
-        query = {**(extra_query or {})}
+        query = {'finished': finished, 'limit': limit, 'offset': offset, 'include_tool_calls': include_tool_calls, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_EPISODES, path=path, query=query, body=body, model=models.RlRunEpisodes, options=options)
 
@@ -5153,24 +5153,24 @@ class AsyncSimulationRlRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'parallelism': parallelism, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
-    async def episodes(self, run_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
+    async def episodes(self, run_id: str, *, finished: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, include_tool_calls: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRunEpisodes:
         """Return an RL run's episodes and state.
 
         GET /simulate/api/rl/v1/runs/{run_id}/episodes/
         """
         path = {'run_id': run_id}
-        query = {**(extra_query or {})}
+        query = {'finished': finished, 'limit': limit, 'offset': offset, 'include_tool_calls': include_tool_calls, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_EPISODES, path=path, query=query, body=body, model=models.RlRunEpisodes, options=options)
 

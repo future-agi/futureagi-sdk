@@ -5890,6 +5890,8 @@ export interface RlEpisode {
   episode_id?: string | null;
   task_spec?: string | null;
   trial_index?: number | null;
+  attempt_number?: number | null;
+  attempt_id?: string | null;
   finished?: boolean | null;
   reward?: number | null;
   grading?: RlEpisodeGrading | null;
@@ -5947,6 +5949,7 @@ export interface RlObservations {
 
 export interface RlPolicyView {
   base_url?: string | null;
+  model?: string | null;
 }
 
 export interface RlProvenance {
@@ -5967,9 +5970,12 @@ export interface RlRun {
   split?: string | null;
   task_specs?: Array<string | null> | null;
   trials?: number | null;
+  parallelism?: number | null;
   episodes?: number | null;
   policy?: RlPolicyView | null;
   state?: string | null;
+  cancel_reason?: string | null;
+  error?: RlRunError | null;
 }
 
 export interface RlRunEpisodes {
@@ -5978,14 +5984,27 @@ export interface RlRunEpisodes {
   split?: string | null;
   task_specs?: Array<string | null> | null;
   trials?: number | null;
+  parallelism?: number | null;
   episodes?: Array<RlEpisode | null> | null;
   policy?: RlPolicyView | null;
   state?: string | null;
+  cancel_reason?: string | null;
+  error?: RlRunError | null;
+  total?: number | null;
+  has_more?: boolean | null;
+  next_offset?: number | null;
+}
+
+export interface RlRunError {
+  code?: string | null;
+  message?: string | null;
 }
 
 export interface RlTranscriptLine {
   role?: string | null;
   content?: string | null;
+  kind?: string | null;
+  tool_calls?: Array<unknown | null> | null;
 }
 
 export interface RouteCell {

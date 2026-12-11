@@ -6418,6 +6418,8 @@ class RlEpisode(_Model):
     episode_id: Optional[str] = Field(default=None)
     task_spec: Optional[str] = Field(default=None)
     trial_index: Optional[int] = Field(default=None)
+    attempt_number: Optional[int] = Field(default=None)
+    attempt_id: Optional[str] = Field(default=None)
     finished: Optional[bool] = Field(default=None)
     reward: Optional[float] = Field(default=None)
     grading: Optional[RlEpisodeGrading] = Field(default=None)
@@ -6479,6 +6481,7 @@ class RlObservations(_Model):
 class RlPolicyView(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['base_url'])
     base_url: Optional[str] = Field(default=None)
+    model: Optional[str] = Field(default=None)
 
 
 class RlProvenance(_Model):
@@ -6496,33 +6499,50 @@ class RlReleaseRef(_Model):
 
 
 class RlRun(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'run_id', 'split', 'state', 'task_specs', 'trials'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'parallelism', 'run_id', 'split', 'state', 'task_specs', 'trials'])
     run_id: Optional[str] = Field(default=None)
     env_name: Optional[str] = Field(default=None)
     split: Optional[str] = Field(default=None)
     task_specs: Optional[List[Optional[str]]] = Field(default=None)
     trials: Optional[int] = Field(default=None)
+    parallelism: Optional[int] = Field(default=None)
     episodes: Optional[int] = Field(default=None)
     policy: Optional[RlPolicyView] = Field(default=None)
     state: Optional[str] = Field(default=None)
+    cancel_reason: Optional[str] = Field(default=None)
+    error: Optional[RlRunError] = Field(default=None)
 
 
 class RlRunEpisodes(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'run_id', 'split', 'state', 'task_specs', 'trials'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['env_name', 'episodes', 'has_more', 'parallelism', 'run_id', 'split', 'state', 'task_specs', 'total', 'trials'])
     run_id: Optional[str] = Field(default=None)
     env_name: Optional[str] = Field(default=None)
     split: Optional[str] = Field(default=None)
     task_specs: Optional[List[Optional[str]]] = Field(default=None)
     trials: Optional[int] = Field(default=None)
+    parallelism: Optional[int] = Field(default=None)
     episodes: Optional[List[Optional[RlEpisode]]] = Field(default=None)
     policy: Optional[RlPolicyView] = Field(default=None)
     state: Optional[str] = Field(default=None)
+    cancel_reason: Optional[str] = Field(default=None)
+    error: Optional[RlRunError] = Field(default=None)
+    total: Optional[int] = Field(default=None)
+    has_more: Optional[bool] = Field(default=None)
+    next_offset: Optional[int] = Field(default=None)
+
+
+class RlRunError(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message'])
+    code: Optional[str] = Field(default=None)
+    message: Optional[str] = Field(default=None)
 
 
 class RlTranscriptLine(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['content', 'role'])
     role: Optional[str] = Field(default=None)
     content: Optional[str] = Field(default=None)
+    kind: Optional[str] = Field(default=None)
+    tool_calls: Optional[List[Optional[Any]]] = Field(default=None)
 
 
 class RouteCell(_Model):
@@ -9196,6 +9216,7 @@ RlProvenance.model_rebuild()
 RlReleaseRef.model_rebuild()
 RlRun.model_rebuild()
 RlRunEpisodes.model_rebuild()
+RlRunError.model_rebuild()
 RlTranscriptLine.model_rebuild()
 RouteCell.model_rebuild()
 RouteColumn.model_rebuild()
@@ -9983,6 +10004,7 @@ __all__ = [
     'RlReleaseRef',
     'RlRun',
     'RlRunEpisodes',
+    'RlRunError',
     'RlTranscriptLine',
     'RouteCell',
     'RouteColumn',

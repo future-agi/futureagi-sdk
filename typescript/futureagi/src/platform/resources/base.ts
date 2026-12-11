@@ -2578,8 +2578,17 @@ export interface SimulationRlRunsCreateParams {
   task_specs?: Array<string> | null;
   /** Trials */
   trials?: number | null;
+  /** Parallelism */
+  parallelism?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
+}
+
+export interface SimulationRlRunsEpisodesParams {
+  finished?: boolean | null;
+  limit?: number | null;
+  offset?: number | null;
+  include_tool_calls?: boolean | null;
 }
 
 export interface SimulationScenariosCreateParams {
@@ -3861,7 +3870,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, parallelism: params.parallelism } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -3869,8 +3878,8 @@ export class SimulationRlRunsResource extends Resource {
    *
    * GET /simulate/api/rl/v1/runs/{run_id}/episodes/
    */
-  episodes(runId: string, options?: RequestOptions): Promise<models.RlRunEpisodes> {
-    return this._t.call<models.RlRunEpisodes>(ops.OP_SIMULATION_RL_RUNS_EPISODES, { path: { run_id: runId }, query: {} }, options);
+  episodes(runId: string, params: SimulationRlRunsEpisodesParams = {}, options?: RequestOptions): Promise<models.RlRunEpisodes> {
+    return this._t.call<models.RlRunEpisodes>(ops.OP_SIMULATION_RL_RUNS_EPISODES, { path: { run_id: runId }, query: { finished: params.finished, limit: params.limit, offset: params.offset, include_tool_calls: params.include_tool_calls } }, options);
   }
 }
 

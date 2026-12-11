@@ -2412,7 +2412,7 @@ operations:
 - id: simulation.rl.runs.episodes
   description: Return an RL run's episodes and state.
   operation: {method: GET, path: '/simulate/api/rl/v1/runs/{run_id}/episodes/'}
-  surfaces: {sdk: {}, mcp: {name: list_rl_run_episodes, group: simulation, access: read}}
+  surfaces: {sdk: {}, mcp: {name: list_rl_run_episodes, group: simulation, access: read, max_page_size: {limit: 100}}}
 
 # The SDK calls the REST operations directly; the MCP tool has its own lower page cap.
 - id: sql.run
