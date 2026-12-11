@@ -12,7 +12,10 @@ Changes from upstream:
   - `audio.transcriptions` / `audio.translations` sent the file inside a JSON body; they now upload
     `multipart/form-data` (`RequestOptions.files`);
   - `Usage.completion_tokens` was required, so every embeddings response failed to parse;
-  - `Session.request_count` / `total_cost` / `total_tokens` stayed 0: nothing called `track_request`.
+  - `Session.request_count` / `total_cost` / `total_tokens` stayed 0: nothing called `track_request`;
+  - `current_cost` stayed 0: nothing called `_track_cost`; non-streamed responses now add their
+    `x-agentcc-cost`. Streamed calls add a cost only when the response carries that header, which
+    the gateway does not send for streams today (tests in `tests/gateway/test_client_cost_tracking.py`).
 - bugs found in code review (regression tests in `tests/gateway/test_review_fixes.py`):
   - the SSE parsers split each network chunk on its own, so a line straddling two chunks was torn
     (truncated JSON, or a multibyte character replaced); they now buffer partial lines and decode
