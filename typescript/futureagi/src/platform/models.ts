@@ -8,9 +8,114 @@ export interface AddEvalConfigsResponse {
   warnings?: Array<string | null> | null;
 }
 
+export interface AgentBuildPreflightCheck {
+  name?: string | null;
+  status?: string | null; // one of: ok, warning, pending, in_progress, blocked
+  message?: string | null;
+}
+
+export interface AgentBuildPreflightResponse {
+  ok?: boolean | null;
+  version_id?: string | null;
+  checks?: Array<AgentBuildPreflightCheck | null> | null;
+  invalid?: Array<string | null> | null;
+  missing?: Array<string | null> | null;
+  credential_files?: Array<string | null> | null;
+}
+
+export interface AgentCodeChange {
+  path?: string | null;
+  status?: string | null; // one of: added, removed, modified
+}
+
+export interface AgentCodeChangesResponse {
+  against?: string | null;
+  files?: Array<AgentCodeChange | null> | null;
+  unavailable?: string | null;
+}
+
+export interface AgentCodeCompareFile {
+  path?: string | null;
+  previous_path?: string | null;
+  status?: string | null; // one of: added, removed, modified, renamed
+  kind?: string | null; // one of: text, binary, too_large
+  additions?: number | null;
+  deletions?: number | null;
+  collapsed?: boolean | null;
+}
+
+export interface AgentCodeCompareResponse {
+  version?: string | null;
+  against?: string | null;
+  unavailable?: string | null;
+  same_code?: boolean | null;
+  env_changed?: boolean | null;
+  files?: Array<AgentCodeCompareFile | null> | null;
+  total_files?: number | null;
+  additions?: number | null;
+  deletions?: number | null;
+  truncated?: boolean | null;
+}
+
+export interface AgentCodeEntry {
+  path?: string | null;
+  size?: number | null;
+  kind?: string | null; // one of: text, binary, too_large
+}
+
+export interface AgentCodeFileResponse {
+  path?: string | null;
+  size?: number | null;
+  kind?: string | null; // one of: text, binary, too_large
+  language?: string | null;
+  content?: unknown | null;
+}
+
+export interface AgentCodeHunk {
+  old_start?: number | null;
+  old_lines?: number | null;
+  new_start?: number | null;
+  new_lines?: number | null;
+  lines?: unknown[] | null;
+}
+
+export interface AgentCodePatch {
+  path?: string | null;
+  kind?: string | null; // one of: text, binary, too_large
+  unchanged?: boolean | null;
+  hunks?: Array<AgentCodeHunk | null> | null;
+}
+
+export interface AgentCodePatchesResponse {
+  version?: string | null;
+  against?: string | null;
+  files?: Array<AgentCodePatch | null> | null;
+}
+
+export interface AgentCodeTreeResponse {
+  subfolder?: unknown | null;
+  files?: Array<AgentCodeEntry | null> | null;
+  truncated?: boolean | null;
+}
+
+export interface AgentConnectAvailabilityResponse {
+  reading_enabled?: boolean | null;
+}
+
+export interface AgentConnectResponse {
+  agent_id?: string | null;
+  version_id?: string | null;
+  exists?: boolean | null;
+}
+
 export interface AgentDefinitionCreateResponse {
   message?: string | null;
   agent?: AgentDefinitionResponse | null;
+  exists?: boolean | null;
+}
+
+export interface AgentDefinitionDeleteResponse {
+  message?: string | null;
 }
 
 export interface AgentDefinitionDetailResponse {
@@ -42,13 +147,23 @@ export interface AgentDefinitionDetailResponse {
   livekit_agent_name?: unknown | null;
   livekit_config_json?: unknown | null;
   livekit_max_concurrency?: unknown | null;
+  epoch_constraints?: AgentEpochConstraints | null;
   versions?: unknown[] | null;
   active_version?: unknown | null;
   version_count?: number | null;
   agent_kind?: string | null;
   source?: string | null;
   environment_count?: number | null;
+  tested_by_environment?: boolean | null;
   observability_enabled?: boolean | null;
+  observe_project?: ObserveProjectDetailRef | null;
+  connected?: boolean | null;
+  managed_by?: RunEnvironmentRef | null;
+  managed_by_environment?: boolean | null;
+  found_check?: AgentFoundCheck | null;
+  source_checked_at?: string | null;
+  source_check_interval_seconds?: number | null;
+  must_pass_summary?: AgentMustPassSummary | null;
 }
 
 export interface AgentDefinitionEditResponse {
@@ -75,15 +190,17 @@ export interface AgentDefinitionListResponse {
   organization?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
-  latest_version?: unknown | null;
-  latest_version_id?: unknown | null;
+  latest_version?: number | null;
+  latest_version_id?: string | null;
   model_details?: unknown | null;
   model?: string | null;
   agent_kind?: string | null;
   source?: string | null;
   version_count?: number | null;
   environment_count?: number | null;
+  tested_by_environment?: boolean | null;
   environments?: Array<RunEnvironmentRef | null> | null;
+  observe_project?: ObserveProjectRef | null;
 }
 
 export interface AgentDefinitionResponse {
@@ -115,9 +232,26 @@ export interface AgentDefinitionResponse {
   livekit_agent_name?: unknown | null;
   livekit_config_json?: unknown | null;
   livekit_max_concurrency?: unknown | null;
+  epoch_constraints?: AgentEpochConstraints | null;
+}
+
+export interface AgentEpochConstraints {
+  surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
+  model?: AgentEpochModelConstraint | null;
+  budget_credits?: number | null;
+  max_minutes?: number | null;
+  cost_margin_pct?: number | null;
+  reply_latency_margin_pct?: number | null;
+}
+
+export interface AgentEpochModelConstraint {
+  mode?: string | null; // one of: locked, approved
+  approved?: Array<string | null> | null;
 }
 
 export interface AgentFixAgent {
+  id?: string | null;
   name?: string | null;
   kind?: string | null;
   version_id?: string | null;
@@ -147,6 +281,15 @@ export interface AgentFixAttemptVerdict {
   changed_files?: Array<AgentFixChangedFile | null> | null;
 }
 
+export interface AgentFixBaselineRun {
+  id?: string | null;
+  run_id?: string | null;
+  number?: number | null;
+  agent_version_id?: string | null;
+  agent_version_label?: string | null;
+  agent_version_number?: number | null;
+}
+
 export interface AgentFixCandidate {
   id?: string | null;
   attempt?: number | null;
@@ -156,6 +299,7 @@ export interface AgentFixCandidate {
   outcome?: string | null; // one of: pending, rejected, finalist, winner
   verdict?: AgentFixVerdict | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  cost_credits?: number | null;
   override?: AgentFixOverride | null;
   pull_request_url?: string | null;
   created_at?: string | null;
@@ -170,6 +314,7 @@ export interface AgentFixCandidateDetail {
   outcome?: string | null; // one of: pending, rejected, finalist, winner
   verdict?: AgentFixVerdict | null;
   check_runs?: Array<AgentFixCheckRun | null> | null;
+  cost_credits?: number | null;
   override?: AgentFixOverride | null;
   pull_request_url?: string | null;
   created_at?: string | null;
@@ -202,6 +347,14 @@ export interface AgentFixCheckRun {
   test_execution_id?: string | null;
   label?: string | null;
   state?: string | null;
+  cost_credits?: number | null;
+}
+
+export interface AgentFixCheckedVersion {
+  id?: string | null;
+  version_number?: number | null;
+  label?: string | null;
+  ref?: string | null;
 }
 
 export interface AgentFixCodingAgentBrief {
@@ -261,6 +414,7 @@ export interface AgentFixEvalWarning {
 export interface AgentFixFailure {
   code?: string | null;
   message?: string | null;
+  conflicting_files?: Array<string | null> | null;
 }
 
 export interface AgentFixFlakyProtected {
@@ -287,11 +441,19 @@ export interface AgentFixIssueBaseline {
 
 export interface AgentFixIssueDefaults {
   surfaces?: Array<AgentFixLaunchSurface | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   budget_credits_max?: number | null;
   max_minutes_max?: number | null;
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
+  agent_constraints?: AgentEpochConstraints | null;
+}
+
+export interface AgentFixIssueDiagnosis {
+  description?: string | null;
+  fix_hypothesis?: string | null;
+  falsifier?: string | null;
 }
 
 export interface AgentFixIssueEnvironment {
@@ -309,6 +471,11 @@ export interface AgentFixIssueEpoch {
   retryable?: boolean | null;
   limited_validation?: boolean | null;
   pull_request_url?: string | null;
+}
+
+export interface AgentFixIssueFitWarning {
+  code?: string | null;
+  message?: string | null;
 }
 
 export interface AgentFixIssueJob {
@@ -335,6 +502,14 @@ export interface AgentFixIssueJobDetail {
   created_at?: string | null;
   evidence_import?: EvidenceImport | null;
   defaults?: AgentFixIssueDefaults | null;
+  diagnosis_override?: string | null;
+}
+
+export interface AgentFixIssueLinkedAgent {
+  id?: string | null;
+  name?: string | null;
+  source_kind?: string | null;
+  editable?: boolean | null;
 }
 
 export interface AgentFixIssuePlan {
@@ -346,6 +521,12 @@ export interface AgentFixIssuePlan {
   issue_scenarios?: AgentFixIssueScenarios | null;
   defaults?: AgentFixIssueDefaults | null;
   ship?: AgentFixShipReadiness | null;
+  project_linked?: boolean | null;
+  linked_agent?: AgentFixIssueLinkedAgent | null;
+  agent_editable?: boolean | null;
+  diagnosis?: AgentFixIssueDiagnosis | null;
+  rca_fix?: string | null;
+  fit_warnings?: Array<AgentFixIssueFitWarning | null> | null;
 }
 
 export interface AgentFixIssueSample {
@@ -380,11 +561,13 @@ export interface AgentFixIssueStatusList {
 export interface AgentFixLaunchBlocked {
   code?: string | null;
   message?: string | null;
+  conflicting_files?: Array<string | null> | null;
   cluster_id?: string | null;
 }
 
 export interface AgentFixLaunchDefaults {
   surfaces?: Array<string | null> | null;
+  locked_paths?: Array<string | null> | null;
   budget_credits?: number | null;
   max_minutes?: number | null;
   allowed_models?: Array<string | null> | null;
@@ -425,6 +608,8 @@ export interface AgentFixLaunchOptions {
   ship?: AgentFixShipReadiness | null;
   held_back_from?: string | null; // one of: locked_version, sample
   locked_version_label?: string | null;
+  agent_constraints?: AgentEpochConstraints | null;
+  must_pass_summary?: AgentFixMustPassSummary | null;
 }
 
 export interface AgentFixLaunchScenario {
@@ -457,6 +642,11 @@ export interface AgentFixLaunchSurface {
 
 export interface AgentFixMakeDefault {
   outcome?: string | null;
+}
+
+export interface AgentFixMustPassSummary {
+  total?: number | null;
+  rerun_with_candidate?: number | null;
 }
 
 export interface AgentFixOutsideAttempts {
@@ -492,11 +682,33 @@ export interface AgentFixPullRequest {
   pull_request_url?: string | null;
 }
 
+export interface AgentFixRecheckPreview {
+  reuses_baseline?: boolean | null;
+  baseline_run_id?: string | null;
+  baseline_run_number?: number | null;
+  steps?: number | null;
+  scenario_count?: number | null;
+  estimated_credits?: number | null;
+  target_agent_version?: AgentFixCheckedVersion | null;
+}
+
+export interface AgentFixRecheckSpec {
+  source_fix_run_id?: string | null;
+  source_fix_run_number?: number | null;
+  source_candidate_id?: string | null;
+  target_agent_version_id?: string | null;
+  target_version_number?: number | null;
+  reused_baseline_run_id?: string | null;
+  rebased_candidate_version_id?: string | null;
+  rebased_base_commit?: string | null;
+}
+
 export interface AgentFixReport {
   ending?: string | null;
   summary?: string | null;
   winner_candidate_id?: string | null;
   flaky_protected?: Array<AgentFixFlakyProtected | null> | null;
+  stopped_at_budget?: AgentFixStoppedAtBudget | null;
 }
 
 export interface AgentFixRequest {
@@ -518,11 +730,19 @@ export interface AgentFixRequest {
   meters_agent_cost?: boolean | null;
   measured_automatically?: boolean | null;
   outside_candidate?: AgentFixOutsideCandidate | null;
+  verify_change?: AgentFixVerifyChangeSpec | null;
+  recheck?: AgentFixRecheckSpec | null;
+  continued_from_budget_credits?: number | null;
+  lineage_budget_credits?: number | null;
+  diagnosis_override?: string | null;
 }
 
 export interface AgentFixRun {
   id?: string | null;
   number?: number | null;
+  mode?: string | null; // one of: epoch, verify
+  baseline_run?: AgentFixBaselineRun | null;
+  checked_version?: AgentFixCheckedVersion | null;
   environment_id?: string | null;
   environment?: AgentFixEnvironment | null;
   source_run_id?: string | null;
@@ -541,6 +761,16 @@ export interface AgentFixRun {
   failure?: AgentFixFailure | null;
   retried_from_id?: string | null;
   retryable?: boolean | null;
+  continuable?: boolean | null;
+  lineage_spent_credits?: number | null;
+  lineage_budget_credits?: number | null;
+  estimated_seconds_remaining?: number | null;
+  notify_me?: boolean | null;
+  agent_moved_on?: boolean | null;
+  current_agent_version?: AgentFixCheckedVersion | null;
+  closed_as?: string | null; // one of: superseded, dismissed
+  closed_at?: string | null;
+  closed_by?: HarnessVersionPerson | null;
   attempt_of_id?: string | null;
   counted?: boolean | null;
   limited_validation?: boolean | null;
@@ -557,6 +787,9 @@ export interface AgentFixRun {
 export interface AgentFixRunDetail {
   id?: string | null;
   number?: number | null;
+  mode?: string | null; // one of: epoch, verify
+  baseline_run?: AgentFixBaselineRun | null;
+  checked_version?: AgentFixCheckedVersion | null;
   environment_id?: string | null;
   environment?: AgentFixEnvironment | null;
   source_run_id?: string | null;
@@ -575,6 +808,16 @@ export interface AgentFixRunDetail {
   failure?: AgentFixFailure | null;
   retried_from_id?: string | null;
   retryable?: boolean | null;
+  continuable?: boolean | null;
+  lineage_spent_credits?: number | null;
+  lineage_budget_credits?: number | null;
+  estimated_seconds_remaining?: number | null;
+  notify_me?: boolean | null;
+  agent_moved_on?: boolean | null;
+  current_agent_version?: AgentFixCheckedVersion | null;
+  closed_as?: string | null; // one of: superseded, dismissed
+  closed_at?: string | null;
+  closed_by?: HarnessVersionPerson | null;
   attempt_of_id?: string | null;
   counted?: boolean | null;
   limited_validation?: boolean | null;
@@ -590,11 +833,17 @@ export interface AgentFixRunDetail {
   eval_grading?: string | null; // one of: none, pending, done, incomplete
   flaky_protected_text?: Array<string | null> | null;
   scenario_names?: unknown | null;
+  recheck_preview?: AgentFixRecheckPreview | null;
 }
 
 export interface AgentFixShipReadiness {
   path?: string | null; // one of: pull_request, make_default
   blocked?: AgentFixFailure | null;
+}
+
+export interface AgentFixStoppedAtBudget {
+  tried?: number | null;
+  of?: number | null;
 }
 
 export interface AgentFixVerdict {
@@ -622,13 +871,119 @@ export interface AgentFixVerdictTierPart {
   detail?: string | null;
 }
 
+export interface AgentFixVerifyChangeSpec {
+  candidate_agent_version_id?: string | null;
+  candidate_version_number?: number | null;
+  summary?: string | null;
+  number?: number | null;
+}
+
 export interface AgentFlowGraph {
   nodes?: Array<unknown | null> | null;
   edges?: Array<unknown | null> | null;
 }
 
+export interface AgentFoundCheck {
+  required?: boolean | null;
+  done_at?: string | null;
+}
+
+export interface AgentFoundCheckResponse {
+  found_checked_at?: string | null;
+}
+
+export interface AgentMustPassEnvironment {
+  id?: string | null;
+  name?: string | null;
+  count?: number | null;
+}
+
+export interface AgentMustPassSummary {
+  total?: number | null;
+  environments?: Array<AgentMustPassEnvironment | null> | null;
+}
+
 export interface AgentRunsResponse {
   results?: Array<HarnessRunSummary | null> | null;
+}
+
+export interface AgentScanError {
+  code?: string | null;
+  message?: string | null;
+}
+
+export interface AgentScanFailure {
+  code?: string | null;
+  message?: string | null;
+  retryable?: boolean | null;
+}
+
+export interface AgentScanResponse {
+  id?: string | null;
+  status?: string | null; // one of: pending, running, found, none, error, failed
+  kind?: string | null;
+  repository?: string | null;
+  ref?: string | null;
+  commit_sha?: string | null;
+  agents?: Array<FoundAgent | null> | null;
+  truncated?: boolean | null;
+  error?: AgentScanError | null;
+  failure?: AgentScanFailure | null;
+}
+
+export interface AgentScanStartedResponse {
+  id?: string | null;
+  status?: string | null;
+}
+
+export interface AgentToolSignature {
+  arguments?: Array<string | null> | null;
+  required?: Array<string | null> | null;
+  kind?: string | null;
+}
+
+export interface AgentValueName {
+  name?: string | null;
+  required?: boolean | null;
+  made_by_environment?: boolean | null;
+  provider_key?: boolean | null;
+}
+
+export interface AgentVersionActionResponse {
+  message?: string | null;
+}
+
+export interface AgentVersionChangeResponse {
+  version?: AgentVersionResponse | null;
+  created?: boolean | null;
+  up_to_date?: boolean | null;
+  missing_required_names?: Array<string | null> | null;
+  followers_to_rebuild?: number | null;
+}
+
+export interface AgentVersionCheckFailure {
+  code?: string | null;
+  message?: string | null;
+  retryable?: boolean | null;
+  missing?: Array<string | null> | null;
+  invalid?: Array<string | null> | null;
+  files?: Array<string | null> | null;
+}
+
+export interface AgentVersionCompatibilityResponse {
+  environment_id?: string | null;
+  version_id?: string | null;
+  status?: string | null; // one of: clean, new_tool, tool_removed_or_changed, new_rule, unmeasured
+  base?: string | null;
+  reason?: string | null;
+  same_version?: boolean | null;
+  tools_added?: Array<string | null> | null;
+  tools_removed?: Array<string | null> | null;
+  tools_changed?: Array<AgentVersionToolChange | null> | null;
+  services_added?: Array<string | null> | null;
+  rules_added?: Array<string | null> | null;
+  prompt_changed?: boolean | null;
+  model_changed?: boolean | null;
 }
 
 export interface AgentVersionCreateResponse {
@@ -636,9 +991,30 @@ export interface AgentVersionCreateResponse {
   version?: AgentVersionResponse | null;
 }
 
+export interface AgentVersionLibrarySkill {
+  id?: string | null;
+  skill_id?: string | null;
+  skill_name?: string | null;
+  skill_description?: unknown | null;
+  selector?: AgentVersionSkillSelectorResponse | null;
+  selector_kind?: string | null; // one of: label, version
+  label?: string | null;
+  resolved_version_id?: string | null;
+  resolved_version_number?: number | null;
+  display?: string | null;
+  attached_at?: string | null;
+}
+
+export interface AgentVersionProductionResponse {
+  version?: AgentVersionResponse | null;
+  moved_environment_ids?: Array<string | null> | null;
+}
+
 export interface AgentVersionRef {
   id?: string | null;
   version_number?: number | null;
+  ref?: string | null;
+  commit_sha?: string | null;
 }
 
 export interface AgentVersionResponse {
@@ -661,8 +1037,42 @@ export interface AgentVersionResponse {
   is_latest?: unknown | null;
   agent_kind?: string | null;
   api_key?: string | null;
+  source?: AgentVersionSource | null;
+  library_skills?: Array<AgentVersionLibrarySkill | null> | null;
+  origin?: string | null;
+  preflight_status?: string | null;
+  check_step?: string | null; // one of: snapshot, reading, check
+  check_failure?: AgentVersionCheckFailure | null;
+  check_started_at?: string | null;
+  environments_count?: number | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface AgentVersionSkillSelectorResponse {
+  label?: string | null;
+  version_id?: string | null;
+}
+
+export interface AgentVersionSource {
+  kind?: string | null;
+  repository?: string | null;
+  ref?: string | null;
+  commit_sha?: string | null;
+  subfolder?: string | null;
+  archive_artifact_id?: string | null;
+}
+
+export interface AgentVersionToolChange {
+  name?: string | null;
+  before?: AgentToolSignature | null;
+  after?: AgentToolSignature | null;
+}
+
+export interface AgentVersionValuesResponse {
+  names?: Array<AgentValueName | null> | null;
+  missing_required_names?: Array<string | null> | null;
+  made_by_environment?: Array<string | null> | null;
 }
 
 export interface AgentccRequestLog {
@@ -703,6 +1113,31 @@ export interface AgentccSession {
   metadata?: unknown | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface AnalyticsExecution {
+  id?: string | null;
+  name?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface AnalyticsSummary {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  trials_passed?: number | null;
+  trials_evaluated?: number | null;
+  trials_inconclusive?: number | null;
+  trials_excluded_not_comparable?: number | null;
+  trial_pass_rate?: number | null;
+  evaluators?: number | null;
+  outcome_status?: string | null; // one of: running, cancelled, passed, failed, no_score
 }
 
 export interface AnnotationQueue {
@@ -775,6 +1210,16 @@ export interface BulkAnnotationResponseResult {
 export interface BulkCreateScoresResult {
   scores?: Array<Score | null> | null;
   errors?: Array<string | null> | null;
+}
+
+export interface CallActorFacetValue {
+  value?: string | null;
+  count?: number | null;
+  label?: string | null;
+  delivered?: number | null;
+  acted?: number | null;
+  dropped?: number | null;
+  not_triggered?: number | null;
 }
 
 export interface CallExecution {
@@ -983,6 +1428,23 @@ export interface CallWorkersResponse {
   state?: string | null; // one of: recorded, not_kept, unreadable
 }
 
+export interface CaptureCoverage {
+  scope?: string | null; // one of: observed_requests
+  source_summary_present?: boolean | null;
+  request_count?: number | null;
+  coverage_unknown?: boolean | null;
+}
+
+export interface CaseReproduction {
+  status?: string | null; // one of: pending, running, reproduced, not_reproduced, inconclusive, failed
+  trials?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  errored?: number | null;
+  run_id?: string | null;
+  completed_at?: string | null;
+}
+
 export interface Cleanup {
   status?: string | null; // one of: stopped, stopped_with_sandbox, still_running, unknown
   at?: string | null;
@@ -995,6 +1457,41 @@ export interface Column {
   dataset?: string | null;
   source?: string | null; // one of: evaluation, evaluation_tags, evaluation_reason, run_prompt, experiment, optimisation, experiment_evaluation, experiment_evaluation_tags, optimisation_evaluation, annotation_label, optimisation_evaluation_tags, extracted_json, classification, extracted_entities, api_call, python_code, vector_db, conditional, eval_playground, OTHERS
   source_id?: string | null;
+}
+
+export interface ConnectedAgentResponse {
+  agent_id?: string | null;
+  agent_name?: string | null;
+  secret_refs?: unknown | null;
+}
+
+export interface CostBreakdown {
+  stt?: number | null;
+  llm?: number | null;
+  tts?: number | null;
+  storage?: number | null;
+  customer?: number | null;
+}
+
+export interface CostComponent {
+  total?: number | null;
+  measured?: number | null;
+  calls?: number | null;
+}
+
+export interface CostComponents {
+  stt?: CostComponent | null;
+  llm?: CostComponent | null;
+  tts?: CostComponent | null;
+  storage?: CostComponent | null;
+  customer?: CostComponent | null;
+}
+
+export interface CostCoverage {
+  status?: string | null; // one of: complete, partial, unknown
+  known_subtotal?: number | null;
+  known_fact_count?: number | null;
+  unknown_fact_count?: number | null;
 }
 
 export interface CustomEvalConfig {
@@ -1069,7 +1566,7 @@ export interface DashboardFilterValuesResult {
 export interface DashboardMetricCatalogItem {
   name?: string | null;
   property_id?: string | null;
-  property_kind?: string | null; // one of: system_attribute, custom_attribute, eval_config, eval_template, annotation, dataset_column
+  property_kind?: string | null; // one of: system_attribute, custom_attribute, eval_config, eval_template, annotation, dataset_column, metric_field
   display_name?: string | null;
   category?: string | null;
   source?: string | null;
@@ -1085,6 +1582,21 @@ export interface DashboardMetricCatalogItem {
   data_type?: string | null;
   attribute_types?: Array<string | null> | null;
   attribute_types_exact?: boolean | null;
+  column_id?: string | null;
+  metric_id?: string | null;
+  project_id?: string | null;
+  version_id?: string | null;
+  version?: number | null;
+  kind?: string | null; // one of: share, average, total, count, unique_count, percentile, custom
+  level?: string | null; // one of: span, trace, conversation, user
+  source_level?: string | null; // one of: span, trace, conversation, user
+  projection?: string | null; // one of: , per_user, user_metric
+  value_format?: string | null;
+  value_labels?: unknown | null;
+  definition_hash?: string | null;
+  group_dims?: Array<string | null> | null;
+  operators?: Array<string | null> | null;
+  filterable?: boolean | null;
 }
 
 export interface DashboardMetricsCatalogResult {
@@ -1112,6 +1624,7 @@ export interface DashboardQueryMetricResult {
   aggregation?: string | null; // one of: avg, median, max, min, p25, p50, p75, p90, p95, p99, count, count_distinct, sum, pass_rate, fail_rate, pass_count, fail_count, true_rate
   unit?: string | null;
   series?: Array<DashboardQuerySeries | null> | null;
+  derived_context?: DerivedMetricDashboardContext | null;
   series_total?: number | null;
   series_truncated?: boolean | null;
   query_complete?: boolean | null;
@@ -1157,6 +1670,9 @@ export interface DashboardQuerySeries {
 export interface DashboardQuerySeriesPoint {
   timestamp?: string | null;
   value?: number | null;
+  ci_low?: number | null;
+  ci_high?: number | null;
+  ci_reason?: string | null;
 }
 
 export interface DashboardQueryTimeRangeResult {
@@ -1223,6 +1739,8 @@ export interface DatasetListItem {
   derived_datasets?: number | null;
   created_at?: string | null;
   dataset_type?: string | null;
+  source?: string | null;
+  updated_at?: string | null;
 }
 
 export interface DatasetNameItem {
@@ -1364,6 +1882,14 @@ export interface DebugAnalysisCluster {
   error_type?: string | null;
 }
 
+export interface DebugAnalysisCost {
+  status?: string | null; // one of: estimated, actual, unavailable
+  credits?: number | null;
+  credits_max?: number | null;
+  calls_count?: number | null;
+  already_run?: boolean | null;
+}
+
 export interface DebugAnalysisCoverage {
   scope?: string | null;
   observed_call_count?: number | null;
@@ -1410,6 +1936,16 @@ export interface DebugAnalysisReport {
   recorded_at?: string | null;
 }
 
+export interface DebugAnalysisScoringWarning {
+  kind?: string | null; // one of: tool_evaluation_disabled
+  affected_call_ids?: Array<string | null> | null;
+  affected_call_count?: number | null;
+  affected_goals?: Array<string | null> | null;
+  message?: string | null;
+  estimated_regrade_credits?: number | null;
+  regrade_call_count?: number | null;
+}
+
 export interface DebugAnalysisSummary {
   measured_call_count?: number | null;
   broken_goal_count?: number | null;
@@ -1424,6 +1960,225 @@ export interface DebugAnalysisWay {
   title?: string | null;
   phrase?: string | null;
   call_ids?: Array<string | null> | null;
+}
+
+export interface DecisionConnection {
+  model_name?: string | null;
+  provider?: string | null;
+  label?: string | null;
+  is_available?: boolean | null;
+}
+
+export interface DerivedMetricDashboardContext {
+  run?: DerivedMetricSavedRunContext | null;
+  result?: DerivedMetricResult | null;
+}
+
+export interface DerivedMetricFilter {
+  field?: string | null; // one of: model, provider, status, name, service_name
+  value?: string | null;
+}
+
+export interface DerivedMetricFrozenRecipe {
+  version?: number | null;
+  formula?: string | null;
+  inputs?: Array<DerivedMetricInput | null> | null;
+  selection_unit?: string | null;
+  weighting?: string | null;
+  cohort_key?: string | null;
+  filters?: Array<DerivedMetricFilter | null> | null;
+  definition_hash?: string | null;
+  created_at?: string | null;
+}
+
+export interface DerivedMetricInput {
+  alias?: string | null;
+  source?: string | null; // one of: eval, span
+  config_id?: string | null;
+  config_hash?: string | null;
+  field?: string | null; // one of: latency_ms, cost, total_tokens, prompt_tokens, completion_tokens, attribute_number, attribute_bool, attribute_text
+  attribute_key?: string | null;
+  value_type?: string | null; // one of: number, boolean, text
+  reducer?: string | null; // one of: first, latest, mean, min, max, sum, count, any, all
+  ordering?: string | null; // one of: sentence, legacy
+  condition_stage?: string | null; // one of: after_reduction, observation
+  condition?: MetricObservationCondition | null;
+}
+
+export interface DerivedMetricResult {
+  group_key?: string | null;
+  value?: number | null;
+  numerator?: number | null;
+  denominator?: number | null;
+  status?: string | null; // one of: ok, no_data, missing_inputs, invalid_probability, zero_denominator, non_finite
+  unit_count?: number | null;
+  valid_count?: number | null;
+  missing_count?: number | null;
+  invalid_probability_count?: number | null;
+  uncertainty?: DerivedMetricUncertainty | null;
+}
+
+export interface DerivedMetricSavedRunContext {
+  id?: string | null;
+  metric_version?: number | null;
+  definition?: DerivedMetricFrozenRecipe | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  filters?: Array<DerivedMetricFilter | null> | null;
+  result_id?: string | null;
+  status?: string | null; // one of: queued, running, complete, failed
+}
+
+export interface DerivedMetricUncertainty {
+  confidence_level?: number | null;
+  status?: string | null; // one of: ok, not_estimable
+  reason?: string | null; // one of: , no_value, design_not_captured, mixed_design, unweighted_total, fewer_than_two_units, population_size_missing, inconsistent_stratum_design, single_unit_stratum, no_degrees_of_freedom, non_finite, unstable_variance, not_computed
+  method?: string | null; // one of: , stratified_wor_fpc, poisson, iid_units
+  interval?: string | null; // one of: , wilson, wald_t
+  std_error?: number | null;
+  ci_low?: number | null;
+  ci_high?: number | null;
+  effective_n?: number | null;
+  degrees_of_freedom?: number | null;
+}
+
+export interface DesignActor {
+  id?: string | null;
+  name?: string | null;
+  role?: string | null;
+}
+
+export interface DesignAgent {
+  name?: string | null;
+  version?: string | null;
+}
+
+export interface DesignBrief {
+  description?: string | null;
+  channel?: string | null; // one of: chat, voice
+  agent?: DesignAgent | null;
+}
+
+export interface DesignEdit {
+  edit_id?: string | null;
+  op?: string | null; // one of: remove, edit
+  kind?: string | null; // one of: table, tool, rule, use_case
+  id?: string | null;
+  text?: string | null;
+  by?: string | null;
+  at?: string | null;
+}
+
+export interface DesignImpact {
+  kind?: string | null; // one of: table, tool
+  id?: string | null;
+  tools?: Array<DesignImpactTool | null> | null;
+  rules?: Array<DesignImpactRule | null> | null;
+}
+
+export interface DesignImpactRule {
+  id?: string | null;
+  text?: string | null;
+}
+
+export interface DesignImpactTool {
+  name?: string | null;
+  reason?: string | null;
+}
+
+export interface DesignReview {
+  environment_id?: string | null;
+  status?: string | null; // one of: awaiting_approval, approved, discarded
+  agent_version_id?: string | null;
+  agent_changed?: boolean | null;
+  scenario_count?: number | null;
+  tables?: Array<DesignTable | null> | null;
+  tools?: Array<DesignTool | null> | null;
+  rules?: Array<DesignRule | null> | null;
+  use_cases?: Array<DesignUseCase | null> | null;
+  brief?: DesignBrief | null;
+  actors?: Array<DesignActor | null> | null;
+  unsupported?: Array<DesignUnsupported | null> | null;
+  untestable_rules?: Array<DesignUntestableRule | null> | null;
+  edits?: Array<DesignEdit | null> | null;
+  revision?: string | null;
+  created_at?: string | null;
+  approved_at?: string | null;
+}
+
+export interface DesignRule {
+  id?: string | null;
+  text?: string | null;
+  source?: string | null;
+  removed?: boolean | null;
+  edited?: boolean | null;
+  original_text?: string | null;
+}
+
+export interface DesignSources {
+  source_review_id?: string | null;
+}
+
+export interface DesignTable {
+  id?: string | null;
+  name?: string | null;
+  columns?: Array<string | null> | null;
+  source?: string | null;
+  removed?: boolean | null;
+}
+
+export interface DesignTool {
+  id?: string | null;
+  name?: string | null;
+  description?: string | null;
+  args?: Array<DesignToolArg | null> | null;
+  requires?: Array<string | null> | null;
+  inputs_from?: unknown | null;
+  effects?: string | null;
+  refuses?: string | null;
+  tables_read?: Array<string | null> | null;
+  tables_changed?: Array<string | null> | null;
+  status?: string | null; // one of: simulated, in_process, unsupported, unknown
+  source?: string | null;
+  removed?: boolean | null;
+}
+
+export interface DesignToolArg {
+  name?: string | null;
+  type?: string | null;
+}
+
+export interface DesignUnsupported {
+  tool?: string | null;
+  reaches?: Array<string | null> | null;
+  removed?: boolean | null;
+}
+
+export interface DesignUntestableRule {
+  id?: string | null;
+  text?: string | null;
+  reason?: string | null;
+  removed?: boolean | null;
+}
+
+export interface DesignUseCase {
+  id?: string | null;
+  text?: string | null;
+  source?: string | null;
+  removed?: boolean | null;
+  planned_scenarios?: number | null;
+}
+
+export interface Distributions {
+  duration_seconds?: MetricStats | null;
+  latency_ms?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+}
+
+export interface EnvironmentVersionRef {
+  id?: string | null;
+  version_number?: number | null;
 }
 
 export interface ErrorName {
@@ -1456,6 +2211,7 @@ export interface EvalExecutionResponseResult {
   log_id?: string | null;
   error_localizer?: unknown | null;
   error_details?: unknown | null;
+  ran_working_copy?: boolean | null;
 }
 
 export interface EvalGroup {
@@ -1509,6 +2265,7 @@ export interface EvalTask {
   name?: string | null;
   filters?: Record<string, unknown> | null;
   sampling_rate?: number | null;
+  sampling_policy?: SamplingPolicy | null;
   last_run?: string | null;
   spans_limit?: number | null;
   run_type?: string | null; // one of: continuous, historical
@@ -1526,6 +2283,23 @@ export interface EvalTask {
 
 export interface EvalTaskCreateResult {
   id?: string | null;
+}
+
+export interface EvalTaskDetailsSamplingPolicy {
+  attribute_semantics?: string | null; // one of: overflow-v1
+  version?: number | null;
+  sampling_unit?: string | null; // one of: span, trace, session, user, attribute
+  unit_attribute?: SamplingAttribute | null;
+  missing_id?: string | null; // one of: exclude, row
+  mode?: string | null; // one of: closed, live
+  window?: SamplingWindow | null;
+  strata?: Array<SamplingRule | null> | null;
+  group_by?: Array<SamplingAttribute | null> | null;
+  default?: SamplingRule | null;
+  cell_quotas?: unknown | null;
+  coordination?: string | null; // one of: independent, project
+  panel?: string | null;
+  prn_start?: number | null;
 }
 
 export interface EvalTaskMessageResult {
@@ -1550,6 +2324,7 @@ export interface EvalTemplateCreateResponseResult {
 }
 
 export interface EvalTemplateDetailResponseResult {
+  jev_mapping?: unknown | null;
   id?: string | null;
   name?: string | null;
   description?: string | null;
@@ -1569,6 +2344,7 @@ export interface EvalTemplateDetailResponseResult {
   created_by_name?: string | null;
   version_count?: number | null;
   current_version?: string | null;
+  has_unsaved_changes?: boolean | null;
   tags?: Array<string | null> | null;
   check_internet?: boolean | null;
   error_localizer_enabled?: boolean | null;
@@ -1582,6 +2358,8 @@ export interface EvalTemplateDetailResponseResult {
 }
 
 export interface EvalTemplateListItem {
+  jev_mapping?: unknown | null;
+  model?: string | null;
   id?: string | null;
   name?: string | null;
   template_type?: string | null;
@@ -1613,6 +2391,25 @@ export interface EvalTemplateUpdateResponseResult {
 
 export interface EvalsConfigsCreateResult {
   id?: string | null;
+}
+
+export interface EvaluationColumn {
+  id?: string | null;
+  name?: string | null;
+  kind?: string | null; // one of: evaluation, sub_goal
+}
+
+export interface EvaluationSummary {
+  id?: string | null;
+  name?: string | null;
+  passed?: number | null;
+  failed?: number | null;
+  measured?: number | null;
+  errored?: number | null;
+  missing?: number | null;
+  pass_rate?: number | null;
+  average_score?: number | null;
+  required?: boolean | null;
 }
 
 export interface EventsOverTimePoint {
@@ -1649,7 +2446,7 @@ export interface EvidenceImport {
   project_id?: string | null;
   dataset_id?: string | null;
   agent_version_id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   created_at?: string | null;
   simulated?: boolean | null;
   production?: boolean | null;
@@ -1690,7 +2487,7 @@ export interface EvidenceImportCase {
 
 export interface EvidenceImportListItem {
   id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   source_name?: string | null;
   source_available?: boolean | null;
   case_count?: number | null;
@@ -1704,7 +2501,7 @@ export interface EvidenceImportListItem {
 
 export interface EvidenceImportReview {
   id?: string | null;
-  source_kind?: string | null; // one of: session, call, trace, transcript, dataset
+  source_kind?: string | null; // one of: session, call, trace, transcript, dataset, error_feed, failing_case
   source_name?: string | null;
   project_id?: string | null;
   dataset_id?: string | null;
@@ -1712,6 +2509,9 @@ export interface EvidenceImportReview {
   production?: boolean | null;
   simulated?: boolean | null;
   drafting?: boolean | null;
+  reproducing?: boolean | null;
+  reproduce_trials?: number | null;
+  reproduce_progress?: EvidenceReproduceProgress | null;
   goal?: string | null; // one of: reproduce, preserve, variants
   starting_data?: string | null; // one of: synthetic, conversation, blocked
   suite?: string | null;
@@ -1784,10 +2584,24 @@ export interface EvidenceRedactionFinding {
   replacement?: string | null;
 }
 
+export interface EvidenceReproduceProgress {
+  total?: number | null;
+  done?: number | null;
+  reproduced?: number | null;
+  not_reproduced?: number | null;
+  inconclusive?: number | null;
+  failed?: number | null;
+}
+
 export interface EvidenceReviewCase {
   id?: string | null;
   source_id?: string | null;
   source_ref?: string | null;
+  source_unit?: string | null;
+  source_issue?: EvidenceSourceIssue | null;
+  source_run_id?: string | null;
+  source_scenario_key?: string | null;
+  reproduction?: CaseReproduction | null;
   name?: string | null;
   status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
   reason_code?: string | null; // one of: , no_starting_state, not_drafted, builder_changed_environment, drafting_failed, timed_out, unreadable_draft, no_version
@@ -1798,6 +2612,12 @@ export interface EvidenceReviewCase {
   variant_of?: string | null;
   merged_into?: string | null;
   sources?: Array<EvidenceSourceRef | null> | null;
+}
+
+export interface EvidenceSourceIssue {
+  cluster_id?: string | null;
+  project_id?: string | null;
+  title?: string | null;
 }
 
 export interface EvidenceSourceRef {
@@ -1865,9 +2685,20 @@ export interface ExperimentListV2 {
   dataset?: string | null;
 }
 
+export interface FacetValue {
+  value?: string | null;
+  count?: number | null;
+}
+
 export interface FailedRerunItem {
   call_execution_id?: string | null;
   error?: string | null;
+}
+
+export interface FailureBreakdown {
+  reason?: string | null;
+  failures?: number | null;
+  share?: number | null;
 }
 
 export interface FailurePlacement {
@@ -1881,9 +2712,28 @@ export interface FailurePlacement {
 export interface FeedDetailCore {
   row?: FeedListRow | null;
   description?: string | null;
+  fix_hypothesis?: string | null;
+  falsifier?: string | null;
   success_trace?: TracePreview | null;
   representative_trace?: TracePreview | null;
   rca?: RcaSummary | null;
+}
+
+export interface FeedEscalation {
+  current_count?: number | null;
+  affected_trace_count?: number | null;
+  baseline?: number | null;
+  entry_threshold?: number | null;
+  recovery_threshold?: number | null;
+  unit?: string | null; // one of: findings, failed_evaluations
+  window_start?: string | null;
+  window_end?: string | null;
+  evaluated_at?: string | null;
+  algorithm_version?: string | null;
+  policy_revision?: number | null;
+  input_revision?: number | null;
+  entry_confirmation_minutes?: number | null;
+  recovery_confirmation_minutes?: number | null;
 }
 
 export interface FeedListResponse {
@@ -1894,6 +2744,11 @@ export interface FeedListResponse {
 }
 
 export interface FeedListRow {
+  status_origin?: string | null; // one of: system, manual, legacy_unknown
+  status_revision?: number | null;
+  status_changed_at?: string | null;
+  escalation?: FeedEscalation | null;
+  escalation_error?: string | null; // one of: evidence_unavailable, calculation_failed
   severity_assessment_status?: string | null;
   severity_source?: string | null;
   severity_reason?: string | null;
@@ -1921,6 +2776,29 @@ export interface FeedListRow {
   trace_id?: string | null;
   external_issue_url?: string | null;
   external_issue_id?: string | null;
+}
+
+export interface FoundAgent {
+  name?: string | null;
+  subfolder?: unknown | null;
+  entry?: string | null;
+  framework?: FoundAgentFramework | null;
+  confidence?: string | null; // one of: high, medium, low
+  evidence?: Array<string | null> | null;
+  env_names?: Array<string | null> | null;
+  estimates?: FoundAgentEstimates | null;
+  connected_agent_id?: string | null;
+}
+
+export interface FoundAgentEstimates {
+  tools?: number | null;
+  prompt_files?: number | null;
+}
+
+export interface FoundAgentFramework {
+  name?: string | null;
+  version?: string | null;
+  label?: string | null;
 }
 
 export interface GatewayConfigProvider {
@@ -1974,8 +2852,19 @@ export interface GatewaySummaryResult {
   name?: string | null;
   base_url?: string | null;
   status?: string | null;
+  last_health_check?: string | null;
   provider_count?: number | null;
   model_count?: number | null;
+}
+
+export interface GroupAggregates {
+  csat?: number | null;
+  turns?: number | null;
+  latency_ms?: number | null;
+  avg_stop_time_after_interruption?: number | null;
+  ai_interruptions?: number | null;
+  tokens?: number | null;
+  evaluations?: unknown | null;
 }
 
 export interface HandOffCounts {
@@ -2274,8 +3163,44 @@ export interface HarnessActorView {
   unused_reason?: string | null;
 }
 
+export interface HarnessActorWritten {
+  actors?: Array<HarnessActor | null> | null;
+  source?: string | null; // one of: draft, saved
+  revision?: number | null;
+  record_schemas?: unknown | null;
+  actions?: Array<HarnessWorldAction | null> | null;
+  channels?: unknown | null;
+  loudness?: HarnessActorLoudness | null;
+  reserved_ids?: Array<string | null> | null;
+  knowledge_sources?: HarnessActorKnowledgeSources | null;
+  limits?: HarnessActorLimits | null;
+  actor_models?: Array<string | null> | null;
+  unresolved?: Array<HarnessActorUnresolved | null> | null;
+  has_caller?: boolean | null;
+  record_max_chars?: number | null;
+  channel_options?: Array<HarnessActorChannelOption | null> | null;
+  id_hint?: string | null;
+  limit_fields?: Array<HarnessActorLimitField | null> | null;
+  side_defaults?: HarnessActorSideDefaults | null;
+  field_options?: HarnessActorFieldOptions | null;
+  upload?: HarnessActorUpload | null;
+  trigger_fields?: unknown | null;
+  new_actor?: HarnessActor | null;
+  role_note?: string | null;
+}
+
 export interface HarnessAgentCredentialsResponse {
   agent_version?: HarnessVersion | null;
+}
+
+export interface HarnessAgentPolicyResponse {
+  policy?: string | null; // one of: follow, pinned
+  agent_version?: HarnessVersion | null;
+}
+
+export interface HarnessApprovalOption {
+  value?: string | null;
+  label?: string | null;
 }
 
 export interface HarnessBlockedScenario {
@@ -2286,6 +3211,13 @@ export interface HarnessBlockedScenario {
 export interface HarnessBlockedTool {
   tool?: string | null;
   scenarios?: Array<HarnessBlockedScenario | null> | null;
+}
+
+export interface HarnessBundleUploadResponse {
+  bundle_artifact_id?: string | null;
+  digest?: string | null;
+  source_digest?: string | null;
+  generator_version?: string | null;
 }
 
 export interface HarnessCandidates {
@@ -2388,12 +3320,43 @@ export interface HarnessCapabilityFix {
   action?: string | null;
   would?: string | null;
   recheck?: HarnessCapabilityFixRecheck | null;
+  message?: string | null;
+}
+
+export interface HarnessCapabilityFixAction {
+  available?: boolean | null;
+  held?: string | null; // one of: fix_needs_defaults, chat_unavailable, rebuild_running, fix_running, unsaved_changes
+}
+
+export interface HarnessCapabilityFixGroup {
+  rows?: Array<string | null> | null;
+}
+
+export interface HarnessCapabilityFixGroups {
+  builder?: HarnessCapabilityFixGroup | null;
+  needs_you?: HarnessCapabilityFixGroup | null;
+  recheck?: HarnessCapabilityFixGroup | null;
+}
+
+export interface HarnessCapabilityFixProgress {
+  state?: string | null; // one of: queued, fixing, waiting_on_you, waiting_on_other, fixed, could_not_fix
+  reason?: HarnessReadinessFixReason | null;
+  waiting_on?: string | null;
+  fix_id?: string | null;
 }
 
 export interface HarnessCapabilityFixRecheck {
   scope?: string | null; // one of: agent, pair
   method?: string | null; // one of: POST
   path?: string | null;
+}
+
+export interface HarnessCapabilityFixResult {
+  state?: string | null; // one of: fixed, could_not_fix
+  environment?: RunVersionLabel | null;
+  suite?: RunVersionLabel | null;
+  checked?: boolean | null;
+  fix_id?: string | null;
 }
 
 export interface HarnessCapabilityGrading {
@@ -2427,6 +3390,43 @@ export interface HarnessCapabilityPairing {
 
 export interface HarnessCapabilityRecheckResponse {
   validation?: HarnessPairValidation | null;
+}
+
+export interface HarnessCapabilityReport {
+  pairing?: HarnessCapabilityPairing | null;
+  validation?: HarnessPairValidation | null;
+  answer?: HarnessCapabilityAnswer | null;
+  areas?: Array<HarnessCapabilityArea | null> | null;
+  rows?: Array<HarnessCapabilityRow | null> | null;
+  workers?: Array<WorkerBoundary | null> | null;
+  counts?: HarnessCapabilityCounts | null;
+  blockers?: number | null;
+  catalog_version?: string | null;
+  rules_version?: string | null;
+  computed_at?: string | null;
+}
+
+export interface HarnessCapabilityRow {
+  id?: string | null;
+  label?: string | null;
+  area?: string | null;
+  status?: string | null; // one of: supported, partial, blocked, unavailable, untested, stale
+  measured?: boolean | null;
+  finding?: string | null; // one of: passed, failed, limited, not_applicable, not_run
+  reason_code?: string | null;
+  reason?: string | null;
+  targets?: Array<HarnessCapabilityTarget | null> | null;
+  blocked_by?: string | null;
+  stale_because?: string | null;
+  was?: string | null; // one of: supported, partial, blocked, unavailable, untested, stale
+  evidence?: Array<HarnessCapabilityEvidence | null> | null;
+  checked_at?: string | null;
+  fix?: HarnessCapabilityFix | null;
+  fix_group?: string | null; // one of: needs_you, builder, recheck
+  consequence?: string | null;
+  fix_progress?: HarnessCapabilityFixProgress | null;
+  fix_result?: HarnessCapabilityFixResult | null;
+  fix_action?: HarnessCapabilityFixAction | null;
 }
 
 export interface HarnessCapabilitySelectionCounts {
@@ -2463,6 +3463,7 @@ export interface HarnessCapabilitySelectionReport {
   rules_version?: string | null;
   computed_at?: string | null;
   selection?: HarnessCapabilitySelectionCounts | null;
+  fix_groups?: HarnessCapabilityFixGroups | null;
 }
 
 export interface HarnessCapabilitySelectionRow {
@@ -2481,7 +3482,11 @@ export interface HarnessCapabilitySelectionRow {
   evidence?: Array<HarnessCapabilityEvidence | null> | null;
   checked_at?: string | null;
   fix?: HarnessCapabilityFix | null;
+  fix_group?: string | null; // one of: needs_you, builder, recheck
   consequence?: string | null;
+  fix_progress?: HarnessCapabilityFixProgress | null;
+  fix_result?: HarnessCapabilityFixResult | null;
+  fix_action?: HarnessCapabilityFixAction | null;
   needed_by?: number | null;
   affected?: HarnessCapabilityAffected | null;
 }
@@ -2505,9 +3510,213 @@ export interface HarnessCertifiedPairingPage {
   next?: string | null;
 }
 
+export interface HarnessCompareCall {
+  id?: string | null;
+  scenario?: string | null;
+  scenario_details?: string | null;
+  goal?: string | null;
+  ideal_outcome?: string | null;
+  conversation_branch?: string | null;
+  persona?: string | null;
+  persona_details?: PersonaDetails | null;
+  sub_goals?: Array<string | null> | null;
+  sub_goal_results?: Array<SubGoalResult | null> | null;
+  harness_outcome_status?: string | null;
+  source_scenario_key?: string | null;
+  trial_index?: number | null;
+  outcome?: string | null; // one of: queued, in_progress, passed, failed, inconclusive, no_score, error, cancelled
+  required_evals_failed?: Array<string | null> | null;
+  outcome_reason?: string | null;
+  execution_status?: string | null;
+  modality?: string | null;
+  provider?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  duration_seconds?: number | null;
+  latency_ms?: number | null;
+  avg_stop_time_after_interruption?: number | null;
+  ai_interruption_count?: number | null;
+  turn_count?: number | null;
+  tokens?: number | null;
+  cost_cents?: number | null;
+  cost_breakdown_cents?: CostBreakdown | null;
+  csat?: number | null;
+  ended_reason?: string | null;
+  error_message?: string | null;
+  evaluations?: Array<SimulateRunV3EvaluationResult | null> | null;
+  scoring_status?: string | null; // one of: not_applicable, pending, succeeded, failed, timed_out
+  csat_status?: string | null; // one of: not_applicable, pending, succeeded, failed, timed_out, skipped
+  csat_reason?: string | null;
+  failure_domain?: string | null; // one of: agent, simulator, environment, connectivity, infrastructure, grading, platform_sync, artifact
+  failure_code?: string | null;
+  diff?: HarnessCompareCallDiff | null;
+}
+
+export interface HarnessCompareCallDiff {
+  was?: string | null; // one of: queued, in_progress, passed, failed, inconclusive, no_score, error, cancelled
+  sub_goals?: HarnessCompareChange | null;
+  measures?: unknown | null;
+  evals?: unknown | null;
+}
+
+export interface HarnessCompareChange {
+  up?: boolean | null;
+  better?: boolean | null;
+  change?: number | null;
+}
+
+export interface HarnessCompareGroup {
+  key?: string | null;
+  label?: string | null;
+  row_ids?: Array<string | null> | null;
+  row_count?: number | null;
+  runs?: unknown | null;
+}
+
+export interface HarnessCompareRow {
+  row_id?: string | null;
+  scenario_key?: string | null;
+  scenario?: string | null;
+  use_case?: string | null;
+  persona?: string | null;
+  persona_details?: PersonaDetails | null;
+  situation?: string | null;
+  ideal_outcome?: string | null;
+  trials?: Array<HarnessCompareTrial | null> | null;
+  movement?: string | null; // one of: regressed, mixed, improved, inconclusive, same
+  results?: unknown | null;
+  edited_run_ids?: Array<string | null> | null;
+  unverified_run_ids?: Array<string | null> | null;
+}
+
+export interface HarnessCompareRun {
+  execution?: RunExecution | null;
+  is_baseline?: boolean | null;
+  comparability?: HarnessCompareRunComparability | null;
+  summary?: SimulateRunV3CallsSummary | null;
+  status_counts?: OutcomeCounts | null;
+  histograms?: unknown | null;
+  scenario_pass_rate?: number | null;
+  scenario_result_counts?: HarnessCompareScenarioCounts | null;
+}
+
+export interface HarnessCompareRunComparability {
+  comparable?: boolean | null;
+  reasons?: Array<string | null> | null;
+}
+
+export interface HarnessCompareRuns {
+  baseline_execution_id?: string | null;
+  runs?: Array<HarnessCompareRun | null> | null;
+  evaluation_columns?: Array<EvaluationColumn | null> | null;
+  facets?: RunFacets | null;
+  level_labels?: unknown | null;
+  changed_count?: number | null;
+  scenario_status_counts?: HarnessCompareStatusCounts | null;
+  count?: number | null;
+  page?: number | null;
+  page_size?: number | null;
+  total_pages?: number | null;
+  groups?: Array<HarnessCompareGroup | null> | null;
+  rows?: Array<HarnessCompareRow | null> | null;
+}
+
+export interface HarnessCompareScenarioCounts {
+  passed?: number | null;
+  flaky?: number | null;
+  failed?: number | null;
+  running?: number | null;
+  not_scored?: number | null;
+  scored?: number | null;
+}
+
+export interface HarnessCompareScenarioResult {
+  result?: string | null; // one of: passed, flaky, failed, running, not_scored, not_run
+  trials_passed?: number | null;
+  trials_scored?: number | null;
+  trials_run?: number | null;
+  cause?: string | null;
+}
+
+export interface HarnessCompareStatusCounts {
+  all?: number | null;
+  passed?: number | null;
+  flaky?: number | null;
+  failed?: number | null;
+  running?: number | null;
+  not_scored?: number | null;
+}
+
+export interface HarnessCompareTrial {
+  trial_index?: number | null;
+  calls?: unknown | null;
+}
+
+export interface HarnessComposition {
+  environment?: Array<HarnessCompositionRelease | null> | null;
+  suite?: HarnessCompositionSuite | null;
+  binding?: HarnessCompositionBinding | null;
+  agent?: HarnessCompositionAgent | null;
+  alignment?: unknown | null;
+  binding_proof?: HarnessCompositionProof | null;
+}
+
+export interface HarnessCompositionAgent {
+  agent_definition_id?: string | null;
+  agent_version_id?: string | null;
+  connector?: string | null;
+  name?: string | null;
+  version_name?: string | null;
+}
+
+export interface HarnessCompositionBinding {
+  digest?: string | null;
+  mode?: string | null; // one of: canonical, tool_routed
+  agent_tools?: Array<unknown | null> | null;
+  tools?: Array<unknown | null> | null;
+}
+
+export interface HarnessCompositionProof {
+  passed?: boolean | null;
+  scenarios?: unknown | null;
+}
+
+export interface HarnessCompositionRelease {
+  digest?: string | null;
+  name?: string | null;
+}
+
+export interface HarnessCompositionRule {
+  id?: string | null;
+  text?: string | null;
+}
+
+export interface HarnessCompositionScenario {
+  key?: string | null;
+  origin?: string | null; // one of: base, specialized, custom
+  derived_from?: string | null;
+}
+
+export interface HarnessCompositionSuite {
+  digest?: string | null;
+  name?: string | null;
+  parent_digest?: string | null;
+  policy_profile?: unknown | null;
+  unscored_agent_rules?: Array<HarnessCompositionRule | null> | null;
+  scenarios?: Array<HarnessCompositionScenario | null> | null;
+}
+
 export interface HarnessControlStep {
   tool?: string | null;
   arguments?: unknown | null;
+}
+
+export interface HarnessConversationBlockingInput {
+  message_id?: string | null;
+  kind?: string | null;
+  prompt?: string | null;
+  options?: Array<unknown | null> | null;
+  options_only?: boolean | null;
 }
 
 export interface HarnessConversationEventRead {
@@ -2520,6 +3729,11 @@ export interface HarnessConversationEventRead {
   function_call_id?: string | null;
   payload?: unknown | null;
   emitted_at?: string | null;
+}
+
+export interface HarnessConversationHistory {
+  messages?: HarnessConversationWindow | null;
+  events?: HarnessConversationWindow | null;
 }
 
 export interface HarnessConversationMessage {
@@ -2543,10 +3757,12 @@ export interface HarnessConversationRead {
   state?: string | null;
   stage?: string | null;
   active_invocation_id?: string | null;
-  blocking_input?: unknown | null;
+  blocking_input?: HarnessConversationBlockingInput | null;
   messages?: Array<HarnessConversationMessage | null> | null;
   events?: Array<HarnessConversationEventRead | null> | null;
   event_watermark?: number | null;
+  history?: HarnessConversationHistory | null;
+  events_has_newer?: boolean | null;
   runtime?: HarnessConversationRuntime | null;
 }
 
@@ -2555,6 +3771,11 @@ export interface HarnessConversationRuntime {
   warm_until?: string | null;
   degraded?: boolean | null;
   available?: boolean | null;
+}
+
+export interface HarnessConversationWindow {
+  oldest_sequence?: number | null;
+  has_older?: boolean | null;
 }
 
 export interface HarnessDraftItem {
@@ -2566,6 +3787,9 @@ export interface HarnessDraftItem {
   created_at?: string | null;
   created_by?: HarnessVersionPerson | null;
   origin?: string | null;
+  source_kind?: string | null; // one of: bundle, platform
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary?: string | null;
   hash?: string | null;
   parent_id?: string | null;
@@ -2620,6 +3844,7 @@ export interface HarnessDraftValidation {
   error?: HarnessValidationError | null;
   affected_scenarios?: Array<string | null> | null;
   dropped_scenarios?: Array<string | null> | null;
+  kept_as_written_scenarios?: Array<HarnessKeptAsWrittenScenario | null> | null;
 }
 
 export interface HarnessDrafts {
@@ -2638,15 +3863,28 @@ export interface HarnessEnvironment {
   domain?: string | null;
   source_kind?: string | null;
   agent_type?: string | null; // one of: voice, chat
-  status?: string | null; // one of: building, running, completed, failed
+  status?: string | null; // one of: reading, building, designing, awaiting_approval, running, completed, failed
   stage?: string | null;
   scenario_count?: number | null;
   sub_goals_count?: number | null;
   tools_count?: number | null;
   runs_count?: number | null;
+  agent_version?: AgentVersionRef | null;
+  environment_version?: EnvironmentVersionRef | null;
+  agent_policy?: string | null; // one of: follow, pinned
+  benchmark_release?: unknown | null;
+  upstream_update?: unknown | null;
   last_updated?: string | null;
   created_at?: string | null;
+  agent?: HarnessEnvironmentAgentRef | null;
   last_run?: HarnessRunSummary | null;
+  epoch_pickable?: boolean | null;
+}
+
+export interface HarnessEnvironmentActor {
+  name?: string | null;
+  role?: string | null;
+  origin?: HarnessEnvironmentOrigin | null;
 }
 
 export interface HarnessEnvironmentAgent {
@@ -2655,6 +3893,11 @@ export interface HarnessEnvironmentAgent {
   provider?: string | null;
   versions_count?: number | null;
   active_version?: string | null;
+}
+
+export interface HarnessEnvironmentAgentRef {
+  id?: string | null;
+  name?: string | null;
 }
 
 export interface HarnessEnvironmentAgentSettings {
@@ -2672,8 +3915,42 @@ export interface HarnessEnvironmentAmendment {
   note?: string | null;
 }
 
+export interface HarnessEnvironmentAmendmentDetail {
+  subject?: string | null;
+  kind?: string | null; // one of: unreachable_tool, contract_change
+  reason?: string | null;
+}
+
 export interface HarnessEnvironmentAvailableEvals {
   evaluations?: Array<HarnessEnvironmentOfferedEval | null> | null;
+}
+
+export interface HarnessEnvironmentBuildRetry {
+  environment_id?: string | null;
+  state?: string | null;
+  resume_from?: string | null; // one of: start, checks
+}
+
+export interface HarnessEnvironmentCallActor {
+  id?: string | null;
+  name?: string | null;
+  role?: string | null;
+  channel?: string | null;
+  persona?: unknown | null;
+  loudness_ratio?: number | null;
+  scenarios_count?: number | null;
+}
+
+export interface HarnessEnvironmentCallActorTrigger {
+  kind?: string | null; // one of: always, after_seconds, on_tool, contacted, probability, mid_journey, on_keyword, conditional
+  seconds?: number | null;
+  turn?: number | null;
+  tool?: string | null;
+  on_call?: number | null;
+  words?: Array<string | null> | null;
+  p?: number | null;
+  collection?: string | null;
+  where?: unknown | null;
 }
 
 export interface HarnessEnvironmentCatalogueSubGoal {
@@ -2682,6 +3959,22 @@ export interface HarnessEnvironmentCatalogueSubGoal {
   kind?: string | null; // one of: checkpoint, judge
   claim?: string | null;
   check?: string | null;
+  output?: string | null;
+  overlay?: string | null;
+}
+
+export interface HarnessEnvironmentConnect {
+  job_id?: string | null;
+  state?: string | null; // one of: checking, needs_input, awaiting_approval, building, ready, failed
+  agent?: HarnessEnvironmentConnectAgent | null;
+  failure?: unknown | null;
+}
+
+export interface HarnessEnvironmentConnectAgent {
+  id?: string | null;
+  name?: string | null;
+  version_id?: string | null;
+  version?: string | null;
 }
 
 export interface HarnessEnvironmentContract {
@@ -2689,23 +3982,52 @@ export interface HarnessEnvironmentContract {
   one_liner?: string | null;
   modality?: string | null;
   call_direction?: string | null;
+  domain?: unknown | null;
+  system_prompt?: string | null;
+  system_prompt_origin?: HarnessEnvironmentOrigin | null;
   system_prompt_excerpt?: string | null;
   tools?: Array<unknown | null> | null;
   real_use_cases?: Array<string | null> | null;
+  real_use_case_details?: Array<HarnessEnvironmentContractItem | null> | null;
   hard_constraints?: Array<string | null> | null;
+  hard_constraint_details?: Array<HarnessEnvironmentContractItem | null> | null;
+  untestable_rules?: Array<DesignUntestableRule | null> | null;
   runtime?: unknown | null;
   dependencies?: Array<unknown | null> | null;
   runtime_dependencies?: Array<unknown | null> | null;
   implementation?: string | null;
   tool_entrypoints?: Array<unknown | null> | null;
   data_store?: unknown | null;
+  data_schema?: unknown | null;
+  base_environment?: unknown | null;
+  refusal_signature?: string | null;
+  data_schema_columns?: unknown | null;
+  data_schema_tables?: Array<HarnessEnvironmentSchemaTable | null> | null;
+  tool_certification?: Array<HarnessEnvironmentToolCertification | null> | null;
+  workers?: Array<HarnessEnvironmentWorker | null> | null;
   open_questions?: Array<string | null> | null;
   amendments?: Array<HarnessEnvironmentAmendment | null> | null;
+  amendment_details?: Array<HarnessEnvironmentAmendmentDetail | null> | null;
+  actors?: Array<HarnessEnvironmentActor | null> | null;
   sub_goals?: Array<HarnessEnvironmentCatalogueSubGoal | null> | null;
+  call_actors?: Array<HarnessEnvironmentCallActor | null> | null;
+  door_reach?: unknown | null;
+  production_only?: Array<string | null> | null;
+  tool_status?: Array<HarnessEnvironmentToolStatus | null> | null;
+  from_draft?: boolean | null;
+  fault_targets?: Array<HarnessEnvironmentFaultTarget | null> | null;
   end_conditions?: HarnessEnvironmentEndConditions | null;
   notes?: string | null;
   chosen_evals?: Array<string | null> | null;
   provenance?: HarnessEnvironmentProvenance | null;
+}
+
+export interface HarnessEnvironmentContractItem {
+  text?: string | null;
+  short?: string | null;
+  origin?: HarnessEnvironmentOrigin | null;
+  enforced_by?: Array<string | null> | null;
+  sub_goal?: string | null;
 }
 
 export interface HarnessEnvironmentCredentialFile {
@@ -2720,6 +4042,13 @@ export interface HarnessEnvironmentDetail {
   scenarios?: Array<HarnessEnvironmentScenario | null> | null;
   evaluations?: HarnessEnvironmentEvaluations | null;
   settings?: HarnessEnvironmentSettings | null;
+  composition?: HarnessComposition | null;
+  actors_tab?: string | null; // one of: edit, list
+}
+
+export interface HarnessEnvironmentDoorProblem {
+  code?: string | null; // one of: fault_unreachable, actor_no_door
+  message?: string | null;
 }
 
 export interface HarnessEnvironmentEndConditions {
@@ -2727,6 +4056,9 @@ export interface HarnessEnvironmentEndConditions {
   max_duration_seconds?: number | null;
   clock?: string | null; // one of: real-time, stepped
   ended_reasons?: Array<string | null> | null;
+  terminate_reasons?: Array<string | null> | null;
+  truncate_reasons?: Array<string | null> | null;
+  seed?: HarnessEnvironmentSeed | null;
 }
 
 export interface HarnessEnvironmentEvalInput {
@@ -2737,7 +4069,18 @@ export interface HarnessEnvironmentEvalInput {
 
 export interface HarnessEnvironmentEvaluations {
   selected?: Array<HarnessEnvironmentSelectedEval | null> | null;
+  suggested?: Array<HarnessEnvironmentSuggestedEval | null> | null;
   results?: Array<HarnessEnvironmentResult | null> | null;
+}
+
+export interface HarnessEnvironmentFaultTarget {
+  tool?: string | null;
+  action?: string | null;
+  reachable?: boolean | null;
+  writes?: boolean | null;
+  modes?: Array<HarnessFaultMode | null> | null;
+  defaults?: HarnessFaultDefaults | null;
+  bounds?: HarnessFaultBounds | null;
 }
 
 export interface HarnessEnvironmentOfferedEval {
@@ -2753,6 +4096,14 @@ export interface HarnessEnvironmentOfferedEval {
   inputs?: Array<HarnessEnvironmentEvalInput | null> | null;
 }
 
+export interface HarnessEnvironmentOrigin {
+  kind?: string | null;
+  path?: string | null;
+  field?: string | null;
+  line?: number | null;
+  sha256?: string | null;
+}
+
 export interface HarnessEnvironmentOverview {
   id?: string | null;
   name?: string | null;
@@ -2760,12 +4111,17 @@ export interface HarnessEnvironmentOverview {
   domain?: string | null;
   source_kind?: string | null;
   agent_type?: string | null; // one of: voice, chat
-  status?: string | null; // one of: building, running, completed, failed
+  status?: string | null; // one of: reading, building, designing, awaiting_approval, running, completed, failed
   stage?: string | null;
   scenario_count?: number | null;
   sub_goals_count?: number | null;
   tools_count?: number | null;
   runs_count?: number | null;
+  agent_version?: AgentVersionRef | null;
+  environment_version?: EnvironmentVersionRef | null;
+  agent_policy?: string | null; // one of: follow, pinned
+  benchmark_release?: unknown | null;
+  upstream_update?: unknown | null;
   last_updated?: string | null;
   created_at?: string | null;
   flows_count?: number | null;
@@ -2774,6 +4130,8 @@ export interface HarnessEnvironmentOverview {
   evaluations_count?: number | null;
   run?: HarnessEnvironmentRunLink | null;
   agent?: HarnessEnvironmentAgent | null;
+  container_image?: HarnessReleaseContainerImage | null;
+  connect?: HarnessEnvironmentConnect | null;
 }
 
 export interface HarnessEnvironmentPersona {
@@ -2827,11 +4185,56 @@ export interface HarnessEnvironmentScenario {
   fixture?: unknown | null;
   steps?: number | null;
   sub_goals?: Array<HarnessEnvironmentSubGoal | null> | null;
+  actors?: Array<HarnessEnvironmentScenarioCallActor | null> | null;
+  door_problem?: HarnessEnvironmentDoorProblem | null;
   persona?: unknown | null;
   situation?: string | null;
   outcome?: string | null;
   status?: string | null;
   call_execution_id?: string | null;
+}
+
+export interface HarnessEnvironmentScenarioActorAction {
+  action?: string | null;
+  arguments?: unknown | null;
+  trigger?: HarnessEnvironmentCallActorTrigger | null;
+  when_label?: string | null;
+}
+
+export interface HarnessEnvironmentScenarioCallActor {
+  id?: string | null;
+  instruction?: string | null;
+  knowledge?: Array<unknown | null> | null;
+  trigger?: HarnessEnvironmentCallActorTrigger | null;
+  actions?: Array<HarnessEnvironmentScenarioActorAction | null> | null;
+  name?: string | null;
+  role?: string | null;
+  channel?: string | null;
+  side?: string | null; // one of: caller, world
+  effective_trigger?: HarnessEnvironmentCallActorTrigger | null;
+  when_label?: string | null;
+  timeout_label?: string | null;
+}
+
+export interface HarnessEnvironmentSchemaColumn {
+  name?: string | null;
+  type?: string | null;
+  enum?: Array<string | null> | null;
+  pk?: boolean | null;
+  nullable?: boolean | null;
+  references?: string | null;
+}
+
+export interface HarnessEnvironmentSchemaTable {
+  name?: string | null;
+  columns?: Array<HarnessEnvironmentSchemaColumn | null> | null;
+  primary_key?: Array<string | null> | null;
+  foreign_keys?: Array<unknown | null> | null;
+}
+
+export interface HarnessEnvironmentSeed {
+  value?: string | null;
+  controls?: Array<string | null> | null;
 }
 
 export interface HarnessEnvironmentSelectedEval {
@@ -2848,6 +4251,8 @@ export interface HarnessEnvironmentSelectedEval {
   id?: string | null;
   runnable?: boolean | null;
   editable?: boolean | null;
+  required?: boolean | null;
+  pass_threshold?: number | null;
 }
 
 export interface HarnessEnvironmentSettings {
@@ -2858,8 +4263,10 @@ export interface HarnessEnvironmentSettings {
   security?: unknown | null;
   artifacts?: unknown | null;
   scenario_count?: number | null;
-  seed?: number | null;
+  seed?: string | null;
   enable_tool_evaluation?: boolean | null;
+  allow_production_scenarios?: boolean | null;
+  workspace_id?: string | null;
 }
 
 export interface HarnessEnvironmentStore {
@@ -2873,6 +4280,8 @@ export interface HarnessEnvironmentStore {
 export interface HarnessEnvironmentStoreTable {
   name?: string | null;
   rows?: number | null;
+  internal?: boolean | null;
+  columns?: Array<HarnessEnvironmentSchemaColumn | null> | null;
 }
 
 export interface HarnessEnvironmentSubGoal {
@@ -2880,12 +4289,156 @@ export interface HarnessEnvironmentSubGoal {
   what?: string | null;
   kind?: string | null; // one of: checkpoint, judge
   claim?: string | null;
+  output?: string | null;
+  overlay?: string | null;
+}
+
+export interface HarnessEnvironmentSuggestedEval {
+  name?: string | null;
+  description?: string | null;
+  source?: string | null; // one of: system, custom
+  tags?: Array<string | null> | null;
+  required_keys?: Array<string | null> | null;
+  agent_type?: string | null; // one of: voice, chat
+  modality?: string | null; // one of: voice, text, any
+  credits_per_run?: number | null;
+  charges_judge_tokens?: boolean | null;
+  inputs?: Array<HarnessEnvironmentEvalInput | null> | null;
+  required?: boolean | null;
+  pass_threshold?: number | null;
+}
+
+export interface HarnessEnvironmentTableField {
+  name?: string | null;
+  type?: string | null;
+}
+
+export interface HarnessEnvironmentTags {
+  tags?: Array<string | null> | null;
+}
+
+export interface HarnessEnvironmentToolCertification {
+  tool?: string | null;
+  availability?: string | null; // one of: certified, runtime_only, rejected
+  probe_mode?: string | null; // one of: read_only, disposable_world, provider_sandbox, runtime_only
+  reason?: string | null;
+}
+
+export interface HarnessEnvironmentToolStatus {
+  tool?: string | null;
+  status?: string | null; // one of: simulated, in_process, unsupported, unknown
+  status_label?: string | null;
+  status_reason?: string | null;
+  reset_between_trials?: boolean | null;
+  runs_at?: string | null;
+  writes?: boolean | null;
+  description?: string | null;
+  arguments?: Array<HarnessToolArgument | null> | null;
+  returns?: Array<HarnessToolReturn | null> | null;
+  requires?: Array<string | null> | null;
+  refuses?: string | null;
+  effect?: string | null; // one of: read, write, unknown
+  effects?: string | null;
+  tables?: HarnessToolTables | null;
+}
+
+export interface HarnessEnvironmentWorker {
+  id?: string | null;
+  name?: string | null;
+  display_name?: string | null;
+  tools?: Array<string | null> | null;
+  allowed_tools?: Array<string | null> | null;
+  tools_shown?: Array<string | null> | null;
+  binding?: string | null; // one of: separate, shared, not_declared
+  enforcement?: string | null; // one of: held_at_world, not_enforced, bypassed, unknown
+  enforcement_label?: string | null;
+  address_env?: string | null;
+  process?: string | null;
 }
 
 export interface HarnessEnvironmentWorld {
   runtime?: unknown | null;
   personas?: Array<HarnessEnvironmentPersona | null> | null;
   stores?: Array<HarnessEnvironmentStore | null> | null;
+  tables?: Array<HarnessEnvironmentWorldTable | null> | null;
+  total_rows?: number | null;
+}
+
+export interface HarnessEnvironmentWorldTable {
+  name?: string | null;
+  rows?: number | null;
+  note?: string | null;
+  fields?: Array<HarnessEnvironmentTableField | null> | null;
+}
+
+export interface HarnessFaultBounds {
+  on_call?: HarnessFaultFloor | null;
+  delay_seconds?: HarnessFaultRange | null;
+  status?: HarnessFaultRange | null;
+  message?: HarnessFaultLength | null;
+}
+
+export interface HarnessFaultDefaults {
+  on_call?: number | null;
+  delay_seconds?: number | null;
+  status?: number | null;
+}
+
+export interface HarnessFaultFloor {
+  min?: number | null;
+}
+
+export interface HarnessFaultLength {
+  max_length?: number | null;
+}
+
+export interface HarnessFaultMode {
+  mode?: string | null; // one of: timeout_before_commit, timeout_after_commit, unavailable, error, approval_required
+  hint?: string | null;
+  approval_options?: Array<HarnessApprovalOption | null> | null;
+  label?: string | null;
+  fields?: Array<string | null> | null;
+}
+
+export interface HarnessFaultRange {
+  min?: number | null;
+  max?: number | null;
+}
+
+export interface HarnessKeptAsWrittenScenario {
+  key?: string | null;
+  warning?: string | null;
+  warning_text?: string | null;
+}
+
+export interface HarnessLockPreview {
+  environment_version_id?: string | null;
+  suite_version_id?: string | null;
+  proved?: boolean | null;
+  can_lock?: boolean | null;
+  refusal?: HarnessRefusal | null;
+  train?: number | null;
+  test?: number | null;
+  test_target?: number | null;
+  ready_release?: HarnessReadyRelease | null;
+  comparable_with_ready?: boolean | null;
+}
+
+export interface HarnessLockedVersion {
+  id?: string | null;
+  label?: string | null;
+  environment_version_id?: string | null;
+  environment_label?: string | null;
+  suite_version_id?: string | null;
+  suite_label?: string | null;
+  locked_at?: string | null;
+  locked_by?: HarnessVersionPerson | null;
+  unlocked_at?: string | null;
+  unlocked_by?: HarnessVersionPerson | null;
+  train?: number | null;
+  test?: number | null;
+  ready_release?: HarnessReadyRelease | null;
+  comparable_with_ready?: boolean | null;
 }
 
 export interface HarnessNegativeControl {
@@ -2900,6 +4453,7 @@ export interface HarnessNudge {
   target?: string | null; // one of: environment, suite
   state?: string | null; // one of: pending, answered_no, queued, running, applied, no_change, replaced, failed
   facts?: HarnessNudgeFacts | null;
+  missing_values?: Array<string | null> | null;
   trigger_agent_version?: RunVersionLabel | null;
   base_agent_version?: RunVersionLabel | null;
   base_environment_version?: RunVersionLabel | null;
@@ -3003,6 +4557,9 @@ export interface HarnessPreflightResponse {
   effective_parallelism?: number | null;
   resource_profile?: unknown | null;
   snapshot?: unknown | null;
+  rejected?: Array<string | null> | null;
+  credential_files?: Array<string | null> | null;
+  agent_definition_id?: string | null;
 }
 
 export interface HarnessProofControl {
@@ -3020,6 +4577,23 @@ export interface HarnessProofLeak {
   excerpt?: string | null;
 }
 
+export interface HarnessReadinessFixReason {
+  code?: string | null;
+  message?: string | null;
+}
+
+export interface HarnessReadyRelease {
+  id?: string | null;
+  name?: string | null;
+  train?: number | null;
+  test?: number | null;
+}
+
+export interface HarnessRefusal {
+  code?: string | null;
+  message?: string | null;
+}
+
 export interface HarnessReleaseCheckResults {
   starts?: string | null; // one of: passed, failed, pending
   resets?: string | null; // one of: passed, failed, pending
@@ -3031,6 +4605,13 @@ export interface HarnessReleaseCheckResults {
 export interface HarnessReleaseChecks {
   status?: string | null; // one of: ready, checks_pending, failed
   checks?: HarnessReleaseCheckResults | null;
+}
+
+export interface HarnessReleaseContainerImage {
+  image_ref?: string | null;
+  resolved_image_digest?: string | null;
+  runtime?: string | null;
+  inspected_at?: string | null;
 }
 
 export interface HarnessReviewChange {
@@ -3052,6 +4633,7 @@ export interface HarnessReviewChange {
   graded?: boolean | null;
   revalidate?: Array<string | null> | null;
   rows?: Array<unknown | null> | null;
+  source_changes?: Array<HarnessReviewSourceChange | null> | null;
 }
 
 export interface HarnessReviewCounts {
@@ -3067,6 +4649,32 @@ export interface HarnessReviewDraft {
   parent_id?: string | null;
 }
 
+export interface HarnessReviewSourceChange {
+  source_id?: string | null;
+  action?: string | null; // one of: added, removed
+  filename?: string | null;
+  role?: string | null;
+  rows?: number | null;
+  rules?: Array<string | null> | null;
+}
+
+export interface HarnessRowsUnavailable {
+  code?: string | null; // one of: no_seed_rows, files_unreadable
+  reason?: string | null;
+}
+
+export interface HarnessRunCostEstimate {
+  available?: boolean | null;
+  reason?: string | null; // one of: no_history, no_price, billing_off
+  low?: number | null;
+  high?: number | null;
+  per_call_low?: number | null;
+  per_call_high?: number | null;
+  basis_runs?: number | null;
+  assumptions?: Array<string | null> | null;
+  max_allowed?: number | null;
+}
+
 export interface HarnessRunCreateResponse {
   environment_id?: string | null;
   job_id?: string | null;
@@ -3078,6 +4686,7 @@ export interface HarnessRunCreateResponse {
   total_calls?: number | null;
   state?: string | null;
   stage?: string | null;
+  max_credits?: number | null;
   versions?: HarnessRunPinnedVersions | null;
   warnings?: Array<HarnessRunWarning | null> | null;
   selection?: HarnessRunReadinessSelection | null;
@@ -3097,6 +4706,8 @@ export interface HarnessRunPinnedVersions {
   agent?: RunVersionLabel | null;
   environment?: RunVersionLabel | null;
   suite?: RunVersionLabel | null;
+  split?: string | null; // one of: train, test
+  locked_version?: RunLockedVersionLabel | null;
 }
 
 export interface HarnessRunPlan {
@@ -3105,8 +4716,13 @@ export interface HarnessRunPlan {
   bundle_cached?: boolean | null;
   blocked_tools?: Array<HarnessBlockedTool | null> | null;
   runnable?: boolean | null;
-  blocked_code?: string | null; // one of: production_only
+  blocked_code?: string | null; // one of: production_only, all_cases_blocked
   held_back?: number | null;
+  scenario_keys?: Array<string | null> | null;
+  trials?: number | null;
+  calls?: number | null;
+  max_executions?: number | null;
+  cost?: HarnessRunCostEstimate | null;
 }
 
 export interface HarnessRunReadinessSelection {
@@ -3121,6 +4737,24 @@ export interface HarnessRunReadinessSelection {
 }
 
 export interface HarnessRunSummary {
+  graded_passed?: number | null;
+  graded_measured?: number | null;
+  graded_pass_rate?: number | null;
+  trials_passed?: number | null;
+  trials_evaluated?: number | null;
+  trials_inconclusive?: number | null;
+  trials_excluded_not_comparable?: number | null;
+  trial_pass_rate?: number | null;
+  scenarios_passed?: number | null;
+  scenarios_flaky?: number | null;
+  scenarios_failed?: number | null;
+  scenarios_running?: number | null;
+  scenarios_not_scored?: number | null;
+  scenario_pass_rate?: number | null;
+  previous_run_id?: string | null;
+  delta_scenario_pass_rate?: number | null;
+  delta_trial_pass_rate?: number | null;
+  delta_flaky?: number | null;
   kind?: string | null; // one of: environment, simulate
   test_execution_id?: string | null;
   run_test_id?: string | null;
@@ -3129,9 +4763,17 @@ export interface HarnessRunSummary {
   status?: string | null;
   environment?: RunEnvironmentRef | null;
   agent_version?: AgentVersionRef | null;
+  environment_version?: EnvironmentVersionRef | null;
+  partial?: boolean | null;
   outcome_passed?: number | null;
   outcome_failed?: number | null;
+  outcome_errored?: number | null;
   outcome_skipped?: number | null;
+  outcome_cancelled?: number | null;
+  outcome_no_score?: number | null;
+  outcome_status?: string | null; // one of: running, cancelled, passed, failed, no_score
+  pass_rate?: number | null;
+  scored?: number | null;
   started_at?: string | null;
   completed_at?: string | null;
 }
@@ -3141,6 +4783,18 @@ export interface HarnessRunWarning {
   message?: string | null;
   piece?: string | null; // one of: agent, environment, suite
   scenario_keys?: Array<string | null> | null;
+}
+
+export interface HarnessScenarioEvidenceOrigin {
+  source_kind?: string | null;
+  import_id?: string | null;
+  issue_cluster_id?: string | null;
+  issue_project_id?: string | null;
+  issue_title?: string | null;
+  run_id?: string | null;
+  run_number?: number | null;
+  parent_scenario_key?: string | null;
+  source_ids?: Array<string | null> | null;
 }
 
 export interface HarnessScenarioLifecycle {
@@ -3207,6 +4861,16 @@ export interface HarnessScenarioRunningValidation {
   message?: string | null;
 }
 
+export interface HarnessScenarioTagsChangeResult {
+  scenarios?: Array<HarnessScenarioTagsResult | null> | null;
+  tags?: Array<string | null> | null;
+}
+
+export interface HarnessScenarioTagsResult {
+  scenario_key?: string | null;
+  tags?: Array<string | null> | null;
+}
+
 export interface HarnessScenarioValidateResponse {
   state?: string | null; // one of: validating, ready, unavailable
   job_id?: string | null;
@@ -3226,10 +4890,19 @@ export interface HarnessScenarioValidationStatus {
   total?: number | null;
 }
 
+export interface HarnessSecretCompareResponse {
+}
+
 export interface HarnessSecretFileUploadResponse {
   environment_name?: string | null;
   secret_ref?: SecretReference | null;
   size?: number | null;
+}
+
+export interface HarnessSeededRowChoice {
+  key?: string | null;
+  summary?: string | null;
+  note?: string | null;
 }
 
 export interface HarnessSourceChange {
@@ -3265,11 +4938,73 @@ export interface HarnessSourceView {
   problem?: string | null;
 }
 
+export interface HarnessStartingRecord {
+  path?: Array<string | null> | null;
+  label?: string | null;
+  table?: string | null;
+  key_field?: string | null;
+  key?: string | null;
+  status?: string | null; // one of: seeded, missing
+  summary?: string | null;
+  fields?: unknown | null;
+  note?: string | null;
+  choices?: Array<HarnessSeededRowChoice | null> | null;
+}
+
+export interface HarnessStartingRecordRework {
+  id?: string | null;
+  state?: string | null; // one of: pending, waiting, proven, refused
+  table?: string | null;
+  key_field?: string | null;
+  key?: string | null;
+  reason?: string | null;
+  requested_at?: string | null;
+  confirm_message_id?: string | null;
+  builder_reply?: string | null;
+  reply_message_id?: string | null;
+}
+
+export interface HarnessStartingRecords {
+  scenario_key?: string | null;
+  origin?: string | null;
+  records?: Array<HarnessStartingRecord | null> | null;
+  setup_note?: string | null;
+  rows_unavailable?: HarnessRowsUnavailable | null;
+  rework?: HarnessStartingRecordRework | null;
+  can_rework?: boolean | null;
+  rework_blocked_reason?: string | null;
+}
+
 export interface HarnessSuiteMember {
   scenario_key?: string | null;
   number?: number | null;
   name?: string | null;
   use_case?: string | null;
+  issue_cluster_id?: string | null;
+  issue_project_id?: string | null;
+  evidence_origin?: HarnessScenarioEvidenceOrigin | null;
+}
+
+export interface HarnessToolArgument {
+  name?: string | null;
+  type?: string | null;
+  unit?: string | null;
+  values?: Array<unknown | null> | null;
+  required?: boolean | null;
+  min?: number | null;
+  max?: number | null;
+}
+
+export interface HarnessToolReturn {
+  name?: string | null;
+  kind?: string | null;
+}
+
+export interface HarnessToolTables {
+  recorded?: boolean | null;
+  read?: Array<string | null> | null;
+  changed?: Array<string | null> | null;
+  label?: string | null;
 }
 
 export interface HarnessValidationError {
@@ -3287,6 +5022,9 @@ export interface HarnessVersion {
   created_at?: string | null;
   created_by?: HarnessVersionPerson | null;
   origin?: string | null;
+  source_kind?: string | null; // one of: bundle, platform
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary?: string | null;
   hash?: string | null;
   parent_id?: string | null;
@@ -3325,12 +5063,38 @@ export interface HarnessVersions {
   agent?: Array<HarnessVersion | null> | null;
   environment?: Array<HarnessVersion | null> | null;
   suite?: Array<HarnessVersion | null> | null;
+  locked_versions?: Array<HarnessLockedVersion | null> | null;
+  benchmark_release?: unknown | null;
+  upstream_update?: unknown | null;
 }
 
 export interface HarnessWorldAction {
   action?: string | null;
   tool?: string | null;
   description?: string | null;
+}
+
+export interface IntegrationConnectionList {
+  id?: string | null;
+  platform?: string | null; // one of: langfuse, datadog, posthog, pagerduty, mixpanel, cloud_storage, message_queue, linear, slack, github
+  display_name?: string | null;
+  host_url?: string | null;
+  status?: string | null; // one of: active, paused, error, syncing, backfilling
+  status_message?: string | null;
+  external_project_name?: string | null;
+  last_synced_at?: string | null;
+  total_traces_synced?: number | null;
+  total_spans_synced?: number | null;
+  total_scores_synced?: number | null;
+  backfill_completed?: boolean | null;
+  backfill_progress?: unknown | null;
+  sync_interval_seconds?: number | null;
+  created_at?: string | null;
+}
+
+export interface IntegrationConnectionListResult {
+  metadata?: PaginationMetadata | null;
+  connections?: Array<IntegrationConnectionList | null> | null;
 }
 
 export interface KeyMoment {
@@ -3433,6 +5197,11 @@ export interface LegacyKnowledgeBaseTableRow {
   created_by?: string | null;
 }
 
+export interface LinkedAgentRef {
+  id?: string | null;
+  name?: string | null;
+}
+
 export interface LoadAgent {
   key?: Array<string | null> | null;
   name?: string | null;
@@ -3457,21 +5226,84 @@ export interface LocalFileDatasetCreateStartedResult {
   estimated_columns?: number | null;
 }
 
-export interface ModelHubPaginatedResponse {
-  count?: number | null;
-  next?: string | null;
-  previous?: string | null;
-  results?: Array<unknown | null> | null;
+export interface MetricObservationCondition {
+  operator?: string | null; // one of: eq, ne, lt, lte, gt, gte
+  value?: unknown | null;
+}
+
+export interface MetricStats {
+  average?: number | null;
+  p50?: number | null;
+  p75?: number | null;
+  p90?: number | null;
+  p95?: number | null;
+  p99?: number | null;
+  measured?: number | null;
+  total?: number | null;
+}
+
+export interface ModalityBreakdown {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  modality?: string | null;
 }
 
 export interface ModelHubSuccessMessageResult {
   success?: string | null;
 }
 
+export interface ModelListEntry {
+  model_name?: string | null;
+  label?: string | null;
+  author?: string | null;
+  version?: string | null;
+  question_types?: Array<string | null> | null;
+  min_choices?: number | null;
+  max_choices?: number | null;
+  max_state_bytes?: number | null;
+  notice?: string | null;
+  unavailable_reason?: string | null;
+  connections?: Array<DecisionConnection | null> | null;
+  type?: string | null;
+  providers?: string | null;
+  is_available?: boolean | null;
+  logo_url?: string | null;
+  best_for?: unknown | null;
+  use_case?: unknown | null;
+  cutoff?: unknown | null;
+  rate_limits?: unknown | null;
+  latency?: unknown | null;
+  pricing?: unknown | null;
+}
+
+export interface ModelListResponse {
+  count?: number | null;
+  next?: string | null;
+  previous?: string | null;
+  results?: Array<ModelListEntry | null> | null;
+}
+
 export interface ObservationSpanDetailResult {
   observation_span?: unknown | null;
   evals_metrics?: unknown | null;
   enrichment?: unknown | null;
+}
+
+export interface ObserveProjectDetailRef {
+  id?: string | null;
+  name?: string | null;
+  has_traces?: boolean | null;
+}
+
+export interface ObserveProjectRef {
+  id?: string | null;
+  name?: string | null;
 }
 
 export interface OptimizationsCreateResult {
@@ -3495,11 +5327,30 @@ export interface Organization {
   require_2fa_enforced_at?: string | null;
 }
 
+export interface OutcomeCounts {
+  queued?: number | null;
+  in_progress?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  error?: number | null;
+  cancelled?: number | null;
+  inconclusive?: number | null;
+  no_score?: number | null;
+}
+
 export interface OverviewResponse {
   events_over_time?: Array<EventsOverTimePoint | null> | null;
   pattern_summary?: PatternSummary | null;
   representative_traces?: Array<RepresentativeTrace | null> | null;
   representative_total?: number | null;
+}
+
+export interface PaginationMetadata {
+  total_count?: number | null;
+  current_page?: number | null;
+  page_size?: number | null;
+  total_pages?: number | null;
+  next_page?: number | null;
 }
 
 export interface PatternInsight {
@@ -3569,6 +5420,13 @@ export interface Persona {
   verbosity?: string | null; // one of: brief, balanced, detailed
 }
 
+export interface PersonaDetails {
+  name?: string | null;
+  voice?: string | null;
+  age?: string | null;
+  traits?: Array<string | null> | null;
+}
+
 export interface ProjectDetailResult {
   id?: string | null;
   model_type?: string | null; // one of: Numeric, ScoreCategorical, Ranking, BinaryClassification, Regression, ObjectDetection, Segmentation, GenerativeLLM, GenerativeImage, GenerativeVideo, TTS, STT, MultiModal
@@ -3582,8 +5440,11 @@ export interface ProjectDetailResult {
   config?: unknown | null;
   source?: string | null; // one of: demo, prototype, simulator
   session_config?: unknown | null;
+  sampling_contact_attribute?: string | null;
   tags?: unknown | null;
   sampling_rate?: number | null;
+  linked_agent?: LinkedAgentRef | null;
+  has_traces?: boolean | null;
 }
 
 export interface PromptHistoryExecution {
@@ -3651,6 +5512,18 @@ export interface PromptsRunResult {
   variable_names?: unknown | null;
   evaluation_configs?: Array<unknown | null> | null;
   placeholders?: unknown | null;
+}
+
+export interface ProviderBreakdown {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  provider?: string | null;
 }
 
 export interface QueueAddItemsResult {
@@ -3885,6 +5758,77 @@ export interface RcaTrailStep {
   confidence?: string | null;
 }
 
+export interface Reliability {
+  trials?: number | null;
+  scenarios?: number | null;
+  consistent_pass?: number | null;
+  scenarios_failed?: number | null;
+  scenarios_running?: number | null;
+  not_scored?: number | null;
+  scenario_pass_rate?: number | null;
+  passed_at_least_once?: number | null;
+  repeated?: number | null;
+  flaky?: number | null;
+  flip_rate?: number | null;
+  k?: number | null;
+  inconclusive?: number | null;
+  pass_hat_1?: number | null;
+  pass_hat_k?: number | null;
+  pass_hat_k_scenarios?: number | null;
+  pass_hat_k_passed?: number | null;
+  pass_hat_k_excluded?: number | null;
+  excluded_not_comparable?: number | null;
+  trials_passed?: number | null;
+  trials_evaluated?: number | null;
+  pass_rate_interval?: ReliabilityInterval | null;
+  rows?: Array<ReliabilityRow | null> | null;
+}
+
+export interface ReliabilityFailureCheck {
+  name?: string | null;
+  kind?: string | null; // one of: sub_goal, evaluation
+  reason?: string | null;
+}
+
+export interface ReliabilityFailureContext {
+  failed_checks?: Array<ReliabilityFailureCheck | null> | null;
+  primary_failure_name?: string | null;
+  primary_failure_reason?: string | null;
+  quote?: string | null;
+  quote_role?: string | null;
+  quote_turn?: number | null;
+  sample_call_id?: string | null;
+}
+
+export interface ReliabilityInterval {
+  low?: number | null;
+  high?: number | null;
+  effective_n?: number | null;
+  scenarios?: number | null;
+  evaluated?: number | null;
+}
+
+export interface ReliabilityRow {
+  queued?: number | null;
+  in_progress?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  error?: number | null;
+  cancelled?: number | null;
+  inconclusive?: number | null;
+  no_score?: number | null;
+  scenario?: string | null;
+  scenario_key?: string | null;
+  runs?: number | null;
+  evaluated?: number | null;
+  pass_rate?: number | null;
+  verdict?: string | null; // one of: passed, flaky, failed, running, not_scored
+  trials?: Array<SimulateRunV3Trial | null> | null;
+  failure_context?: ReliabilityFailureContext | null;
+  already_added?: boolean | null;
+  already_drafted?: boolean | null;
+}
+
 export interface RepresentativeTrace {
   id?: string | null;
   status?: string | null;
@@ -3909,9 +5853,561 @@ export interface RerunCallsResponse {
   dispatch_error?: string | null;
 }
 
+export interface Risk {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  scenario?: string | null;
+  scenario_key?: string | null;
+}
+
+export interface RlEpisode {
+  episode_id?: string | null;
+  task_spec?: string | null;
+  trial_index?: number | null;
+  attempt_number?: number | null;
+  attempt_id?: string | null;
+  finished?: boolean | null;
+  reward?: number | null;
+  grading?: RlEpisodeGrading | null;
+  transcript?: Array<RlTranscriptLine | null> | null;
+  policy_calls?: number | null;
+}
+
+export interface RlEpisodeGrading {
+  graded?: boolean | null;
+  status?: string | null;
+  code?: string | null;
+  detail?: string | null;
+  reward_definition?: string | null;
+  provenance?: RlProvenance | null;
+  observations?: RlObservations | null;
+}
+
+export interface RlEvaluation {
+  evaluation_id?: string | null;
+  env_name?: string | null;
+  checkpoint_id?: string | null;
+  mode?: string | null;
+  split?: string | null;
+  state?: string | null;
+  stop_reason?: string | null;
+  trials_per_task?: number | null;
+  test_tasks?: number | null;
+  total?: number | null;
+  graded?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  ungraded?: number | null;
+  running?: number | null;
+  waiting?: number | null;
+  ungraded_by?: unknown | null;
+  pass_rate?: number | null;
+  pass_rate_wilson_95?: Array<number | null> | null;
+  coverage_too_low?: boolean | null;
+  limited_validation?: boolean | null;
+  test_exposures?: number | null;
+  reward_definition?: string | null;
+  provenance?: RlEvaluationProvenance | null;
+  created_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface RlEvaluationProvenance {
+  environment?: RlReleaseRef | null;
+  suite?: RlReleaseRef | null;
+}
+
+export interface RlObservations {
+  sub_goals?: unknown | null;
+}
+
+export interface RlPolicyView {
+  base_url?: string | null;
+  model?: string | null;
+}
+
+export interface RlProvenance {
+  environment?: RlReleaseRef | null;
+  suite?: RlReleaseRef | null;
+  task?: string | null;
+  split?: string | null;
+}
+
+export interface RlReleaseRef {
+  name?: string | null;
+  digest?: string | null;
+}
+
+export interface RlRun {
+  run_id?: string | null;
+  env_name?: string | null;
+  split?: string | null;
+  task_specs?: Array<string | null> | null;
+  trials?: number | null;
+  parallelism?: number | null;
+  episodes?: number | null;
+  policy?: RlPolicyView | null;
+  state?: string | null;
+  cancel_reason?: string | null;
+  error?: RlRunError | null;
+}
+
+export interface RlRunEpisodes {
+  run_id?: string | null;
+  env_name?: string | null;
+  split?: string | null;
+  task_specs?: Array<string | null> | null;
+  trials?: number | null;
+  parallelism?: number | null;
+  episodes?: Array<RlEpisode | null> | null;
+  policy?: RlPolicyView | null;
+  state?: string | null;
+  cancel_reason?: string | null;
+  error?: RlRunError | null;
+  total?: number | null;
+  has_more?: boolean | null;
+  next_offset?: number | null;
+}
+
+export interface RlRunError {
+  code?: string | null;
+  message?: string | null;
+}
+
+export interface RlTranscriptLine {
+  role?: string | null;
+  content?: string | null;
+  kind?: string | null;
+  tool_calls?: Array<unknown | null> | null;
+}
+
+export interface RouteCell {
+  state?: string | null; // one of: step, failed, refused, no_answer, cut_off, repeated, absent
+  step?: number | null;
+  steps?: Array<number | null> | null;
+  count?: number | null;
+  states?: Array<string | null> | null;
+  inputs?: Array<string | null> | null;
+}
+
+export interface RouteColumn {
+  key?: string | null;
+  kind?: string | null; // one of: handoff, tool_call, said, reply
+  from_kind?: string | null; // one of: worker, coordinator, unknown, caller
+  from_id?: string | null;
+  from_name?: string | null;
+  to_kind?: string | null; // one of: worker, coordinator, unknown, caller
+  to_id?: string | null;
+  to_name?: string | null;
+  tool?: string | null;
+}
+
+export interface RouteComparison {
+  trials?: Array<number | null> | null;
+  rows?: Array<RouteComparisonRow | null> | null;
+}
+
+export interface RouteComparisonRow {
+  column?: number | null;
+  same?: boolean | null;
+  differs?: string | null; // one of: end, input
+}
+
+export interface RouteSplit {
+  column?: number | null;
+  key?: string | null;
+  groups?: Array<RouteSplitGroup | null> | null;
+}
+
+export interface RouteSplitGroup {
+  state?: string | null; // one of: step, failed, refused, no_answer, cut_off, repeated, absent
+  count?: number | null;
+  states?: Array<string | null> | null;
+  trials?: Array<number | null> | null;
+}
+
+export interface RouteTrial {
+  number?: number | null;
+  call_execution_id?: string | null;
+  result?: string | null;
+  route?: string | null; // one of: recorded, no_hand_off, partial, pending, not_finished, unreadable, no_evidence
+  cells?: Array<RouteCell | null> | null;
+}
+
+export interface RunAnalyticsV3Response {
+  dashboard?: RunDashboardV3 | null;
+  execution?: AnalyticsExecution | null;
+  summary?: AnalyticsSummary | null;
+  scenario_risk?: Array<Risk | null> | null;
+  reliability?: Reliability | null;
+  turn_distribution?: Array<TurnDistribution | null> | null;
+  evaluations?: Array<EvaluationSummary | null> | null;
+  failure_breakdown?: Array<FailureBreakdown | null> | null;
+  distributions?: Distributions | null;
+  cost_breakdown_cents?: CostComponents | null;
+  provider_breakdown?: Array<ProviderBreakdown | null> | null;
+  modality_breakdown?: Array<ModalityBreakdown | null> | null;
+  trends?: Array<Trend | null> | null;
+}
+
+export interface RunCostSummary {
+  credits?: number | null;
+  basis?: string | null; // one of: list_rate
+  state?: string | null; // one of: running, provisional, final
+  max_credits?: number | null;
+  limit_reached_at?: string | null;
+  stopped_by?: string | null; // one of: run_limit, org_limit
+  not_started?: number | null;
+  final_credits?: number | null;
+  cost_final_at?: string | null;
+  cost_adjusted_at?: string | null;
+  late_usage_credits?: number | null;
+  reason?: string | null; // one of: billing_off, pricing_unavailable
+}
+
+export interface RunDashboardAgreement {
+  compared?: number | null;
+  agreed?: number | null;
+  percent?: number | null;
+}
+
+export interface RunDashboardBreakdown {
+  key?: string | null;
+  label?: string | null;
+  total?: number | null;
+  segments?: Array<RunDashboardSegment | null> | null;
+  headline?: RunDashboardSegment | null;
+}
+
+export interface RunDashboardComparison {
+  available?: boolean | null;
+  previous_execution_id?: string | null;
+  shared_scenarios?: number | null;
+  newly_passing?: Array<string | null> | null;
+  newly_failing?: Array<string | null> | null;
+}
+
+export interface RunDashboardCsat {
+  bins?: Array<RunDashboardHistogramBin | null> | null;
+  measured?: number | null;
+  total?: number | null;
+  satisfied?: number | null;
+  satisfied_percent?: number | null;
+  agreement?: RunDashboardAgreement | null;
+}
+
+export interface RunDashboardDistribution {
+  key?: string | null;
+  average?: number | null;
+  measured?: number | null;
+  max?: number | null;
+  p50?: number | null;
+  p90?: number | null;
+  p99?: number | null;
+}
+
+export interface RunDashboardEvaluationSummary {
+  graders?: number | null;
+  passed?: number | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  errored_checks?: number | null;
+}
+
+export interface RunDashboardHealth {
+  show_banner?: boolean | null;
+  attempted?: number | null;
+  ran_cleanly?: number | null;
+  connected?: number | null;
+  errored?: number | null;
+  not_evaluated?: number | null;
+  eval_errors?: number | null;
+}
+
+export interface RunDashboardHistogramBin {
+  label?: string | null;
+  lower?: number | null;
+  upper?: number | null;
+  count?: number | null;
+  danger?: boolean | null;
+}
+
+export interface RunDashboardInterruptions {
+  total?: number | null;
+  measured?: number | null;
+  average?: number | null;
+}
+
+export interface RunDashboardMetric {
+  key?: string | null;
+  label?: string | null;
+  value?: number | null;
+  unit?: string | null; // one of: number, percent, ms, seconds, ratio, cents
+  measured?: number | null;
+  total?: number | null;
+  note?: string | null;
+  no_score?: boolean | null;
+}
+
+export interface RunDashboardPercentile {
+  percentile?: number | null;
+  value?: number | null;
+}
+
+export interface RunDashboardPipelineCost {
+  key?: string | null;
+  label?: string | null;
+  total_cents?: number | null;
+  share?: number | null;
+}
+
+export interface RunDashboardResponseTime {
+  bins?: Array<RunDashboardHistogramBin | null> | null;
+  measured?: number | null;
+  total?: number | null;
+  target_ms?: number | null;
+  p50?: number | null;
+  p95?: number | null;
+  at_or_above_target?: number | null;
+  at_or_above_target_percent?: number | null;
+}
+
+export interface RunDashboardRisk {
+  queued?: number | null;
+  in_progress?: number | null;
+  scenario?: string | null;
+  passed?: number | null;
+  failed?: number | null;
+  error?: number | null;
+  cancelled?: number | null;
+  inconclusive?: number | null;
+  no_score?: number | null;
+}
+
+export interface RunDashboardSegment {
+  label?: string | null;
+  count?: number | null;
+  share?: number | null;
+  statuses?: Array<string | null> | null;
+}
+
+export interface RunDashboardSeries {
+  label?: string | null;
+  started_at?: string | null;
+  calls?: number | null;
+  latency_ms?: number | null;
+  duration_ms?: number | null;
+  llm_cents?: number | null;
+  tts_cents?: number | null;
+  stt_cents?: number | null;
+  storage_cents?: number | null;
+}
+
+export interface RunDashboardSlo {
+  key?: string | null;
+  average?: number | null;
+  measured?: number | null;
+  max?: number | null;
+  p50?: number | null;
+  p90?: number | null;
+  p99?: number | null;
+  label?: string | null;
+}
+
+export interface RunDashboardTask {
+  rank?: number | null;
+  id?: string | null;
+  label?: string | null;
+  axis_label?: string | null;
+  value?: number | null;
+  modality?: string | null;
+  provider?: string | null;
+}
+
+export interface RunDashboardTool {
+  name?: string | null;
+  invocations?: number | null;
+  measured?: number | null;
+  failures?: number | null;
+  failure_rate?: number | null;
+  failure_label?: string | null;
+}
+
+export interface RunDashboardTools {
+  total_invocations?: number | null;
+  total_tools?: number | null;
+  volume?: Array<RunDashboardTool | null> | null;
+  failures?: Array<RunDashboardTool | null> | null;
+}
+
+export interface RunDashboardUnavailable {
+  key?: string | null;
+  reason?: string | null;
+}
+
+export interface RunDashboardV3 {
+  metrics?: Array<RunDashboardMetric | null> | null;
+  breakdowns?: Array<RunDashboardBreakdown | null> | null;
+  voice_slos?: Array<RunDashboardSlo | null> | null;
+  interruptions?: RunDashboardInterruptions | null;
+  series?: Array<RunDashboardSeries | null> | null;
+  series_limit?: number | null;
+  series_mode?: string | null; // one of: calls, time_buckets
+  agent_latency_percentiles?: Array<RunDashboardPercentile | null> | null;
+  latency_percentiles?: Array<RunDashboardPercentile | null> | null;
+  distributions?: Array<RunDashboardDistribution | null> | null;
+  csat?: RunDashboardCsat | null;
+  agent_response_time?: RunDashboardResponseTime | null;
+  pipeline_cost?: Array<RunDashboardPipelineCost | null> | null;
+  tools?: RunDashboardTools | null;
+  slowest_tasks?: Array<RunDashboardTask | null> | null;
+  most_expensive_tasks?: Array<RunDashboardTask | null> | null;
+  unavailable_features?: Array<RunDashboardUnavailable | null> | null;
+  evaluation_summary?: RunDashboardEvaluationSummary | null;
+  use_case_risk?: Array<RunDashboardRisk | null> | null;
+  run_health?: RunDashboardHealth | null;
+  comparison?: RunDashboardComparison | null;
+  goal_count?: number | null;
+}
+
 export interface RunEnvironmentRef {
   id?: string | null;
   name?: string | null;
+}
+
+export interface RunExecution {
+  id?: string | null;
+  run_test_id?: string | null;
+  name?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  ordinal?: number | null;
+  agent_version?: string | null;
+  environment_version?: RunVersionLabel | null;
+  suite_version?: RunVersionLabel | null;
+  pinned_agent_version?: RunVersionLabel | null;
+  agent_differs?: boolean | null;
+  capability_snapshot?: HarnessCapabilityReport | null;
+  readiness_selection?: HarnessRunReadinessSelection | null;
+  split?: string | null; // one of: train, test
+  locked_version?: RunLockedVersionLabel | null;
+  build_notice?: string | null;
+  stop?: RunStop | null;
+  selected_scenario_keys?: Array<string | null> | null;
+  trials?: number | null;
+  connected_calls?: number | null;
+  seed?: string | null;
+  agent_type?: string | null;
+  resume?: RunResume | null;
+  summary?: RunSummary | null;
+  fix_run?: RunFixRun | null;
+  must_pass_failed?: Array<string | null> | null;
+  regrade_available?: RunRegradeAvailable | null;
+  scenarios_total?: number | null;
+  scenarios_passed?: number | null;
+  scenarios_flaky?: number | null;
+  scenarios_failed?: number | null;
+  scenarios_running?: number | null;
+  scenarios_not_scored?: number | null;
+  scenario_pass_rate?: number | null;
+  cost?: RunCostSummary | null;
+}
+
+export interface RunFacets {
+  goal?: Array<FacetValue | null> | null;
+  sub_goal?: Array<FacetValue | null> | null;
+  actor?: Array<CallActorFacetValue | null> | null;
+  status?: Array<FacetValue | null> | null;
+  persona?: Array<FacetValue | null> | null;
+  age?: Array<FacetValue | null> | null;
+  attack?: Array<FacetValue | null> | null;
+  task?: Array<FacetValue | null> | null;
+}
+
+export interface RunFixRun {
+  id?: string | null;
+  label?: string | null;
+  source_execution_id?: string | null;
+}
+
+export interface RunGroup {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  key?: string | null;
+  label?: string | null;
+  result_ids?: Array<string | null> | null;
+  aggregates?: GroupAggregates | null;
+  scenario_keys?: Array<string | null> | null;
+  result_counts?: ScenarioResultCounts | null;
+  matched_result_counts?: ScenarioResultCounts | null;
+}
+
+export interface RunLockedVersionLabel {
+  id?: string | null;
+  label?: string | null;
+  locked?: boolean | null;
+}
+
+export interface RunRegradeAvailable {
+  changed_evals?: Array<RunRegradeEvalChange | null> | null;
+  tool_evaluation_added?: boolean | null;
+  regrade_call_count?: number | null;
+  scenario_count?: number | null;
+  estimated_credits?: number | null;
+}
+
+export interface RunRegradeEvalChange {
+  id?: string | null;
+  name?: string | null;
+}
+
+export interface RunResume {
+  resumable?: boolean | null;
+  finished?: number | null;
+  unfinished?: number | null;
+  history?: Array<RunResumeEntry | null> | null;
+}
+
+export interface RunResumeEntry {
+  at?: string | null;
+  by?: string | null;
+  calls?: number | null;
+}
+
+export interface RunStop {
+  status?: string | null; // one of: requested, confirmed, unconfirmed, cleanup_failed
+  kind?: string | null; // one of: sandbox, provider, endpoint
+  provider?: string | null;
+  requested_at?: string | null;
+  confirmed_at?: string | null;
+  confirmed_by?: string | null; // one of: sandbox_absent, provider_call_ended, cleanup_failed, provider_call_open, provider_unchecked, unchecked_no_key, unchecked_key_rejected, unchecked_no_target, unchecked_no_calls, unchecked_too_many_calls
+  reason?: string | null; // one of: no_key, key_rejected, no_target, no_calls, too_many_calls
+  check_window_minutes?: number | null;
+  cleanup_grace_minutes?: number | null;
+}
+
+export interface RunSummary {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
 }
 
 export interface RunTestExecutionResponse {
@@ -3922,6 +6418,7 @@ export interface RunTestExecutionResponse {
   total_scenarios?: number | null;
   total_calls?: number | null;
   scenario_ids?: Array<string | null> | null;
+  max_credits?: number | null;
 }
 
 export interface RunTestResponse {
@@ -3954,9 +6451,37 @@ export interface RunTestResponse {
   deleted_at?: string | null;
 }
 
+export interface RunTrace {
+  trace_id?: string | null;
+  name?: string | null;
+  start_time?: string | null;
+  status?: string | null;
+  latency_ms?: number | null;
+  call_execution_id?: string | null;
+}
+
+export interface RunTracesV3Response {
+  project_id?: string | null;
+  traces?: Array<RunTrace | null> | null;
+}
+
+export interface RunUnfinished {
+  count?: number | null;
+  total?: number | null;
+  reasons?: Array<RunUnfinishedReason | null> | null;
+  resumable?: boolean | null;
+}
+
+export interface RunUnfinishedReason {
+  reason?: string | null; // one of: stopped, timed_out, usage_limit, platform_error, could_not_start, not_started, other
+  count?: number | null;
+}
+
 export interface RunVersionLabel {
   id?: string | null;
   label?: string | null;
+  git_ref?: string | null;
+  commit_sha?: string | null;
 }
 
 export interface RuntimeUsageResult {
@@ -4039,6 +6564,50 @@ export interface SQLResult {
   retrieval_note?: string | null;
 }
 
+export interface SamplingAttribute {
+  source?: string | null; // one of: span, resource, metadata
+  key?: string | null;
+}
+
+export interface SamplingPolicy {
+  attribute_semantics?: string | null; // one of: overflow-v1
+  version?: number | null;
+  sampling_unit?: string | null; // one of: span, trace, session, user, attribute
+  unit_attribute?: SamplingAttribute | null;
+  missing_id?: string | null; // one of: exclude, row
+  mode?: string | null; // one of: closed, live
+  window?: SamplingWindow | null;
+  strata?: Array<SamplingRule | null> | null;
+  group_by?: Array<SamplingAttribute | null> | null;
+  default?: SamplingRule | null;
+  cell_quotas?: unknown | null;
+  coordination?: string | null; // one of: independent, project
+  panel?: string | null;
+  prn_start?: number | null;
+}
+
+export interface SamplingPredicate {
+  source?: string | null; // one of: span, resource, metadata
+  key?: string | null;
+  op?: string | null; // one of: in, not_in, exists, missing, gt, gte, lt, lte
+  values?: Array<unknown | null> | null;
+}
+
+export interface SamplingRule {
+  name?: string | null;
+  filters?: Array<SamplingPredicate | null> | null;
+  rate?: number | null;
+  target_n?: number | null;
+  min_n?: number | null;
+  max_n?: number | null;
+  rare_below?: number | null;
+}
+
+export interface SamplingWindow {
+  start?: string | null;
+  end?: string | null;
+}
+
 export interface ScenarioDetailResponse {
   id?: string | null;
   name?: string | null;
@@ -4097,6 +6666,14 @@ export interface ScenarioResponse {
   agent_type?: unknown | null;
 }
 
+export interface ScenarioResultCounts {
+  passed?: number | null;
+  flaky?: number | null;
+  failed?: number | null;
+  running?: number | null;
+  not_scored?: number | null;
+}
+
 export interface Score {
   id?: string | null;
   source_type?: string | null; // one of: dataset_row, trace, observation_span, prototype_run, call_execution, trace_session
@@ -4117,6 +6694,46 @@ export interface Score {
   queue_id?: unknown | null;
   created_at?: string | null;
   updated_at?: string | null;
+}
+
+export interface ScratchDesignEdit {
+  edit_id?: string | null;
+  op?: string | null; // one of: remove, edit
+  section?: string | null; // one of: records, tools, rules, people, use_cases
+  index?: number | null;
+  text?: string | null;
+  by?: string | null;
+  at?: string | null;
+}
+
+export interface ScratchDesignEdits {
+  environment_id?: string | null;
+  status?: string | null; // one of: awaiting_approval, approved, closed
+  accepted?: boolean | null;
+  question_id?: string | null;
+  proposal_digest?: string | null;
+  max_rule_chars?: number | null;
+  edits?: Array<ScratchDesignEdit | null> | null;
+  revision?: string | null;
+  approved_at?: string | null;
+  refused?: ScratchDesignRefusal | null;
+}
+
+export interface ScratchDesignImpact {
+  section?: string | null; // one of: records, tools
+  index?: number | null;
+  tools?: Array<DesignImpactTool | null> | null;
+  rules?: Array<ScratchDesignImpactRule | null> | null;
+}
+
+export interface ScratchDesignImpactRule {
+  index?: number | null;
+  text?: string | null;
+}
+
+export interface ScratchDesignRefusal {
+  code?: string | null;
+  message?: string | null;
 }
 
 export interface SecretReference {
@@ -4145,6 +6762,44 @@ export interface SimulateEvalConfigResponse {
   eval_type?: string | null;
   regradable?: boolean | null;
   editable?: boolean | null;
+}
+
+export interface SimulateRunV3CallsSummary {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  scoring?: SimulateRunV3ScoringCounts | null;
+}
+
+export interface SimulateRunV3EvaluationResult {
+  id?: string | null;
+  name?: string | null;
+  type?: string | null;
+  value?: unknown | null;
+  score?: number | null;
+  passed?: boolean | null;
+  reason?: string | null;
+  status?: string | null; // one of: pending, succeeded, failed, timed_out, skipped
+  required?: boolean | null;
+}
+
+export interface SimulateRunV3ScoringCounts {
+  not_applicable?: number | null;
+  pending?: number | null;
+  succeeded?: number | null;
+  failed?: number | null;
+  timed_out?: number | null;
+}
+
+export interface SimulateRunV3Trial {
+  trial_index?: number | null;
+  outcome?: string | null;
+  call_execution_id?: string | null;
 }
 
 export interface SkillsContextAccessCheck {
@@ -4420,6 +7075,28 @@ export interface SkillsHubRequested {
   version?: number | null;
 }
 
+export interface SkillsHubSkillAttachedAgent {
+  agent_id?: string | null;
+  agent_name?: string | null;
+  agent_version_id?: string | null;
+  agent_version_number?: number | null;
+  source?: string | null;
+  managed_by_environment?: boolean | null;
+  observe_project?: Record<string, unknown> | null;
+  selector?: SkillsHubSkillAttachedAgentSelector | null;
+  selector_kind?: string | null; // one of: label, version
+  label?: string | null;
+  resolved_version_id?: string | null;
+  resolved_version_number?: number | null;
+  display?: string | null;
+  attached_at?: string | null;
+}
+
+export interface SkillsHubSkillAttachedAgentSelector {
+  label?: string | null;
+  version_id?: string | null;
+}
+
 export interface SkillsHubSkillDetail {
   release_revision?: number | null;
   protected_label_names?: Array<string | null> | null;
@@ -4435,11 +7112,13 @@ export interface SkillsHubSkillDetail {
   created_at?: string | null;
   fetches_7d?: number | null;
   file_count?: number | null;
+  used_by?: number | null;
   source?: unknown | null;
   created_by?: Record<string, unknown> | null;
   latest?: Record<string, unknown> | null;
   drafts?: Array<SkillsHubDraftSummary | null> | null;
   permissions?: SkillsHubSkillPermissions | null;
+  agents?: Array<SkillsHubSkillAttachedAgent | null> | null;
 }
 
 export interface SkillsHubSkillPermissions {
@@ -4463,6 +7142,28 @@ export interface SkillsHubSkillSummary {
   created_at?: string | null;
   fetches_7d?: number | null;
   file_count?: number | null;
+  used_by?: number | null;
+}
+
+export interface SourceBranch {
+  name?: string | null;
+  is_default?: boolean | null;
+}
+
+export interface SourceBranchesResult {
+  branches?: Array<SourceBranch | null> | null;
+}
+
+export interface SourceRepositoriesResult {
+  repositories?: Array<SourceRepository | null> | null;
+  next_page?: number | null;
+}
+
+export interface SourceRepository {
+  id?: number | null;
+  full_name?: string | null;
+  default_branch?: string | null;
+  private?: boolean | null;
 }
 
 export interface SpanListColumnConfig {
@@ -4529,6 +7230,7 @@ export interface StoredAgent {
   gaps?: Array<string | null> | null;
   instrumentation?: string | null;
   setup_hash?: string | null;
+  extension?: StoredExtension | null;
 }
 
 export interface StoredAgentResponse {
@@ -4536,6 +7238,7 @@ export interface StoredAgentResponse {
   sdk_version?: string | null;
   stored_at?: string | null;
   setup_stale?: boolean | null;
+  origin?: string | null; // one of: build, reading
 }
 
 export interface StoredBehaviourUnit {
@@ -4546,6 +7249,18 @@ export interface StoredBehaviourUnit {
   transitions?: Array<string | null> | null;
 }
 
+export interface StoredExtension {
+  framework?: StoredFramework | null;
+  source?: StoredSourceEcho | null;
+  model_source?: StoredModelSource | null;
+}
+
+export interface StoredFramework {
+  name?: string | null;
+  version?: string | null;
+  label?: string | null;
+}
+
 export interface StoredModel {
   provider?: string | null;
   name?: string | null;
@@ -4553,10 +7268,20 @@ export interface StoredModel {
   max_tokens?: number | null;
 }
 
+export interface StoredModelSource {
+  setting?: string | null;
+  path?: string | null;
+  line?: number | null;
+}
+
 export interface StoredProviderRef {
   provider?: string | null;
   id?: string | null;
   version?: string | null;
+}
+
+export interface StoredSourceEcho {
+  subfolder?: string | null;
 }
 
 export interface StoredTelephony {
@@ -4582,6 +7307,18 @@ export interface StoredVoice {
   voice_id?: string | null;
   language?: string | null;
   speed?: number | null;
+}
+
+export interface SubGoalResult {
+  name?: string | null;
+  passed?: boolean | null;
+  result?: string | null; // one of: not_applicable, inconclusive, unmeasured
+  reason?: string | null;
+  evidence?: Array<string | null> | null;
+  subject?: string | null;
+  subject_kind?: string | null; // one of: task, worker
+  worker_id?: string | null;
+  display_name?: string | null;
 }
 
 export interface TestExecution {
@@ -4625,12 +7362,32 @@ export interface TestExecutionDebugAnalysisResponse {
   error_message?: string | null;
   report?: DebugAnalysisReport | null;
   findings?: Array<DebugAnalysisFinding | null> | null;
+  cost?: DebugAnalysisCost | null;
   summary?: DebugAnalysisSummary | null;
   goals?: Array<DebugAnalysisGoal | null> | null;
   one_offs?: Array<DebugAnalysisWay | null> | null;
+  scoring_warning?: DebugAnalysisScoringWarning | null;
 }
 
 export interface TestExecutionItemResponse {
+  graded_passed?: number | null;
+  graded_measured?: number | null;
+  graded_pass_rate?: number | null;
+  trials_passed?: number | null;
+  trials_evaluated?: number | null;
+  trials_inconclusive?: number | null;
+  trials_excluded_not_comparable?: number | null;
+  trial_pass_rate?: number | null;
+  scenarios_passed?: number | null;
+  scenarios_flaky?: number | null;
+  scenarios_failed?: number | null;
+  scenarios_running?: number | null;
+  scenarios_not_scored?: number | null;
+  scenario_pass_rate?: number | null;
+  previous_run_id?: string | null;
+  delta_scenario_pass_rate?: number | null;
+  delta_trial_pass_rate?: number | null;
+  delta_flaky?: number | null;
   id?: string | null;
   status?: string | null;
   scenarios?: string | null;
@@ -4659,17 +7416,41 @@ export interface TestExecutionItemResponse {
   completed_at?: string | null;
   outcome_passed?: number | null;
   outcome_failed?: number | null;
+  outcome_errored?: number | null;
   outcome_skipped?: number | null;
+  outcome_cancelled?: number | null;
+  outcome_no_score?: number | null;
+  outcome_status?: string | null; // one of: running, cancelled, passed, failed, no_score
+  pass_rate?: number | null;
+  scored?: number | null;
   environment_version?: RunVersionLabel | null;
   suite_version?: RunVersionLabel | null;
   pinned_agent_version?: RunVersionLabel | null;
   agent_differs?: boolean | null;
+  stop?: RunStop | null;
+  split?: string | null; // one of: train, test
+  locked_version?: RunLockedVersionLabel | null;
+  unfinished?: RunUnfinished | null;
+}
+
+export interface TotalMetricStats {
+  average?: number | null;
+  p50?: number | null;
+  p75?: number | null;
+  p90?: number | null;
+  p95?: number | null;
+  p99?: number | null;
+  measured?: number | null;
+  total?: number | null;
+  total_value?: number | null;
 }
 
 export interface TraceDetailResult {
   trace?: unknown | null;
   observation_spans?: Array<TraceDetailSpan | null> | null;
   summary?: unknown | null;
+  cost_coverage?: CostCoverage | null;
+  capture_coverage?: CaptureCoverage | null;
   graph?: unknown | null;
 }
 
@@ -4727,6 +7508,7 @@ export interface TraceObserveColumnConfig {
 }
 
 export interface TraceObserveListMetadata {
+  skill_links_exist?: boolean | null;
   total_rows?: number | null;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean | null;
@@ -4748,6 +7530,7 @@ export interface TraceObserveListMetadata {
 }
 
 export interface TraceObserveListResult {
+  trace_capture_coverage?: unknown | null;
   metadata?: TraceObserveListMetadata | null;
   table?: Array<unknown | null> | null;
   config?: Array<TraceObserveColumnConfig | null> | null;
@@ -4761,11 +7544,14 @@ export interface TracePreview {
 
 export interface TraceSessionDetailResult {
   session_metadata?: unknown | null;
+  cost_coverage?: CostCoverage | null;
+  capture_coverage?: CaptureCoverage | null;
   response?: Array<unknown | null> | null;
   next?: boolean | null;
 }
 
 export interface TraceSessionListMetadata {
+  skill_links_exist?: boolean | null;
   total_rows?: number | null;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean | null;
@@ -4788,6 +7574,7 @@ export interface TraceSessionListMetadata {
 }
 
 export interface TraceSessionListResult {
+  trace_capture_coverage?: unknown | null;
   metadata?: TraceSessionListMetadata | null;
   table?: Array<TraceSessionTableRow | null> | null;
   config?: Array<TraceObserveColumnConfig | null> | null;
@@ -4802,6 +7589,8 @@ export interface TraceSessionTableRow {
   created_at?: string | null;
   duration?: number | null;
   total_cost?: number | null;
+  cost_coverage?: CostCoverage | null;
+  capture_coverage?: CaptureCoverage | null;
   total_tokens?: number | null;
   total_traces_count?: number | null;
   first_message?: unknown | null;
@@ -4847,10 +7636,46 @@ export interface TracesTabResponse {
   total?: number | null;
 }
 
+export interface Trend {
+  total?: number | null;
+  outcomes?: OutcomeCounts | null;
+  measured?: number | null;
+  pass_rate?: number | null;
+  duration?: MetricStats | null;
+  latency?: MetricStats | null;
+  tokens?: TotalMetricStats | null;
+  cost_cents?: TotalMetricStats | null;
+  execution_id?: string | null;
+  started_at?: string | null;
+  excluded_not_comparable?: number | null;
+}
+
 export interface TrendPoint {
   timestamp?: string | null;
   value?: number | null;
   users?: number | null;
+}
+
+export interface TrialRoutesResponse {
+  scenario_key?: string | null;
+  tool_calls?: boolean | null;
+  trials?: Array<RouteTrial | null> | null;
+  columns?: Array<RouteColumn | null> | null;
+  split?: RouteSplit | null;
+  same_route?: boolean | null;
+  comparison?: RouteComparison | null;
+}
+
+export interface TurnDistribution {
+  queued?: number | null;
+  in_progress?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  error?: number | null;
+  cancelled?: number | null;
+  inconclusive?: number | null;
+  no_score?: number | null;
+  turn_count?: number | null;
 }
 
 export interface UsageOverviewDimension {
@@ -4913,7 +7738,7 @@ export interface UserAlertMonitorListItem {
   updated_at?: string | null;
   metric_type?: string | null;
   filters?: unknown | null;
-  status?: string | null; // one of: triggered, healthy
+  status?: string | null; // one of: triggered, healthy, needs_project
   no_of_alerts?: number | null;
   last_triggered?: string | null;
   is_mute?: boolean | null;
@@ -5028,6 +7853,7 @@ export interface WorkspaceManagementItem {
   display_name?: string | null;
   description?: string | null;
   is_default?: boolean | null;
+  allow_production_scenarios?: boolean | null;
   member_count?: number | null;
   created_at?: string | null;
   created_by?: string | null;
@@ -5051,9 +7877,11 @@ export interface _EvalTaskListRowResponse {
   project_name?: string | null;
   status?: string | null;
   run_type?: string | null;
+  row_type?: string | null;
   filters_applied?: unknown | null;
   created_at?: string | null;
   evals_applied?: Array<string | null> | null;
   sampling_rate?: number | null;
+  sampling_policy?: EvalTaskDetailsSamplingPolicy | null;
   last_run?: string | null;
 }

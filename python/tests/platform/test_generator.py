@@ -153,9 +153,15 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # The 111 tools of the v1.59.0 release, four of them SQL, plus the 26 tools of the product's
     # `epoch` group and the 13 of its `skills` group from the scoped product sources
     # (x-contract-sources.epoch and .skills), plus 33 simulation environment tools that product
-    # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183 in all. Product dev
-    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt, and
-    # 7efe746cd5d46009f33ec958f5f551d344b70fbb exposes the builder job, create_environment_build: 184.
+    # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183. Product dev
+    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
+    # The versioned agent and environment tools then retire 11 legacy simulation tools and
+    # name 21 operations the SDK already had: 193. Product 2a48ae5756 adds the 25 remaining
+    # versioned agent and environment tools: 218. Product e41b1a417a adds 25 more (environment
+    # and scratch design review, build retry, scenario tags, agent connect lookups and agent
+    # version code and compatibility reads): 243. Product c919f428c0 adds archive_agent and the
+    # three integration source reads (list_integration_connections, list_source_repositories,
+    # list_source_branches): 247. Plus 2 RL run tools: 249 in all.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -166,7 +172,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 184
+    assert len(names) == 249
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
@@ -285,6 +291,15 @@ def test_request_fixes_replace_what_the_contract_gets_wrong():
     assert "template_id" in {
         p.name for p in ops["prompts.history"].params if p.location == "query"
     }
+    # query `as`: a query `id` beside the path `id` keeps its wire name and contract schema
+    # under another argument name.
+    impact = {
+        p.name: p
+        for p in ops["simulation.environments.design_review.impact"].params
+        if p.location == "query"
+    }
+    assert impact["id"].arg_name == "item_id" and impact["id"].required
+    assert impact["id"].schema.get("maxLength") == 255
     # `as`: the wire field is `file`, the Python argument is `files`.
     upload = next(
         p for p in ops["file_knowledge_bases.create"].params if p.name == "file"
@@ -524,6 +539,32 @@ def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     assert pygen._return_annotation(ops["simulation.environments.run"], is_async=False)[0] == "models.HarnessRunCreateResponse"
     assert pygen._return_annotation(ops["simulation.executions.insights.start"], is_async=False)[0] == "models.TestExecutionDebugAnalysisResponse"
     assert ops["simulation.scenarios.create"].returns is None
+
+
+def test_a_declared_idempotency_header_stays_one_optional_argument():
+    contract = copy.deepcopy(CONTRACT)
+    header = {"name": "Idempotency-Key", "in": "header", "type": "string", "required": True}
+    for path in ("/simulate/api/harness-environments/{id}/run/", "/simulate/api/harness-jobs/"):
+        parameters = contract["paths"][path]["post"].setdefault("parameters", [])
+        parameters[:] = [p for p in parameters if p.get("in") != "header"] + [dict(header)]
+    ops = {o.id: o for o in generate.load(contract, CATALOG)}
+    selected = [ops["simulation.environments.run"], ops["simulation.jobs.create"]]
+    for op in selected:
+        assert not op.params_in("header"), op.id
+    python = pygen.emit_resources(selected)
+    typescript = tsgen.emit_resources(selected)
+    for name in ("run", "create"):
+        signature = re.search(rf"    def {name}\(self, [^\n]*", python).group(0)
+        assert signature.count("idempotency_key") == 1
+        assert "idempotency_key: str | None = None" in signature
+    assert "required=('Idempotency-Key',)" not in python
+    assert python.count("options = with_idempotency_key(options, idempotency_key)") == 4
+    assert "idempotency_key:" not in typescript and "idempotency_key?:" not in typescript
+    assert typescript.count("idempotencyKey?: string;") == 2
+    assert typescript.count("withIdempotencyKey(") == 2
+    catalog = _with("simulation.jobs.create", surfaces={"sdk": {}, "mcp": False})
+    without_flag = {o.id: o for o in generate.load(contract, catalog)}
+    assert [p.name for p in without_flag["simulation.jobs.create"].params_in("header")] == ["Idempotency-Key"]
 
 
 def test_persona_update_takes_lists_like_persona_create():

@@ -52,7 +52,7 @@ def mcp_input(schema: dict) -> dict:
 
 def scoped_entries() -> list[dict]:
     return [e for e in CATALOG["operations"] if mcp_name(e) in EPOCH_TOOLS | set(SQL_PROJECTIONS)
-            or e["operation"]["path"].startswith("/model-hub/skills/")]
+            or e["operation"]["path"].startswith(("/model-hub/skills/", "/simulate/api/rl/"))]
 
 
 def fingerprint(manifest: dict) -> None:
@@ -74,7 +74,7 @@ def product() -> dict:
         mapping = op.surfaces["mcp"]
         name = mapping["name"]
         placement = {loc: [p.name for p in op.params_in(loc)] for loc in ("path", "query", "body")}
-        required = sorted(p.name for p in op.params if p.required)
+        required = sorted({p.name for p in op.params if p.required} | set(mapping.get("required") or ()))
         if name in SQL_PROJECTIONS:
             path_names, query, body, sql_required = SQL_PROJECTIONS[name]
             assert {loc: sorted(names) for loc, names in placement.items()} == {

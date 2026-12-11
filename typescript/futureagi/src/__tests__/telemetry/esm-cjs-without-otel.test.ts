@@ -40,6 +40,6 @@ it("imports the packed root and telemetry subpath from ESM and CJS without OTel"
     const pkg = JSON.parse(readFileSync(join(directory, "node_modules/@future-agi/sdk/package.json"), "utf8")) as { bin: Record<string, string> };
     const doctor = execFileSync(process.execPath, [join(directory, "node_modules/@future-agi/sdk", pkg.bin["futureagi-telemetry"]), "doctor"], { cwd: directory, encoding: "utf8" });
     expect(doctor).toContain("Provider: none");
-    expect(doctor).toContain("first read of any file");
+    expect(doctor).toContain("first read of each file");
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }, 180000);

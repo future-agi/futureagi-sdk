@@ -10,6 +10,7 @@ import time
 import uuid
 import warnings
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
@@ -163,11 +164,12 @@ def operation_options(options: RequestOptions | None, headers: Mapping[str, Any]
 
 def with_idempotency_key(options: RequestOptions | None, key: str | None) -> RequestOptions:
     """The call's options with an `Idempotency-Key` header: the key given, else one already in the
-    headers, else a new one. Set once per call, so every retry of it sends the same key."""
+    headers, else the options' own idempotency_key, else a new one. Set once per call, so every retry
+    of it sends the same key (and never a second key beside the options' own)."""
     headers = dict((options.headers if options else None) or {})
     given = next((value for name, value in headers.items() if name.lower() == "idempotency-key"), None)
     headers = {name: value for name, value in headers.items() if name.lower() != "idempotency-key"}
-    headers["Idempotency-Key"] = key or given or str(uuid.uuid4())
+    headers["Idempotency-Key"] = key or given or (options.idempotency_key if options else None) or str(uuid.uuid4())
     return replace(options or RequestOptions(), headers=headers)
 
 
@@ -285,8 +287,11 @@ class Config:
     def headers(self, options: RequestOptions | None = None) -> dict[str, str]:
         self.validate_headers(self.default_headers)
         self.validate_headers(options.headers if options else None)
-        from fi import __version__
-        headers = {"User-Agent": f"futureagi-python/{__version__}"}
+        try:
+            sdk_version = version("futureagi")
+        except PackageNotFoundError:
+            sdk_version = "0.0.0"
+        headers = {"User-Agent": f"futureagi-python/{sdk_version}"}
         if isinstance(self.auth, ContextAuth):
             headers["Authorization"] = f"Context {self.auth.credential}"
         else:

@@ -89,7 +89,7 @@ export function withIdempotencyKey(options: RequestOptions | undefined, key: str
     if (name.toLowerCase() === "idempotency-key") given = value;
     else headers[name] = value;
   }
-  headers["Idempotency-Key"] = key || given || newKey();
+  headers["Idempotency-Key"] = key || given || options?.idempotencyKey || newKey();
   return { ...options, headers };
 }
 

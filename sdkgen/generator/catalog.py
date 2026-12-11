@@ -14,7 +14,7 @@ from typing import Any
 SURFACES = {"sdk", "mcp"}  # a CLI would be a third surface on the same catalog
 STABILITY = {"stable", "beta", "deprecated"}
 MCP_ACCESS = {"read", "write", "destructive"}
-MCP_KEYS = {"name", "group", "access", "open_world", "max_page_size", "stability"}
+MCP_KEYS = {"name", "group", "access", "open_world", "max_page_size", "required", "stability"}
 CONTRACT_FIXES = {"note", "untyped", "page_items", "returns", "optional_in_response", "body", "body_fields", "body_required", "query"}
 FIX_TYPES = {"string", "integer", "number", "boolean", "object", "array", "file", "json"}
 DECODE_MODES = {"json", "text", "auto", "bytes"}  # bytes: lossless ZIP/download response
@@ -267,7 +267,8 @@ def _apply_request_fix(op_id: str, fix: dict | None, params: list[Param]) -> lis
                                wrong serializer altogether (drf-yasg often shows the response
                                serializer as the request body)
     body_required: [name]      overrides which body fields are required
-    query: {name: type}        adds query parameters the contract leaves out
+    query: {name: type}        adds query parameters the contract leaves out; a query parameter
+                               the contract has may only be listed to rename its argument (`as`)
     A value may be {type: T, as: argument_name} when the wire name makes a poor argument.
 
     Each fix is checked against the contract: once the backend has fixed its contract, a fix
@@ -303,9 +304,16 @@ def _apply_request_fix(op_id: str, fix: dict | None, params: list[Param]) -> lis
         for p in body:
             p.required = p.name in fix["body_required"]
     for name, kind in fix.get("query", {}).items():
-        if any(p.location == "query" and p.name == name for p in params):
+        patched = _fix_field(op_id, name, kind, "query")
+        current = next((p for p in params if p.location == "query" and p.name == name), None)
+        if current is not None and patched.arg_name in (None, current.arg_name):
             raise CatalogError(f"{op_id}: contract_fix.query.{name} is stale: the contract has that query parameter")
-        params.append(_fix_field(op_id, name, kind, "query"))
+        if current is not None:
+            # Only the argument is renamed (e.g. a query `id` beside a path `id`); the contract's
+            # schema, required flag and description stay.
+            current.arg_name = patched.arg_name
+            continue
+        params.append(patched)
     return params
 
 
@@ -462,6 +470,9 @@ def _load_one(spec: dict, entry: dict, seen_mcp: set[str]) -> Op:
     fix = entry.get("contract_fix")
 
     params = _apply_request_fix(op_id, fix, _contract_params(op_id, spec, method, item, contract_op))
+    sdk_surface = entry["surfaces"].get("sdk") if isinstance(entry.get("surfaces"), dict) else None
+    if isinstance(sdk_surface, dict) and sdk_surface.get("idempotency_key"):
+        params = [p for p in params if not (p.location == "header" and p.name.lower() == "idempotency-key")]
     for header in (p for p in params if p.location == "header"):
         if any(p is not header and (p.arg_name or re.sub(r"\W", "_", p.name)) == header.arg_name for p in params):
             raise CatalogError(f"{op_id}: operation header argument collides with another parameter")
@@ -515,6 +526,9 @@ def _load_one(spec: dict, entry: dict, seen_mcp: set[str]) -> Op:
     for name in surfaces.get("mcp", {}).get("max_page_size", {}):
         if name not in input_names:
             raise CatalogError(f"{op_id}: mcp.max_page_size names {name!r}, which is not a query or body param")
+    for name in surfaces.get("mcp", {}).get("required", ()):
+        if name not in input_names:
+            raise CatalogError(f"{op_id}: mcp.required names {name!r}, which is not a query or body param")
     if "mcp" in surfaces:
         name = surfaces["mcp"].get("name", op_id.replace(".", "_"))
         if name in seen_mcp:
