@@ -299,7 +299,9 @@ openai = OpenAI(api_key="your_key")
 response = openai.chat.completions.create(model="gpt-4o", messages=compiled)
 ```
 
-**Fetching by name, fallbacks and caching:**
+**Fetching by name, fallbacks and caching (Python SDK):**
+
+This section describes `fi.prompt.Prompt.get_template_by_name` in the Python SDK (the `futureagi` package).
 
 `Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, it raises `TemplateNotFound`; it does not serve another version unless you ask for one:
 
@@ -320,14 +322,16 @@ prompt = Prompt.get_template_by_name(
     ),
 )
 
-# Earlier releases served the template's default version when the "production" label was missing.
-# Pass allow_default_fallback=True to keep that; a warning is logged each time the default version is fetched.
+# Earlier releases served the template's default version whenever the "production" lookup failed with
+# a not-found answer or another bad request. allow_default_fallback=True is narrower: the default version
+# is fetched only when the server answers that no version has the "production" label or that the template
+# does not exist (TemplateNotFound or HTTP 404). A warning is logged each time the default version is fetched.
 prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=True)
 ```
 
-Only an answer that the template, label or version does not exist leads to `fallback` or to the default version. A denial (401/403), a bad request, a server error or a network failure does not.
+Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the default version. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
 
-Fetched templates are cached in the process, per name, version or label, and caller (API keys, base URL and plain `http://` opt-in), for 5 minutes by default. `ttl_sec` sets how long the template a call fetches (in the foreground or in the background) stays fresh; it does not change entries other calls stored:
+Fetched templates are cached in the process, per name, version or label, and caller (API keys, base URL and plain `http://` opt-in), for 5 minutes by default. `ttl_sec` sets how long the template a call fetches (in the foreground or in the background) stays fresh; it does not change entries other calls stored. It takes a number of seconds from 0 to 86400 (one day); a negative, NaN, infinite or larger value raises `ValueError`:
 
 ```python
 prompt = Prompt.get_template_by_name("customer_support", label="production", ttl_sec=60)
@@ -337,7 +341,8 @@ prompt = Prompt.get_template_by_name("customer_support", label="production", ttl
 - During one more TTL after that, a call returns the cached copy at once and fetches the template again in the background; calls after that fetch completes get the result.
 - When that background fetch is refused (401/403), rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A network failure, timeout, 429 or 5xx keeps the cached copy.
 - A call made later than that (the copy expired more than one TTL ago) fetches the template itself, and so does any call after the TTL when no background worker runs in the process (for example in a process forked after `fi.prompt` was imported). Such a call returns the cached copy only when its fetch gets no answer.
-- With `ttl_sec=0`, the template that call stores is not served from the cache: the next call fetches it in the foreground.
+- With `ttl_sec=0`, that call neither uses nor stores a cached copy: it always fetches in the foreground, never returns a copy another call cached (fresh or stale, even when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server refuses the template or answers that it is gone.
+- A background fetch that finishes after another call dropped the cached copy (for example because the server answered that the template is gone) does not store its result.
 
 A label moved to another version (a promotion or a rollback) therefore reaches a process within twice the TTL the cached copy was stored with (the TTL plus the one TTL in which an expired copy is still served while it is fetched again): while the server answers, no call returns a copy fetched longer ago than that. With the default TTL, that is 10 minutes. The one exception is a call whose fetch gets no answer (network failure, timeout, 429 or 5xx), which may return an older cached copy.
 

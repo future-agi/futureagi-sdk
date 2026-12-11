@@ -1,8 +1,9 @@
 import hashlib as _hashlib
+import json as _json
 import re
 import time
 import threading
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 import requests as _requests
 
@@ -13,7 +14,7 @@ from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExist
 from fi.utils.errors import TemplateNotFound
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
-from fi.prompt.cache import PromptCache, prompt_cache
+from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
 
@@ -194,13 +195,13 @@ def _template_fetch_transient(exc: BaseException) -> bool:
     return status is not None and (status == 429 or status >= 500)
 
 
-def _template_cache_scope(client: APIKeyAuth) -> str:
-    """The part of a template cache key that ties it to one client: its base URL, its effective plain http opt-in
+def _template_cache_scope(client: APIKeyAuth) -> List[str]:
+    """The parts of a template cache key that tie it to one client: its base URL, its effective plain http opt-in
     and a digest of its keys (the raw keys are not kept in the cache)."""
     headers = client._default_headers
     keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
     opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
-    return f"{client._base_url}|{opted_in}|{_hashlib.sha256(keys.encode('utf-8')).hexdigest()}"
+    return [client._base_url, opted_in, _hashlib.sha256(keys.encode("utf-8")).hexdigest()]
 
 
 def _template_missing(exc: BaseException) -> bool:
@@ -216,12 +217,15 @@ def _template_cache_key(
     allow_default_fallback: bool,
 ) -> str:
     """The cache key of one ``Prompt.get_template_by_name`` lookup. A lookup that may be answered with the default
-    version has a key of its own, so a lookup that may not is never served that version from the cache."""
-    key = PromptCache.make_key(name, version=version, label=label)
-    if allow_default_fallback and not (version or label):
-        key += "|default-fallback"
+    version has a key of its own, so a lookup that may not is never served that version from the cache.
+
+    The key is a JSON list of its parts, so no character in a name, version, label or base URL (such as ``|``)
+    can make two different lookups share a key."""
+    may_use_default = bool(allow_default_fallback and not (version or label))
     # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
-    return f"{key}|scope:{_template_cache_scope(client)}"
+    return _json.dumps(
+        ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+    )
 
 
 def _fetch_template(
@@ -259,7 +263,7 @@ def _fetch_template(
 
     try:
         return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
         if not (allow_default_fallback and _template_missing(exc)):
             raise
     logger.warning(
@@ -287,7 +291,8 @@ def _template_refresh(
     in ``cache_key`` (the plain http opt-in read from the environment changed), it sends nothing and returns
     ``None``, so nothing is stored. A failure that is an answer (a denial, a missing template, a bad request)
     removes the cached copy, so the next call fetches in the foreground and raises it; a connection error,
-    timeout, 429 or 5xx keeps the copy.
+    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy is not
+    stored (see ``PromptCache.refresh_async``).
     """
     api_key = client._fi_api_key
     secret_key = client._fi_secret_key
@@ -301,10 +306,10 @@ def _template_refresh(
             allow_insecure_http=allow_insecure_http,
         )
         try:
-            if not cache_key.endswith(f"|scope:{_template_cache_scope(own)}"):
+            if _template_cache_key(own, name, version, label, allow_default_fallback) != cache_key:
                 return None
             return _fetch_template(own, name, version, label, allow_default_fallback)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any answer drops the cached copy; the error is re-raised
             if not _template_fetch_transient(exc):
                 cache.discard(cache_key)
             raise
@@ -764,13 +769,19 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         example in a process forked after the cache was created), fetches itself and returns the cached copy only
         when that fetch gets no answer. So while the server answers, no call returns a copy fetched more than
         twice its TTL ago. ``ttl_sec`` sets how long the template this call (or its background fetch) stores
-        stays fresh, and so how long it may then be served while it is fetched again; ``ttl_sec=0`` makes the
-        next call fetch it in the foreground. It does not change entries other calls stored.
+        stays fresh, and so how long it may then be served while it is fetched again. It does not change entries
+        other calls stored. It must be a number of seconds from 0 to one day (86400); a negative, NaN, infinite
+        or larger value raises ``ValueError``. With ``ttl_sec=0`` the call neither uses nor stores a cached copy:
+        it always fetches in the foreground, does not return a copy another call cached (fresh or stale, even
+        when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server
+        refuses the template or answers that it is gone.
         """
         if fallback is not None and not isinstance(fallback, PromptTemplate):
             raise TypeError("fallback must be a PromptTemplate")
-        if ttl_sec is not None and ttl_sec < 0:
-            raise ValueError("ttl_sec must be zero or more seconds")
+        # The chained comparison is also False for NaN.
+        if ttl_sec is not None and not (0 <= ttl_sec <= MAX_TTL_SEC):
+            raise ValueError(f"ttl_sec must be a number of seconds from 0 to {MAX_TTL_SEC} (one day)")
+        use_cache = ttl_sec != 0
 
         client = APIKeyAuth(
             fi_api_key=fi_api_key,
@@ -790,12 +801,13 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 allow_insecure_http=allow_insecure_http,
             )
 
-        fresh = cache.get(cache_key)
+        fresh = cache.get(cache_key) if use_cache else None
         if fresh is not None:
             client.close()
             return prompt_for(fresh)
 
-        stale, servable = cache.get_stale_in_window(cache_key)
+        # With ttl_sec=0 no cached copy is used, not even when the fetch below gets no answer.
+        stale, servable = cache.get_stale_in_window(cache_key) if use_cache else (None, False)
         if stale is not None and servable:
             # Expired less than one TTL ago: answer with the cached copy now and fetch the template again on a cache
             # worker. With no worker running in this process, or a copy expired for longer, fetch here instead; the
@@ -809,7 +821,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         try:
             template = _fetch_template(client, name, version, label, allow_default_fallback)
-            cache.set(cache_key, template, ttl_sec=ttl_sec)
+            if use_cache:
+                cache.set(cache_key, template, ttl_sec=ttl_sec)
             return prompt_for(template)
 
         except Exception as exc:
