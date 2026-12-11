@@ -929,17 +929,38 @@ export class Dataset extends APIKeyAuth {
         );
     }
 
+    /**
+     * A row as the add-rows endpoint takes it: an id and cells of `column_name` and `value` only.
+     * The server refuses any other field (a stored cell's column_id, row_id, value_infos,
+     * metadata, status and failure_reason are not part of a new cell).
+     */
+    private static _rowForRequest(row: Row): { id?: string; cells: Array<{ column_name: string; value: any }> } {
+        const cells = (row.cells || []).map(cell => {
+            if (!cell.column_name) {
+                throw new DatasetValidationError("Each cell needs a column_name to be added to a dataset.");
+            }
+            return { column_name: cell.column_name, value: cell.value };
+        });
+        // The id is optional: a row without one is sent without an id field.
+        if (row.id === undefined || row.id === null || row.id === '') {
+            return { cells };
+        }
+        return { id: String(row.id), cells };
+    }
+
     private async _addRows(rows: Row[]): Promise<void> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset ID is required to add rows.");
         }
+
+        const serializedRows = rows.map(row => Dataset._rowForRequest(row));
 
         const url = `${this._baseUrl}/${Routes.dataset_add_rows.replace('{dataset_id}', this._datasetConfig.id)}`;
         await this.request(
             {
                 method: HttpMethod.POST,
                 url,
-                json: { rows },
+                json: { rows: serializedRows },
                 timeout: DEFAULT_API_TIMEOUT,
             },
             DatasetResponseHandler
