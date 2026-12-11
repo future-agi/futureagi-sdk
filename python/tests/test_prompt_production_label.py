@@ -5,7 +5,8 @@ Without a version or label the version labelled 'production' is fetched. When no
 a ``fallback`` template given by the caller is returned only when the server answers that the template does not
 exist. Both log a warning. During one more TTL after the cache TTL a call answers with the cached copy at once, and
 a cache worker fetches the template again with the caller's keys, through a client of its own that it closes; a
-call made later than that fetches in the foreground.
+call made later than that fetches in the foreground. Each call returns a deep copy of a cached template, and a
+template a call fetches is cached as a deep copy, so changing a returned template changes nothing another call gets.
 """
 
 import threading
@@ -55,8 +56,15 @@ class Server:
         answer = self.default if route == "default" else self.production
         if callable(answer):
             raise answer()
-        # With an id, Prompt(template=...) uses the template as given and fetches nothing more.
-        return PromptTemplate(id=TEMPLATE_ID, name="support", version=answer)
+        # With an id, Prompt(template=...) uses the template as given and fetches nothing more. Each answer is
+        # built with lists and dicts of its own.
+        return PromptTemplate(
+            id=TEMPLATE_ID,
+            name="support",
+            version=answer,
+            messages=[{"role": "system", "content": "Served prompt."}],
+            metadata={"labels": ["production"]},
+        )
 
     def routes(self):
         return [(route, params.get("label")) for route, params, _ in self.calls]
@@ -510,3 +518,100 @@ def test_a_bar_in_a_template_name_does_not_share_a_cache_entry_with_another_look
     assert Prompt.get_template_by_name(**second, **KEYS).template.version == "v3"
     assert len(server.calls) == before + 1
     assert len(prompt_cache._store) == 2
+
+
+# --------------------------------------------------- returned templates are copies
+
+
+def change(template):
+    """Change a returned template the way a caller, or a Prompt method, may: nested lists and a field."""
+    template.metadata["labels"].append("changed")
+    template.messages.append({"role": "user", "content": "Added later."})
+    template.version = "changed"
+
+
+def assert_as_served(template, version="v2"):
+    assert template.version == version
+    assert template.metadata == {"labels": ["production"]}
+    assert len(template.messages) == 1
+
+
+def assert_shares_nothing(template, cached):
+    assert template is not cached
+    assert template.metadata is not cached.metadata
+    assert template.metadata["labels"] is not cached.metadata["labels"]
+    assert template.messages is not cached.messages
+
+
+def test_a_template_fetched_in_the_foreground_is_cached_as_a_copy(server):
+    first = fetch().template
+    (item,) = prompt_cache._store.values()
+    assert_shares_nothing(first, item.value)
+
+    # Changing the returned template leaves the cached one, and the next call, as they were.
+    change(first)
+    assert_as_served(item.value)
+    before = len(server.calls)
+    assert_as_served(fetch().template)
+    assert len(server.calls) == before  # answered from the cache
+
+    # Changing the cached template leaves the one already returned as it was.
+    item.value.metadata["labels"].append("cached")
+    assert first.metadata == {"labels": ["production", "changed"]}
+
+
+def test_each_call_answered_from_the_cache_gets_a_copy_of_its_own(server):
+    fetch()
+    before = len(server.calls)
+
+    second = fetch().template
+    change(second)
+    third = fetch().template
+
+    assert len(server.calls) == before  # both answered from the cache
+    assert third is not second
+    assert_as_served(third)
+    (item,) = prompt_cache._store.values()
+    assert_as_served(item.value)
+    assert_shares_nothing(third, item.value)
+
+
+def test_the_cached_copy_served_while_it_is_fetched_again_is_a_copy_of_its_own(server, monkeypatch):
+    fetch()
+    expire_cache()
+    tasks = capture_refreshes(monkeypatch)
+
+    served = fetch().template
+    assert len(tasks) == 1
+    change(served)
+
+    # A call while that fetch is still running is served the cached template again, as it was stored.
+    again = fetch().template
+    assert len(tasks) == 1
+    assert again is not served
+    assert_as_served(again)
+    (item,) = prompt_cache._store.values()
+    assert_as_served(item.value)
+    assert_shares_nothing(again, item.value)
+
+    # The background fetch then stores what it gets, and the next call is answered with it.
+    server.production = "v3"
+    tasks[0]()
+    assert_as_served(fetch().template, version="v3")
+
+
+def test_the_cached_copy_returned_when_a_fetch_gets_no_answer_is_a_copy_of_its_own(server, warnings):
+    fetch()
+    expire_cache(past_window=True)
+    server.production = lambda: requests.ConnectionError("connection reset")
+
+    served = fetch().template
+    change(served)
+    again = fetch().template
+
+    assert again is not served
+    assert_as_served(again)
+    (item,) = prompt_cache._store.values()
+    assert_as_served(item.value)
+    assert_shares_nothing(again, item.value)
+    assert len([message for message in warnings if "stale cached template" in message]) == 2, warnings
