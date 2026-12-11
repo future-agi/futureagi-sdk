@@ -275,7 +275,7 @@ def _method(op: Op, fields: list[Param]) -> str:
         # Forward other options on the original receiver (including headers read again on retry).
         # The mapped type makes adding a public RequestOptions key a compile-time reminder.
         lines.append("    const callOptions = {\n")
-        for key in ("headers", "timeout", "maxRetries", "resolutionId", "idempotencyKey", "strictResponse", "extraQuery", "extraBody"):
+        for key in ("headers", "timeout", "maxRetries", "resolutionId", "idempotencyKey", "strictResponse", "followRedirects", "extraQuery", "extraBody"):
             prop = key if key in snapshots else f"get {key}() {{ return options?.{key}; }}"
             lines.append(f"      {prop},\n")
         lines.append("    } satisfies Record<keyof RequestOptions, unknown>;\n")

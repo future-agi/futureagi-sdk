@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import subprocess
 import sys
@@ -133,6 +134,36 @@ def test_non_json_success_body_is_an_api_error():
         client.datasets.create(new_dataset_name="x")
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_strict_json_reads_nan_and_infinity_as_a_non_json_body(token):
+    """`Operation(strict_json=True)` refuses the constants Python's json accepts but JSON
+    does not; the default operation still reads them."""
+    text = '{"status": true, "result": {"value": ' + token + "}}"
+    client = _client(lambda r: httpx.Response(200, text=text, headers={"content-type": "application/json"}))
+    strict = dataclasses.replace(_transport.raw_operation("GET", "/x/"), strict_json=True)
+    with pytest.raises(fp.APIError, match="non-JSON") as exc:
+        client._transport.request(strict)
+    assert exc.value.status_code == 200 and exc.value.body == text
+    assert _transport.Operation(id="x", method="GET", path="/x/", unwrap=None, pagination=None).strict_json is False
+    assert isinstance(client.request("GET", "/x/")["value"], float)  # the default is unchanged
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_strict_json_reads_an_error_body_with_nan_as_text(token):
+    """A non-2xx body is decoded with the operation's strict-JSON policy too: the status and
+    subclass stay, but no envelope field is taken from it; the default operation still reads it."""
+    text = '{"status": false, "code": "synthetic_refusal", "detail": ' + token + "}"
+    client = _client(lambda r: httpx.Response(409, text=text, headers={"content-type": "application/json"}))
+    strict = dataclasses.replace(_transport.raw_operation("GET", "/x/"), strict_json=True)
+    with pytest.raises(fp.ConflictError) as exc:
+        client._transport.request(strict)
+    assert exc.value.status_code == 409 and exc.value.body == text
+    assert (exc.value.type, exc.value.code, exc.value.detail) == (None, None, None)
+    with pytest.raises(fp.ConflictError) as loose:
+        client.request("GET", "/x/")
+    assert loose.value.code == "synthetic_refusal"  # the default is unchanged
+
+
 def test_redirect_without_a_target_is_an_error_not_an_empty_result():
     client = _client(lambda r: httpx.Response(301))
     with pytest.raises(fp.APIError) as exc:
@@ -208,6 +239,83 @@ def test_a_callers_client_that_follows_redirects_itself_is_still_held_to_the_ori
 
     asyncio.run(scenario())
     assert seen == ["origin.test synthetic-key"]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_follow_redirects_false_raises_the_redirect_without_a_second_request(status):
+    """`RequestOptions(follow_redirects=False)` turns even a same-origin redirect into an
+    APIError carrying the 3xx status; the default still follows it."""
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/moved/":
+            return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+        return httpx.Response(status, headers={"location": f"{BASE}/moved/"})
+
+    client = _client(handler)
+    no_follow = fp.RequestOptions(follow_redirects=False)
+    with pytest.raises(fp.APIError) as exc:
+        client.request("POST", "/probe/", body={"x": 1}, options=no_follow)
+    assert exc.value.status_code == status
+    with pytest.raises(fp.APIError):
+        client.request("GET", "/probe/", options=no_follow)
+    assert seen == ["POST /probe/", "GET /probe/"]
+    assert fp.RequestOptions().follow_redirects is True
+    assert client.request("GET", "/probe/") == {"ok": True}  # the default follows
+    assert seen[2:] == ["GET /probe/", "GET /moved/"]
+
+    async def handler_async(request: httpx.Request) -> httpx.Response:
+        return handler(request)
+
+    async def scenario() -> None:
+        seen.clear()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler_async))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http) as aclient:
+            with pytest.raises(fp.APIError) as aexc:
+                await aclient.request("PUT", "/probe/", body={"x": 1}, options=no_follow)
+            assert aexc.value.status_code == status
+            assert await aclient.request("GET", "/probe/") == {"ok": True}
+
+    asyncio.run(scenario())
+    assert seen == ["PUT /probe/", "GET /probe/", "GET /moved/"]
+
+
+def test_before_send_sees_every_attempt_and_can_stop_the_call():
+    """`before_send` gets each built request, a retry included, just before it is sent;
+    an exception it raises stops the call before that request goes out."""
+    sent: list[str] = []
+    checked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        return httpx.Response(503, headers={"retry-after": "0"})
+
+    def before_send(request: httpx.Request) -> None:
+        checked.append(request.method)
+        if len(checked) == 2:
+            raise RuntimeError("stopped")
+
+    op = _transport.raw_operation("GET", "/probe/")
+    with pytest.raises(RuntimeError, match="stopped"):
+        _client(handler, max_retries=2)._transport.request(op, before_send=before_send)
+    assert (checked, sent) == (["GET", "GET"], ["GET"])
+
+    async def handler_async(request: httpx.Request) -> httpx.Response:
+        return handler(request)
+
+    async def scenario() -> None:
+        sent.clear()
+        checked.clear()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler_async))
+        async with fp.AsyncClient(
+            api_key="k", secret_key="s", base_url=BASE, http_client=http
+        ) as aclient:
+            with pytest.raises(RuntimeError, match="stopped"):
+                await aclient._transport.request(op, before_send=before_send)
+
+    asyncio.run(scenario())
+    assert (checked, sent) == (["GET", "GET"], ["GET"])
 
 
 def test_redirect_loop_stops_after_five_hops():

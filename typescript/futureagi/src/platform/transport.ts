@@ -1,7 +1,7 @@
 // The one HTTP layer every resource uses: auth, retries, envelope unwrap, errors.
 // Mirrors the Python `fi/platform/_transport.py`; the same catalog drives both.
 
-import { APIConnectionError, APIError, errorFromResponse, isRecord } from "./errors";
+import { APIConnectionError, APIError, RedirectNotFollowedError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
 import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
@@ -76,6 +76,10 @@ export interface RequestOptions {
   extraQuery?: Record<string, unknown>;
   /** Body fields the contract does not describe yet (JSON and form bodies). */
   extraBody?: Record<string, unknown>;
+  /** false: a 3xx answer is not followed, even within the client's own origin, and throws as an APIError with
+   * its status. Default true: a redirect within the client's origin is followed. Either way, a redirect the runtime
+   * hides (a browser's "opaqueredirect" response) throws RedirectNotFollowedError. */
+  followRedirects?: boolean;
 }
 
 /**
@@ -138,6 +142,7 @@ const RETRY_IDEMPOTENT = new Set([408, 500, 502, 503, 504]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
+const REDIRECT_NOT_FOLLOWED = "A redirect answer was not followed.";
 
 /** Later layers replace earlier ones whatever the letter case: `x-workspace-id` set per call replaces the
  * client's `X-Workspace-Id` instead of being sent next to it (header names are case-insensitive, and a
@@ -502,8 +507,15 @@ export class Transport {
           signal: AbortSignal.timeout(timeout),
           redirect: "manual", // followed below, and only within the client's own origin
         }, route);
+        // A browser fetch with redirect "manual" hides the redirect's status (0), Location and body: it can be neither
+        // followed nor decoded. Thrown as a decision before any decoding, never as an empty success.
+        if (response.type === "opaqueredirect") {
+          discard(response);
+          throw new RedirectNotFollowedError(REDIRECT_NOT_FOLLOWED);
+        }
         const location = response.headers.get("location");
-        if (REDIRECT_STATUSES.has(response.status) && location) {
+        // followRedirects: false leaves the 3xx to the status check below, which throws it as an APIError.
+        if (REDIRECT_STATUSES.has(response.status) && location && options?.followRedirects !== false) {
           discard(response);
           if (this.config.auth?.type === "context" || Object.keys(requestHeaders).some(k => k.toLowerCase() === "x-context-resolution")) {
             throw new APIConnectionError("Context credentials and resolution leases cannot follow redirects");

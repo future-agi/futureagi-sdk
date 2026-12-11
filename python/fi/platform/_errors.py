@@ -87,9 +87,17 @@ _BY_STATUS: dict[int, type[APIError]] = {
 }
 
 
-def error_from_response(response: httpx.Response) -> APIError:
+def _not_json(token: str) -> Any:
+    """`parse_constant` for a strict-JSON operation: NaN and the infinities are not JSON."""
+    raise ValueError(f"{token} is not a JSON value")
+
+
+def error_from_response(response: httpx.Response, *, strict_json: bool = False) -> APIError:
+    """The typed error for a non-2xx answer. With `strict_json` (the operation's policy), a
+    body holding NaN or Infinity is read as text: the status and subclass stay, but no
+    envelope field (type, code, detail, message) is taken from it."""
     try:
-        body: Any = response.json()
+        body: Any = response.json(parse_constant=_not_json) if strict_json else response.json()
     except ValueError:
         body = response.text
     message = None
