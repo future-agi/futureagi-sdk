@@ -409,9 +409,36 @@ class TestItems:
         result = client.list_items("q1", status="pending", page=2, page_size=10)
         config = mock_request.call_args[0][0]
         assert config.method == HttpMethod.GET
-        assert config.params["status"] == "pending"
+        assert config.params == {"page": 2, "limit": 10, "status": "pending"}
+        assert "page_size" not in config.params
+        assert len(result) == 1
+
+    def test_list_items_defaults(self, client, mock_request):
+        mock_request.return_value = []
+        client.list_items("q1")
+        config = mock_request.call_args[0][0]
+        assert config.params == {"page": 1, "limit": 50}
+        assert "page_size" not in config.params
+
+    def test_list_items_size_key_matches_generated_operation(self, client, mock_request):
+        from fi.platform._operations import OP_ANNOTATION_QUEUES_ITEMS_LIST
+
+        size_param = OP_ANNOTATION_QUEUES_ITEMS_LIST.pagination["size_param"]
+        page_param = OP_ANNOTATION_QUEUES_ITEMS_LIST.pagination["page_param"]
+        mock_request.return_value = []
+        client.list_items("q1", page=3, page_size=25)
+        config = mock_request.call_args[0][0]
+        assert config.params[size_param] == 25
+        assert config.params[page_param] == 3
+        assert set(config.params) == {page_param, size_param}
+
+    def test_list_queues_still_sends_page_size(self, client, mock_request):
+        mock_request.return_value = []
+        client.list_queues(page=2, page_size=5)
+        config = mock_request.call_args[0][0]
         assert config.params["page"] == 2
-        assert config.params["page_size"] == 10
+        assert config.params["page_size"] == 5
+        assert "limit" not in config.params
 
     def test_remove_items(self, client, mock_request):
         mock_request.return_value = {"removed": 2}

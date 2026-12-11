@@ -560,6 +560,15 @@ export class AnnotationQueue extends APIKeyAuth {
         ) as Promise<AddItemsResponse>;
     }
 
+    /**
+     * List items in a queue with optional filters.
+     *
+     * `pageSize` is sent as the `limit` query parameter. A `page` past the last
+     * one is rejected by the server ("Invalid page.") and the call throws; it
+     * does not resolve to an empty array. The server filters by `assignedTo`
+     * only for the value `'me'` (items assigned to the calling user); any other
+     * value is accepted but ignored, so the items are not filtered by assignee.
+     */
     async listItems(
         queueId: string,
         options?: {
@@ -570,9 +579,10 @@ export class AnnotationQueue extends APIKeyAuth {
             timeout?: number;
         },
     ): Promise<QueueItem[]> {
+        // The items endpoint's paginator reads 'limit' and rejects 'page_size'.
         const params: Record<string, any> = {
             page: options?.page ?? 1,
-            page_size: options?.pageSize ?? 50,
+            limit: options?.pageSize ?? 50,
         };
         if (options?.status) params.status = options.status;
         if (options?.assignedTo) params.assigned_to = options.assignedTo;
