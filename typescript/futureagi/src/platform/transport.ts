@@ -186,6 +186,30 @@ function discard(response: Response): void {
   response.body?.cancel().catch(() => undefined);
 }
 
+/**
+ * The body of a 429 that says part of a batch already ran (`completed_results` is a non-empty array and
+ * `failed_index` an integer), else undefined. Resending the request would run those items again, so the
+ * caller gets the error with its body and resumes from `failed_index` itself.
+ */
+async function completedBatchBody(response: Response): Promise<string | undefined> {
+  let text: string;
+  try {
+    text = await response.text();
+    const body: unknown = JSON.parse(text);
+    if (
+      isRecord(body) &&
+      Array.isArray(body.completed_results) &&
+      body.completed_results.length > 0 &&
+      Number.isInteger(body.failed_index)
+    ) {
+      return text;
+    }
+  } catch {
+    // unreadable or not JSON: an ordinary 429
+  }
+  return undefined;
+}
+
 function canRetry(op: Operation, status: number | null, attempt: number, maxRetries: number): boolean {
   if (attempt >= maxRetries) {
     return false;
@@ -514,16 +538,27 @@ export class Transport {
           ({ url, method } = followRedirect(this.config.baseUrl, url, response.status, location, method));
           continue;
         }
+        // A 429 that reports finished batch items is returned to the caller, not resent.
+        let batchText: string | undefined;
         if (canRetry(op, response.status, attempt, maxRetries)) {
-          discard(response); // release the connection before waiting, not after
-          await sleep(backoffMs(attempt, response.headers.get("retry-after")));
-          attempt++;
-          continue;
+          if (response.status === 429) {
+            batchText = await completedBatchBody(response);
+          }
+          if (batchText === undefined) {
+            discard(response); // release the connection before waiting, not after
+            await sleep(backoffMs(attempt, response.headers.get("retry-after")));
+            attempt++;
+            continue;
+          }
         }
-        if (op.decode === "bytes" && response.status < 300 && response.status !== 204) {
-          return new Uint8Array(await response.arrayBuffer());
+        if (batchText !== undefined) {
+          text = batchText;
+        } else {
+          if (op.decode === "bytes" && response.status < 300 && response.status !== 204) {
+            return new Uint8Array(await response.arrayBuffer());
+          }
+          text = await response.text(); // the connection can still drop or time out mid-body: a transport error like any other
         }
-        text = await response.text(); // the connection can still drop or time out mid-body: a transport error like any other
       } catch (error) {
         if (error instanceof APIConnectionError || (error as { code?: unknown } | null)?.code === INSECURE_HTTP_CODE) {
           throw error; // a refused redirect or address: a decision, not a transport failure
