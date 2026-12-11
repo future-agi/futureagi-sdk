@@ -192,6 +192,57 @@ class TemplateNotFound extends SDKException {
 }
 
 /**
+ * Raised when a template, version or label named in a prompt label operation does not exist.
+ * No label change has been sent when this is raised.
+ */
+class PromptLabelNotFound extends SDKException {
+  public readonly kind: 'template' | 'version' | 'label';
+  public readonly targetName: string;
+
+  constructor(kind: 'template' | 'version' | 'label', targetName: string, message?: string, cause?: Error) {
+    super(message || `No ${kind} found with name: ${targetName}`, cause);
+    this.kind = kind;
+    this.targetName = targetName;
+  }
+
+  public getErrorCode(): string {
+    return 'PROMPT_LABEL_NOT_FOUND';
+  }
+}
+
+/**
+ * Raised when a version was committed but its label could not be applied. The commit itself went through.
+ */
+class PromptLabelAssignmentFailed extends SDKException {
+  public readonly label: string;
+  public readonly version?: string;
+  public readonly committed = true;
+  public readonly newDraftOpen: boolean;
+
+  /** Set when opening the next draft failed too (`newDraftOpen` is then false). */
+  public readonly draftError?: Error;
+
+  constructor(label: string, version: string | undefined, cause?: Error, newDraftOpen = false, draftError?: Error) {
+    super(
+      `Version '${version}' was committed, but label '${label}' could not be assigned to it: ${cause?.message ?? 'unknown error'}.` +
+        (newDraftOpen ? ` A new draft is open. To apply the label, call labels().assign('${label}', '${version}').` : '') +
+        (draftError
+          ? ` Opening a new draft also failed: ${draftError.message}. To apply the label, call labels().assign('${label}', '${version}').`
+          : ''),
+      cause,
+    );
+    this.label = label;
+    this.version = version;
+    this.newDraftOpen = newDraftOpen;
+    this.draftError = draftError;
+  }
+
+  public getErrorCode(): string {
+    return 'PROMPT_LABEL_ASSIGNMENT_FAILED';
+  }
+}
+
+/**
  * Exception raised when additional headers are invalid.
  */
 class InvalidAdditionalHeaders extends SDKException {
@@ -403,5 +454,7 @@ export {
     FileNotFoundException,
     UnsupportedFileType,
     TemplateAlreadyExists,
-    TemplateNotFound
+    TemplateNotFound,
+    PromptLabelNotFound,
+    PromptLabelAssignmentFailed
 }
