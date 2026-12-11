@@ -89,18 +89,13 @@ def _adapt_for_anthropic(model: str, body: dict[str, Any]) -> None:
     for key in _ANTHROPIC_UNSUPPORTED:
         body.pop(key, None)
 
-    # Convert tool_choice string format: OpenAI uses "auto"/"none"/"required",
-    # Anthropic uses {"type": "auto"} / {"type": "any"} / {"type": "tool", "name": "..."}
-    tool_choice = body.get("tool_choice")
-    if isinstance(tool_choice, str):
-        if tool_choice == "none":
-            # Anthropic doesn't have "none" — just remove tools
-            body.pop("tool_choice", None)
-            body.pop("tools", None)
-        elif tool_choice == "required":
-            body["tool_choice"] = {"type": "any"}
-        elif tool_choice == "auto":
-            body["tool_choice"] = {"type": "auto"}
+    # tool_choice and tools are left exactly as the caller gave them. The request
+    # goes to the gateway's OpenAI-shaped /v1/chat/completions, and the gateway
+    # translates "auto"/"none"/"required"/{"type": "function", ...} to Anthropic
+    # itself (anthropic/translate.go translateToolChoice). An Anthropic-native
+    # object such as {"type": "any"} is dropped there, which turned a required
+    # tool call into an optional one, and removing "tools" for "none" left earlier
+    # tool_use turns without declarations.
 
     # max_tokens is required for Claude — if only max_completion_tokens set, copy it
     if "max_tokens" not in body and "max_completion_tokens" in body:
