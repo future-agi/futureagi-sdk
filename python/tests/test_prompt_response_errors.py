@@ -124,7 +124,7 @@ def test_success_response_is_unchanged():
 
 
 @pytest.mark.parametrize("body", [b"", b"<html>Bad request</html>", b'{"message":'])
-@pytest.mark.parametrize("version, expected_requests", [("v1", 1), (None, 2)])
+@pytest.mark.parametrize("version, expected_requests", [("v1", 1), (None, 1)])
 def test_get_template_by_name_surfaces_bad_request(
     monkeypatch, body, version, expected_requests
 ):
@@ -155,5 +155,5 @@ def test_get_template_by_name_surfaces_bad_request(
     if version is not None:
         assert calls[0]["params"] == {"name": "example", "version": version}
     else:
+        # A bad request on the production label lookup is raised; it does not move on to the default version.
         assert calls[0]["params"] == {"name": "example", "label": "production"}
-        assert calls[1]["params"] == {"name": "example"}
