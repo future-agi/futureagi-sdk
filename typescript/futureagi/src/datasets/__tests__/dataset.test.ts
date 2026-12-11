@@ -527,6 +527,22 @@ describe('Dataset', () => {
             expect(sent.rows[0].cells).toEqual([{ column_name: 'question', value: 'What is 2+2?' }]);
         });
 
+        test('should omit the id field for a row without an id and keep a given id', async () => {
+            (dataset as any)._datasetConfig = { id: 'dataset-123', name: 'test-dataset' };
+            mockRequest.mockResolvedValue({});
+
+            // Call the request step directly so the row reaches serialization with no id.
+            await (dataset as any)._addRows([
+                { cells: [{ column_name: 'q', value: 'a' }] },
+                { id: 'row-7', cells: [{ column_name: 'q', value: 'b' }] },
+            ]);
+
+            const sent = mockRequest.mock.calls[0][0].json;
+            expect('id' in sent.rows[0]).toBe(false);
+            expect(JSON.stringify(sent)).not.toContain('"undefined"');
+            expect(sent.rows[1].id).toBe('row-7');
+        });
+
         test('should strip stored-cell fields from cells built with createCell', async () => {
             (dataset as any)._datasetConfig = { id: 'dataset-123', name: 'test-dataset' };
             mockRequest.mockResolvedValue({});

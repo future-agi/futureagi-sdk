@@ -934,13 +934,17 @@ export class Dataset extends APIKeyAuth {
      * The server refuses any other field (a stored cell's column_id, row_id, value_infos,
      * metadata, status and failure_reason are not part of a new cell).
      */
-    private static _rowForRequest(row: Row): { id: string; cells: Array<{ column_name: string; value: any }> } {
+    private static _rowForRequest(row: Row): { id?: string; cells: Array<{ column_name: string; value: any }> } {
         const cells = (row.cells || []).map(cell => {
             if (!cell.column_name) {
                 throw new DatasetValidationError("Each cell needs a column_name to be added to a dataset.");
             }
             return { column_name: cell.column_name, value: cell.value };
         });
+        // The id is optional: a row without one is sent without an id field.
+        if (row.id === undefined || row.id === null || row.id === '') {
+            return { cells };
+        }
         return { id: String(row.id), cells };
     }
 
