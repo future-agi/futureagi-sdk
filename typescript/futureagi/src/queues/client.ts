@@ -560,6 +560,13 @@ export class AnnotationQueue extends APIKeyAuth {
         ) as Promise<AddItemsResponse>;
     }
 
+    /**
+     * List items in a queue with optional filters.
+     *
+     * The server filters by assignee only for `assignedTo: 'me'`, so that is the
+     * only value accepted; any other value throws an SDKException before a
+     * request is sent. Omit `assignedTo` to list items for all assignees.
+     */
     async listItems(
         queueId: string,
         options?: {
@@ -570,6 +577,9 @@ export class AnnotationQueue extends APIKeyAuth {
             timeout?: number;
         },
     ): Promise<QueueItem[]> {
+        if (options?.assignedTo && options.assignedTo !== 'me') {
+            throw new SDKException("assignedTo supports only 'me'; the server does not filter by other users");
+        }
         const params: Record<string, any> = {
             page: options?.page ?? 1,
             page_size: options?.pageSize ?? 50,
