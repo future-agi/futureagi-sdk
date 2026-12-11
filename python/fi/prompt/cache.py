@@ -122,7 +122,12 @@ class _TaskManager:
 
 
 class PromptCache:
-    """Thread-safe, stale-while-revalidate cache for `PromptTemplate` objects."""
+    """Thread-safe, stale-while-revalidate cache for `PromptTemplate` objects.
+
+    The cache stores the objects it is given and returns those same objects; it makes no copies. A caller that
+    hands a cached template out, or stores one it also hands out, copies it first (``Prompt.get_template_by_name``
+    returns deep copies of cached templates and stores a deep copy of each template it fetches), so that a change
+    to a template one caller holds does not reach the cache or another caller."""
 
     def __init__(self, ttl_sec: int = DEFAULT_TTL_SEC, max_workers: int = DEFAULT_REFRESH_WORKERS):
         self._ttl_sec = ttl_sec

@@ -757,8 +757,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         warning is logged.
 
         ``fallback`` is a ``PromptTemplate`` to use when the server answers that the template, or the version or
-        label asked for, does not exist. It is then returned as given (nothing is fetched for it) with a warning,
-        and it is not cached, so the next call asks the server again.
+        label asked for, does not exist. A deep copy of it is then returned (nothing is fetched for it) with a
+        warning, and it is not cached, so the next call asks the server again.
+
+        The returned ``Prompt`` holds a template of its own: a deep copy of the cached template, or of the
+        ``fallback``. When this call fetches the template, it returns what it fetched and caches a deep copy. So
+        changing the returned template (its messages, metadata or any other field, including through the
+        ``Prompt``'s methods) changes neither the cached template nor what other calls return, and a later store
+        in the cache does not change a template already returned.
 
         Templates are cached per name, version or label, and caller (keys, base URL and plain http opt-in) for
         ``ttl_sec`` seconds, 5 minutes by default. Within that time a call is answered from the cache. During one
@@ -801,10 +807,13 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 allow_insecure_http=allow_insecure_http,
             )
 
+        # The cache keeps the templates it is given and returns them as they are. A Prompt changes its template in
+        # place, so each call is handed a deep copy of a cached template, and a template this call fetched is
+        # cached as a deep copy: no caller's change reaches the cache or another caller.
         fresh = cache.get(cache_key) if use_cache else None
         if fresh is not None:
             client.close()
-            return prompt_for(fresh)
+            return prompt_for(fresh.model_copy(deep=True))
 
         # With ttl_sec=0 no cached copy is used, not even when the fetch below gets no answer.
         stale, servable = cache.get_stale_in_window(cache_key) if use_cache else (None, False)
@@ -817,12 +826,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             )
             if cache.refresh_async(cache_key, refresh, ttl_sec=ttl_sec):
                 client.close()
-                return prompt_for(stale)
+                return prompt_for(stale.model_copy(deep=True))
 
         try:
             template = _fetch_template(client, name, version, label, allow_default_fallback)
             if use_cache:
-                cache.set(cache_key, template, ttl_sec=ttl_sec)
+                cache.set(cache_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
             return prompt_for(template)
 
         except Exception as exc:
@@ -855,7 +864,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     name,
                     exc,
                 )
-                return prompt_for(stale)
+                return prompt_for(stale.model_copy(deep=True))
             raise
         finally:
             client.close()
