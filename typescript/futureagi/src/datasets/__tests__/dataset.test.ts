@@ -496,7 +496,7 @@ describe('Dataset', () => {
             const rows = [
                 createRow({
                     cells: [
-                        createCell({ column_id: 'col-1', row_id: 'row-1', value: 'test' }),
+                        createCell({ column_id: 'col-1', row_id: 'row-1', column_name: 'question', value: 'test' }),
                     ],
                 }),
             ];
@@ -513,6 +513,51 @@ describe('Dataset', () => {
                 }),
                 DatasetResponseHandler
             );
+        });
+
+        test('should send cells as exactly column_name and value', async () => {
+            (dataset as any)._datasetConfig = { id: 'dataset-123', name: 'test-dataset' };
+            mockRequest.mockResolvedValue({});
+
+            await dataset.addRows([{ cells: [{ column_name: 'question', value: 'What is 2+2?' }] }]);
+
+            const sent = mockRequest.mock.calls[0][0].json;
+            expect(sent.rows).toHaveLength(1);
+            expect(Object.keys(sent.rows[0]).sort()).toEqual(['cells', 'id']);
+            expect(sent.rows[0].cells).toEqual([{ column_name: 'question', value: 'What is 2+2?' }]);
+        });
+
+        test('should strip stored-cell fields from cells built with createCell', async () => {
+            (dataset as any)._datasetConfig = { id: 'dataset-123', name: 'test-dataset' };
+            mockRequest.mockResolvedValue({});
+
+            const row = createRow({
+                cells: [
+                    createCell({
+                        column_id: 'col-1',
+                        row_id: 'row-1',
+                        column_name: 'question',
+                        value: 'hi',
+                        metadata: { a: 1 },
+                        status: 'done',
+                        failure_reason: 'none',
+                    }),
+                ],
+            });
+            await dataset.addRows([row]);
+
+            const sent = mockRequest.mock.calls[0][0].json;
+            expect(sent.rows[0].cells).toEqual([{ column_name: 'question', value: 'hi' }]);
+        });
+
+        test('should reject a cell without a column_name', async () => {
+            (dataset as any)._datasetConfig = { id: 'dataset-123', name: 'test-dataset' };
+            mockRequest.mockResolvedValue({});
+
+            await expect(
+                dataset.addRows([{ cells: [{ value: 'orphan' }] }])
+            ).rejects.toThrow(DatasetValidationError);
+            expect(mockRequest).not.toHaveBeenCalled();
         });
 
         test('should throw error when dataset ID is not set', async () => {
