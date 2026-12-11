@@ -6,6 +6,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import fi.platform as fp
@@ -424,6 +425,62 @@ def test_strict_mode_rejects_a_response_missing_the_contracts_required_fields():
     # A nullable required field may be null; an additive unknown field is always fine.
     ok = lambda r: httpx.Response(200, json={"status": True, "result": {"message": "ok", "dataset_id": "d1", "dataset_name": "x", "dataset_model_type": None, "new_field": 1}})  # noqa: E731
     assert _client(ok, strict_responses=True).datasets.create(new_dataset_name="x").dataset_id == "d1"
+
+
+_EVAL_GROUP_DETAIL = {
+    "status": True,
+    "result": {
+        "eval_group": {"id": "g1", "name": "qa-review", "is_sample": False},
+        "members": [
+            {
+                "eval_template_id": "t1",
+                "name": "toxicity",
+                "description": None,
+                "added_on": "2026-12-02T00:00:00Z",
+                "added_by": "Default Future Agi",
+                "tags": ["safety"],
+                "required_keys": ["output"],
+                "optional_keys": [],
+                "models": ["turing_large"],
+            }
+        ],
+        "required_keys": ["output"],
+        "models": [],
+        "function_params_requirements": {},
+    },
+}
+
+
+def test_eval_group_detail_exposes_the_nested_group_and_members_in_both_modes():
+    from fi.platform import models
+
+    handler = lambda r: httpx.Response(200, json=_EVAL_GROUP_DETAIL)  # noqa: E731
+    for kw in ({}, {"strict_responses": True}):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", fp.ResponseShapeWarning)  # no raw-JSON fallback
+            detail = _client(handler, **kw).evals.groups.get("g1")
+        assert isinstance(detail, models.EvalsGroupsGetResult)
+        assert isinstance(detail.eval_group, models.EvalGroup)
+        assert detail.eval_group.name == "qa-review" and detail.eval_group.id == "g1"
+        member = detail.members[0]
+        assert isinstance(member, models.EvalGroupMember)
+        assert member.name == "toxicity" and member.eval_template_id == "t1" and member.tags == ["safety"]
+        assert detail.required_keys == ["output"]
+
+
+def test_async_eval_group_detail_exposes_the_nested_group_and_members():
+    from fi.platform import models
+
+    async def scenario() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=_EVAL_GROUP_DETAIL)))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, strict_responses=True) as aclient:
+            detail = await aclient.evals.groups.get("g1")
+            assert isinstance(detail, models.EvalsGroupsGetResult)
+            assert detail.eval_group.name == "qa-review" and detail.eval_group.id == "g1"
+            assert isinstance(detail.members[0], models.EvalGroupMember)
+            assert detail.members[0].name == "toxicity"
+
+    asyncio.run(scenario())
 
 
 def test_async_client_request_and_options():

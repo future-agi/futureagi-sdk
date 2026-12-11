@@ -7,7 +7,7 @@
 import { Client } from "@future-agi/sdk";
 import type { Auth, JsonValue, RequestOptions, WaitOptions } from "@future-agi/sdk/platform";
 import { WaitTimeoutError, openQuestion } from "@future-agi/sdk/platform";
-import type { DashboardDetail, KnowledgeBaseItem, PromptsRunResult } from "@future-agi/sdk/platform/models";
+import type { DashboardDetail, EvalGroupMember, EvalsGroupsGetResult, KnowledgeBaseItem, PromptsRunResult } from "@future-agi/sdk/platform/models";
 
 declare const c: Client;
 
@@ -29,6 +29,13 @@ await c.dashboards.get(dashboard.id!);
 const kb: KnowledgeBaseItem = await c.knowledgeBases.create({ name: "k", chunk_size: 256 });
 await c.knowledgeBases.get(kb.id!);
 await c.knowledgeBases.delete(kb.id!);
+
+// An eval group detail nests the group under eval_group, beside its members.
+const groupDetail: EvalsGroupsGetResult = await c.evals.groups.get("g1");
+const groupName: string | null | undefined = groupDetail.eval_group?.name;
+const groupMember: EvalGroupMember | null | undefined = groupDetail.members?.[0];
+const memberName: string | null | undefined = groupMember?.name;
+export { groupName, memberName };
 
 // The simulation wait helpers and their exported types.
 const waitFast: WaitOptions = { pollIntervalMs: 10, timeoutMs: 1000 };

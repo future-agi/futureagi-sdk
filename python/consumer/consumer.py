@@ -23,7 +23,7 @@ from fi.platform import (
     ResponseValidationError,
     models,
 )
-from fi.platform.models import DashboardDetail, KnowledgeBaseItem, PromptsRunResult
+from fi.platform.models import DashboardDetail, EvalGroupMember, EvalsGroupsGetResult, KnowledgeBaseItem, PromptsRunResult
 
 SEEN: list[dict[str, Any]] = []
 DASHBOARD = {"id": "d1", "name": "review", "description": "", "widgets": []}
@@ -42,6 +42,8 @@ def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"status": True, "result": KB})
     if request.url.path.endswith("/run_template/"):
         return httpx.Response(200, json={"status": True, "result": {"template_id": "p1", "prompt_config": [], "variable_names": {}, "evaluation_configs": [], "placeholders": {}}})
+    if request.url.path == "/model-hub/eval-groups/g1/":
+        return httpx.Response(200, json={"status": True, "result": {"eval_group": {"id": "g1", "name": "qa-review"}, "members": [{"eval_template_id": "t1", "name": "toxicity"}], "required_keys": ["output"], "models": [], "function_params_requirements": {}}})
     if request.url.path == "/model-hub/scores/":
         return httpx.Response(200, json={"status": True, "result": {"id": "s1", "source_type": "dataset_row", "value": (body or {})["value"]}})
     if request.url.path == "/simulate/api/harness-jobs/j1/":
@@ -74,6 +76,13 @@ assert dashboard.id == "d1" and client.dashboards.get(dashboard.id).name == "rev
 kb: KnowledgeBaseItem = client.knowledge_bases.create(name="k", chunk_size=256)
 assert client.knowledge_bases.get(kb.id or "").chunk_size == 256
 client.knowledge_bases.delete(kb.id or "")
+
+# An eval group detail nests the group under eval_group, beside its members.
+group_detail: EvalsGroupsGetResult = client.evals.groups.get("g1")
+assert group_detail.eval_group is not None and group_detail.eval_group.name == "qa-review"
+assert group_detail.members is not None and len(group_detail.members) == 1
+member: EvalGroupMember | None = group_detail.members[0]
+assert member is not None and member.name == "toxicity"
 
 # Omitted arguments are left out; an explicit None is sent as null.
 client.dashboards.update("d1", name=NOT_GIVEN, description=None)
