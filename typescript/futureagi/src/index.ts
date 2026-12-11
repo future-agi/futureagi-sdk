@@ -10,6 +10,14 @@ export { Auth, Client, ClientConfig, RequestOptions } from './platform';
 export * as platform from './platform';
 // Snapshot clients reuse platform auth; leaf consumption requires a bound source adapter.
 export { ContextClient } from './context';
-export { SkillsClient } from './skills';
+export {
+  SkillsClient,
+  PartialLabelUpdateError,
+  ProtectedLabelError,
+  SkillMismatchError,
+  SkillNotFoundError,
+  StaleReleaseRevisionError,
+} from './skills';
+export type { SkillFile, SkillLabels, SkillPublication, SkillVersion } from './skills';
 export * as telemetry from './telemetry';
 export { withAgentScope, declareSkill, FutureAGISkillsSpanProcessor } from './telemetry';

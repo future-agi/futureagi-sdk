@@ -76,6 +76,9 @@ export interface RequestOptions {
   extraQuery?: Record<string, unknown>;
   /** Body fields the contract does not describe yet (JSON and form bodies). */
   extraBody?: Record<string, unknown>;
+  /** false: a 3xx answer is not followed, even within the client's own origin, and throws as an APIError with
+   * its status. Default true: a redirect within the client's origin is followed. */
+  followRedirects?: boolean;
 }
 
 /**
@@ -503,7 +506,8 @@ export class Transport {
           redirect: "manual", // followed below, and only within the client's own origin
         }, route);
         const location = response.headers.get("location");
-        if (REDIRECT_STATUSES.has(response.status) && location) {
+        // followRedirects: false leaves the 3xx to the status check below, which throws it as an APIError.
+        if (REDIRECT_STATUSES.has(response.status) && location && options?.followRedirects !== false) {
           discard(response);
           if (this.config.auth?.type === "context" || Object.keys(requestHeaders).some(k => k.toLowerCase() === "x-context-resolution")) {
             throw new APIConnectionError("Context credentials and resolution leases cannot follow redirects");
