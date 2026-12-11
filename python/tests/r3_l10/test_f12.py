@@ -525,3 +525,74 @@ async def test_generated_credential_issuance_replay_preserves_one_time_secret_an
         await client.aclose()
     else:
         client.close()
+
+
+def wire_fixture_with_files(kind, count):
+    fixture = WireFixture(kind)
+    extra = {
+        f"references/extra-{i:03d}.md": f"Extra {i}\n"
+        for i in range(count - len(fixture.files))
+    }
+    fixture.files.update(extra)
+    if kind == "agent_context":
+        descriptor = json.loads(fixture.files[".futureagi/context.json"])
+        descriptor["owned_paths"] = sorted([*descriptor["owned_paths"], *extra])
+        fixture.files[".futureagi/context.json"] = json.dumps(
+            descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+    fixture.rehash()
+    assert len(fixture.files) == count
+    return fixture
+
+
+@pytest.mark.parametrize("kind", ["skill", "agent_context"])
+@pytest.mark.parametrize("count", [200, 201])
+def test_cli_plan_refuses_over_install_limit_without_reading_files(
+    kind, count, tmp_path, monkeypatch, capsys
+):
+    fixture = wire_fixture_with_files(kind, count)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name, value in {
+        "FI_CONTEXT_ORIGIN": "https://fixture.invalid",
+        "FI_CONTEXT_CREDENTIAL": "synthetic-credential",
+        "FI_CONTEXT_ORGANIZATION_ID": RESOURCE,
+        "FI_CONTEXT_WORKSPACE_ID": RESOURCE,
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(
+        "fi.context.__main__.Client",
+        lambda **kwargs: Client(
+            **kwargs,
+            max_retries=0,
+            http_client=httpx.Client(transport=httpx.MockTransport(fixture.handle)),
+        ),
+    )
+    main = skills_main if kind == "skill" else context_main
+    plan = tmp_path / "plan.json"
+    status = main(
+        [
+            "plan",
+            "--name",
+            "fixture",
+            "--client",
+            "codex",
+            "--project",
+            str(project),
+            "--plan",
+            str(plan),
+            "--allow-preview",
+        ]
+    )
+    output = capsys.readouterr().out
+    file_requests = [r for r in fixture.requests if r.url.path.endswith("files/")]
+    if count == 200:
+        assert status == 0
+        assert plan.exists()
+        assert len(file_requests) >= 200
+    else:
+        assert status == 6
+        assert json.loads(output)["error"]["code"] == "install_limit_exceeded"
+        assert file_requests == []
+        assert not plan.exists()
