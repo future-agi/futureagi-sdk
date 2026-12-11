@@ -27,7 +27,8 @@ class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
 
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         if response.status_code == 404:
             raise TemplateNotFound("Could not find template during polling.")
