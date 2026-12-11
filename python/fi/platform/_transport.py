@@ -72,6 +72,24 @@ def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: i
     return status in RETRY_ANY_METHOD or (status in RETRY_IDEMPOTENT and op.method in IDEMPOTENT_METHODS)
 
 
+def _reports_completed_batch(response: httpx.Response) -> bool:
+    """Whether a 429 says part of a batch already ran: `completed_results` is a non-empty list.
+
+    Resending the same request would run those items again, so the caller gets the 429 with its body.
+    `failed_index` is optional; when it is an integer the caller resumes from it, and it is in the body.
+    """
+    if response.status_code != 429:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    completed = body.get("completed_results")
+    return isinstance(completed, list) and len(completed) > 0
+
+
 @dataclass(frozen=True)
 class Operation:
     """What generated code passes in for each call (emitted from the catalog)."""
@@ -489,7 +507,7 @@ class SyncTransport:
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
                 continue
-            if _can_retry(op, response.status_code, attempt, retries):
+            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
@@ -555,7 +573,7 @@ class AsyncTransport:
                 if method != op.method:
                     payload = {}
                 continue
-            if _can_retry(op, response.status_code, attempt, retries):
+            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
