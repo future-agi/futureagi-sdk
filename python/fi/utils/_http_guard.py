@@ -333,6 +333,12 @@ def _url_origin(url: str) -> tuple[str, str, int]:
     return (scheme, host, port)
 
 
+def _is_loopback_url(url: str) -> bool:
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+
+
 def requests_redirect_check(
     keyed: bool,
     allow_insecure_http: Any,
@@ -368,9 +374,15 @@ def requests_redirect_check(
                 "API keys are not sent to a redirect target whose Location is (unreadable).",
             ) from exc
         requires_direct(joined, True, allow_insecure_http, ValueError)
-        # Refuse cross-origin redirects for keyed requests so custom auth headers
-        # (X-Api-Key / X-Secret-Key) are never sent to a third-party origin.
-        if response.url and _url_origin(response.url) != _url_origin(joined):
+        # Refuse cross-origin redirects for keyed requests unless insecure HTTP
+        # opt-in was explicitly set or both endpoints are loopback (matching
+        # existing loopback redirect-hop contracts).
+        if (
+            not allow_insecure_http
+            and response.url
+            and _url_origin(response.url) != _url_origin(joined)
+            and not (_is_loopback_url(response.url) and _is_loopback_url(joined))
+        ):
             raise refuse(
                 ValueError,
                 "API keys are not sent across origins on redirect.",

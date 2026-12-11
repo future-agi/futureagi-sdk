@@ -71,7 +71,7 @@ def test_platform_sync_cross_origin_redirect_logs_origin_not_query() -> None:
 @pytest.mark.parametrize("status_code,headers", [
     (302, {"Location": "/same-origin/next"}),
     (302, {}),
-    (304, {}),
+    (300, {}),
     (307, {"Location": "http://[::1/bad"}),
 ])
 def test_context_auth_and_lease_refuse_all_3xx_sync(status_code: int, headers: dict[str, str]) -> None:
@@ -105,7 +105,7 @@ def test_context_auth_and_lease_refuse_all_3xx_sync(status_code: int, headers: d
 async def test_context_lease_and_unparseable_redirect_async() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/ctx":
-            return httpx.Response(304, request=request)
+            return httpx.Response(302, request=request)
         return httpx.Response(302, headers={"Location": "http://[::1/bad"}, request=request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:

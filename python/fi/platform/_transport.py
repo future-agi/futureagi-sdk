@@ -500,7 +500,7 @@ class SyncTransport:
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
-            if 300 <= response.status_code < 400 and _is_context_or_lease(self.config, headers):
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
                 redirects += 1
@@ -572,7 +572,7 @@ class AsyncTransport:
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
-            if 300 <= response.status_code < 400 and _is_context_or_lease(self.config, headers):
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
                 redirects += 1
