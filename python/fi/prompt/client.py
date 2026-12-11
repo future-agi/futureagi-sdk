@@ -291,8 +291,8 @@ def _template_refresh(
     in ``cache_key`` (the plain http opt-in read from the environment changed), it sends nothing and returns
     ``None``, so nothing is stored. A failure that is an answer (a denial, a missing template, a bad request)
     removes the cached copy, so the next call fetches in the foreground and raises it; a connection error,
-    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy is not
-    stored (see ``PromptCache.refresh_async``).
+    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy, or
+    stored a template it fetched itself, is not stored (see ``PromptCache.refresh_async``).
     """
     api_key = client._fi_api_key
     secret_key = client._fi_secret_key
