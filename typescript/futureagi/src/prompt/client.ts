@@ -29,6 +29,16 @@ const TEMPLATE_NOT_FOUND_TEXT = 'No PromptTemplate matches the given query';
  * PromptTemplate -- it returned 2!"). */
 const DUPLICATE_NAMES_TEXT = 'returned more than one PromptTemplate';
 
+/** The label route's answer for a label that no version of the template has ("No version found for label ..."). */
+const LABEL_NOT_FOUND_TEXT = 'No version found for label';
+
+/** The label route's answer for a version the template does not have ("No version 'v2' found for this template", and
+ * "... for template 'x'"). */
+const VERSION_NOT_FOUND = /No version '[^']*' found for (?:this template|template ')/;
+
+/** The label a lookup by name asks for when it is given neither a version nor a label. */
+const PRODUCTION_LABEL = 'production';
+
 /**
  * Simple JSON handler – returns parsed JSON on success, handles common auth/not-found errors.
  */
@@ -195,55 +205,86 @@ class PromptResponseHandler extends ResponseHandler<
 }
 
 /**
- * The lookup of `getTemplateByName`, sent with `client` (its keys, base URL and options).
+ * The server answered that the template, or the version or label asked for, does not exist: a `TemplateNotFound`, or
+ * a bad request (a plain `SDKException`) with the label route's words for a missing label or version.
+ */
+function templateMissing(err: unknown): boolean {
+  if (err instanceof TemplateNotFound) {
+    return true;
+  }
+  if (!(err instanceof SDKException) || err.constructor !== SDKException) {
+    return false;
+  }
+  return err.message.includes(LABEL_NOT_FOUND_TEXT) || VERSION_NOT_FOUND.test(err.message);
+}
+
+/** The options of a lookup by name. */
+interface TemplateLookupOptions {
+  /** The label of the version to fetch. */
+  label?: string;
+  /** The version to fetch. */
+  version?: string;
+  /** With neither a version nor a label: fetch the server's default version when no version has the 'production'
+   * label (or the label route answers that the template does not exist), with a warning, instead of raising
+   * `TemplateNotFound`. */
+  allowDefaultFallback?: boolean;
+}
+
+/**
+ * The lookup of `getTemplateByName` and `Prompt.open`, sent with `client` (its keys, base URL and options).
+ *
+ * With a version or a label, that version is fetched. With neither, the version labelled 'production' is fetched.
+ * When the server answers that no version has that label, or that the template does not exist, `TemplateNotFound` is
+ * raised; with `allowDefaultFallback` the server's default version is fetched instead and a warning is written. Any
+ * other failure (a denial, another bad request, a server error, no answer) is raised as it is.
  */
 async function lookupTemplateByName(
   client: APIKeyAuth,
   name: string,
-  label?: string,
-  version?: string,
+  { label, version, allowDefaultFallback = false }: TemplateLookupOptions = {},
 ): Promise<PromptTemplate> {
+  const get = async (route: string, params: Record<string, any>): Promise<PromptTemplate> =>
+    (await client.request(
+      {
+        method: HttpMethod.GET,
+        url: `${client.baseUrl}/${route}`,
+        params,
+      } as RequestConfig,
+      PromptResponseHandler,
+    )) as PromptTemplate;
+
   // If a specific version or label is provided, use the direct endpoint. No fallback.
   if (version || label) {
     const params: Record<string, any> = { name };
     if (version) params.version = version;
     if (label) params.label = label;
-
-    return (await client.request(
-      {
-        method: HttpMethod.GET,
-        url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
-        params,
-      } as RequestConfig,
-      PromptResponseHandler,
-    )) as PromptTemplate;
+    return get(Routes.prompt_label_get_by_name, params);
   }
 
-  // No version or label, so try 'production' with fallback.
   try {
-    return (await client.request(
-      {
-        method: HttpMethod.GET,
-        url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
-        params: { name, label: 'production' },
-      } as RequestConfig,
-      PromptResponseHandler,
-    )) as PromptTemplate;
+    return await get(Routes.prompt_label_get_by_name, { name, label: PRODUCTION_LABEL });
   } catch (err) {
-    if (err instanceof TemplateNotFound || (err instanceof SDKException && err.message.includes('No version found'))) {
-      // Fallback to the default template resolution endpoint
-      return (await client.request(
-        {
-          method: HttpMethod.GET,
-          url: `${client.baseUrl}/${Routes.get_template_by_name}`,
-          params: { name },
-        } as RequestConfig,
-        PromptResponseHandler,
-      )) as PromptTemplate;
+    // Only an answer that the label or the template does not exist is a "not found"; anything else is raised as it is.
+    if (!templateMissing(err)) {
+      throw err;
     }
-    // Re-throw other errors
-    throw err;
+    if (!allowDefaultFallback) {
+      throw new TemplateNotFound(
+        name,
+        `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
+          `version or a label, a fallback template, or allowDefaultFallback: true to use its default version.`,
+        err instanceof Error ? err : undefined,
+      );
+    }
   }
+
+  // The caller allowed the server's default version in place of the missing label.
+  const template = await get(Routes.get_template_by_name, { name });
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
+  );
+  return template;
 }
 
 /**
@@ -272,15 +313,45 @@ export class Prompt extends APIKeyAuth {
   }
 
   /**
-   * Convenience: fetch template by exact name.
+   * Fetch a template by its exact name.
+   *
+   * With a version or a label, that version is fetched. With neither, the version with the 'production' label is
+   * fetched. When no version has that label, `TemplateNotFound` is raised, unless `allowDefaultFallback: true` is
+   * passed: then the server's default version is fetched instead and a warning is written.
+   *
+   * `fallback` is a template to use when the server answers that the template, or the version or label asked for, does
+   * not exist (with `allowDefaultFallback`, when the default version is not found either). It is then returned as given,
+   * with a warning, and nothing is fetched for it. Any other failure (a denial, another bad request, a server error, no
+   * answer) is raised as it is, with or without these options.
    */
   public static async getTemplateByName(
     name: string,
-    { label, version, ...options }: APIKeyAuthConfig & { label?: string; version?: string } = {},
+    {
+      label,
+      version,
+      fallback,
+      allowDefaultFallback,
+      ...options
+    }: APIKeyAuthConfig & {
+      label?: string;
+      version?: string;
+      fallback?: PromptTemplate;
+      allowDefaultFallback?: boolean;
+    } = {},
   ): Promise<PromptTemplate> {
     const client = new APIKeyAuth(options);
     try {
-      return await lookupTemplateByName(client, name, label, version);
+      return await lookupTemplateByName(client, name, { label, version, allowDefaultFallback });
+    } catch (err) {
+      if (fallback && templateMissing(err)) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[futureagi] Prompt template '${name}' was not found (${err instanceof Error ? err.message : String(err)}); ` +
+            'using the fallback template passed by the caller.',
+        );
+        return fallback;
+      }
+      throw err;
     } finally {
       await client.close();
     }
@@ -386,8 +457,10 @@ export class Prompt extends APIKeyAuth {
     const name = this.template.name;
     if (name) {
       try {
-        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup.
-        const remote = await lookupTemplateByName(this, name);
+        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. A template
+        // that exists without a 'production' version is adopted at its default version (with a warning) rather than
+        // read as "not found": creating it would only be refused as a duplicate name.
+        const remote = await lookupTemplateByName(this, name, { allowDefaultFallback: true });
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
