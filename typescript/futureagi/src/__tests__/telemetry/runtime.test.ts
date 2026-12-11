@@ -283,14 +283,31 @@ it("status and doctor report mode, rule and actionable diagnostics without ident
   }));
 });
 
-it("automatic sibling reads deduplicate in load_only without publishing a scope registry", async () => {
+it.each(["direct_first", "read_all_first"] as const)("automatic sibling reads deduplicate in load_only without publishing a scope registry (%s)", async (order) => {
   configure({ skillsTracing: "load_only" });
-  const { snapshot } = fixture();
-  await request(async () => { await Promise.all([snapshot.readFile("SKILL.md"), snapshot.readAll()]); });
-  // Completion order decides the split; each ordinal is reported exactly once.
-  expect([1, 2]).toContain(loads().length);
-  const ordinals = loads().flatMap(span => span.attributes["fi.skill.files_read.ordinal"] as number[]);
-  expect([...ordinals].sort((a, b) => a - b)).toEqual([0, 1]);
+  const { snapshot, chunk } = fixture();
+  const real = chunk.getMockImplementation()!;
+  // Completion order decides the split. Hold one read's first chunk until the other
+  // read has completed: chunk call 1 is the direct read's, call 2 is readAll's first.
+  const held = order === "direct_first" ? 2 : 1;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  chunk.mockImplementation(async (id: unknown, path: string) => {
+    if (++calls === held) await gate;
+    return real(id, path);
+  });
+  await request(async () => {
+    const direct = snapshot.readFile("SKILL.md");
+    const all = snapshot.readAll();
+    if (order === "direct_first") { await direct; release(); await all; }
+    else { await all; release(); await direct; }
+  });
+  const summary = loads().map(span => [span.attributes["fi.skill.load.via"], span.attributes["fi.skill.files_read.ordinal"]]);
+  // Each ordinal is reported exactly once, by whichever read completed first.
+  expect(summary).toEqual(order === "direct_first"
+    ? [["sdk.read_file", [0]], ["sdk.read_all", [1]]]
+    : [["sdk.read_all", [0, 1]]]);
   expect((globalThis as unknown as Record<symbol, unknown>)[REGISTRY_KEY]).toBeUndefined();
 });
 

@@ -4,13 +4,31 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
+HERE = Path(__file__).resolve().parent
 SKILL_ID = "11111111-1111-4111-8111-111111111111"
 VERSION_ID = "22222222-2222-4222-8222-222222222222"
 CONTEXT_ID = "33333333-3333-4333-8333-333333333333"
 CONTEXT_VERSION = "44444444-4444-4444-8444-444444444444"
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "paired: uses the traceAI fi_instrumentation wheel (not installed on Python 3.9)")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    # Every test here that requests ``pair`` is paired. The fixture still imports the
+    # wheel unconditionally, so a leg that runs paired tests cannot skip them. This
+    # runs before ``-m`` deselection reads the markers.
+    for item in items:
+        path = getattr(item, "path", None) or item.fspath
+        if "pair" in getattr(item, "fixturenames", ()) and Path(str(path)).resolve().parent == HERE:
+            item.add_marker(pytest.mark.paired)
 
 
 def digest(files):
