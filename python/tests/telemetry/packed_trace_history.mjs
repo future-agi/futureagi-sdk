@@ -68,9 +68,17 @@ for (const scoped of [false, true]) for (const env of [false, true]) {
       assert.deepEqual(events('skill.load').map(s => s.attributes['error.type']), ['integrity']);
       source.corrupt = false; set(first);
       assert.equal(await snapshot.readFile('reference/help.md'), 'help');
+      const read_ordinals = () => events('skill.load').slice(1).map(s => [...s.attributes['fi.skill.files_read.ordinal']]);
+      assert.deepEqual(read_ordinals(), [[1]]);
+      // After each switch the modes share one file history: the reported file adds no load.
+      set(other); assert.equal(await snapshot.readFile('reference/help.md'), 'help'); assert.equal(events('skill.load').length, 2); set(first);
       // Hold the second real, verified read until the mode has changed.
       const {entered, resume} = source.pause = {entered:Promise.withResolvers(), resume:Promise.withResolvers()};
       const read = snapshot.readFile('SKILL.md'); await entered.promise; set(other); resume.resolve(); assert.equal(await read, 'root');
+      // The other file adds exactly one load with its own ordinal.
+      assert.deepEqual(read_ordinals(), [[1], [0]]);
+      set(first); await snapshot.readFile('SKILL.md'); await snapshot.readFile('reference/help.md');
+      assert.equal(events('skill.load').length, 3);
       set('on'); assert.deepEqual(observer('fi.skills.version_ids'), [version]); set(other);
       declareSkill(snapshot); set(first); declareSkill(snapshot); set('on');
       assert.deepEqual(observer('fi.skills.version_ids'), [version]);

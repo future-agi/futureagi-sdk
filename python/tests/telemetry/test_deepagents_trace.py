@@ -1,4 +1,29 @@
+from contextlib import nullcontext
+
 import pytest
+from conftest import VERSION_ID
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_delivered_and_agent_read_report_the_same_file_once_each(tracing, make_snapshot, scoped):
+    pytest.importorskip("deepagents")
+    from fi.context.adapters.deepagents import ReadOnlyContextBackend
+    from fi.telemetry import agent_scope
+    tracer, exporter, _ = tracing
+    snapshot, _ = make_snapshot("agent_context")
+    path = "skills/refund/reference/policy.md"
+    with tracer.start_as_current_span("request"), (agent_scope(agent="explicit") if scoped else nullcontext()):
+        # One trace and one scope: the SDK read, then the real adapter, then repeats.
+        backend = ReadOnlyContextBackend(snapshot.read_all(), authorize=lambda *args: None)
+        snapshot.read_file(path)
+        backend.read("/" + path)
+        snapshot.read_file(path)
+        backend.read("/" + path)
+        backend.download_files(["/" + path])
+    loads = [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
+    assert [(s.attributes["fi.skill.load.evidence"], s.attributes["fi.skill.version_id"],
+             list(s.attributes["fi.skill.files_read.ordinal"])) for s in loads] == [
+        ("delivered", VERSION_ID, [1]), ("agent_read", VERSION_ID, [1])]
 
 
 def test_adapter_evidence_and_nonread_methods(tracing, make_snapshot):

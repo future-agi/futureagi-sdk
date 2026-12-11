@@ -1,11 +1,11 @@
-import type { Context, Span, TracerProvider } from "@opentelemetry/api";
+import type { AttributeValue, Context, Span, TracerProvider } from "@opentelemetry/api";
 import type { Selector, SnapshotIdentity } from "../context/types";
 import { activeContext, allowlisted, Attributes, carrierSource, CARRIER_KEY, mode, provider, recording, safe, SCOPE_KEY, setAttributes } from "./otel";
 import { agentIdentity, fillIdentity, inheritedSource, writeContextName } from "./agent-name";
 import { closure, errorType, identityAttrs, linkedSkill, selectorAttrs, SnapshotLike, validIdentity } from "./identity";
-import { checkedFilesRead, FILES_READ_PREFIX, filesReadAttrs, manifestVerified, ORDINAL, versionPaths } from "./files-read";
+import { checkedFilesRead, codepointOrder, FILES_READ_PREFIX, filesReadAttrs, manifestVerified, ORDINAL, versionPaths } from "./files-read";
 import type { FilesReadAttributes } from "./files-read";
-import { deliveryState, ScopeState } from "./registry";
+import { deliveryState, fileHistory, ScopeState } from "./registry";
 import { logFirstLoad, recordLastLoad } from "./status";
 
 export interface ReadTicket {
@@ -55,19 +55,48 @@ function scopeAttrs(ticket: DeliveryTicket): Attributes {
   if (id !== undefined) attrs['gen_ai.agent.id'] = id;
   return allowlisted(attrs);
 }
-function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false, filesRead: FilesReadAttributes = {}): boolean {
+const VERSION = "fi.skill.version_id";
+// The complete selected view is written by emit. A load span starts under this
+// carrier so that an on-start processor backfills nothing from the trace registry.
+const EMPTY_CARRIER = Object.freeze({ v: 1, attrs: Object.freeze({}), reset_skills: false });
+/** Write priority under a span attribute limit: version identity, then file evidence. */
+function rank(key: string): number {
+  if (key === VERSION) return 0;
+  if (key.startsWith(FILES_READ_PREFIX)) return 1;
+  return key.startsWith("fi.skill.") ? 2 : 3;
+}
+/** The written ordinals the span kept together with the written version identity.
+ * A span without readable attributes is trusted. A span whose provider limits the
+ * attribute count may have dropped them; those ordinals stay unreported. */
+function retainedOrdinals(span: Span, written: Readonly<Record<string, unknown>>): readonly number[] {
+  const ordinals = (written[ORDINAL] ?? []) as readonly number[];
+  const stored = (span as Span & { attributes?: unknown }).attributes;
+  if (ordinals.length === 0 || !stored || typeof stored !== "object") return ordinals;
+  const readable = stored as Readonly<Record<string, unknown>>;
+  const value = readable[ORDINAL];
+  if (readable[VERSION] !== written[VERSION] || !Array.isArray(value) || value.length !== ordinals.length
+    || !value.every((item, i) => item === ordinals[i])) return [];
+  return ordinals;
+}
+/** Emit one load span; true when it was recording. When `retained` is given, the
+ * ordinals the span actually kept are appended to it. */
+function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false, filesRead: FilesReadAttributes = {}, retained?: number[]): boolean {
   if (!ticket.provider) return false;
   const files = checkedFilesRead({ ...attrs, ...filesRead });
   if (!files) return false; // Malformed files_read: no span, so nothing is recorded as reported.
-  const extra = Object.entries(files);
-  const plain = Object.entries(attrs).filter(([key]) => !key.startsWith(FILES_READ_PREFIX)).slice(0, 64 - extra.length);
+  const entries: [string, unknown][] = [...Object.entries(attrs).filter(([key]) => !key.startsWith(FILES_READ_PREFIX)), ...Object.entries(files)];
+  // On a skill.load with file evidence, the version identity and that evidence have
+  // priority over optional attributes at the cap; the OTel JS SDK drops new keys once
+  // its attribute limit is reached. Every other load keeps its insertion order.
+  if (name === "skill.load" && Object.keys(files).length > 0) entries.sort(([a], [b]) => rank(a) - rank(b) || codepointOrder(a, b));
+  const bounded = Object.fromEntries(entries.slice(0, 64));
   const span = ticket.provider.getTracer(name === "context.load" ? "futureagi.context" : "futureagi.skills")
-    .startSpan(name, { kind: 0, startTime: ticket.started }, ticket.parent);
+    .startSpan(name, { kind: 0, startTime: ticket.started }, ticket.parent.setValue(CARRIER_KEY, EMPTY_CARRIER));
   const recorded = span.isRecording();
   try {
     if (recorded) {
-      setAttributes(span, Object.fromEntries(plain));
-      for (const [key, value] of extra) span.setAttribute(key, typeof value === "number" ? value : [...(value as readonly number[])]);
+      for (const [key, value] of Object.entries(bounded)) span.setAttribute(key, (Array.isArray(value) ? [...value] : value) as AttributeValue);
+      if (retained) retained.push(...retainedOrdinals(span, bounded));
       if (failed) span.setStatus({ code: 2 }); // ERROR; never record exception messages/content.
     }
   } finally { span.end(); }
@@ -118,15 +147,24 @@ function loadSkill(ticket: DeliveryTicket, id: SnapshotIdentity, selector: Selec
   const key = `${id.versionId}:${evidence}`;
   if (files === undefined) {
     if (!history.loads.has(key) && emit(ticket, "skill.load", attrs)) { history.loads.add(key); recordLastLoad(id.name, id.version, evidence); }
-  } else if (files.version !== undefined) {
-    const recorded = history.filesRead.get(key) ?? BigInt(0);
-    const built = filesReadAttrs(files.version, files.reads, recorded);
+  } else {
+    // A manifest that does not hash to its identity digest does not tie this file
+    // to the version: record no load, and neither add the version to the skill
+    // list nor enrich the trace with it. (Callers also return before this.)
+    if (files.version === undefined) return;
+    const { filesRead, filesUnmanaged } = fileHistory(history);
+    const recorded = filesRead.get(key) ?? BigInt(0);
+    const seen = filesUnmanaged.get(key) ?? new Set<string>();
+    const built = filesReadAttrs(files.version, files.reads, recorded, seen);
     const checked = built ? checkedFilesRead({ ...built.attrs }) : undefined;
-    if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs)) {
-      // The recorded bits come from the checked ordinals, never from the builder's own mask.
+    // A repeated read with nothing new still updates the skill list below.
+    const retained: number[] = [];
+    if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs, retained)) {
+      // The recorded bits come from the checked ordinals the span kept, never from the builder's own mask.
       let bits = BigInt(0);
-      for (const ordinal of checked[ORDINAL] ?? []) bits |= BigInt(1) << BigInt(ordinal);
-      history.filesRead.set(key, recorded | bits);
+      for (const ordinal of checked[ORDINAL] ?? []) if (retained.includes(ordinal)) bits |= BigInt(1) << BigInt(ordinal);
+      if (bits !== BigInt(0)) filesRead.set(key, recorded | bits);
+      if (built.newUnmanaged.size > 0) filesUnmanaged.set(key, new Set([...seen, ...built.newUnmanaged]));
       recordLastLoad(id.name, id.version, evidence);
     }
   }
@@ -149,16 +187,22 @@ export function finishRead(read: ReadTicket | undefined, snapshot: SnapshotLike,
     const ticket = atCompletion(read);
     if (!ticket) return;
     if (snapshot.identity.kind === "skill") {
+      const files = filesInput(snapshot, "", path);
+      // Unverified manifest: no load and no propagation (see loadSkill).
+      if (files.version === undefined) return;
       loadSkill(ticket, snapshot.identity, snapshot.manifest.requested, path === undefined ? "sdk.read_all" : "sdk.read_file", "delivered", path === undefined || path === "SKILL.md", {
         "fi.skill.files": snapshot.manifest.files.length,
         "fi.skill.bytes": snapshot.manifest.files.reduce((total, file) => total + file.sizeBytes, 0),
-      }, filesInput(snapshot, "", path));
+      }, files);
     } else if (path === undefined || path === "AGENTS.md") loadContext(ticket, snapshot);
     else {
       const link = linkedSkill(snapshot, path);
       if (link) {
+        const files = filesInput(snapshot, link.mount, path);
+        // Checked before loadContext, which would otherwise enrich the trace first.
+        if (files.version === undefined) return;
         loadContext(ticket, snapshot);
-        loadSkill(ticket, link.identity, link.requested, "context.read", "delivered", path === `${link.mount}SKILL.md`, { "fi.skill.via_context.version_id": snapshot.identity.versionId }, filesInput(snapshot, link.mount, path));
+        loadSkill(ticket, link.identity, link.requested, "context.read", "delivered", path === `${link.mount}SKILL.md`, { "fi.skill.via_context.version_id": snapshot.identity.versionId }, files);
       }
     }
   });
