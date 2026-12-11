@@ -12,12 +12,17 @@ import urllib.parse
 import urllib.request
 
 PACKAGES = {
-    "python": ("python/pyproject.toml", "python/fi/__init__.py", "python/CHANGELOG.md"),
-    "typescript/futureagi": ("typescript/futureagi/package.json", "typescript/futureagi/package-lock.json", "typescript/futureagi/src/telemetry/version.ts", "typescript/futureagi/CHANGELOG.md"),
+    "python": ("python/pyproject.toml", "python/fi/__init__.py"),
+    "typescript/futureagi": ("typescript/futureagi/package.json", "typescript/futureagi/package-lock.json", "typescript/futureagi/src/telemetry/version.ts"),
 }
 MANIFEST = ".release-please-manifest.json"
 RELEASE_BRANCH = "release-please--branches--main"
 REQUIRED_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/e2e.yml"}
+CHANGELOG_NAME = "CHANGELOG.md"
+
+
+def is_changelog(path):
+    return path == CHANGELOG_NAME or path.endswith('/' + CHANGELOG_NAME)
 
 
 class GuardError(RuntimeError):
@@ -40,7 +45,7 @@ def valid_bump(old, new):
 
 
 def validate_version_changes(before, after):
-    """Only known version fields and package changelogs may differ; no source/config edits."""
+    """Only known version fields may differ; no CHANGELOG, source or config edits."""
     old, new = json.loads(before[MANIFEST]), json.loads(after[MANIFEST])
     require(set(old) == set(new) == set(PACKAGES), "Manifest package set changed")
     changed = {name for name in PACKAGES if old[name] != new[name]}
@@ -50,15 +55,13 @@ def validate_version_changes(before, after):
         require(valid_bump(old[name], new[name]), f"Unexpected version bump for {name}")
         allowed.update(PACKAGES[name])
     paths = set(before) | set(after)
-    require(paths <= allowed, "Release PR changes files outside the version/changelog allowlist")
+    require(not any(is_changelog(path) for path in paths), "Release PR writes a CHANGELOG.md; release-please must run with skip-changelog")
+    require(paths <= allowed, "Release PR changes files outside the version allowlist")
     require(all(after.get(path) is not None for path in paths), "Release PR deletes a file")
-    require(all(before.get(path) is not None or path.endswith('/CHANGELOG.md') for path in paths), "Release PR adds a non-changelog file")
+    require(all(before.get(path) is not None for path in paths), "Release PR adds a file")
     for name in changed:
         for path in PACKAGES[name]:
             require(path in after, f"Version bump missing {path}")
-            if path.endswith('/CHANGELOG.md'):
-                require(after[path].strip(), "Empty changelog")
-                continue
             a, b = before[path], after[path]
             if path.endswith(('package.json', 'package-lock.json')):
                 a, b = json.loads(a), json.loads(b)
@@ -160,11 +163,12 @@ class GitHub:
         files = self.api(f'pulls/{number}/files?per_page=100')
         allowed = {MANIFEST} | {path for package in PACKAGES.values() for path in package}
         require(len(files) == pr['changed_files'] and 0 < len(files) <= len(allowed), 'Unexpected or truncated release diff')
-        require(all(f['status'] in ('modified', 'added') for f in files), 'Release PR renames or deletes files')
+        require(all(f['status'] == 'modified' for f in files), 'Release PR adds, renames or deletes files')
         paths = {f['filename'] for f in files}
         require(MANIFEST in paths, 'Release manifest is missing from the diff')
+        require(not any(is_changelog(path) for path in paths), 'Release PR writes a CHANGELOG.md; release-please must run with skip-changelog')
         require(paths <= allowed, 'Release PR includes code or workflow changes')
-        before = {path: self.content(path, base, optional=path.endswith('/CHANGELOG.md')) for path in paths}
+        before = {path: self.content(path, base) for path in paths}
         after = {path: self.content(path, head) for path in paths}
         validate_version_changes(before, after)
         # Bind approval to the validated commit; stale reviews are dismissed by the org rule.
@@ -211,7 +215,7 @@ class GitHub:
             return head
         self.api(f'pulls/{number}/reviews', method='POST', data={
             'event': 'APPROVE', 'commit_id': head,
-            'body': 'Automated release-only approval: verified release-bot identity, same-repository main target, exact head, version/changelog-only diff, and consistent one-step version bumps. Required CI/E2E checks still govern merging.',
+            'body': 'Automated release-only approval: verified release-bot identity, same-repository main target, exact head, version-only diff, and consistent one-step version bumps. Required CI/E2E checks still govern merging.',
         })
         return head
 
