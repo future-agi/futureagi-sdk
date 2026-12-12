@@ -1,4 +1,4 @@
-"""Sync and async Sandbox clients built on the shared `fi.platform` transport (OME-99)."""
+"""Sync and async Sandbox clients built on the shared `fi.platform` transport."""
 
 from __future__ import annotations
 
