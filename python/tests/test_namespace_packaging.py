@@ -10,9 +10,38 @@ PYTHON_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_fi_init_extends_namespace_path():
-    """OME-1676: futureagi's fi/__init__.py must extend __path__ for sibling PEP 420 packages."""
+    """futureagi's fi/__init__.py must extend __path__ for sibling PEP 420 packages."""
     init_source = (PYTHON_ROOT / "fi" / "__init__.py").read_text(encoding="utf-8")
     assert "extend_path(__path__, __name__)" in init_source
+
+
+def test_pyproject_excludes_sibling_packages_and_tree_has_none():
+    """futureagi must not ship fi/evals or fi/integrations/otel in source or wheel config."""
+    pyproject = (PYTHON_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"fi/evals"' in pyproject
+    assert '"fi/integrations/otel"' in pyproject
+    assert not (PYTHON_ROOT / "fi" / "evals").exists()
+    assert not (PYTHON_ROOT / "fi" / "integrations" / "otel").exists()
+
+
+def test_shared_utils_errors_exports_eval_compatibility_classes():
+    """futureagi's fi.utils.errors must export eval-sibling exception classes."""
+    from fi.utils.constants import MAX_RAW_DATA_CHARACTERS
+    from fi.utils.errors import (
+        EvaluationBadRequestError,
+        EvaluationBatchDenied,
+        EvaluationRefused,
+        RateLimitError,
+        TemplateAlreadyExists,
+    )
+
+    assert MAX_RAW_DATA_CHARACTERS > 0
+    err = EvaluationBatchDenied("denied", 402, "quota", [{"ok": True}], 1)
+    assert err.status_code == 402
+    assert err.failed_index == 1
+    assert err.completed_results == [{"ok": True}]
+    assert issubclass(EvaluationBadRequestError, EvaluationRefused)
+    assert TemplateAlreadyExists and RateLimitError
 
 
 def test_futureagi_coexists_with_pure_pep420_sibling_in_both_path_orders(tmp_path: Path):

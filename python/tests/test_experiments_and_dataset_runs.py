@@ -384,10 +384,31 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
         if method == "POST" and path == "/model-hub/datasets/ds-1/trace-runs/":
             return {"result": {"trace_run_id": "tr-1"}}
         if method == "POST" and path == "/model-hub/experiment-runs/":
-            return {"result": {"run_id": "ingest-run-1"}}
+            assert body["expected_items"] == 250
+            assert body.get("dataset_version_id") == "ver-1"
+            assert body.get("run_id") == "ingest-run-1"
+            return {"result": {"run_id": "ingest-run-1", "experiment_id": "exp-99"}}
         if method == "POST" and path == "/model-hub/experiment-runs/ingest-run-1/results/":
-            recorded_batches.append(len(body["results"]))
-            return {"result": {"accepted": len(body["results"])}}
+            assert "items" in body and "results" not in body
+            recorded_batches.append(len(body["items"]))
+            return {"result": {"accepted": len(body["items"])}}
+        if method == "POST" and path == "/model-hub/experiments/v2/exp-99/result-reviews/":
+            return {"result": {"review_id": "rev-1", "queue_id": body.get("queue_id")}}
+        if method == "GET" and path == "/model-hub/experiments/v2/exp-99/result-reviews/":
+            return {"result": {"reviews": [{"review_id": "rev-1"}]}}
+        if method == "GET" and path == "/model-hub/develops/ds-1/get-dataset-table/":
+            if (query or {}).get("column_config_only") == "true":
+                return {"result": {"column_config": [{"id": "expr-1", "name": "len", "status": "completed"}]}}
+            return {
+                "result": {
+                    "rows": [
+                        {
+                            "id": "r-1",
+                            "cells": [{"column_id": "expr-1", "column_name": "len", "value": 42, "score": 0.95}],
+                        }
+                    ]
+                }
+            }
         if method == "POST" and path == "/model-hub/datasets/ds-1/quick-tests/":
             return {"result": {"experiment_id": "exp-qt", "run_id": "run-qt", "status": "STARTED"}}
         if method == "POST" and path == "/model-hub/experiments/v2/carry-over-preview/":
@@ -483,11 +504,17 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
 
     assert exps.create_trace_run("ds-1", name="tr", trace_ids=["tr-a"])["trace_run_id"] == "tr-1"
     uploaded = exps.upload_results(
+        run_id="ingest-run-1",
         name="batch-upload",
         dataset_id="ds-1",
-        results=[{"row_id": f"r-{i}", "output": "ok"} for i in range(250)],
+        dataset_version_id="ver-1",
+        items=[{"row_id": f"r-{i}", "output": "ok"} for i in range(250)],
+        wait=True,
+        poll_interval=0.01,
+        sleep_fn=lambda _: None,
     )
     assert uploaded["run_id"] == "ingest-run-1"
+    assert uploaded["status"] == "COMPLETED"
     assert recorded_batches == [100, 100, 50]
     assert uploaded["batch_count"] == 3
 
@@ -495,17 +522,27 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert qt.experiment_id == "exp-qt" and qt.run_id == "run-qt"
     assert exps.carry_over_preview(start_from_experiment_id="exp-prev", dataset_id="ds-1", sources=[sources[0]])["carried_over"] == 4
     assert exps.add_variant("exp-99", sources=[sources[1]])["appended"] is True
+    waited_variant = exps.add_variant("exp-99", sources=[sources[1]], wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
+    assert waited_variant.status == "COMPLETED"
     child = exps.create_run("exp-99", sources=[sources[2]])
     assert child.run_id == "child-run-2"
     assert exps.resume("exp-99")["status"] == "RUNNING"
+    waited_resume = exps.resume("exp-99", wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
+    assert waited_resume.status == "COMPLETED"
     assert exps.run_control("exp-99")["state"] == "running"
     assert exps.control_run("run-distinct-777", action="pause")["action"] == "pause"
     assert exps.get_schedule("exp-99")["frequency"] == "daily"
     assert exps.set_schedule("exp-99", frequency="weekly", webhook_url="https://hooks.invalid/a")["frequency"] == "weekly"
-    assert exps.pairwise_judge("exp-99", judge_model="gpt-4o-mini")["judge_id"] == "pj-1"
-    assert exps.record_run("exp-99", "child-run-2", scores=[])["recorded"] is True
+    assert exps.pairwise_judge("exp-99", variant_a="v1", variant_b="v2", judge_model="gpt-4o-mini", criteria="accuracy")["judge_id"] == "pj-1"
+    assert exps.record_run("exp-99", "child-run-2", items=[{"row_id": "r-1"}], scores=[{"name": "acc", "score": 1.0}], status="completed")["recorded"] is True
+    assert exps.start_review("exp-99", queue_id="q-1", name="qa-rev", row_ids=["r-1"])["review_id"] == "rev-1"
+    assert exps.list_reviews("exp-99")["reviews"][0]["review_id"] == "rev-1"
 
-    assert ds.run_expression_column("ds-1", name="len", expression="len(output)")["column_id"] == "expr-1"
+    expr_waited = ds.run_expression_column("ds-1", name="len", expression="len(output)", wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
+    assert expr_waited["column_id"] == "expr-1"
+    assert expr_waited["status"] == "completed"
+    assert expr_waited["rows"][0]["output"] == 42
+    assert expr_waited["rows"][0]["score"] == 0.95
     assert ds.compare("ds-1", compare_dataset_ids=["ds-2"])["comparison_id"] == "cmp-1"
     assert ds.compare_add_eval("ds-1", template_id="t-1")["added"] is True
     assert ds.compare_start_eval("ds-1")["started"] is True

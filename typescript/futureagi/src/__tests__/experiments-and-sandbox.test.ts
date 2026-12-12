@@ -120,7 +120,7 @@ describe("ExperimentRun and dataset native run options", () => {
     expect((await run.evalStats("ev-1")).success_rate).toBe(0.95);
     expect(new TextDecoder().decode(await run.download())).toContain("row-1,0.91");
     expect((await run.rerunCells({ sourceIds: ["s1"], cells: { s1: ["row-1"] } })).rerun).toBe(true);
-    expect((await run.rerun({ name: "ts-eval-2" })).experiment_id).toBe("exp-ts-2");
+    expect(((await run.rerun({ name: "ts-eval-2" })) as Record<string, any>).experiment_id).toBe("exp-ts-2");
     expect((await run.compare({ compareExperimentIds: ["exp-ts-2"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
     expect((await run.cancel()).stopped).toBe(true);
     expect(run.status).toBe("stopped");
@@ -262,10 +262,35 @@ describe("Sandbox TypeScript client exports", () => {
         return { result: { id: "exp-ts-99", status: expPolls >= 2 ? "COMPLETED" : "RUNNING" } };
       }
       if (method === "POST" && path === "/model-hub/datasets/ds-1/trace-runs/") return { result: { trace_run_id: "tr-ts-1" } };
-      if (method === "POST" && path === "/model-hub/experiment-runs/") return { result: { run_id: "ingest-ts-1" } };
+      if (method === "POST" && path === "/model-hub/experiment-runs/") {
+        expect(body.expected_items).toBe(225);
+        expect(body.dataset_version_id).toBe("ver-ts-1");
+        expect(body.run_id).toBe("ingest-ts-1");
+        return { result: { run_id: "ingest-ts-1", experiment_id: "exp-ts-99" } };
+      }
       if (method === "POST" && path === "/model-hub/experiment-runs/ingest-ts-1/results/") {
-        batches.push(body.results.length);
-        return { result: { accepted: body.results.length } };
+        expect(body.items).toBeDefined();
+        expect(body.results).toBeUndefined();
+        batches.push(body.items.length);
+        return { result: { accepted: body.items.length } };
+      }
+      if (method === "POST" && path === "/model-hub/experiments/v2/exp-ts-99/result-reviews/") {
+        return { result: { review_id: "rev-ts-1", queue_id: body.queue_id } };
+      }
+      if (method === "GET" && path === "/model-hub/experiments/v2/exp-ts-99/result-reviews/") {
+        return { result: { reviews: [{ review_id: "rev-ts-1" }] } };
+      }
+      if (method === "GET" && path === "/model-hub/develops/ds-1/get-dataset-table/") {
+        if ((args?.query as any)?.column_config_only === "true") {
+          return { result: { column_config: [{ id: "expr-ts-1", name: "len", status: "completed" }] } };
+        }
+        return {
+          result: {
+            rows: [
+              { id: "r-1", cells: [{ column_id: "expr-ts-1", column_name: "len", value: 42, score: 0.95 }] },
+            ],
+          },
+        };
       }
       if (method === "POST" && path === "/model-hub/datasets/ds-1/quick-tests/") {
         return { result: { experiment_id: "exp-qt", run_id: "run-qt", status: "STARTED" } };
@@ -341,28 +366,43 @@ describe("Sandbox TypeScript client exports", () => {
     expect(createBody.prompt_config[3].http.protocol).toBe("voice");
 
     expect((await exps.createTraceRun("ds-1", { traceIds: ["tr-a"] })).trace_run_id).toBe("tr-ts-1");
-    const upload = await exps.uploadResults({
+    const upload = (await exps.uploadResults({
+      runId: "ingest-ts-1",
       name: "ts-batch",
       datasetId: "ds-1",
-      results: Array.from({ length: 225 }, (_, i) => ({ row_id: `r-${i}`, output: "ok" })),
-    });
+      datasetVersionId: "ver-ts-1",
+      items: Array.from({ length: 225 }, (_, i) => ({ row_id: `r-${i}`, output: "ok" })),
+      wait: true,
+      pollIntervalMs: 1,
+      sleep: async () => {},
+    })) as Record<string, any>;
     expect(upload.run_id).toBe("ingest-ts-1");
+    expect(upload.status).toBe("COMPLETED");
     expect(batches).toEqual([100, 100, 25]);
 
     const qt = await exps.quickTest("ds-1", { sources: [sources[0]!], rowId: "r-1" });
     expect(qt.runId).toBe("run-qt");
     expect((await exps.carryOverPreview({ startFromExperimentId: "exp-prev", datasetId: "ds-1", sources: [sources[0]!] })).carried_over).toBe(3);
-    expect((await exps.addVariant("exp-ts-99", { sources: [sources[1]!] })).appended).toBe(true);
+    expect(((await exps.addVariant("exp-ts-99", { sources: [sources[1]!] })) as Record<string, any>).appended).toBe(true);
+    const waitedVariant = await exps.addVariant("exp-ts-99", { sources: [sources[1]!], wait: true, pollIntervalMs: 1, sleep: async () => {} });
+    expect((waitedVariant as any).status).toBe("COMPLETED");
     expect((await exps.createRun("exp-ts-99", { sources: [sources[2]!] })).runId).toBe("child-ts-2");
-    expect((await exps.resume("exp-ts-99")).status).toBe("RUNNING");
+    expect(((await exps.resume("exp-ts-99")) as Record<string, any>).status).toBe("RUNNING");
+    expect(((await exps.resume("exp-ts-99", { wait: true, pollIntervalMs: 1, sleep: async () => {} })) as any).status).toBe("COMPLETED");
     expect((await exps.runControl("exp-ts-99")).state).toBe("running");
     expect((await exps.controlRun("run-ts-777", "pause")).action).toBe("pause");
     expect((await exps.getSchedule("exp-ts-99")).frequency).toBe("daily");
     expect((await exps.setSchedule("exp-ts-99", { frequency: "weekly" })).frequency).toBe("weekly");
-    expect((await exps.pairwiseJudge("exp-ts-99", { judge_model: "gpt-4o-mini" })).judge_id).toBe("pj-ts-1");
-    expect((await exps.recordRun("exp-ts-99", "child-ts-2", { scores: [] })).recorded).toBe(true);
+    expect((await exps.pairwiseJudge("exp-ts-99", { variantA: "v1", variantB: "v2", judgeModel: "gpt-4o-mini", criteria: "accuracy" })).judge_id).toBe("pj-ts-1");
+    expect((await exps.recordRun("exp-ts-99", "child-ts-2", { items: [{ row_id: "r-1" }], scores: [] })).recorded).toBe(true);
+    expect((await exps.startReview("exp-ts-99", { queueId: "q-1", name: "qa-rev", rowIds: ["r-1"] })).review_id).toBe("rev-ts-1");
+    expect(((await exps.listReviews("exp-ts-99")).reviews as any[])[0].review_id).toBe("rev-ts-1");
 
-    expect((await ds.runExpressionColumn("ds-1", { name: "len", expression: "len(output)" })).column_id).toBe("expr-ts-1");
+    const exprWaited = await ds.runExpressionColumn("ds-1", { name: "len", expression: "len(output)", wait: true, pollIntervalMs: 1, sleep: async () => {} });
+    expect(exprWaited.column_id).toBe("expr-ts-1");
+    expect(exprWaited.status).toBe("completed");
+    expect((exprWaited.rows as any[])[0].output).toBe(42);
+    expect((exprWaited.rows as any[])[0].score).toBe(0.95);
     expect((await ds.compare("ds-1", { compareDatasetIds: ["ds-2"] })).comparison_id).toBe("cmp-ts-1");
     expect((await ds.compareAddEval("ds-1", { template_id: "t-1" })).added).toBe(true);
     expect((await ds.compareStartEval("ds-1", {})).started).toBe(true);

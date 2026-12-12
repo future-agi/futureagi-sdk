@@ -362,9 +362,13 @@ function parseExperimentFields(
       raw: { ...data },
     };
   }
+  const plainId =
+    typeof data === "string" && data.trim() && !data.includes(" ") && !data.includes("/")
+      ? data.trim()
+      : "";
   return {
-    id: "",
-    experimentId: "",
+    id: plainId,
+    experimentId: plainId,
     runId: "",
     name: fallbackName,
     status: "started",
@@ -501,7 +505,18 @@ export class ExperimentRun {
     return this.stop(options);
   }
 
-  rerun(params: { name?: string; extra?: Record<string, unknown> } = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
+  rerun(
+    params: {
+      name?: string;
+      wait?: boolean;
+      timeoutMs?: number;
+      pollIntervalMs?: number;
+      returnHandle?: boolean;
+      sleep?: (ms: number) => Promise<void>;
+      extra?: Record<string, unknown>;
+    } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown> | ExperimentRun> {
     return this._resource.rerun(this.experimentId, params, options);
   }
 
@@ -525,6 +540,24 @@ export class ExperimentRun {
 
   runEvaluations(evaluationIds?: ReadonlyArray<string>, options?: RequestOptions): Promise<Record<string, unknown>> {
     return this._resource.runEvaluations(this.experimentId, evaluationIds, options);
+  }
+
+  startReview(
+    params: {
+      readonly queueId?: string;
+      readonly name?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly reviewerIds?: ReadonlyArray<string>;
+      readonly instructions?: string;
+      readonly extra?: Record<string, unknown>;
+    } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this._resource.startReview(this.experimentId, params, options);
+  }
+
+  listReviews(options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._resource.listReviews(this.experimentId, options);
   }
 }
 
@@ -705,12 +738,37 @@ export class Experiments extends ExperimentsResource {
 
   async rerun(
     experimentId: string,
-    params: { name?: string; extra?: Record<string, unknown> } = {},
+    params: {
+      name?: string;
+      wait?: boolean;
+      timeoutMs?: number;
+      pollIntervalMs?: number;
+      returnHandle?: boolean;
+      sleep?: (ms: number) => Promise<void>;
+      extra?: Record<string, unknown>;
+    } = {},
     options?: RequestOptions,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown> | ExperimentRun> {
     const body: Record<string, unknown> = { experiment_id: experimentId, ...(params.extra ?? {}) };
     if (params.name !== undefined) body.name = params.name;
     const res = await this._raw("POST", "/model-hub/experiments/v2/re-run/", { body }, options);
+    if (params.wait || params.returnHandle) {
+      const parsed = parseExperimentFields(res, params.name ?? "");
+      const handle = new ExperimentRun(this, {
+        ...parsed,
+        id: parsed.id || experimentId,
+        experimentId: parsed.experimentId || experimentId,
+      });
+      if (params.wait) {
+        await handle.wait({
+          timeoutMs: params.timeoutMs,
+          pollIntervalMs: params.pollIntervalMs,
+          sleep: params.sleep,
+          options,
+        });
+      }
+      return handle;
+    }
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };
   }
@@ -813,51 +871,96 @@ export class Experiments extends ExperimentsResource {
       readonly runId?: string;
       readonly name?: string;
       readonly datasetId?: string;
+      readonly datasetVersionId?: string;
+      readonly expectedItems?: number;
+      readonly items?: ReadonlyArray<Record<string, unknown>>;
       readonly results?: ReadonlyArray<Record<string, unknown>>;
       readonly batchSize?: number;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly returnHandle?: boolean;
+      readonly sleep?: (ms: number) => Promise<void>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown> | ExperimentRun> {
     const batchSize = params.batchSize ?? 100;
     if (batchSize <= 0 || batchSize > 100) {
       throw new RangeError("batchSize must be between 1 and 100");
     }
+    const rows = [...(params.items ?? params.results ?? [])];
     let targetRunId = params.runId ?? "";
     let created: Record<string, unknown> | null = null;
-    if (!targetRunId) {
+    const shouldCreate = !targetRunId || (params.name !== undefined && params.datasetId !== undefined);
+    if (shouldCreate && !(targetRunId && params.name === undefined && params.datasetId === undefined)) {
       if (!params.name || !params.datasetId) {
         throw new Error("name and datasetId are required when runId is not provided");
       }
+      const createBody: Record<string, unknown> = {
+        name: params.name,
+        dataset_id: params.datasetId,
+        expected_items: params.expectedItems ?? rows.length,
+        ...(params.extra ?? {}),
+      };
+      if (targetRunId) createBody.run_id = targetRunId;
+      if (params.datasetVersionId !== undefined) createBody.dataset_version_id = params.datasetVersionId;
       const createRes = await this._raw(
         "POST",
         "/model-hub/experiment-runs/",
-        { body: { name: params.name, dataset_id: params.datasetId, ...(params.extra ?? {}) } },
+        { body: createBody },
         options,
       );
       const data = extractResult(createRes);
       created = isRecord(data) ? { ...data } : { result: data };
-      targetRunId = String(created.run_id ?? created.id ?? "");
+      targetRunId = String(created.run_id ?? created.id ?? targetRunId);
     }
-    const rows = [...(params.results ?? [])];
     const batches: Record<string, unknown>[] = [];
     for (let i = 0; i < rows.length; i += batchSize) {
       const chunk = rows.slice(i, i + batchSize);
       const res = await this._raw(
         "POST",
         `/model-hub/experiment-runs/${encodeURIComponent(targetRunId)}/results/`,
-        { body: { results: chunk } },
+        { body: { items: chunk } },
         options,
       );
       const batchData = extractResult(res);
       batches.push(isRecord(batchData) ? { ...batchData } : { result: batchData });
     }
+    const expId = String(created?.experiment_id ?? created?.id ?? targetRunId);
+    const handle = new ExperimentRun(this, {
+      id: expId,
+      experimentId: expId,
+      runId: targetRunId,
+      name: String(created?.name ?? params.name ?? ""),
+      status: String(created?.status ?? ""),
+      datasetId: String(created?.dataset_id ?? params.datasetId ?? ""),
+      snapshotDatasetId: null,
+      experimentType: "llm",
+      workflowId: null,
+      message: "",
+      raw: created ?? {},
+    });
+    if (params.wait) {
+      await handle.wait({
+        timeoutMs: params.timeoutMs,
+        pollIntervalMs: params.pollIntervalMs,
+        sleep: params.sleep,
+        options,
+      });
+    }
+    if (params.returnHandle) {
+      return handle;
+    }
     return {
       run_id: targetRunId,
+      experiment_id: expId,
       created,
       uploaded_count: rows.length,
       batch_count: batches.length,
       batches,
+      handle,
+      status: handle.status,
     };
   }
 
@@ -917,10 +1020,15 @@ export class Experiments extends ExperimentsResource {
     params: {
       readonly sources: ReadonlyArray<ExperimentSource>;
       readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly returnHandle?: boolean;
+      readonly sleep?: (ms: number) => Promise<void>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<Record<string, unknown> | ExperimentRun> {
     const body: Record<string, unknown> = {
       append_only: true,
       prompt_config: params.sources.map(serializeSource),
@@ -933,6 +1041,23 @@ export class Experiments extends ExperimentsResource {
       { body },
       options,
     );
+    if (params.wait || params.returnHandle) {
+      const parsed = parseExperimentFields(res);
+      const handle = new ExperimentRun(this, {
+        ...parsed,
+        id: parsed.id || experimentId,
+        experimentId: parsed.experimentId || experimentId,
+      });
+      if (params.wait) {
+        await handle.wait({
+          timeoutMs: params.timeoutMs,
+          pollIntervalMs: params.pollIntervalMs,
+          sleep: params.sleep,
+          options,
+        });
+      }
+      return handle;
+    }
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };
   }
@@ -961,13 +1086,57 @@ export class Experiments extends ExperimentsResource {
     });
   }
 
-  async resume(experimentId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+  async resume(
+    experimentId: string,
+    paramsOrOptions?:
+      | RequestOptions
+      | {
+          readonly wait?: boolean;
+          readonly timeoutMs?: number;
+          readonly pollIntervalMs?: number;
+          readonly returnHandle?: boolean;
+          readonly sleep?: (ms: number) => Promise<void>;
+          readonly options?: RequestOptions;
+        },
+    maybeOptions?: RequestOptions,
+  ): Promise<Record<string, unknown> | ExperimentRun> {
+    const hasWaitOpts =
+      paramsOrOptions !== undefined &&
+      ("wait" in paramsOrOptions || "returnHandle" in paramsOrOptions || "timeoutMs" in paramsOrOptions);
+    const waitParams = hasWaitOpts
+      ? (paramsOrOptions as {
+          readonly wait?: boolean;
+          readonly timeoutMs?: number;
+          readonly pollIntervalMs?: number;
+          readonly returnHandle?: boolean;
+          readonly sleep?: (ms: number) => Promise<void>;
+          readonly options?: RequestOptions;
+        })
+      : undefined;
+    const options = maybeOptions ?? waitParams?.options ?? (hasWaitOpts ? undefined : (paramsOrOptions as RequestOptions | undefined));
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/resume/`,
       { body: {} },
       options,
     );
+    if (waitParams?.wait || waitParams?.returnHandle) {
+      const parsed = parseExperimentFields(res);
+      const handle = new ExperimentRun(this, {
+        ...parsed,
+        id: parsed.id || experimentId,
+        experimentId: parsed.experimentId || experimentId,
+      });
+      if (waitParams.wait) {
+        await handle.wait({
+          timeoutMs: waitParams.timeoutMs,
+          pollIntervalMs: waitParams.pollIntervalMs,
+          sleep: waitParams.sleep,
+          options,
+        });
+      }
+      return handle;
+    }
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };
   }
@@ -1046,13 +1215,31 @@ export class Experiments extends ExperimentsResource {
 
   async pairwiseJudge(
     experimentId: string,
-    payload: Record<string, unknown>,
+    payload: {
+      readonly variantA?: string;
+      readonly variantB?: string;
+      readonly judgeModel?: string;
+      readonly criteria?: string;
+      readonly rubric?: string;
+      readonly prompt?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly [key: string]: unknown;
+    },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const { variantA, variantB, judgeModel, criteria, rubric, prompt, rowIds, ...rest } = payload;
+    const body: Record<string, unknown> = { ...rest };
+    if (variantA !== undefined) body.variant_a = variantA;
+    if (variantB !== undefined) body.variant_b = variantB;
+    if (judgeModel !== undefined) body.judge_model = judgeModel;
+    if (criteria !== undefined) body.criteria = criteria;
+    if (rubric !== undefined) body.rubric = rubric;
+    if (prompt !== undefined) body.prompt = prompt;
+    if (rowIds !== undefined) body.row_ids = [...rowIds];
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/`,
-      { body: payload },
+      { body },
       options,
     );
     const data = extractResult(res);
@@ -1062,13 +1249,61 @@ export class Experiments extends ExperimentsResource {
   async recordRun(
     experimentId: string,
     runId: string,
-    payload: Record<string, unknown>,
+    payload: {
+      readonly items?: ReadonlyArray<Record<string, unknown>>;
+      readonly outputs?: ReadonlyArray<Record<string, unknown>>;
+      readonly scores?: ReadonlyArray<Record<string, unknown>>;
+      readonly judgements?: ReadonlyArray<Record<string, unknown>>;
+      readonly status?: string;
+      readonly metadata?: Record<string, unknown>;
+      readonly [key: string]: unknown;
+    },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { ...payload };
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/${encodeURIComponent(runId)}/record/`,
-      { body: payload },
+      { body },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async startReview(
+    experimentId: string,
+    params: {
+      readonly queueId?: string;
+      readonly name?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly reviewerIds?: ReadonlyArray<string>;
+      readonly instructions?: string;
+      readonly extra?: Record<string, unknown>;
+    } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { ...(params.extra ?? {}) };
+    if (params.queueId !== undefined) body.queue_id = params.queueId;
+    if (params.name !== undefined) body.name = params.name;
+    if (params.rowIds !== undefined) body.row_ids = [...params.rowIds];
+    if (params.reviewerIds !== undefined) body.reviewer_ids = [...params.reviewerIds];
+    if (params.instructions !== undefined) body.instructions = params.instructions;
+    const res = await this._raw(
+      "POST",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/result-reviews/`,
+      { body },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async listReviews(experimentId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/result-reviews/`,
+      {},
       options,
     );
     const data = extractResult(res);

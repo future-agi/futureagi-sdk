@@ -105,8 +105,102 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function extractColumnRows(
+  tablePayload: unknown,
+  col: Record<string, unknown> | null,
+  fallbackRef: string,
+): Record<string, unknown>[] {
+  const data = unwrapResult(tablePayload);
+  const rawRows = (data.rows ?? data.data ?? data.items ?? []) as unknown;
+  if (!Array.isArray(rawRows)) return [];
+  const colId = String(col?.id ?? "");
+  const colName = String(col?.name ?? fallbackRef ?? "");
+  const extracted: Record<string, unknown>[] = [];
+  for (const row of rawRows) {
+    if (!isRecord(row)) continue;
+    const rowId = String(row.id ?? row.row_id ?? "");
+    let output: unknown = null;
+    let score: unknown = null;
+    let cellDetail: Record<string, unknown> | undefined;
+    const cells = row.cells;
+    if (Array.isArray(cells)) {
+      for (const cell of cells) {
+        if (!isRecord(cell)) continue;
+        const cid = String(cell.column_id ?? cell.id ?? "");
+        const cname = String(cell.column_name ?? cell.name ?? "");
+        if ((colId && cid === colId) || (colName && cname === colName)) {
+          cellDetail = { ...cell };
+          output = cell.value ?? cell.output ?? cell.response ?? null;
+          score = cell.score ?? cell.eval_score ?? null;
+          break;
+        }
+      }
+    } else if (isRecord(cells)) {
+      const match = colId && colId in cells ? cells[colId] : cells[colName];
+      if (isRecord(match)) {
+        cellDetail = { ...match };
+        output = match.value ?? match.output ?? match.response ?? null;
+        score = match.score ?? match.eval_score ?? null;
+      } else if (match !== undefined) {
+        output = match;
+      }
+    } else if (colName && colName in row) {
+      output = row[colName];
+    } else if (colId && colId in row) {
+      output = row[colId];
+    }
+    const entry: Record<string, unknown> = { row_id: rowId, output, score, row: { ...row } };
+    if (cellDetail !== undefined) entry.cell = cellDetail;
+    extracted.push(entry);
+  }
+  return extracted;
+}
+
+function columnRefFromResult(result: Record<string, unknown>, fallbackName?: string): string {
+  for (const key of ["column_id", "eval_id", "id", "name", "column_name"]) {
+    const val = result[key];
+    if (val !== undefined && val !== null && val !== "") return String(val);
+  }
+  return fallbackName ?? "";
+}
+
+export interface ColumnWaitOptions {
+  readonly wait?: boolean;
+  readonly timeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
 /** `client.datasets`: generated `datasets.*` methods plus native dataset-run options. */
 export class Datasets extends DatasetsResource {
+  private async _maybeWaitColumn(
+    datasetId: string,
+    started: Record<string, unknown>,
+    fallbackName: string | undefined,
+    waitOpts: ColumnWaitOptions | undefined,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    if (!waitOpts?.wait) return started;
+    const colRef = columnRefFromResult(started, fallbackName);
+    const col = await this.waitForColumn(
+      datasetId,
+      colRef,
+      {
+        timeoutMs: waitOpts.timeoutMs,
+        pollIntervalMs: waitOpts.pollIntervalMs,
+        sleep: waitOpts.sleep,
+      },
+      options,
+    );
+    const table = await this._t.raw(
+      "GET",
+      `/model-hub/develops/${encodeURIComponent(datasetId)}/get-dataset-table/`,
+      { unwrap: null },
+      options,
+    );
+    const rows = extractColumnRows(table, col, colRef);
+    return { ...started, column: col, status: col.status, rows };
+  }
   runExperiment(
     datasetId: string,
     params: {
@@ -138,6 +232,10 @@ export class Datasets extends DatasetsResource {
       readonly outputFormat?: string;
       readonly modelParams?: Record<string, unknown>;
       readonly configuration?: Record<string, unknown>;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
@@ -152,9 +250,10 @@ export class Datasets extends DatasetsResource {
       configuration: params.configuration ?? {},
       ...(params.extra ?? {}),
     };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw("POST", "/model-hub/develops/add_run_prompt_column/", { body, unwrap: null }, options),
     );
+    return this._maybeWaitColumn(datasetId, started, params.name, params, options);
   }
 
   async runPromptForRows(
@@ -187,6 +286,10 @@ export class Datasets extends DatasetsResource {
       readonly model?: string;
       readonly errorLocalizer?: boolean;
       readonly kbId?: string;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
@@ -201,7 +304,7 @@ export class Datasets extends DatasetsResource {
     if (params.evalTemplateId !== undefined) body.eval_template_id = params.evalTemplateId;
     if (params.evalTemplate !== undefined) body.eval_template = params.evalTemplate;
     if (params.kbId !== undefined) body.kb_id = params.kbId;
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/develops/${encodeURIComponent(datasetId)}/add_user_eval/`,
@@ -209,6 +312,7 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, params.name, params, options);
   }
 
   async evaluateRows(
@@ -272,7 +376,7 @@ export class Datasets extends DatasetsResource {
 
   async runApiColumn(
     datasetId: string,
-    source: ApiSource | Record<string, unknown>,
+    source: (ApiSource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -289,7 +393,7 @@ export class Datasets extends DatasetsResource {
           };
         })()
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/datasets/${encodeURIComponent(datasetId)}/add-api-column/`,
@@ -297,11 +401,12 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async runVectorDbColumn(
     datasetId: string,
-    source: VectorDBSource | Record<string, unknown>,
+    source: (VectorDBSource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -313,7 +418,7 @@ export class Datasets extends DatasetsResource {
           ...(source.filters !== undefined ? { filters: source.filters } : {}),
         }
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/datasets/${encodeURIComponent(datasetId)}/add_vector_db_column/`,
@@ -321,11 +426,12 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async runClassifyColumn(
     datasetId: string,
-    source: ClassifySource | Record<string, unknown>,
+    source: (ClassifySource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -340,7 +446,7 @@ export class Datasets extends DatasetsResource {
           };
         })()
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/datasets/${encodeURIComponent(datasetId)}/classify-column/`,
@@ -348,11 +454,12 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async runConditionalColumn(
     datasetId: string,
-    source: ConditionalSource | Record<string, unknown>,
+    source: (ConditionalSource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -362,7 +469,7 @@ export class Datasets extends DatasetsResource {
           ...(source.defaultValue !== undefined ? { default_value: source.defaultValue } : {}),
         }
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/datasets/${encodeURIComponent(datasetId)}/conditional-column/`,
@@ -370,11 +477,12 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async runExtractJsonColumn(
     datasetId: string,
-    source: ExtractJsonSource | Record<string, unknown>,
+    source: (ExtractJsonSource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -385,7 +493,7 @@ export class Datasets extends DatasetsResource {
           ...(source.schema !== undefined ? { schema: source.schema } : {}),
         }
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/develops/${encodeURIComponent(datasetId)}/extract-json-column/`,
@@ -393,11 +501,12 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async runExtractEntities(
     datasetId: string,
-    source: ExtractEntitiesSource | Record<string, unknown>,
+    source: (ExtractEntitiesSource | Record<string, unknown>) & ColumnWaitOptions,
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body = "columnName" in source
@@ -411,7 +520,7 @@ export class Datasets extends DatasetsResource {
           };
         })()
       : { ...source };
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/datasets/${encodeURIComponent(datasetId)}/extract-entities/`,
@@ -419,16 +528,25 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, String(body.name ?? ""), source, options);
   }
 
   async rerunColumn(
     columnId: string,
-    params: { readonly rowIds?: ReadonlyArray<string>; readonly extra?: Record<string, unknown> } = {},
+    params: {
+      readonly datasetId?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
+      readonly extra?: Record<string, unknown>;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
     if (params.rowIds !== undefined) body.row_ids = [...params.rowIds];
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/columns/${encodeURIComponent(columnId)}/rerun-operation/`,
@@ -436,6 +554,11 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    const targetDataset = params.datasetId ?? String(started.dataset_id ?? "");
+    if (params.wait && targetDataset) {
+      return this._maybeWaitColumn(targetDataset, started, columnId, params, options);
+    }
+    return started;
   }
 
   async runOptimization(
@@ -500,10 +623,18 @@ export class Datasets extends DatasetsResource {
 
   async runExpressionColumn(
     datasetId: string,
-    params: { readonly name: string; readonly expression: string; readonly extra?: Record<string, unknown> },
+    params: {
+      readonly name: string;
+      readonly expression: string;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
+      readonly extra?: Record<string, unknown>;
+    },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    return unwrapResult(
+    const started = unwrapResult(
       await this._t.raw(
         "POST",
         `/model-hub/develops/${encodeURIComponent(datasetId)}/add_expression_column/`,
@@ -511,6 +642,7 @@ export class Datasets extends DatasetsResource {
         options,
       ),
     );
+    return this._maybeWaitColumn(datasetId, started, params.name, params, options);
   }
 
   async compare(

@@ -201,6 +201,66 @@ def _find_column(table_payload: Any, column_name_or_id: str) -> Optional[Dict[st
     return None
 
 
+def _extract_column_rows(table_payload: Any, col: Optional[Mapping[str, Any]], fallback_ref: str) -> List[Dict[str, Any]]:
+    """Extract per-row outputs and scores for a dataset column from a table payload."""
+    data = _unwrap_result(table_payload)
+    raw_rows = data.get("rows") or data.get("data") or data.get("items") or []
+    col_id = str((col or {}).get("id") or "")
+    col_name = str((col or {}).get("name") or fallback_ref or "")
+    extracted: List[Dict[str, Any]] = []
+    if not isinstance(raw_rows, list):
+        return extracted
+    for row in raw_rows:
+        if not isinstance(row, Mapping):
+            continue
+        row_id = str(row.get("id") or row.get("row_id") or "")
+        cells = row.get("cells")
+        output = None
+        score = None
+        cell_detail: Optional[Dict[str, Any]] = None
+        if isinstance(cells, list):
+            for cell in cells:
+                if not isinstance(cell, Mapping):
+                    continue
+                cid = str(cell.get("column_id") or cell.get("id") or "")
+                cname = str(cell.get("column_name") or cell.get("name") or "")
+                if (col_id and cid == col_id) or (col_name and cname == col_name):
+                    cell_detail = dict(cell)
+                    output = cell.get("value", cell.get("output", cell.get("response")))
+                    score = cell.get("score", cell.get("eval_score"))
+                    break
+        elif isinstance(cells, Mapping):
+            match = cells.get(col_id) if col_id in cells else cells.get(col_name)
+            if isinstance(match, Mapping):
+                cell_detail = dict(match)
+                output = match.get("value", match.get("output", match.get("response")))
+                score = match.get("score", match.get("eval_score"))
+            elif match is not None:
+                output = match
+        elif col_name and col_name in row:
+            output = row.get(col_name)
+        elif col_id and col_id in row:
+            output = row.get(col_id)
+        entry: Dict[str, Any] = {
+            "row_id": row_id,
+            "output": output,
+            "score": score,
+            "row": dict(row),
+        }
+        if cell_detail is not None:
+            entry["cell"] = cell_detail
+        extracted.append(entry)
+    return extracted
+
+
+def _column_ref_from_result(result: Mapping[str, Any], fallback_name: Optional[str] = None) -> str:
+    for key in ("column_id", "eval_id", "id", "name", "column_name"):
+        val = result.get(key)
+        if val not in (None, ""):
+            return str(val)
+    return str(fallback_name or "")
+
+
 class Datasets(DatasetsResource):
     """`client.datasets`: generated `datasets.*` methods plus native dataset-run options."""
 
@@ -233,6 +293,43 @@ class Datasets(DatasetsResource):
             options=options,
         )
 
+    def _maybe_wait_column(
+        self,
+        dataset_id: str,
+        started: Dict[str, Any],
+        *,
+        fallback_name: Optional[str] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> Dict[str, Any]:
+        if not wait:
+            return started
+        col_ref = _column_ref_from_result(started, fallback_name=fallback_name)
+        col = self.wait_for_column(
+            dataset_id,
+            col_ref,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
+        )
+        table = self._t.raw(
+            "GET",
+            f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+            unwrap=None,
+            options=options,
+        )
+        rows = _extract_column_rows(table, col, col_ref)
+        return {
+            **started,
+            "column": col,
+            "status": col.get("status"),
+            "rows": rows,
+        }
+
     def run_prompt(
         self,
         dataset_id: str,
@@ -243,7 +340,11 @@ class Datasets(DatasetsResource):
         output_format: str = "string",
         model_params: Optional[Mapping[str, Any]] = None,
         configuration: Optional[Mapping[str, Any]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
@@ -256,7 +357,7 @@ class Datasets(DatasetsResource):
             "configuration": dict(configuration or {}),
             **extra,
         }
-        return _unwrap_result(
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 "/model-hub/develops/add_run_prompt_column/",
@@ -264,6 +365,16 @@ class Datasets(DatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_prompt_for_rows(
@@ -302,7 +413,11 @@ class Datasets(DatasetsResource):
         model: str = "",
         error_localizer: bool = False,
         kb_id: Optional[str] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
@@ -318,7 +433,7 @@ class Datasets(DatasetsResource):
             body["eval_template"] = eval_template
         if kb_id is not None:
             body["kb_id"] = kb_id
-        return _unwrap_result(
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/add_user_eval/",
@@ -326,6 +441,16 @@ class Datasets(DatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def evaluate_rows(
@@ -408,16 +533,31 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[ApiSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/add-api-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_vector_db_column(
@@ -425,16 +565,31 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[VectorDBSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/add_vector_db_column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_classify_column(
@@ -442,16 +597,31 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[ClassifySource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/classify-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_conditional_column(
@@ -459,16 +629,31 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[ConditionalSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/conditional-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_extract_json_column(
@@ -476,16 +661,31 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[ExtractJsonSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/extract-json-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def run_extract_entities(
@@ -493,30 +693,50 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         source: Union[ExtractEntitiesSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/extract-entities/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def rerun_column(
         self,
         column_id: str,
         *,
+        dataset_id: Optional[str] = None,
         row_ids: Optional[Sequence[str]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {**extra}
         if row_ids is not None:
             body["row_ids"] = list(row_ids)
-        return _unwrap_result(
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 f"/model-hub/columns/{quote(column_id, safe='')}/rerun-operation/",
@@ -525,6 +745,19 @@ class Datasets(DatasetsResource):
                 options=options,
             )
         )
+        target_dataset = dataset_id or str(started.get("dataset_id") or "")
+        if wait and target_dataset:
+            return self._maybe_wait_column(
+                target_dataset,
+                started,
+                fallback_name=column_id,
+                wait=True,
+                timeout=timeout,
+                poll_interval=poll_interval,
+                options=options,
+                sleep_fn=sleep_fn,
+            )
+        return started
 
     def run_optimization(
         self,
@@ -533,7 +766,11 @@ class Datasets(DatasetsResource):
         prompt_template_id: Optional[str] = None,
         eval_ids: Optional[Sequence[str]] = None,
         config: Optional[Mapping[str, Any]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {"dataset_id": dataset_id, **extra}
@@ -543,7 +780,7 @@ class Datasets(DatasetsResource):
             body["eval_ids"] = list(eval_ids)
         if config is not None:
             body["config"] = dict(config)
-        return _unwrap_result(
+        started = _unwrap_result(
             self._t.raw(
                 "POST",
                 "/model-hub/optimisation/create/",
@@ -552,6 +789,18 @@ class Datasets(DatasetsResource):
                 options=options,
             )
         )
+        if wait:
+            opt_id = str(started.get("id") or started.get("optimization_id") or "")
+            if opt_id:
+                final = self.wait_for_optimization(
+                    opt_id,
+                    timeout=timeout,
+                    poll_interval=poll_interval,
+                    options=options,
+                    sleep_fn=sleep_fn,
+                )
+                return {**started, **final}
+        return started
 
     def wait_for_column(
         self,
@@ -595,11 +844,15 @@ class Datasets(DatasetsResource):
         *,
         name: str,
         expression: str,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         """Add and evaluate an expression column on a dataset (D3)."""
-        return _as_dict(
+        started = _as_dict(
             self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/add_expression_column/",
@@ -607,6 +860,16 @@ class Datasets(DatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     def compare(
@@ -939,6 +1202,43 @@ class AsyncDatasets(AsyncDatasetsResource):
             options=options,
         )
 
+    async def _maybe_wait_column(
+        self,
+        dataset_id: str,
+        started: Dict[str, Any],
+        *,
+        fallback_name: Optional[str] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+    ) -> Dict[str, Any]:
+        if not wait:
+            return started
+        col_ref = _column_ref_from_result(started, fallback_name=fallback_name)
+        col = await self.wait_for_column(
+            dataset_id,
+            col_ref,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
+        )
+        table = await self._t.raw(
+            "GET",
+            f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+            unwrap=None,
+            options=options,
+        )
+        rows = _extract_column_rows(table, col, col_ref)
+        return {
+            **started,
+            "column": col,
+            "status": col.get("status"),
+            "rows": rows,
+        }
+
     async def run_prompt(
         self,
         dataset_id: str,
@@ -949,7 +1249,11 @@ class AsyncDatasets(AsyncDatasetsResource):
         output_format: str = "string",
         model_params: Optional[Mapping[str, Any]] = None,
         configuration: Optional[Mapping[str, Any]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
@@ -962,7 +1266,7 @@ class AsyncDatasets(AsyncDatasetsResource):
             "configuration": dict(configuration or {}),
             **extra,
         }
-        return _unwrap_result(
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 "/model-hub/develops/add_run_prompt_column/",
@@ -970,6 +1274,16 @@ class AsyncDatasets(AsyncDatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_prompt_for_rows(
@@ -1008,7 +1322,11 @@ class AsyncDatasets(AsyncDatasetsResource):
         model: str = "",
         error_localizer: bool = False,
         kb_id: Optional[str] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
@@ -1024,7 +1342,7 @@ class AsyncDatasets(AsyncDatasetsResource):
             body["eval_template"] = eval_template
         if kb_id is not None:
             body["kb_id"] = kb_id
-        return _unwrap_result(
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/add_user_eval/",
@@ -1032,6 +1350,16 @@ class AsyncDatasets(AsyncDatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def evaluate_rows(
@@ -1114,16 +1442,31 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[ApiSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/add-api-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_vector_db_column(
@@ -1131,16 +1474,31 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[VectorDBSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/add_vector_db_column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_classify_column(
@@ -1148,16 +1506,31 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[ClassifySource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/classify-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_conditional_column(
@@ -1165,16 +1538,31 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[ConditionalSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/conditional-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_extract_json_column(
@@ -1182,16 +1570,31 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[ExtractJsonSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/extract-json-column/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def run_extract_entities(
@@ -1199,30 +1602,50 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         source: Union[ExtractEntitiesSource, Mapping[str, Any]],
         *,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
-        return _unwrap_result(
+        payload = _to_payload(source)
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/datasets/{quote(dataset_id, safe='')}/extract-entities/",
-                body=_to_payload(source),
+                body=payload,
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=str(payload.get("name") or ""),
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def rerun_column(
         self,
         column_id: str,
         *,
+        dataset_id: Optional[str] = None,
         row_ids: Optional[Sequence[str]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {**extra}
         if row_ids is not None:
             body["row_ids"] = list(row_ids)
-        return _unwrap_result(
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 f"/model-hub/columns/{quote(column_id, safe='')}/rerun-operation/",
@@ -1231,6 +1654,19 @@ class AsyncDatasets(AsyncDatasetsResource):
                 options=options,
             )
         )
+        target_dataset = dataset_id or str(started.get("dataset_id") or "")
+        if wait and target_dataset:
+            return await self._maybe_wait_column(
+                target_dataset,
+                started,
+                fallback_name=column_id,
+                wait=True,
+                timeout=timeout,
+                poll_interval=poll_interval,
+                options=options,
+                sleep_fn=sleep_fn,
+            )
+        return started
 
     async def run_optimization(
         self,
@@ -1239,7 +1675,11 @@ class AsyncDatasets(AsyncDatasetsResource):
         prompt_template_id: Optional[str] = None,
         eval_ids: Optional[Sequence[str]] = None,
         config: Optional[Mapping[str, Any]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {"dataset_id": dataset_id, **extra}
@@ -1249,7 +1689,7 @@ class AsyncDatasets(AsyncDatasetsResource):
             body["eval_ids"] = list(eval_ids)
         if config is not None:
             body["config"] = dict(config)
-        return _unwrap_result(
+        started = _unwrap_result(
             await self._t.raw(
                 "POST",
                 "/model-hub/optimisation/create/",
@@ -1258,6 +1698,18 @@ class AsyncDatasets(AsyncDatasetsResource):
                 options=options,
             )
         )
+        if wait:
+            opt_id = str(started.get("id") or started.get("optimization_id") or "")
+            if opt_id:
+                final = await self.wait_for_optimization(
+                    opt_id,
+                    timeout=timeout,
+                    poll_interval=poll_interval,
+                    options=options,
+                    sleep_fn=sleep_fn,
+                )
+                return {**started, **final}
+        return started
 
     async def wait_for_column(
         self,
@@ -1298,10 +1750,14 @@ class AsyncDatasets(AsyncDatasetsResource):
         *,
         name: str,
         expression: str,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
         options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
-        return _as_dict(
+        started = _as_dict(
             await self._t.raw(
                 "POST",
                 f"/model-hub/develops/{quote(dataset_id, safe='')}/add_expression_column/",
@@ -1309,6 +1765,16 @@ class AsyncDatasets(AsyncDatasetsResource):
                 unwrap=None,
                 options=options,
             )
+        )
+        return await self._maybe_wait_column(
+            dataset_id,
+            started,
+            fallback_name=name,
+            wait=wait,
+            timeout=timeout,
+            poll_interval=poll_interval,
+            options=options,
+            sleep_fn=sleep_fn,
         )
 
     async def compare(
