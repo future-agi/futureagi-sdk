@@ -1,14 +1,14 @@
-"""Unit tests for OME-99 sandbox CLI parity (logs --follow, fork, templates, pause) & sync/async client."""
+"""Unit tests for sandbox CLI parity (logs --follow, fork, templates, pause) & sync/async client."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from typing import Any, Callable, Dict, List
 
 import httpx
 import pytest
-
 from fi._cli import build_parser
 from fi._cli import sandbox as cli_sandbox
 from fi.platform import AsyncClient, Client
@@ -121,26 +121,29 @@ def test_sync_sandbox_logs_ordering_fork_pause_templates_and_redaction() -> None
         assert "[REDACTED]" in str(exc_info.value)
 
 
-@pytest.mark.asyncio
-async def test_async_sandbox_logs_fork_pause_templates() -> None:
+def test_async_sandbox_logs_fork_pause_templates() -> None:
     handler, calls = _mock_sandbox_api()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
-        api = AsyncSandboxes(client)
-        sb = AsyncSandbox("sbx-1", api)
 
-        page = await sb.logs()
-        assert [e["id"] for e in page["activity"]] == ["e1", "e2"]
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+            api = AsyncSandboxes(client)
+            sb = AsyncSandbox("sbx-1", api)
 
-        copies = await sb.fork("snap-async", count=2)
-        assert [c.id for c in copies] == ["sbx-fork-1", "sbx-fork-2"]
+            page = await sb.logs()
+            assert [e["id"] for e in page["activity"]] == ["e1", "e2"]
 
-        paused = await sb.pause()
-        assert paused["status"] == "hibernated"
+            copies = await sb.fork("snap-async", count=2)
+            assert [c.id for c in copies] == ["sbx-fork-1", "sbx-fork-2"]
 
-        catalog = await AsyncSandbox.templates(client=client)
-        assert len(catalog["templates"]) == 2
-        assert ("POST", "/workspace/sandboxes/sbx-1/hibernate") in calls
+            paused = await sb.pause()
+            assert paused["status"] == "hibernated"
+
+            catalog = await AsyncSandbox.templates(client=client)
+            assert len(catalog["templates"]) == 2
+            assert ("POST", "/workspace/sandboxes/sbx-1/hibernate") in calls
+
+    asyncio.run(_run())
 
 
 def test_cli_logs_follow_preserves_overlap_and_stops_on_interrupt() -> None:

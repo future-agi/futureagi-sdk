@@ -1,13 +1,13 @@
-"""Unit tests for OME-1363: Python client.evals.run (sync & async) and CLI `futureagi evals run`."""
+"""Unit tests for Python client.evals.run (sync & async) and CLI `futureagi evals run`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Callable, Dict, List
 
 import httpx
 import pytest
-
 from fi._cli import build_parser
 from fi.platform import AsyncClient, Client, EvalRunError, EvalRunResult
 
@@ -128,19 +128,22 @@ def test_evals_run_sync_polls_and_summarizes_per_row_scores() -> None:
     assert calls.count(("GET", f"/model-hub/dataset/{DATASET_ID}/eval-stats/")) == 2
 
 
-@pytest.mark.asyncio
-async def test_evals_run_async_reuses_existing_eval() -> None:
+def test_evals_run_async_reuses_existing_eval() -> None:
     handler, calls = _mock_dataset_eval_api(
         existing_evals=[{"id": USER_EVAL_1, "name": "is_json"}],
         stats_sequence=[{"status": "completed", "pending": 0}],
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
-        res = await client.evals.run(
-            dataset=DATASET_ID,
-            eval_templates="is_json",
-            poll_interval_s=0.001,
-        )
+
+    async def _run() -> EvalRunResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+            return await client.evals.run(
+                dataset=DATASET_ID,
+                eval_templates="is_json",
+                poll_interval_s=0.001,
+            )
+
+    res = asyncio.run(_run())
 
     assert res.status == "completed"
     assert res.user_eval_ids == [USER_EVAL_1]

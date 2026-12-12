@@ -1,13 +1,13 @@
-"""Unit tests for client.evals.score_traces (sync & async) (OME-1158)."""
+"""Unit tests for client.evals.score_traces (sync & async)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, Callable, Dict, List
 
 import httpx
 import pytest
-
 from fi.platform import (
     AsyncClient,
     AsyncScoreTracesTask,
@@ -214,8 +214,7 @@ def test_score_traces_validation_errors_before_any_request() -> None:
     assert calls == []
 
 
-@pytest.mark.asyncio
-async def test_score_traces_async_end_to_end() -> None:
+def test_score_traces_async_end_to_end() -> None:
     handler, _ = _make_mock_api(
         trace_eval_sequence={
             TRACE_UUID: [
@@ -225,18 +224,22 @@ async def test_score_traces_async_end_to_end() -> None:
             ]
         }
     )
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
-        task = await client.evals.score_traces(
-            trace_ids=[TRACE_HEX],
-            eval_template="is_json",
-            project=PROJECT_ID,
-            wait=False,
-            poll_interval_s=0.001,
-            timeout_s=1.0,
-        )
-        assert isinstance(task, AsyncScoreTracesTask)
-        scores = await task.wait()
+
+    async def _run() -> List[TraceScore]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+            task = await client.evals.score_traces(
+                trace_ids=[TRACE_HEX],
+                eval_template="is_json",
+                project=PROJECT_ID,
+                wait=False,
+                poll_interval_s=0.001,
+                timeout_s=1.0,
+            )
+            assert isinstance(task, AsyncScoreTracesTask)
+            return await task.wait()
+
+    scores = asyncio.run(_run())
 
     assert len(scores) == 1
     assert scores[0].status == "completed"

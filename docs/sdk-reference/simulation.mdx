@@ -5349,7 +5349,7 @@ export interface SimulationEpochsListParams {
   /** Only the epochs whose environment's name or agent's name holds it. */
   search?: string | null;
   limit?: number | null;
-  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
+  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases. */
   state?: string | null;
 }
 ```
@@ -5369,7 +5369,7 @@ export interface SimulationEpochsListParams {
 </ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="state" type="string" optional>
-  Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases.
+  Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases.
 </ParamField>
 
 The pager sends `page` itself; pass `limit` to change the page size.
@@ -8531,6 +8531,8 @@ client.simulation.rl.runs.create(
     env_name: str | None | NotGiven = NOT_GIVEN,
     task_specs: list[str] | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
+    lock_id: str | None | NotGiven = NOT_GIVEN,
+    release_digest: str | None | NotGiven = NOT_GIVEN,
     parallelism: int | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
@@ -8547,6 +8549,8 @@ export interface SimulationRlRunsCreateParams {
   env_name?: string | null;
   task_specs?: Array<string> | null;
   trials?: number | null;
+  lock_id?: string | null;
+  release_digest?: string | null;
   parallelism?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
@@ -8561,6 +8565,8 @@ export interface SimulationRlRunsCreateParams {
 <ParamField body="env_name" type="string" optional />
 <ParamField body="task_specs" type="string[]" optional />
 <ParamField body="trials" type="integer" optional />
+<ParamField body="lock_id" type="string" optional />
+<ParamField body="release_digest" type="string" optional />
 <ParamField body="parallelism" type="integer" optional />
 
 #### Returns
