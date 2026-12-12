@@ -158,6 +158,24 @@ CASES = [
         201,
     ),
     (
+        lambda c: c.simulation.rl.runs.create(
+            policy=POLICY, lock_id="lock-1", release_digest="sha256:abc", parallelism=4
+        ),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY, "lock_id": "lock-1", "release_digest": "sha256:abc", "parallelism": 4},
+        {},
+        201,
+    ),
+    (
+        lambda c: c.simulation.rl.runs.create(policy=POLICY, lock_id=None, release_digest=None, parallelism=None),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY},
+        {},
+        201,
+    ),
+    (
         lambda c: c.simulation.rl.runs.episodes(RUN_ID),
         "GET",
         RL + f"runs/{RUN_ID}/episodes/",
@@ -185,8 +203,10 @@ def test_async_client_matches_sync_for_every_operation():
     async def run_all():
         sent: list[httpx.Request] = []
         client = _async_client(sent)
-        for call, *_ in CASES:
+        for call, _, _, body, *_ in CASES:
             await call(client)
+            if body is not None:
+                assert json.loads(sent[-1].content or b"{}") == body
         return sent
 
     sent = asyncio.run(run_all())
