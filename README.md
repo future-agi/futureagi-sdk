@@ -23,7 +23,6 @@
 - [What is Future AGI?](#-what-is-future-agi)
 - [Installation](#-installation)
 - [Authentication](#-authentication)
-- [30-Second Examples](#-30-second-examples)
 - [Quick Start](#-quick-start)
   - [Dataset Management](#-dataset-management)
   - [Prompt Workbench](#-prompt-workbench)
@@ -64,8 +63,28 @@ export FI_SECRET_KEY="your_secret"
 - **🎨 Prompt Workbench** — Version control, A/B testing, and deployment labels for prompts
 - **📚 Knowledge Base** — Document management and retrieval for RAG applications
 - **📈 Analytics** — Model performance, token costs, and behavior insights
-- **🤖 Simulate** — Test your AI system against realistic scenarios before users hit it
 - **🔍 Observability** — OpenTelemetry-native tracing across 50+ frameworks
+
+### Package Status and Migrations
+
+Active packages for Future AGI SDK workflows:
+
+- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi` CLI (`futureagi sandbox`, `futureagi evals`).
+- **TypeScript SDK (`@future-agi/sdk`):** unified package for platform APIs, datasets (`ModelTypes`, `Dataset`), prompts, experiments, sandboxes, and telemetry.
+- **Agent Learning Kit (`agent-learning-kit` / `@future-agi/agent-learning-kit`):** local agent evaluations (`fi.evals`), optimization, and environment evaluation workflows.
+
+Legacy packages superseded by the packages above:
+
+| Legacy Package | Ecosystem | Status | Replacement |
+| --- | --- | --- | --- |
+| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi evals run`) |
+| `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
+| `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
+| `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
+| `simulate-sdk` | GitHub / Python | Retired | `pip install agent-learning-kit` |
+
+Users running `futureagi` `0.5.x` releases should upgrade to `futureagi>=0.8.1` to receive current dependency constraints and evaluation APIs.
 
 
 ---
@@ -84,7 +103,7 @@ npm install @future-agi/sdk
 pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python >= 3.10 | Node.js >= 14
+**Requirements:** Python >= 3.10 | Node.js >= 18
 
 ---
 
@@ -133,20 +152,20 @@ columns = [
 # Add data
 rows = [
     Row(order=1, cells=[
-            Cell(column_name="user_query", value="What is machine learning?"),
+        Cell(column_name="user_query", value="What is machine learning?"),
         Cell(column_name="ai_response", value="Machine learning is a subset of AI..."),
         Cell(column_name="quality_score", value=9),
     ]),
     Row(order=2, cells=[
-            Cell(column_name="user_query", value="Explain quantum computing"),
+        Cell(column_name="user_query", value="Explain quantum computing"),
         Cell(column_name="ai_response", value="Quantum computing uses quantum bits..."),
         Cell(column_name="quality_score", value=8),
     ]),
 ]
 
 # Push data and run evaluations
-    dataset = dataset.add_columns(columns=columns)
-    dataset = dataset.add_rows(rows=rows)
+dataset = dataset.add_columns(columns=columns)
+dataset = dataset.add_rows(rows=rows)
 
 # Add automated evaluation
 dataset.add_evaluation(

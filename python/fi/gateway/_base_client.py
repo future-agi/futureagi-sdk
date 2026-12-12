@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from abc import ABC
@@ -297,7 +298,9 @@ class BaseClient(ABC):
             retry_after = response_headers.get("retry-after") or response_headers.get("Retry-After")
             if retry_after is not None:
                 try:
-                    return min(float(retry_after), rc.backoff_max)
+                    parsed = float(retry_after)
+                    if math.isfinite(parsed) and parsed >= 0:
+                        return min(parsed, rc.backoff_max)
                 except (ValueError, TypeError):
                     pass
 

@@ -23,6 +23,8 @@ from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
 from fi.utils.utils import ApiKeyName
 
+_redirect_origin = _guard.redirect_origin_or_unreadable
+
 T = TypeVar("T")
 U = TypeVar("U")
 

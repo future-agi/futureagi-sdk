@@ -1,0 +1,306 @@
+"""`futureagi sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list (OME-99)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO
+
+from fi.platform import Client
+from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+
+
+class _Output:
+    def __init__(self, *, as_json: bool = False, stream: Optional[TextIO] = None) -> None:
+        self.json = as_json
+        self.stream = stream or sys.stdout
+
+    def line(self, text: str) -> None:
+        self.stream.write(text + "\n")
+        self.stream.flush()
+
+    def json_line(self, value: Any) -> None:
+        self.line(json.dumps(value, sort_keys=True))
+
+    def record(self, value: Any) -> None:
+        self.line(json.dumps(value, indent=2, sort_keys=True))
+
+    def table(self, rows: Iterable[tuple[str, str]]) -> None:
+        materialized = list(rows)
+        if not materialized:
+            return
+        width = max(len(k) for k, _ in materialized)
+        for key, val in materialized:
+            self.line(f"{key.ljust(width)}  {val}")
+
+
+def _ids(items: Any) -> str:
+    if not isinstance(items, list) or not items:
+        return "(none)"
+    parts: List[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            parts.append(str(item.get("id") or item.get("name") or item))
+        else:
+            parts.append(str(item))
+    return ", ".join(parts)
+
+
+def _format_activity_line(entry: Dict[str, Any]) -> str:
+    ts = entry.get("timestamp") or entry.get("at") or entry.get("created_at") or ""
+    event = entry.get("event") or entry.get("type") or entry.get("action") or "activity"
+    detail = entry.get("message") or entry.get("detail") or entry.get("command") or ""
+    parts = [p for p in (str(ts), str(event), str(detail)) if p]
+    return "  ".join(parts) if parts else json.dumps(entry, sort_keys=True)
+
+
+def _next_step(error: BaseException, args: argparse.Namespace) -> str:
+    cmd = getattr(args, "sandbox_command", None)
+    if cmd in ("fork", "logs", "pause"):
+        if isinstance(error, SandboxNotFoundError):
+            if getattr(args, "snapshot_id", None):
+                return ". Check the snapshot id with: futureagi sandbox snapshot list SANDBOX_ID"
+            return ". Check the sandbox id with: futureagi sandbox list"
+        if isinstance(error, SandboxHibernatedError):
+            return ". Resume the sandbox first"
+    if isinstance(error, SandboxHibernatedError) and getattr(args, "id", None):
+        return f". It is hibernated; start it first with: futureagi sandbox resume {args.id}"
+    return ""
+
+
+def _build_api(args: argparse.Namespace) -> Sandboxes:
+    factory = getattr(args, "_sandbox_api_factory", None)
+    if callable(factory):
+        return factory()
+    return Sandboxes(Client())
+
+
+def _cmd_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    data = api.list(limit=args.limit)
+    if out.json:
+        out.record(data)
+    else:
+        for sb in data.get("sandboxes") or []:
+            if isinstance(sb, dict):
+                out.line(f"{sb.get('id', '')}\t{sb.get('status', '')}")
+            else:
+                out.line(str(sb))
+    return 0
+
+
+def _cmd_create(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    record = api.create(
+        template=args.template,
+        image=args.image,
+        size=args.size,
+        cpu=args.cpu,
+        memory_mb=args.memory_mb,
+        name=args.name,
+    )
+    sb_id = str(record.get("id") or record.get("sandbox_id") or "")
+    if out.json:
+        out.record(record)
+    elif getattr(args, "format", None) == "id":
+        out.line(sb_id)
+    else:
+        out.line(f"{sb_id}\t{record.get('status', 'running')}")
+    return 0
+
+
+def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    cmd_parts = list(args.command or [])
+    if cmd_parts and cmd_parts[0] == "--":
+        cmd_parts = cmd_parts[1:]
+    command_str = " ".join(cmd_parts).strip()
+    if not command_str:
+        raise ValueError("command is required")
+    res = Sandbox(args.id, api).exec(
+        command_str,
+        cwd=args.cwd,
+        timeout_seconds=args.timeout,
+    )
+    if out.json:
+        out.record(
+            {
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "exit_code": res.exit_code,
+            }
+        )
+    else:
+        if res.stdout:
+            out.stream.write(res.stdout)
+            if not res.stdout.endswith("\n"):
+                out.stream.write("\n")
+            out.stream.flush()
+        if res.stderr:
+            sys.stderr.write(res.stderr)
+            if not res.stderr.endswith("\n"):
+                sys.stderr.write("\n")
+            sys.stderr.flush()
+    return 0 if res.exit_code == 0 else res.exit_code
+
+
+def _cmd_delete(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    res = Sandbox(args.id, api).delete()
+    if out.json:
+        out.record(res)
+    else:
+        out.line(f"{args.id}: deleted")
+    return 0
+
+
+def _cmd_templates(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    catalog = api.templates()
+    if out.json:
+        out.record(catalog)
+    else:
+        out.table([(name.title(), _ids(items)) for name, items in catalog.items()])
+    return 0
+
+
+def _cmd_fork(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    copies = Sandbox(args.id, api).fork(args.snapshot_id, count=args.count)
+    if out.json:
+        out.record([copy.info for copy in copies])
+    else:
+        for copy in copies:
+            out.line(copy.id)
+    return 0
+
+
+def _cmd_logs(
+    args: argparse.Namespace,
+    api: Sandboxes,
+    out: _Output,
+    *,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> int:
+    sandbox = Sandbox(args.id, api)
+    seen: Counter = Counter()
+    cursor: Optional[str] = None
+    poll_s = getattr(args, "poll_interval", 1.0)
+    try:
+        while True:
+            page = sandbox.logs(cursor=cursor, limit=getattr(args, "limit", None))
+            entries = page.get("activity", [])
+            if out.json and not args.follow:
+                out.record(page)
+                return 0
+            current: Counter = Counter()
+            for entry in entries:
+                if args.follow:
+                    # Entries without IDs can share a timestamp, even in the same page.
+                    identity = (
+                        ("id", entry["id"])
+                        if entry.get("id") is not None
+                        else ("entry", json.dumps(entry, sort_keys=True))
+                    )
+                    current[identity] += 1
+                    if current[identity] <= seen[identity] or (identity[0] == "id" and current[identity] > 1):
+                        continue
+                if out.json or args.follow:
+                    out.json_line(entry)
+                else:
+                    out.line(_format_activity_line(entry))
+            if not args.follow:
+                return 0
+            if current:
+                seen = current
+            if page.get("cursor") is not None:
+                cursor = page["cursor"]
+            sleep_fn(poll_s)
+    except KeyboardInterrupt:
+        return 130
+
+
+def _cmd_state_change(action: str) -> Callable[[argparse.Namespace, Sandboxes, _Output], int]:
+    def _run(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+        sb = Sandbox(args.id, api)
+        res = getattr(sb, action)()
+        if out.json:
+            out.record(res)
+        else:
+            out.line(f"{args.id}: {res.get('status', action)}")
+        return 0
+
+    return _run
+
+
+def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Callable[[argparse.Namespace], int]:
+    def _handler(args: argparse.Namespace) -> int:
+        api = _build_api(args)
+        out = _Output(as_json=bool(getattr(args, "json", False)))
+        try:
+            return fn(args, api, out)
+        except (SandboxError, ValueError) as exc:
+            hint = _next_step(exc, args)
+            sys.stderr.write(f"error: {exc}{hint}\n")
+            return 1
+        finally:
+            api.close()
+
+    return _handler
+
+
+def register(subparsers: argparse._SubParsersAction) -> None:
+    sb_parser = subparsers.add_parser("sandbox", help="manage Future AGI sandboxes")
+    commands = sb_parser.add_subparsers(dest="sandbox_command", metavar="ACTION")
+
+    def add(name: str, help_text: str, fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> argparse.ArgumentParser:
+        p = commands.add_parser(name, help=help_text)
+        p.add_argument("--json", action="store_true", help="output JSON")
+        p.set_defaults(handler=_dispatch(fn))
+        return p
+
+    p = add("list", "list sandboxes in the workspace", _cmd_list)
+    p.add_argument("--limit", type=int, default=None, help="maximum sandboxes to return")
+
+    p = add("create", "create a new sandbox", _cmd_create)
+    p.add_argument("--template", default="python", help="sandbox template (default: python)")
+    p.add_argument("--image", default=None, help="container image override")
+    p.add_argument("--size", default=None, help="sandbox size preset")
+    p.add_argument("--cpu", type=int, default=None, help="vCPU count")
+    p.add_argument("--memory-mb", type=int, default=None, dest="memory_mb", help="memory limit in MiB")
+    p.add_argument("--name", default=None, help="optional sandbox name")
+    p.add_argument("--format", choices=("table", "id"), default="table", help="text output format")
+
+    p = add("exec", "run a command inside a sandbox", _cmd_exec)
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
+    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="command to execute")
+
+    p = add("delete", "delete a sandbox", _cmd_delete)
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+
+    p = add("logs", "show activity for a sandbox", _cmd_logs)
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+    p.add_argument("--follow", action="store_true", help="poll for new activity (Ctrl+C to stop)")
+    p.add_argument("--limit", type=int, default=None, help="maximum entries per page")
+
+    p = add("fork", "create sandboxes from a snapshot", _cmd_fork)
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+    p.add_argument("--snapshot", dest="snapshot_id", metavar="ID", help="use this snapshot instead of taking one")
+    p.add_argument(
+        "--count",
+        type=int,
+        choices=range(1, 11),
+        default=1,
+        metavar="N",
+        help="number of sandboxes, from 1 to 10 (default: 1)",
+    )
+
+    add("templates", "list the workspace's templates and sizes", _cmd_templates)
+
+    p = add("pause", "alias for hibernate: stop a sandbox and keep its files", _cmd_state_change("pause"))
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+
+    p = add("hibernate", "stop a sandbox's computer but keep its files", _cmd_state_change("hibernate"))
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
+
+    p = add("resume", "start a hibernated sandbox again", _cmd_state_change("resume"))
+    p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")

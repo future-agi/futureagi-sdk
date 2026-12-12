@@ -883,7 +883,16 @@ export class Dataset extends APIKeyAuth {
             return datasetTable;
         }
 
-        const outputPath = filePath || `${name}.csv`;
+        let outputPath: string;
+        if (filePath) {
+            outputPath = filePath;
+        } else {
+            const safeBase = path.basename(String(name ?? '').trim());
+            if (!safeBase || safeBase === '.' || safeBase === '..' || safeBase !== String(name ?? '').trim()) {
+                throw new DatasetError(`Unsafe dataset name for default output filename: ${JSON.stringify(name)}`);
+            }
+            outputPath = `${safeBase}.csv`;
+        }
         const csvContent = DatasetTableUtils.toCsv(datasetTable);
         
         try {

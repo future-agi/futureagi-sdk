@@ -211,17 +211,45 @@ def requests_redirect_target(response: Any, strict: bool = True) -> Optional[str
         pass
     if strict and (_CONTROL.search(location) or any(ch.isspace() for ch in location)):
         raise refuse(ValueError, "API keys are not sent to a redirect target whose Location holds control characters or whitespace.")
-    previous = urlparse(response.url or "")
-    if location.startswith("//"):
-        location = f"{previous.scheme}:{location}"
-    parsed = urlparse(location)
-    if parsed.fragment == "" and previous.fragment:
-        parsed = parsed._replace(fragment=previous.fragment)
-    url = parsed.geturl()
-    url = urljoin(response.url, requote_uri(url)) if not parsed.netloc else requote_uri(url)
-    prepared = PreparedRequest()
-    prepared.prepare_url(url, None)
-    return prepared.url
+    try:
+        previous = urlparse(response.url or "")
+        if location.startswith("//"):
+            location = f"{previous.scheme}:{location}"
+        parsed = urlparse(location)
+        if parsed.fragment == "" and previous.fragment:
+            parsed = parsed._replace(fragment=previous.fragment)
+        url = parsed.geturl()
+        url = urljoin(response.url, requote_uri(url)) if not parsed.netloc else requote_uri(url)
+        prepared = PreparedRequest()
+        prepared.prepare_url(url, None)
+        return prepared.url
+    except Exception as exc:
+        if strict:
+            raise refuse(
+                ValueError,
+                "API keys are not sent to a redirect target whose Location is (unreadable).",
+            ) from exc
+        return None
+
+
+def redirect_origin_or_unreadable(location: Any, base_url: Any = None) -> str:
+    """Return ``scheme://host[:port]`` for ``location`` (resolved against ``base_url``), or ``'(unreadable)'``."""
+    from urllib.parse import urljoin, urlparse
+
+    raw = _text(location).strip()
+    if not raw or _CONTROL.search(raw) or any(ch.isspace() for ch in raw):
+        return "(unreadable)"
+    try:
+        resolved = urljoin(str(base_url or ""), raw) if base_url else raw
+        parsed = urlparse(resolved)
+        host = parsed.hostname
+        port = parsed.port
+        if not parsed.scheme or not host:
+            return "(unreadable)"
+        host_fmt = f"[{host}]" if ":" in host else host
+        return f"{parsed.scheme.lower()}://{host_fmt}:{port}" if port is not None else f"{parsed.scheme.lower()}://{host_fmt}"
+    except Exception:
+        return "(unreadable)"
 
 
 def _redirect_adds_key(response: Any, target: str, session: Any) -> bool:
@@ -296,16 +324,29 @@ def _hop_may_add_key(response: Any, target: str, session: Any) -> bool:
         return True
 
 
+def _url_origin(url: str) -> tuple[str, str, int]:
+    from urllib.parse import urlsplit
+    parsed = urlsplit(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port if parsed.port is not None else (443 if scheme == "https" else 80 if scheme == "http" else -1)
+    return (scheme, host, port)
+
+
+def _is_loopback_url(url: str) -> bool:
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+
+
 def requests_redirect_check(
     keyed: bool,
     allow_insecure_http: Any,
     session: Any = None,
 ) -> Callable[..., Any]:
     """A ``requests`` response hook that refuses to follow a redirect of a keyed request to plain ``http://`` that
-    may not be sent (see :func:`requires_direct`), through a proxy, or through a custom adapter. The redirect is
-    keyed when the request was, or when following it adds a key (see :func:`_redirect_adds_key`). It is judged as
-    keyed as well when the session may add a key to the hop (see :func:`_hop_may_add_key`): then the hop may not go
-    to plain ``http://`` that a key may not be sent to, nor through a proxy that ``requests`` would use for it."""
+    may not be sent (see :func:`requires_direct`), through a proxy, through a custom adapter, or to a different origin
+    (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party)."""
 
     def check(response, *args, **kwargs):
         if not getattr(response, "is_redirect", False):
@@ -325,7 +366,27 @@ def requests_redirect_check(
             return response
         from urllib.parse import urljoin
 
-        requires_direct(urljoin(response.url or "", response.headers.get("location") or ""), True, allow_insecure_http, ValueError)
+        try:
+            joined = urljoin(response.url or "", response.headers.get("location") or "")
+        except Exception as exc:
+            raise refuse(
+                ValueError,
+                "API keys are not sent to a redirect target whose Location is (unreadable).",
+            ) from exc
+        requires_direct(joined, True, allow_insecure_http, ValueError)
+        # Refuse cross-origin redirects for keyed requests unless insecure HTTP
+        # opt-in was explicitly set or both endpoints are loopback (matching
+        # existing loopback redirect-hop contracts).
+        if (
+            not allow_insecure_http
+            and response.url
+            and _url_origin(response.url) != _url_origin(joined)
+            and not (_is_loopback_url(response.url) and _is_loopback_url(joined))
+        ):
+            raise refuse(
+                ValueError,
+                "API keys are not sent across origins on redirect.",
+            )
         if requires_direct(target, True, allow_insecure_http, ValueError) is None:
             return response
         proxies = kwargs.get("proxies")

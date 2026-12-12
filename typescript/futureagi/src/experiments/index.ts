@@ -1,0 +1,42 @@
+// Dataset experiments runner, typed sources, and `ExperimentRun` handle.
+
+export {
+  a2aSource,
+  agentSource,
+  evalMetric,
+  EXPERIMENT_TERMINAL,
+  ExperimentRun,
+  Experiments,
+  harnessSource,
+  httpSource,
+  inlineMessagesSource,
+  mcpToolSource,
+  promptSource,
+  voiceSource,
+  type A2ASourceInput,
+  type AgentSourceInput,
+  type EvalMetricInput,
+  type ExperimentEvalInput,
+  type ExperimentRunFields,
+  type ExperimentRunParams,
+  type ExperimentSource,
+  type ExperimentType,
+  type ExperimentWaitOptions,
+  type HarnessSourceInput,
+  type HttpSourceInput,
+  type InlineMessagesSourceInput,
+  type McpToolSourceInput,
+  type PromptSourceInput,
+  type VoiceSourceInput,
+} from "../platform/resources/experiments";
+
+export {
+  COLUMN_TERMINAL,
+  Datasets,
+  type ApiSource,
+  type ClassifySource,
+  type ConditionalSource,
+  type ExtractEntitiesSource,
+  type ExtractJsonSource,
+  type VectorDBSource,
+} from "../platform/resources/datasets";
