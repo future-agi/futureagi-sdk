@@ -201,10 +201,38 @@ def _find_column(table_payload: Any, column_name_or_id: str) -> Optional[Dict[st
     return None
 
 
+def _extract_table_rows(data: Mapping[str, Any]) -> List[Any]:
+    for key in ("table", "rows", "data", "items"):
+        val = data.get(key)
+        if isinstance(val, list):
+            return val
+    return []
+
+
+def _table_next_page_index(data: Mapping[str, Any], current_page: int, page_row_count: int) -> Optional[int]:
+    if page_row_count <= 0:
+        return None
+    meta = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
+    has_more = meta.get("has_more")
+    if isinstance(has_more, bool):
+        if not has_more:
+            return None
+        nxt = meta.get("next_page_index")
+        if isinstance(nxt, int) and nxt > current_page:
+            return nxt
+        return current_page + 1
+    total_pages = meta.get("total_pages")
+    if total_pages is None:
+        total_pages = data.get("total_pages")
+    if isinstance(total_pages, int) and current_page + 1 < total_pages:
+        return current_page + 1
+    return None
+
+
 def _extract_column_rows(table_payload: Any, col: Optional[Mapping[str, Any]], fallback_ref: str) -> List[Dict[str, Any]]:
     """Extract per-row outputs and scores for a dataset column from a table payload."""
     data = _unwrap_result(table_payload)
-    raw_rows = data.get("rows") or data.get("data") or data.get("items") or []
+    raw_rows = _extract_table_rows(data)
     col_id = str((col or {}).get("id") or "")
     col_name = str((col or {}).get("name") or fallback_ref or "")
     extracted: List[Dict[str, Any]] = []
@@ -316,13 +344,23 @@ class Datasets(DatasetsResource):
             options=options,
             sleep_fn=sleep_fn,
         )
-        table = self._t.raw(
-            "GET",
-            f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
-            unwrap=None,
-            options=options,
-        )
-        rows = _extract_column_rows(table, col, col_ref)
+        rows: List[Dict[str, Any]] = []
+        page_index = 0
+        for _ in range(10_000):
+            table = self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+                query={"current_page_index": page_index, "page_size": 100},
+                unwrap=None,
+                options=options,
+            )
+            page_data = _unwrap_result(table)
+            page_rows = _extract_column_rows(page_data, col, col_ref)
+            rows.extend(page_rows)
+            next_idx = _table_next_page_index(page_data, page_index, len(_extract_table_rows(page_data)))
+            if next_idx is None:
+                break
+            page_index = next_idx
         return {
             **started,
             "column": col,
@@ -347,15 +385,26 @@ class Datasets(DatasetsResource):
         sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
-        body: Dict[str, Any] = {
-            "dataset_id": dataset_id,
-            "name": name,
+        prompt_config: Dict[str, Any] = {
             "model": model,
             "messages": [dict(m) for m in messages],
             "output_format": output_format,
-            "model_params": dict(model_params or {}),
-            "configuration": dict(configuration or {}),
-            **extra,
+        }
+        rpc: Dict[str, Any] = {}
+        if model_params:
+            rpc.update(dict(model_params))
+        if configuration:
+            rpc.update(dict(configuration))
+        if rpc:
+            prompt_config["run_prompt_config"] = rpc
+        extra_copy = dict(extra)
+        if isinstance(extra_copy.get("config"), Mapping):
+            prompt_config.update(dict(extra_copy.pop("config")))
+        prompt_config.update(extra_copy)
+        body: Dict[str, Any] = {
+            "dataset_id": dataset_id,
+            "name": name,
+            "config": prompt_config,
         }
         started = _unwrap_result(
             self._t.raw(
@@ -379,17 +428,22 @@ class Datasets(DatasetsResource):
 
     def run_prompt_for_rows(
         self,
-        dataset_id: str,
+        dataset_id: str = "",
         *,
-        column_id: str,
-        row_ids: Sequence[str],
+        run_prompt_ids: Optional[Sequence[str]] = None,
+        column_id: Optional[str] = None,
+        row_ids: Sequence[str] = (),
+        selected_all_rows: bool = False,
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
+        ids = list(run_prompt_ids) if run_prompt_ids is not None else ([column_id] if column_id else [])
+        if not ids:
+            raise ValueError("run_prompt_ids (or column_id) is required")
         body: Dict[str, Any] = {
-            "dataset_id": dataset_id,
-            "column_id": column_id,
+            "run_prompt_ids": ids,
             "row_ids": list(row_ids),
+            "selected_all_rows": bool(selected_all_rows),
             **extra,
         }
         return _unwrap_result(
@@ -407,11 +461,13 @@ class Datasets(DatasetsResource):
         dataset_id: str,
         *,
         name: str,
+        template_id: Optional[str] = None,
         eval_template_id: Optional[str] = None,
         eval_template: Optional[str] = None,
         config: Optional[Mapping[str, Any]] = None,
         model: str = "",
         error_localizer: bool = False,
+        run: bool = True,
         kb_id: Optional[str] = None,
         wait: bool = False,
         timeout: float = 600.0,
@@ -420,17 +476,17 @@ class Datasets(DatasetsResource):
         sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
+        resolved_template_id = template_id or eval_template_id or eval_template
         body: Dict[str, Any] = {
             "name": name,
             "config": dict(config or {}),
             "model": model,
             "error_localizer": error_localizer,
+            "run": bool(run),
             **extra,
         }
-        if eval_template_id is not None:
-            body["eval_template_id"] = eval_template_id
-        if eval_template is not None:
-            body["eval_template"] = eval_template
+        if resolved_template_id is not None:
+            body["template_id"] = resolved_template_id
         if kb_id is not None:
             body["kb_id"] = kb_id
         started = _unwrap_result(
@@ -482,13 +538,15 @@ class Datasets(DatasetsResource):
         self,
         dataset_id: str,
         *,
+        user_eval_ids: Optional[Sequence[str]] = None,
         eval_ids: Optional[Sequence[str]] = None,
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {**extra}
-        if eval_ids is not None:
-            body["eval_ids"] = list(eval_ids)
+        resolved_ids = user_eval_ids if user_eval_ids is not None else eval_ids
+        if resolved_ids is not None:
+            body["user_eval_ids"] = list(resolved_ids)
         return _unwrap_result(
             self._t.raw(
                 "POST",
@@ -1225,13 +1283,23 @@ class AsyncDatasets(AsyncDatasetsResource):
             options=options,
             sleep_fn=sleep_fn,
         )
-        table = await self._t.raw(
-            "GET",
-            f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
-            unwrap=None,
-            options=options,
-        )
-        rows = _extract_column_rows(table, col, col_ref)
+        rows: List[Dict[str, Any]] = []
+        page_index = 0
+        for _ in range(10_000):
+            table = await self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+                query={"current_page_index": page_index, "page_size": 100},
+                unwrap=None,
+                options=options,
+            )
+            page_data = _unwrap_result(table)
+            page_rows = _extract_column_rows(page_data, col, col_ref)
+            rows.extend(page_rows)
+            next_idx = _table_next_page_index(page_data, page_index, len(_extract_table_rows(page_data)))
+            if next_idx is None:
+                break
+            page_index = next_idx
         return {
             **started,
             "column": col,
@@ -1256,15 +1324,26 @@ class AsyncDatasets(AsyncDatasetsResource):
         sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
-        body: Dict[str, Any] = {
-            "dataset_id": dataset_id,
-            "name": name,
+        prompt_config: Dict[str, Any] = {
             "model": model,
             "messages": [dict(m) for m in messages],
             "output_format": output_format,
-            "model_params": dict(model_params or {}),
-            "configuration": dict(configuration or {}),
-            **extra,
+        }
+        rpc: Dict[str, Any] = {}
+        if model_params:
+            rpc.update(dict(model_params))
+        if configuration:
+            rpc.update(dict(configuration))
+        if rpc:
+            prompt_config["run_prompt_config"] = rpc
+        extra_copy = dict(extra)
+        if isinstance(extra_copy.get("config"), Mapping):
+            prompt_config.update(dict(extra_copy.pop("config")))
+        prompt_config.update(extra_copy)
+        body: Dict[str, Any] = {
+            "dataset_id": dataset_id,
+            "name": name,
+            "config": prompt_config,
         }
         started = _unwrap_result(
             await self._t.raw(
@@ -1288,17 +1367,22 @@ class AsyncDatasets(AsyncDatasetsResource):
 
     async def run_prompt_for_rows(
         self,
-        dataset_id: str,
+        dataset_id: str = "",
         *,
-        column_id: str,
-        row_ids: Sequence[str],
+        run_prompt_ids: Optional[Sequence[str]] = None,
+        column_id: Optional[str] = None,
+        row_ids: Sequence[str] = (),
+        selected_all_rows: bool = False,
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
+        ids = list(run_prompt_ids) if run_prompt_ids is not None else ([column_id] if column_id else [])
+        if not ids:
+            raise ValueError("run_prompt_ids (or column_id) is required")
         body: Dict[str, Any] = {
-            "dataset_id": dataset_id,
-            "column_id": column_id,
+            "run_prompt_ids": ids,
             "row_ids": list(row_ids),
+            "selected_all_rows": bool(selected_all_rows),
             **extra,
         }
         return _unwrap_result(
@@ -1316,11 +1400,13 @@ class AsyncDatasets(AsyncDatasetsResource):
         dataset_id: str,
         *,
         name: str,
+        template_id: Optional[str] = None,
         eval_template_id: Optional[str] = None,
         eval_template: Optional[str] = None,
         config: Optional[Mapping[str, Any]] = None,
         model: str = "",
         error_localizer: bool = False,
+        run: bool = True,
         kb_id: Optional[str] = None,
         wait: bool = False,
         timeout: float = 600.0,
@@ -1329,17 +1415,17 @@ class AsyncDatasets(AsyncDatasetsResource):
         sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
+        resolved_template_id = template_id or eval_template_id or eval_template
         body: Dict[str, Any] = {
             "name": name,
             "config": dict(config or {}),
             "model": model,
             "error_localizer": error_localizer,
+            "run": bool(run),
             **extra,
         }
-        if eval_template_id is not None:
-            body["eval_template_id"] = eval_template_id
-        if eval_template is not None:
-            body["eval_template"] = eval_template
+        if resolved_template_id is not None:
+            body["template_id"] = resolved_template_id
         if kb_id is not None:
             body["kb_id"] = kb_id
         started = _unwrap_result(
@@ -1391,13 +1477,15 @@ class AsyncDatasets(AsyncDatasetsResource):
         self,
         dataset_id: str,
         *,
+        user_eval_ids: Optional[Sequence[str]] = None,
         eval_ids: Optional[Sequence[str]] = None,
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {**extra}
-        if eval_ids is not None:
-            body["eval_ids"] = list(eval_ids)
+        resolved_ids = user_eval_ids if user_eval_ids is not None else eval_ids
+        if resolved_ids is not None:
+            body["user_eval_ids"] = list(resolved_ids)
         return _unwrap_result(
             await self._t.raw(
                 "POST",

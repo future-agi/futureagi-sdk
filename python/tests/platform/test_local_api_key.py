@@ -1,4 +1,4 @@
-"""Unit tests for sdkgen.local_api_key personal-key fallback on HTTP 410 (OME-1245)."""
+"""Unit tests for sdkgen.local_api_key personal-key fallback on HTTP 410."""
 
 from __future__ import annotations
 

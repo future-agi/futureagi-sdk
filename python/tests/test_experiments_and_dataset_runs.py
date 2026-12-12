@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,9 +23,9 @@ from fi.experiments import (
     PromptSource,
     VectorDBSource,
 )
-from fi.platform.resources.datasets import AsyncDatasets, Datasets
+from fi.platform.resources.datasets import Datasets
 from fi.platform.resources.experiments import AsyncExperiments, Experiments
-from fi.sandbox import AsyncSandbox, AsyncSandboxes, ExecResult, Sandbox, Sandboxes
+from fi.sandbox import AsyncSandbox, ExecResult, Sandbox, Sandboxes
 
 
 class _FakeSyncTransport:
@@ -372,7 +371,6 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     from fi.platform.resources.experiments import Experiments
 
     polls = {"exp": 0, "opt": 0, "job": 0, "sim": 0}
-    recorded_batches = []
 
     def handler(method, path, query, body, decode):
         if method == "POST" and path == "/model-hub/experiments/v2/":
@@ -383,19 +381,6 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
             return {"result": {"id": "exp-99", "status": "COMPLETED" if polls["exp"] >= 2 else "RUNNING"}}
         if method == "POST" and path == "/model-hub/datasets/ds-1/trace-runs/":
             return {"result": {"trace_run_id": "tr-1"}}
-        if method == "POST" and path == "/model-hub/experiment-runs/":
-            assert body["expected_items"] == 250
-            assert body.get("dataset_version_id") == "ver-1"
-            assert body.get("run_id") == "ingest-run-1"
-            return {"result": {"run_id": "ingest-run-1", "experiment_id": "exp-99"}}
-        if method == "POST" and path == "/model-hub/experiment-runs/ingest-run-1/results/":
-            assert "items" in body and "results" not in body
-            recorded_batches.append(len(body["items"]))
-            return {"result": {"accepted": len(body["items"])}}
-        if method == "POST" and path == "/model-hub/experiments/v2/exp-99/result-reviews/":
-            return {"result": {"review_id": "rev-1", "queue_id": body.get("queue_id")}}
-        if method == "GET" and path == "/model-hub/experiments/v2/exp-99/result-reviews/":
-            return {"result": {"reviews": [{"review_id": "rev-1"}]}}
         if method == "GET" and path == "/model-hub/develops/ds-1/get-dataset-table/":
             if (query or {}).get("column_config_only") == "true":
                 return {"result": {"column_config": [{"id": "expr-1", "name": "len", "status": "completed"}]}}
@@ -428,8 +413,6 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
             return {"result": {"frequency": "daily"}}
         if method == "PUT" and path == "/model-hub/experiments/v2/exp-99/schedule/":
             return {"result": {"frequency": body["frequency"], "webhook_url": body["webhook_url"]}}
-        if method == "POST" and path == "/model-hub/experiments/v2/exp-99/pairwise/judges/":
-            return {"result": {"judge_id": "pj-1"}}
         if method == "POST" and path == "/model-hub/experiments/v2/exp-99/runs/child-run-2/record/":
             return {"result": {"recorded": True}}
         if method == "POST" and path == "/model-hub/develops/ds-1/add_expression_column/":
@@ -503,20 +486,6 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert create_body["start_from_experiment_id"] == "exp-prev"
 
     assert exps.create_trace_run("ds-1", name="tr", trace_ids=["tr-a"])["trace_run_id"] == "tr-1"
-    uploaded = exps.upload_results(
-        run_id="ingest-run-1",
-        name="batch-upload",
-        dataset_id="ds-1",
-        dataset_version_id="ver-1",
-        items=[{"row_id": f"r-{i}", "output": "ok"} for i in range(250)],
-        wait=True,
-        poll_interval=0.01,
-        sleep_fn=lambda _: None,
-    )
-    assert uploaded["run_id"] == "ingest-run-1"
-    assert uploaded["status"] == "COMPLETED"
-    assert recorded_batches == [100, 100, 50]
-    assert uploaded["batch_count"] == 3
 
     qt = exps.quick_test("ds-1", sources=[sources[0]], row_id="r-1")
     assert qt.experiment_id == "exp-qt" and qt.run_id == "run-qt"
@@ -533,10 +502,7 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert exps.control_run("run-distinct-777", action="pause")["action"] == "pause"
     assert exps.get_schedule("exp-99")["frequency"] == "daily"
     assert exps.set_schedule("exp-99", frequency="weekly", webhook_url="https://hooks.invalid/a")["frequency"] == "weekly"
-    assert exps.pairwise_judge("exp-99", variant_a="v1", variant_b="v2", judge_model="gpt-4o-mini", criteria="accuracy")["judge_id"] == "pj-1"
     assert exps.record_run("exp-99", "child-run-2", items=[{"row_id": "r-1"}], scores=[{"name": "acc", "score": 1.0}], status="completed")["recorded"] is True
-    assert exps.start_review("exp-99", queue_id="q-1", name="qa-rev", row_ids=["r-1"])["review_id"] == "rev-1"
-    assert exps.list_reviews("exp-99")["reviews"][0]["review_id"] == "rev-1"
 
     expr_waited = ds.run_expression_column("ds-1", name="len", expression="len(output)", wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
     assert expr_waited["column_id"] == "expr-1"
@@ -557,3 +523,85 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert ds.get_version_evaluation("ve-1")["status"] == "completed"
     assert ds.version_evaluation_verdicts("ve-1")["verdicts"] == []
     assert ds.cancel_version_evaluation("ve-1")["cancelled"] is True
+
+
+def test_release_aligned_dataset_start_bodies_and_multipage_table_read():
+    calls = []
+
+    class FakeT:
+        def raw(self, method, path, **kw):
+            calls.append((method, path, kw.get("body"), kw.get("query")))
+            if path == "/model-hub/develops/ds-1/get-dataset-table/":
+                q = kw.get("query") or {}
+                page_idx = int(q.get("current_page_index", 0))
+                if page_idx == 0:
+                    return {
+                        "result": {
+                            "column_config": [{"id": "col-p", "name": "gen", "status": "completed"}],
+                            "table": [
+                                {"id": "r-1", "cells": [{"column_id": "col-p", "value": "out-1", "score": 0.9}]}
+                            ],
+                            "metadata": {"total_pages": 2, "has_more": True, "next_page_index": 1},
+                        }
+                    }
+                return {
+                    "result": {
+                        "column_config": [{"id": "col-p", "name": "gen", "status": "completed"}],
+                        "table": [
+                            {"id": "r-2", "cells": [{"column_id": "col-p", "value": "out-2", "score": 0.8}]}
+                        ],
+                        "metadata": {"total_pages": 2, "has_more": False, "next_page_index": None},
+                    }
+                }
+            return {"result": {"column_id": "col-p"}}
+
+    ds = Datasets(FakeT())
+    res = ds.run_prompt(
+        "ds-1",
+        name="gen",
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": "hi"}],
+        model_params={"temperature": 0.2},
+        wait=True,
+        poll_interval=0.001,
+        sleep_fn=lambda _: None,
+    )
+    rp_call = next(c for c in calls if c[1] == "/model-hub/develops/add_run_prompt_column/")
+    assert rp_call[2]["dataset_id"] == "ds-1"
+    assert rp_call[2]["name"] == "gen"
+    assert rp_call[2]["config"]["model"] == "gpt-4o-mini"
+    assert rp_call[2]["config"]["run_prompt_config"]["temperature"] == 0.2
+    assert "model" not in rp_call[2]
+    assert [r["row_id"] for r in res["rows"]] == ["r-1", "r-2"]
+    assert [r["output"] for r in res["rows"]] == ["out-1", "out-2"]
+
+    ds.run_prompt_for_rows("ds-1", column_id="rp-1", row_ids=["r-1"])
+    rpfr_call = next(c for c in calls if c[1] == "/model-hub/run-prompt-for-rows/")
+    assert rpfr_call[2]["run_prompt_ids"] == ["rp-1"]
+    assert "column_id" not in rpfr_call[2]
+
+    ds.run_evaluation("ds-1", name="ev", eval_template_id="tpl-1")
+    re_call = next(c for c in calls if c[1] == "/model-hub/develops/ds-1/add_user_eval/")
+    assert re_call[2]["template_id"] == "tpl-1"
+    assert "eval_template_id" not in re_call[2]
+
+    ds.start_evals("ds-1", eval_ids=["ue-1", "ue-2"])
+    se_call = next(c for c in calls if c[1] == "/model-hub/develops/ds-1/start_evals_process/")
+    assert se_call[2]["user_eval_ids"] == ["ue-1", "ue-2"]
+    assert "eval_ids" not in se_call[2]
+
+
+def test_experiments_open_does_not_fabricate_run_id_and_omits_unserved_routes():
+    class DummyT:
+        def raw(self, method, path, **kw):
+            assert method == "GET" and path == "/model-hub/experiments/v2/exp-abc/"
+            return {"result": {"id": "exp-abc", "status": "COMPLETED"}}
+
+    exps = Experiments(DummyT())
+    handle = exps.open("exp-abc")
+    assert handle.experiment_id == "exp-abc"
+    assert handle.run_id == ""
+    assert not hasattr(exps, "upload_results")
+    assert not hasattr(exps, "pairwise_judge")
+    assert not hasattr(exps, "start_review")
+    assert not hasattr(exps, "list_reviews")

@@ -105,13 +105,42 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function extractTableRows(data: Record<string, unknown>): unknown[] {
+  for (const key of ["table", "rows", "data", "items"] as const) {
+    const val = data[key];
+    if (Array.isArray(val)) return val;
+  }
+  return [];
+}
+
+function tableNextPageIndex(
+  data: Record<string, unknown>,
+  currentPage: number,
+  pageRowCount: number,
+): number | null {
+  if (pageRowCount <= 0) return null;
+  const meta = isRecord(data.metadata) ? data.metadata : {};
+  if (typeof meta.has_more === "boolean") {
+    if (!meta.has_more) return null;
+    if (typeof meta.next_page_index === "number" && meta.next_page_index > currentPage) {
+      return meta.next_page_index;
+    }
+    return currentPage + 1;
+  }
+  const totalPages = typeof meta.total_pages === "number" ? meta.total_pages : data.total_pages;
+  if (typeof totalPages === "number" && currentPage + 1 < totalPages) {
+    return currentPage + 1;
+  }
+  return null;
+}
+
 function extractColumnRows(
   tablePayload: unknown,
   col: Record<string, unknown> | null,
   fallbackRef: string,
 ): Record<string, unknown>[] {
   const data = unwrapResult(tablePayload);
-  const rawRows = (data.rows ?? data.data ?? data.items ?? []) as unknown;
+  const rawRows = extractTableRows(data);
   if (!Array.isArray(rawRows)) return [];
   const colId = String(col?.id ?? "");
   const colName = String(col?.name ?? fallbackRef ?? "");
@@ -192,13 +221,21 @@ export class Datasets extends DatasetsResource {
       },
       options,
     );
-    const table = await this._t.raw(
-      "GET",
-      `/model-hub/develops/${encodeURIComponent(datasetId)}/get-dataset-table/`,
-      { unwrap: null },
-      options,
-    );
-    const rows = extractColumnRows(table, col, colRef);
+    const rows: Record<string, unknown>[] = [];
+    let pageIndex = 0;
+    for (let i = 0; i < 10_000; i += 1) {
+      const table = await this._t.raw(
+        "GET",
+        `/model-hub/develops/${encodeURIComponent(datasetId)}/get-dataset-table/`,
+        { query: { current_page_index: pageIndex, page_size: 100 }, unwrap: null },
+        options,
+      );
+      const pageData = unwrapResult(table);
+      rows.push(...extractColumnRows(pageData, col, colRef));
+      const nextIdx = tableNextPageIndex(pageData, pageIndex, extractTableRows(pageData).length);
+      if (nextIdx === null) break;
+      pageIndex = nextIdx;
+    }
     return { ...started, column: col, status: col.status, rows };
   }
   runExperiment(
@@ -240,15 +277,28 @@ export class Datasets extends DatasetsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const body: Record<string, unknown> = {
-      dataset_id: datasetId,
-      name: params.name,
+    const promptConfig: Record<string, unknown> = {
       model: params.model,
       messages: params.messages,
       output_format: params.outputFormat ?? "string",
-      model_params: params.modelParams ?? {},
-      configuration: params.configuration ?? {},
-      ...(params.extra ?? {}),
+    };
+    const rpc: Record<string, unknown> = {
+      ...(params.modelParams ?? {}),
+      ...(params.configuration ?? {}),
+    };
+    if (Object.keys(rpc).length > 0) {
+      promptConfig.run_prompt_config = rpc;
+    }
+    const extraCopy: Record<string, unknown> = { ...(params.extra ?? {}) };
+    if (isRecord(extraCopy.config)) {
+      Object.assign(promptConfig, extraCopy.config);
+      delete extraCopy.config;
+    }
+    Object.assign(promptConfig, extraCopy);
+    const body: Record<string, unknown> = {
+      dataset_id: datasetId,
+      name: params.name,
+      config: promptConfig,
     };
     const started = unwrapResult(
       await this._t.raw("POST", "/model-hub/develops/add_run_prompt_column/", { body, unwrap: null }, options),
@@ -257,18 +307,24 @@ export class Datasets extends DatasetsResource {
   }
 
   async runPromptForRows(
-    datasetId: string,
+    _datasetId: string,
     params: {
-      readonly columnId: string;
+      readonly runPromptIds?: ReadonlyArray<string>;
+      readonly columnId?: string;
       readonly rowIds: ReadonlyArray<string>;
+      readonly selectedAllRows?: boolean;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const ids = params.runPromptIds ? [...params.runPromptIds] : params.columnId ? [params.columnId] : [];
+    if (ids.length === 0) {
+      throw new Error("runPromptIds (or columnId) is required");
+    }
     const body: Record<string, unknown> = {
-      dataset_id: datasetId,
-      column_id: params.columnId,
+      run_prompt_ids: ids,
       row_ids: [...params.rowIds],
+      selected_all_rows: Boolean(params.selectedAllRows),
       ...(params.extra ?? {}),
     };
     return unwrapResult(
@@ -280,11 +336,13 @@ export class Datasets extends DatasetsResource {
     datasetId: string,
     params: {
       readonly name: string;
+      readonly templateId?: string;
       readonly evalTemplateId?: string;
       readonly evalTemplate?: string;
       readonly config?: Record<string, unknown>;
       readonly model?: string;
       readonly errorLocalizer?: boolean;
+      readonly run?: boolean;
       readonly kbId?: string;
       readonly wait?: boolean;
       readonly timeoutMs?: number;
@@ -294,15 +352,16 @@ export class Datasets extends DatasetsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const resolvedTemplateId = params.templateId ?? params.evalTemplateId ?? params.evalTemplate;
     const body: Record<string, unknown> = {
       name: params.name,
       config: params.config ?? {},
       model: params.model ?? "",
       error_localizer: Boolean(params.errorLocalizer),
+      run: params.run ?? true,
       ...(params.extra ?? {}),
     };
-    if (params.evalTemplateId !== undefined) body.eval_template_id = params.evalTemplateId;
-    if (params.evalTemplate !== undefined) body.eval_template = params.evalTemplate;
+    if (resolvedTemplateId !== undefined) body.template_id = resolvedTemplateId;
     if (params.kbId !== undefined) body.kb_id = params.kbId;
     const started = unwrapResult(
       await this._t.raw(
@@ -337,11 +396,16 @@ export class Datasets extends DatasetsResource {
 
   async startEvals(
     datasetId: string,
-    params: { readonly evalIds?: ReadonlyArray<string>; readonly extra?: Record<string, unknown> } = {},
+    params: {
+      readonly userEvalIds?: ReadonlyArray<string>;
+      readonly evalIds?: ReadonlyArray<string>;
+      readonly extra?: Record<string, unknown>;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.evalIds !== undefined) body.eval_ids = [...params.evalIds];
+    const resolvedIds = params.userEvalIds ?? params.evalIds;
+    if (resolvedIds !== undefined) body.user_eval_ids = [...resolvedIds];
     return unwrapResult(
       await this._t.raw(
         "POST",
