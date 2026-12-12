@@ -1,6 +1,6 @@
 {
   "name": "@future-agi/sdk",
-  "version": "0.3.1",
+  "version": "0.4.1",
   "description": "We help GenAI teams maintain high-accuracy for their Models in production.",
   "type": "module",
   "main": "./dist/esm/index.js",
@@ -36,6 +36,16 @@
       "types": "./dist/esm/skills/index.d.ts",
       "import": "./dist/esm/skills/index.js",
       "require": "./dist/src/skills/index.js"
+    },
+    "./sandbox": {
+      "types": "./dist/esm/sandbox/index.d.ts",
+      "import": "./dist/esm/sandbox/index.js",
+      "require": "./dist/src/sandbox/index.js"
+    },
+    "./experiments": {
+      "types": "./dist/esm/experiments/index.d.ts",
+      "import": "./dist/esm/experiments/index.js",
+      "require": "./dist/src/experiments/index.js"
     }
   },
   "bin": {

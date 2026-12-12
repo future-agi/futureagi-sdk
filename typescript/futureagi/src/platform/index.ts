@@ -29,7 +29,71 @@ export { Auth, FileInput, JsonValue, Operation, RequestArgs, RequestOptions, Tra
 // The resource classes behind `client.<name>` (subclass them to add methods), their generated base
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
+// client.evals.scoreTraces: its params, results, task handle and error.
+export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
 // client.simulation's wait helpers: their options, timeout error and the open-question reader.
 export { CONVERSATION_BUSY, EXECUTION_TERMINAL, INSIGHTS_TERMINAL, JOB_TERMINAL, WaitOptions, WaitTimeoutError, conversationBusy, openQuestion } from "./resources/simulation";
+// client.experiments' ExperimentRun handle and typed sources.
+export {
+  a2aSource,
+  agentSource,
+  evalMetric,
+  EXPERIMENT_TERMINAL,
+  ExperimentRun,
+  harnessSource,
+  httpSource,
+  inlineMessagesSource,
+  mcpToolSource,
+  promptSource,
+  voiceSource,
+  type A2ASourceInput,
+  type AgentSourceInput,
+  type EvalMetricInput,
+  type ExperimentEvalInput,
+  type ExperimentRunFields,
+  type ExperimentRunParams,
+  type ExperimentSource,
+  type ExperimentType,
+  type ExperimentWaitOptions,
+  type HarnessSourceInput,
+  type HttpSourceInput,
+  type InlineMessagesSourceInput,
+  type McpToolSourceInput,
+  type PromptSourceInput,
+  type VoiceSourceInput,
+} from "./resources/experiments";
+export {
+  COLUMN_TERMINAL,
+  type ApiSource,
+  type ClassifySource,
+  type ConditionalSource,
+  type ExtractEntitiesSource,
+  type ExtractJsonSource,
+  type VectorDBSource,
+} from "./resources/datasets";
+export {
+  GatewayAccountPools,
+  GatewayAPIKeys,
+  GatewayConnectors,
+  GatewayMCP,
+  GatewayProviders,
+  type GatewayAccountPoolListParams,
+  type GatewayAPIKeyCreateParams,
+  type GatewayAPIKeyUpdateParams,
+  type GatewayConnectorAddParams,
+  type GatewayConnectorListParams,
+  type GatewayConnectorReplaceCredentialParams,
+  type GatewayMCPCreateParams,
+  type GatewayMCPCredentialCreateParams,
+  type GatewayMCPCredentialListParams,
+  type GatewayMCPCredentialRotateParams,
+  type GatewayMCPListParams,
+  type GatewayMCPUpdateParams,
+  type GatewayProviderCreateParams,
+  type GatewayProviderFetchModelsParams,
+  type GatewayProviderListParams,
+  type GatewayProviderRotateParams,
+  type GatewayProviderUpdateParams,
+} from "./resources/gateway";
 // Response models, also importable on their own from "@future-agi/sdk/platform/models".
 export * as models from "./models";

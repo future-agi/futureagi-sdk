@@ -337,6 +337,13 @@ jobs:
       - name: Install the packed tarball into an empty project, compile and load the consumer
         working-directory: typescript/futureagi
         run: pnpm run check:consumer
+      - name: Pre-publish packed artifact smoke (wheel & npm tarball)
+        run: |
+          python .github/scripts/check_package_contents.py --wheel python/dist/*.whl
+          "$RUNNER_TEMP/consumer/bin/python" -I -c "import fi, fi.datasets, fi.prompt, fi.platform, fi.gateway; assert callable(fi.Client); print('wheel-smoke ok:', fi.__version__)"
+          mkdir -p "$RUNNER_TEMP/prepublish-npm"
+          (cd typescript/futureagi && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/prepublish-npm")
+          python3 .github/scripts/check_package_contents.py --npm-tarball "$RUNNER_TEMP"/prepublish-npm/*.tgz
 
   release-guards:
     name: Release authorization guards

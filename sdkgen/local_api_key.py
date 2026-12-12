@@ -76,20 +76,28 @@ def signup_keys(http: httpx.Client, label: str, *, workspace_user_key: bool = Fa
     scope = {**headers, "X-Organization-Id": organization_id, "X-Workspace-Id": workspace_id}
     if not workspace_user_key:
         keys = http.get("/accounts/keys/", headers=scope)
-        keys.raise_for_status()
-        data = keys.json()["data"]
-        return {"api_key": data["api_key"], "secret_key": data["secret_key"],
-                "masked_api_key": data["api_key"][:6] + "…", "email": email}
+        if keys.status_code != 410:
+            keys.raise_for_status()
+            data = keys.json()["data"]
+            return {"api_key": data["api_key"], "secret_key": data["secret_key"],
+                    "masked_api_key": data["api_key"][:6] + "…", "email": email}
 
     # Private context authoring/credential administration require a human-owned
-    # user key, not the signup organization's broad system key.
+    # user key, not the signup organization's broad system key. Also used as
+    # fallback when GET /accounts/keys/ returns HTTP 410 (org_keys_retired).
     keys = http.post(
         "/accounts/key/generate_secret_key/",
         json={"key_name": f"sdk-live-{run_id}"},
         headers=scope,
     )
     keys.raise_for_status()
-    return {**keys.json()["result"], "email": email, "workspace_id": workspace_id}
+    result = keys.json()["result"]
+    return {
+        **result,
+        "masked_api_key": result.get("masked_api_key") or (result["api_key"][:6] + "…"),
+        "email": email,
+        "workspace_id": workspace_id,
+    }
 
 
 def main() -> int:

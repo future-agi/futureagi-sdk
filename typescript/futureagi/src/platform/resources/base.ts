@@ -2071,7 +2071,7 @@ export interface SimulationEpochsListParams {
   /** Only the epochs whose environment's name or agent's name holds it. */
   search?: string | null;
   limit?: number | null;
-  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
+  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases. */
   state?: string | null;
 }
 
@@ -2578,6 +2578,10 @@ export interface SimulationRlRunsCreateParams {
   task_specs?: Array<string> | null;
   /** Trials */
   trials?: number | null;
+  /** Lock id */
+  lock_id?: string | null;
+  /** Release digest */
+  release_digest?: string | null;
   /** Parallelism */
   parallelism?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
@@ -2778,6 +2782,12 @@ export interface SkillsPublishParams {
   tags?: Array<string> | null;
   /** Acknowledge warnings */
   acknowledge_warnings?: boolean | null;
+  /** Expected head version */
+  expected_head_version?: number | null;
+  /** Expected head digest */
+  expected_head_digest?: string | null;
+  /** Dry run */
+  dry_run?: boolean | null;
 }
 
 export interface SkillsReadFileParams {
@@ -3870,7 +3880,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, parallelism: params.parallelism } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -6655,12 +6665,12 @@ Both resource kinds share this read and the caller's workspace scope.
   }
 
   /**
-   *
+   * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
    *
    * POST /model-hub/skills/publish/
    */
-  publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushResult> {
-    return this._t.call<models.SkillsHubPushResult>(ops.OP_SKILLS_PUBLISH, { path: {}, query: {}, body: { files: params.files, expected_digest: params.expected_digest, expected_release_revision: params.expected_release_revision, evidence_run_id: params.evidence_run_id, note: params.note, labels: params.labels, tags: params.tags, acknowledge_warnings: params.acknowledge_warnings } }, options);
+  publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushOutcome> {
+    return this._t.call<models.SkillsHubPushOutcome>(ops.OP_SKILLS_PUBLISH, { path: {}, query: {}, body: { files: params.files, expected_digest: params.expected_digest, expected_release_revision: params.expected_release_revision, evidence_run_id: params.evidence_run_id, note: params.note, labels: params.labels, tags: params.tags, acknowledge_warnings: params.acknowledge_warnings, expected_head_version: params.expected_head_version, expected_head_digest: params.expected_head_digest, dry_run: params.dry_run } }, options);
   }
 
   /**
