@@ -35,7 +35,10 @@ RUNNING_EVAL_PAYLOAD = {
     "running": 4,
     "waiting": 2,
     "ungraded_by": {},
-    "per_task": [],
+    "per_task": [
+        {"task_id": "task-1", "trials": 2, "passed": 2, "failed": 0, "ungraded": 0},
+        {"task_id": "task-2", "trials": 2, "passed": 1, "failed": 1, "ungraded": 0},
+    ],
     "pass_rate": None,
     "pass_rate_wilson_95": None,
     "coverage_too_low": False,
@@ -56,7 +59,10 @@ COMPLETED_EVAL_PAYLOAD = {
     "failed": 2,
     "running": 0,
     "waiting": 0,
-    "per_task": [{"task_id": "t1", "trials": 2, "passed": 2, "failed": 0, "ungraded": 0}],
+    "per_task": [
+        {"task_id": f"task-{index}", "trials": 2, "passed": passed, "failed": 2 - passed, "ungraded": 0}
+        for index, passed in enumerate((2, 2, 2, 1, 1), start=1)
+    ],
     "pass_rate": 0.8,
     "pass_rate_wilson_95": [0.49, 0.94],
     "ended_at": "2026-12-07T00:05:00Z",
@@ -152,6 +158,24 @@ CASES = [
         201,
     ),
     (
+        lambda c: c.simulation.rl.runs.create(
+            policy=POLICY, lock_id="lock-1", release_digest="sha256:abc", parallelism=4
+        ),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY, "lock_id": "lock-1", "release_digest": "sha256:abc", "parallelism": 4},
+        {},
+        201,
+    ),
+    (
+        lambda c: c.simulation.rl.runs.create(policy=POLICY, lock_id=None, release_digest=None, parallelism=None),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY},
+        {},
+        201,
+    ),
+    (
         lambda c: c.simulation.rl.runs.episodes(RUN_ID),
         "GET",
         RL + f"runs/{RUN_ID}/episodes/",
@@ -179,8 +203,10 @@ def test_async_client_matches_sync_for_every_operation():
     async def run_all():
         sent: list[httpx.Request] = []
         client = _async_client(sent)
-        for call, *_ in CASES:
+        for call, _, _, body, *_ in CASES:
             await call(client)
+            if body is not None:
+                assert json.loads(sent[-1].content or b"{}") == body
         return sent
 
     sent = asyncio.run(run_all())
@@ -203,6 +229,9 @@ def test_rl_responses_parse_strictly():
     assert isinstance(completed, models.RlEvaluation)
     assert completed.passed == 8
     assert completed.pass_rate == 0.8
+    assert all(isinstance(task, models.RlEvaluationPerTask) for task in completed.per_task)
+    assert sum(task.passed for task in completed.per_task) == completed.passed
+    assert sum(task.failed for task in completed.per_task) == completed.failed
 
     run = _client(sent, 201, RUN_CREATE_PAYLOAD, strict=True).simulation.rl.runs.create(policy=POLICY)
     assert isinstance(run, models.RlRun)
