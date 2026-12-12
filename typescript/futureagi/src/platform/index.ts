@@ -29,6 +29,7 @@ export { Auth, FileInput, JsonValue, Operation, RequestArgs, RequestOptions, Tra
 // The resource classes behind `client.<name>` (subclass them to add methods), their generated base
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
+export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.
 export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
 // client.simulation's wait helpers: their options, timeout error and the open-question reader.
