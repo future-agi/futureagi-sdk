@@ -15,6 +15,7 @@
  */
 
 import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { SDKException } from '../utils/errors';
 import { Routes } from '../utils/routes';
@@ -200,6 +201,10 @@ type Clearable<T> = T | typeof CLEAR;
 export { CLEAR };
 
 export class AnnotationQueue extends APIKeyAuth {
+    constructor(config: APIKeyAuthConfig = {}) {
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
+    }
+
     // ------------------------------------------------------------------
     // Queue CRUD
     // ------------------------------------------------------------------

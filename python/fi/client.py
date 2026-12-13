@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Union
 from requests import Response
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.utils.constants import (
     MAX_FUTURE_YEARS_FROM_CURRENT_TIME,
@@ -71,6 +72,7 @@ class Client(APIKeyAuth):
             max_workers: Maximum number of workers for concurrent requests (default: 8)
             max_queue_size: Maximum size of the request queue (default: 5000)
         """
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
 
     def _validate_params(
