@@ -1,0 +1,249 @@
+"""Unit tests for Python client.evals.run (sync & async) and CLI `futureagi evals run`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, Callable, Dict, List
+
+import httpx
+import pytest
+from fi._cli import build_parser
+from fi.platform import AsyncClient, Client, EvalRunError, EvalRunResult
+
+DATASET_ID = "11111111-1111-1111-1111-111111111111"
+TEMPLATE_JSON_ID = "22222222-2222-2222-2222-222222222222"
+TEMPLATE_REL_ID = "33333333-3333-3333-3333-333333333333"
+USER_EVAL_1 = "ue-1"
+USER_EVAL_2 = "ue-2"
+
+
+def _mock_dataset_eval_api(
+    *,
+    existing_evals: List[Dict[str, Any]] | None = None,
+    stats_sequence: List[Dict[str, Any]] | None = None,
+    rows: List[Dict[str, Any]] | None = None,
+) -> tuple[Callable[[httpx.Request], httpx.Response], List[tuple[str, str]]]:
+    calls: List[tuple[str, str]] = []
+    existing = list(existing_evals or [])
+    started = False
+    stats_seq = list(stats_sequence or [{"status": "Running"}, {"status": "Completed"}])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal started
+        path = request.url.path
+        calls.append((request.method, path))
+
+        def ok(result):
+            return httpx.Response(200, json={"status": True, "result": result})
+
+        if path == "/model-hub/develops/get-datasets/":
+            return ok({"datasets": [{"id": DATASET_ID, "name": "qa-eval-set"}], "total_pages": 1})
+        if path.endswith("/get_evals_list/"):
+            assert request.url.params["eval_type"] == "user"
+            if started:
+                state = stats_seq.pop(0) if len(stats_seq) > 1 else stats_seq[0]
+                return ok({"evals": [{**m, **state} for m in existing]})
+            return ok({"evals": existing})
+        if path.endswith("/eval-templates/list/"):
+            search = json.loads(request.content)["search"]
+            tid = TEMPLATE_JSON_ID if search == "is_json" else TEMPLATE_REL_ID
+            return ok({"items": [{"name": search, "id": tid, "owner": "system"}]})
+        if path.endswith("/detail/"):
+            tid = path.split("/")[-3]
+            return ok({"id": tid, "required_keys": ["output", "input"], "config": {"optional_keys": ["input"]},
+                       "pass_threshold": 0.5, "version_count": 1})
+        if path.endswith("/versions/"):
+            return ok({"template_id": TEMPLATE_JSON_ID, "versions": [
+                {"id": "removed", "version_number": 3, "is_default": False, "deleted": True, "pass_threshold": 0.99},
+                {"id": "new", "version_number": 2, "is_default": True, "pass_threshold": 0.5},
+                {"id": "pin", "version_number": 1, "is_default": False, "pass_threshold": 0.9},
+            ]})
+        if path.endswith("/add_user_eval/"):
+            body = json.loads(request.content)
+            assert body["run"] is False
+            assert body["config"]["mapping"] == {"output": "result-id"}
+            is_json = body["name"] == "is_json"
+            existing.append({**body, "id": USER_EVAL_1 if is_json else USER_EVAL_2,
+                             "column_id": "col-json" if is_json else "col-rel", "status": "Inactive"})
+            return ok("success")
+        if path.endswith("/start_evals_process/"):
+            started = True
+            assert json.loads(request.content)["user_eval_ids"] == [m["id"] for m in existing]
+            return ok("Successfully updated eval status")
+        if path.endswith("/get-dataset-table/"):
+            if "column_config_only" in request.url.params:
+                return ok({"column_config": [{"id": "result-id", "name": "output"}]})
+            assert started and request.url.params["exact_snapshot"] == "true"
+            index = int(request.url.params["current_page_index"])
+            assert request.url.params.get("cursor") == ("page2" if index else None)
+            pages = rows if rows is not None else [
+                {"row_id": "row-1", "col-json": {"cell_value": "Passed", "status": "pass"},
+                 "col-rel": {"cell_value": "0.9", "status": "pass"}},
+                {"row_id": "row-2", "col-json": {"cell_value": "Failed", "status": "pass"},
+                 "col-rel": {"cell_value": "{'score': 0.85, 'choice': 'ok'}", "status": "pass"}},
+            ]
+            return ok({"metadata": {"is_exact": True, "total_rows": len(pages),
+                                    "has_more": index + 1 < len(pages), "next_cursor": "page2", "next_page_index": 1},
+                       "table": pages[index:index + 1]})
+        raise AssertionError(f"Unexpected request: {request.method} {path}")
+
+    return handler, calls
+
+
+def test_evals_run_sync_polls_and_summarizes_per_row_scores() -> None:
+    handler, calls = _mock_dataset_eval_api()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        res = client.evals.run(
+            dataset="qa-eval-set",
+            eval_templates=["is_json", "relevance"],
+            poll_interval_s=0.001,
+            timeout_s=2.0,
+        )
+
+    assert isinstance(res, EvalRunResult)
+    assert res.dataset_id == DATASET_ID
+    assert res.dataset_name == "qa-eval-set"
+    assert res.status == "completed"
+    assert res.user_eval_ids == [USER_EVAL_1, USER_EVAL_2]
+    assert len(res.rows) == 2
+    assert res.rows[0].scores == {"is_json": 1.0, "relevance": 0.9}
+    assert res.rows[0].passed == {"is_json": True, "relevance": True}
+    assert res.rows[1].passed == {"is_json": False, "relevance": True}
+    assert res.summary.total_rows == 2
+    assert res.summary.passed == 1
+    assert res.summary.failed == 1
+    assert res.summary.pending == 0
+    assert res.summary.pass_rate == 0.5
+    assert res.summary.per_eval["is_json"]["average_score"] == 0.5
+    assert res.summary.per_eval["relevance"]["pass_rate"] == 1.0
+    assert calls.count(("GET", f"/model-hub/develops/{DATASET_ID}/get_evals_list/")) == 4
+
+
+def test_evals_run_async_reuses_existing_eval() -> None:
+    handler, calls = _mock_dataset_eval_api(
+        existing_evals=[{"id": USER_EVAL_1, "name": "is_json", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json"}],
+        stats_sequence=[{"status": "Completed"}],
+    )
+
+    async def _run() -> EvalRunResult:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = AsyncClient(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+            return await client.evals.run(
+                dataset=DATASET_ID,
+                eval_templates="is_json",
+                poll_interval_s=0.001,
+            )
+
+    res = asyncio.run(_run())
+
+    assert res.status == "completed"
+    assert res.user_eval_ids == [USER_EVAL_1]
+    assert ("POST", f"/model-hub/develops/{DATASET_ID}/add_user_eval/") not in calls
+    assert res.summary.total_rows == 2
+    assert res.summary.passed == 1
+    assert res.summary.failed == 1
+
+
+def test_evals_run_validation_before_request() -> None:
+    calls: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(500)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        with pytest.raises(EvalRunError, match="dataset"):
+            client.evals.run(dataset="", eval_templates=["is_json"])
+        with pytest.raises(EvalRunError, match="at least one"):
+            client.evals.run(dataset=DATASET_ID, eval_templates=[])
+    assert calls == []
+
+
+def test_cli_futureagi_evals_run_table_json_and_fail_under(capsys: pytest.CaptureFixture[str]) -> None:
+    handler, _ = _mock_dataset_eval_api(stats_sequence=[{"status": "Completed"}])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        parser = build_parser()
+
+        # Human-readable summary + per-row output
+        args = parser.parse_args(["evals", "run", "--dataset", "qa-eval-set", "--eval", "is_json", "--poll-interval", "0.001"])
+        args._platform_client_factory = lambda: client
+        assert args.handler(args) == 1
+        out = capsys.readouterr().out
+        assert "1/2 passed" in out
+        assert "row[0] (row-1)" in out
+
+        # JSON output + --fail-under 0.8 returns exit code 1 (pass_rate is 0.5)
+        args2 = parser.parse_args(
+            ["evals", "run", "--dataset", DATASET_ID, "--eval", "is_json", "--json", "--fail-under", "0.8", "--poll-interval", "0.001"]
+        )
+        args2._platform_client_factory = lambda: client
+        assert args2.handler(args2) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["summary"]["pass_rate"] == 0.5
+        assert len(payload["rows"]) == 2
+
+
+@pytest.mark.parametrize("config,pin,override,passed", [
+    ({}, "pin", None, False),
+    ({}, "removed", None, True),
+    ({"run_config": {"pass_threshold": 0.7}, "pass_threshold": 1}, "pin", None, True),
+    ({"pass_threshold": 0.9}, None, None, False),
+    ({"pass_threshold": 0.9}, "pin", 0, True),
+])
+def test_run_honors_pinned_version_and_threshold_precedence(config, pin, override, passed):
+    handler, calls = _mock_dataset_eval_api(
+        existing_evals=[{"id": USER_EVAL_1, "name": "quality", "template_id": TEMPLATE_JSON_ID,
+                         "column_id": "col-json", "pinned_version_id": pin, "config": config,
+                         "run_config": {"pass_threshold": 0.5}}],
+        stats_sequence=[{"status": "Completed"}],
+        rows=[{"row_id": "r", "col-json": {"cell_value": "0.8", "status": "pass"}}],
+    )
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        result = client.evals.run(dataset=DATASET_ID, eval_templates="quality", pass_threshold=override)
+    assert result.rows[0].passed["quality"] is passed
+    assert result.summary.passed == int(passed)
+    versions = [p for _, p in calls if p.endswith("/versions/")]
+    assert bool(versions) == (pin is not None and not config and override is None)
+
+
+@pytest.mark.parametrize("status,expected", [("Failed", "failed"), ("Cancelled", "failed"), ("Running", "pending")])
+def test_cli_does_not_pass_stale_rows_when_job_fails_or_times_out(status, expected, capsys):
+    handler, calls = _mock_dataset_eval_api(stats_sequence=[{"status": status}])
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        args = build_parser().parse_args(["evals", "run", "--dataset", DATASET_ID, "--eval", "is_json",
+                                          "--timeout", "0.001", "--json"])
+        args._platform_client_factory = lambda: client
+        assert args.handler(args) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == expected
+        assert payload["rows"] == []
+    assert len([p for _, p in calls if p.endswith("get-dataset-table/")]) == 1
+
+
+@pytest.mark.parametrize("cell", [{"cell_value": 1, "status": "error"}, {"cell_value": "NaN"}, None])
+def test_unscorable_cell_fails_even_with_zero_threshold(cell):
+    handler, _ = _mock_dataset_eval_api(
+        stats_sequence=[{"status": "Completed"}],
+        rows=[{"row_id": "r", "col-json": cell}],
+    )
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        result = client.evals.run(dataset=DATASET_ID, eval_templates="is_json", pass_threshold=0)
+    assert result.rows[0].scores["is_json"] is None
+    assert result.summary.failed == 1
+
+
+def test_no_wait_does_not_fetch_old_scores():
+    handler, _ = _mock_dataset_eval_api()
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        result = client.evals.run(dataset=DATASET_ID, eval_templates=["is_json", "is_json"], wait=False)
+    assert result.status == "pending"
+    assert result.user_eval_ids == [USER_EVAL_1]
+    assert result.rows == []

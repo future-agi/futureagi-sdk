@@ -1028,14 +1028,14 @@ class SimulationRlRunsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'parallelism': parallelism, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -3934,15 +3934,15 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'page_size': page_size, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SKILLS_LIST_VERSIONS, path=path, query=query, model=None, options=options)
 
-    def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushResult:
-        """
+    def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, expected_head_version: int | None | NotGiven = NOT_GIVEN, expected_head_digest: str | None | NotGiven = NOT_GIVEN, dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushOutcome:
+        """Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
 
         POST /model-hub/skills/publish/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'files': files, 'expected_digest': expected_digest, 'expected_release_revision': expected_release_revision, 'evidence_run_id': evidence_run_id, 'note': note, 'labels': labels, 'tags': tags, 'acknowledge_warnings': acknowledge_warnings, **(extra_body or {})}
-        return self._t.call(_ops.OP_SKILLS_PUBLISH, path=path, query=query, body=body, model=models.SkillsHubPushResult, options=options)
+        body = {'files': files, 'expected_digest': expected_digest, 'expected_release_revision': expected_release_revision, 'evidence_run_id': evidence_run_id, 'note': note, 'labels': labels, 'tags': tags, 'acknowledge_warnings': acknowledge_warnings, 'expected_head_version': expected_head_version, 'expected_head_digest': expected_head_digest, 'dry_run': dry_run, **(extra_body or {})}
+        return self._t.call(_ops.OP_SKILLS_PUBLISH, path=path, query=query, body=body, model=models.SkillsHubPushOutcome, options=options)
 
     def read_file(self, skill_id: str, number: int, *, path: str, offset: int | None | NotGiven = NOT_GIVEN, max_bytes: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubFileChunk:
         """
@@ -5153,14 +5153,14 @@ class AsyncSimulationRlRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'parallelism': parallelism, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -8059,15 +8059,15 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'page_size': page_size, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SKILLS_LIST_VERSIONS, path=path, query=query, model=None, options=options)
 
-    async def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushResult:
-        """
+    async def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, expected_head_version: int | None | NotGiven = NOT_GIVEN, expected_head_digest: str | None | NotGiven = NOT_GIVEN, dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushOutcome:
+        """Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
 
         POST /model-hub/skills/publish/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'files': files, 'expected_digest': expected_digest, 'expected_release_revision': expected_release_revision, 'evidence_run_id': evidence_run_id, 'note': note, 'labels': labels, 'tags': tags, 'acknowledge_warnings': acknowledge_warnings, **(extra_body or {})}
-        return await self._t.acall(_ops.OP_SKILLS_PUBLISH, path=path, query=query, body=body, model=models.SkillsHubPushResult, options=options)
+        body = {'files': files, 'expected_digest': expected_digest, 'expected_release_revision': expected_release_revision, 'evidence_run_id': evidence_run_id, 'note': note, 'labels': labels, 'tags': tags, 'acknowledge_warnings': acknowledge_warnings, 'expected_head_version': expected_head_version, 'expected_head_digest': expected_head_digest, 'dry_run': dry_run, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SKILLS_PUBLISH, path=path, query=query, body=body, model=models.SkillsHubPushOutcome, options=options)
 
     async def read_file(self, skill_id: str, number: int, *, path: str, offset: int | None | NotGiven = NOT_GIVEN, max_bytes: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubFileChunk:
         """

@@ -13,6 +13,14 @@ from fi.context.snapshot import SnapshotIntegrityError
 from fi.telemetry import agent_scope, configure, declare_skill
 
 
+def skill_loads(exporter):
+    return [s for s in exporter.get_finished_spans() if s.name == "skill.load"]
+
+
+def ordinals(span):
+    return list(span.attributes["fi.skill.files_read.ordinal"])
+
+
 def set_mode(control, value, monkeypatch):
     if control == "env":
         configure()
@@ -96,9 +104,20 @@ def test_history_across_modes(pair, make_snapshot, monkeypatch, control, scoped,
             with pytest.raises(SnapshotIntegrityError):
                 snapshot.read_file("SKILL.md")
         source.corrupt = False
-        for m, path in [(first, "reference/policy.md"), (second, "SKILL.md")]:
-            set_mode(control, m, monkeypatch)
-            snapshot.read_file(path)
+        set_mode(control, first, monkeypatch)
+        snapshot.read_file("reference/policy.md")
+        assert [ordinals(s) for s in skill_loads(exporter)[1:]] == [[1]]
+        # After each switch the modes share one file history: the reported file adds
+        # no load, and the other file adds exactly one load with its own ordinal.
+        set_mode(control, second, monkeypatch)
+        snapshot.read_file("reference/policy.md")
+        assert len(skill_loads(exporter)) == 2
+        snapshot.read_file("SKILL.md")
+        assert [ordinals(s) for s in skill_loads(exporter)[1:]] == [[1], [0]]
+        set_mode(control, first, monkeypatch)
+        snapshot.read_file("SKILL.md")
+        snapshot.read_file("reference/policy.md")
+        assert len(skill_loads(exporter)) == 3
         set_mode(control, "on", monkeypatch)
         with tracer.start_as_current_span("following") as child:
             assert child.attributes["fi.skills.version_ids"] == (snapshot.identity.version_id,)

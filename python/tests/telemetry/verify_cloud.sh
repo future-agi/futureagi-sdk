@@ -56,6 +56,10 @@ sdk_python() {
   if [[ "$v" != 3.9 ]]; then
     # traceAI declares Python >=3.10. Test the actual local wheel on 3.11/3.13.
     uv pip install --python "$env/bin/python" "$ARTIFACTS"/fi_instrumentation_otel-*.whl || return
+  else
+    # No wheel on 3.9: deselect only the tests marked paired (they need it). The
+    # ordinary OTel files_read tests still run here.
+    args+=(-m "not paired")
   fi
   (cd "$SDK_ROOT/python" && "$env/bin/python" -m pytest tests -q "${args[@]}")
 }
@@ -132,6 +136,16 @@ packed_typescript() {
   cp "$SDK_ROOT/python/tests/telemetry/packed_files_read.mjs" "$fixture/files-read.mjs"
   for mode in on load_only; do
     node files-read.mjs "$mode" || return
+  done
+  # Trace history across mode switches: each fi-core/SDK module-format pair, first
+  # with the fi-core runtime processor, then with the SDK skills processor.
+  cp "$SDK_ROOT/python/tests/telemetry/packed_trace_history.mjs" "$fixture/trace-history.mjs"
+  for processor in "" sdk-processor; do
+    for core in cjs esm; do
+      for sdk in cjs esm; do
+        node trace-history.mjs "$core" "$sdk" ${processor:+"$processor"} || return
+      done
+    done
   done
 }
 run packed-typescript-interop packed_typescript
