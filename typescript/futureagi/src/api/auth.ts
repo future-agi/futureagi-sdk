@@ -275,15 +275,27 @@ function discardBody(data: unknown): void {
 /** A request target in absolute form (`scheme://host/path`), as axios writes it for a request to a proxy. */
 const ABSOLUTE_FORM = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+/** Whether `agent` is the CONNECT-tunneling agent axios (>= 1.20) installs for a `config.proxy` setting. */
+function isAxiosInstalledTunnel(agent: unknown): boolean {
+    if (typeof agent !== 'object' || agent === null) {
+        return false;
+    }
+    return Object.getOwnPropertySymbols(agent).some((sym) => sym.description === 'axios.http.installedTunnel');
+}
+
 /** A transport for the axios http adapter that creates the request with `http.ClientRequest` and `agent`, so a
  * process-wide wrapper of `http.request` or `https.request` does not pick its agent, and refuses it when its agent is
  * not `agent` or when it is addressed to a proxy. */
 function agentTransport(agent: http.Agent, how: string, timeout?: number): { request(options: http.RequestOptions, callback: (response: http.IncomingMessage) => void): http.ClientRequest } {
     return {
         request(options, callback) {
-            // A request in absolute form is addressed to a proxy: one that an adapter function set after the request was judged.
-            if (ABSOLUTE_FORM.test(String(options.path ?? ''))) {
-                throw insecureHttpError(`The request to ${originOf(String(options.path))} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
+            // A request in absolute form or carrying an axios-installed tunnel agent is addressed to a proxy
+            // set by an adapter function after the client judged the request.
+            if (ABSOLUTE_FORM.test(String(options.path ?? '')) || isAxiosInstalledTunnel(options.agent)) {
+                const where = ABSOLUTE_FORM.test(String(options.path ?? ''))
+                    ? originOf(String(options.path))
+                    : String(options.hostname || options.host || 'target');
+                throw insecureHttpError(`The request to ${where} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
             }
             // `timeout` also bounds the wait for a connection (a proxy tunnel included), before axios's own timer starts.
             const request = new http.ClientRequest({ ...options, agent, ...(timeout ? { timeout } : {}) }, callback);
@@ -519,13 +531,15 @@ function judgedAgent(inner: http.Agent, allowInsecureHttp: unknown, secure = fal
             if (name === 'addRequest') {
                 return (request: RequestInternals, options: Record<string, unknown>) => {
                     const absolute = ABSOLUTE_FORM.test(request.path);
+                    const lateProxyTunnel = isAxiosInstalledTunnel(target);
                     const headers = request.getHeaders();
                     const judged = absolute ? Object.fromEntries(Object.entries(headers).filter(([name]) => name.trim().toLowerCase() !== 'proxy-authorization')) : headers;
-                    if (!carriesKey(judged) && !(absolute && chainKeyed)) {
+                    if (!carriesKey(judged) && !((absolute || lateProxyTunnel) && chainKeyed)) {
                         return target.addRequest(request, options);
                     }
-                    if (absolute && !/^http:/i.test(request.path)) {
-                        return request.onSocket(null, insecureHttpError(`The request to ${originOf(request.path)} was not sent: it carries credentials and would reach a proxy outside a CONNECT tunnel.`));
+                    if ((absolute && !/^http:/i.test(request.path)) || lateProxyTunnel) {
+                        const where = absolute ? originOf(request.path) : String(options.hostname || options.host || 'target');
+                        return request.onSocket(null, insecureHttpError(`The request to ${where} was not sent: it carries credentials and would reach a proxy set after the client read the request.`));
                     }
                     if (!absolute && secure) {
                         return target.addRequest(request, options);
