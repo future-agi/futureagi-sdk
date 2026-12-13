@@ -53,6 +53,7 @@ jobs:
   staging-gate:
     name: Pre-publish staging dataset gate
     needs: verify
+    if: github.ref == 'refs/heads/main' && (startsWith(inputs.tag || github.event.client_payload.tag, 'python-v') || startsWith(inputs.tag || github.event.client_payload.tag, 'typescript-v'))
     uses: ./.github/workflows/staging-dataset-gate.yml
     secrets: inherit
 

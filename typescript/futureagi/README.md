@@ -245,9 +245,29 @@ a recording trace. A read of a supporting file alone has
 reaches new files of a version, per evidence level, per scope; a `readAll` is
 one load. Declarations are recorded once per version. Each load lists the newly
 read files as `fi.skill.files_read.ordinal`: positions in the published
-version's path-sorted file list, at most 32 per load, with
-`fi.skill.files_read.dropped_count` for the rest. No file path, name or content
-hash is sent. **Loaded** means verified bytes were given to the app, not that
+version's path-sorted file list, at most 32 per load.
+`fi.skill.files_read.dropped_count` counts the newly read files beyond those 32
+that are not yet reported; a later traced read of such a file reports its
+ordinal. `fi.skill.files_read.unmanaged_count` counts the distinct paths in one
+read batch that are outside the published version, each once per version and
+evidence level, without the paths. An SDK read of such a path fails before
+delivery, so SDK loads do not carry it. A file is marked reported only when the
+load span kept its ordinal: on a provider with a low attribute limit, an
+ordinal the span dropped is reported by a later read. No file path, name or
+content hash is sent; `fi.skill.digest` is the whole version's manifest digest.
+
+Read loads (`delivered`) are recorded only for a verified manifest:
+one whose file list hashes to its identity digest. A read whose manifest fails
+that check still returns the bytes, but records no `skill.load`, does not add
+the version to `fi.skills.*` and does not enrich the current or a later span.
+Snapshots the SDK resolves are verified when built, and that result is cached.
+A manifest passed directly to the `ContextSnapshot` constructor is checked on
+each read unless it, its identity, its file list and each file entry are
+frozen, so a later change to its file list cannot be reported under the old
+digest. A repeated read of an already reported file is different: it records no
+new load but still counts as a verified read for the version lists.
+
+**Loaded** means verified bytes were given to the app, not that
 a model followed them. Fetches, linked skills, delivery and loads are different
 facts. A cached snapshot is not evidence of a new load until application code
 reads or explicitly reports it during a traced request.
@@ -330,8 +350,10 @@ provider from vanilla OTel; that truth-table diagnostic still requires integrati
   evidence. `LockedSkill` is an explicit, typed declaration with kind, name,
   resourceId, versionId, version, digest and requested selector. It does not
   verify external files. Ordinary SDK reads record **Given to the app** evidence.
-- A first supporting-file read records a load with `root_file: false`. A later
-  root read of the same version/evidence in the same scope does not add a load.
+- A first supporting-file read records a load with `root_file: false`. The first
+  root read after it records another load, with `root_file: true` and the root's
+  ordinal. Rereading a file already reported for the same version, evidence
+  level and scope does not add a load.
 - `readAll()` suppresses its inner file reads per call, including concurrent
   reads. A skill `readAll()` records one load; a context `readAll()` records only
   `context.load`, with linked versions available but not loaded.
@@ -355,9 +377,12 @@ provider from vanilla OTel; that truth-table diagnostic still requires integrati
 
 Automatic mode shares a bounded 4,096-trace, one-hour registry. Several agents
 interleaved in one trace share its list: use explicit scopes to separate them.
-Lists cap at 32 versions and set `fi.skills.truncated` after that. Evidence
-is deduplicated per version and evidence level; failed reads per reported name,
-selector and error category. `load_only` keeps private, bounded-lifetime evidence
+Lists cap at 32 versions and set `fi.skills.truncated` after that. Read evidence
+(`delivered`) is deduplicated per file: per version, evidence level, scope and
+file ordinal, so a read that reaches a new file of a version emits another load.
+Declarations are deduplicated per version and evidence level. The propagated
+version lists hold each version once, however many of its files were read.
+Failed reads are deduplicated per reported name, selector and error category. `load_only` keeps private, bounded-lifetime evidence
 state for deduplication but never publishes it to the propagation registry.
 
 A nested context replaces context identity and resets skill lists; a plain nested

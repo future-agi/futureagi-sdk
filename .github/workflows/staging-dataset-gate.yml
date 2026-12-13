@@ -4,11 +4,6 @@ name: Pre-publish Staging Dataset Gate
 # and delete cleanup against a live staging Future AGI workspace before SDK publish.
 on:
   workflow_dispatch:
-    inputs:
-      base_url:
-        description: Staging Future AGI base URL (defaults to secrets.FI_STAGING_BASE_URL)
-        required: false
-        type: string
   workflow_call:
 
 permissions:
@@ -34,7 +29,7 @@ jobs:
           python -m pip install dist/*.whl
       - name: Run authenticated dataset push, run, wait, results, and delete gate
         env:
-          FI_BASE_URL: ${{ inputs.base_url || secrets.FI_STAGING_BASE_URL }}
+          FI_BASE_URL: ${{ secrets.FI_STAGING_BASE_URL }}
           FI_API_KEY: ${{ secrets.FI_STAGING_API_KEY }}
           FI_SECRET_KEY: ${{ secrets.FI_STAGING_SECRET_KEY }}
           FI_STAGING_EVAL_TEMPLATE_ID: ${{ secrets.FI_STAGING_EVAL_TEMPLATE_ID }}
