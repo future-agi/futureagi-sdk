@@ -384,7 +384,7 @@ Future AGI works seamlessly with your existing AI stack:
 - **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
 - **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
 - **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
-- **[Knowledge Base Guide](https://docs.futureagi.com/future-agi/get-started/knowledge-base/how-to/create-kb-using-sdk)**
+- **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
 
 ---

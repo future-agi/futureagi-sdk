@@ -72,7 +72,7 @@ jobs:
                   dataset_id,
                   rows=[{"cells": [{"column_name": "input", "value": "ping"}, {"column_name": "output", "value": "pong"}]}],
               )
-              run_handle = client.datasets.evals.add(
+              run_handle = client.datasets.run_evaluation(
                   dataset_id,
                   name="staging-gate-eval",
                   template_id=eval_template_id,
@@ -81,8 +81,10 @@ jobs:
                   timeout=300,
               )
               assert run_handle is not None, "eval run returned empty result"
-              rows = client.datasets.get(dataset_id)
-              assert rows, "failed to fetch dataset results after run"
+              dataset_detail = client.datasets.get(dataset_id)
+              assert dataset_detail, "failed to fetch dataset metadata after run"
+              table = client.datasets.get_table(dataset_id)
+              assert table is not None, "failed to fetch per-row dataset results after run"
               print(f"staging-dataset-gate ok: pushed, ran, waited, and fetched results for dataset {dataset_id}")
           except Exception as exc:
               gate_error = exc

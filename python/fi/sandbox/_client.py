@@ -417,6 +417,41 @@ class Sandboxes:
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
 
+    def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
     def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw("GET", "/workspace/sandboxes/settings", options=options)
         return dict(res) if isinstance(res, Mapping) else {}
@@ -791,6 +826,41 @@ class AsyncSandboxes:
             options=options,
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
+
+    async def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = await self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    async def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = await self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
 
     async def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw("GET", "/workspace/sandboxes/settings", options=options)

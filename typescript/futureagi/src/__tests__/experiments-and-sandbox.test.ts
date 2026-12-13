@@ -454,9 +454,9 @@ describe("release-aligned dataset start payloads, table pagination, and experime
     const opened = await exps.open("exp-no-run");
     expect(opened.experimentId).toBe("exp-no-run");
     expect(opened.runId).toBe("");
-    expect((exps as any).uploadResults).toBeUndefined();
-    expect((exps as any).pairwiseJudge).toBeUndefined();
-    expect((exps as any).startReview).toBeUndefined();
-    expect((exps as any).listReviews).toBeUndefined();
+    expect(typeof exps.uploadResults).toBe("function");
+    expect(typeof exps.pairwiseJudge).toBe("function");
+    expect(typeof exps.startReview).toBe("function");
+    expect(typeof exps.listReviews).toBe("function");
   });
 });
