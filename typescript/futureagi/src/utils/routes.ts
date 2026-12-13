@@ -6,6 +6,7 @@ export const Routes = {
     healthcheck: "healthcheck",
 
     // Logging
+    // The backend serves no such route and nothing in this SDK calls it; kept so existing imports still resolve.
     log_model: "sdk/api/v1/log/model/",
 
     // Evaluation
