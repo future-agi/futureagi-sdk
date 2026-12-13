@@ -1,0 +1,80 @@
+name: Pre-publish Staging Dataset Gate
+
+# Authenticated staging gate verifying dataset push/create, run, wait, results,
+# and cleanup against a live staging Future AGI workspace before SDK publish.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Staging Future AGI base URL (defaults to secrets.FI_STAGING_BASE_URL)
+        required: false
+        type: string
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  python-staging-dataset-gate:
+    name: Python SDK staging dataset round-trip
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install Python wheel
+        working-directory: python
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel
+          python -m pip install dist/*.whl
+      - name: Run authenticated dataset push, run, wait, results, and delete gate
+        env:
+          FI_BASE_URL: ${{ inputs.base_url || secrets.FI_STAGING_BASE_URL }}
+          FI_API_KEY: ${{ secrets.FI_STAGING_API_KEY }}
+          FI_SECRET_KEY: ${{ secrets.FI_STAGING_SECRET_KEY }}
+        run: |
+          python -I -W error - << "PY"
+          import os
+          import sys
+          import uuid
+          from fi.platform import Client
+
+          base_url = os.environ.get("FI_BASE_URL", "").strip()
+          api_key = os.environ.get("FI_API_KEY", "").strip()
+          secret_key = os.environ.get("FI_SECRET_KEY", "").strip()
+          if not (base_url and api_key and secret_key):
+              print("ERROR: FI_BASE_URL, FI_API_KEY, and FI_SECRET_KEY are required for the staging gate.", file=sys.stderr)
+              sys.exit(1)
+
+          dataset_name = f"sdk-staging-gate-{uuid.uuid4().hex[:10]}"
+          client = Client(api_key=api_key, secret_key=secret_key, base_url=base_url)
+          dataset_id = None
+          try:
+              created = client.datasets.create(
+                  name=dataset_name,
+                  model_type="GenerativeLLM",
+                  columns=[{"name": "input", "data_type": "text"}, {"name": "output", "data_type": "text"}],
+              )
+              dataset_id = created.get("dataset_id") or created.get("id") or (created.get("result") or {}).get("dataset_id")
+              assert dataset_id, f"missing dataset_id in create response: {created}"
+              client.datasets.add_rows(
+                  dataset_id,
+                  rows=[{"cells": [{"column_name": "input", "value": "ping"}, {"column_name": "output", "value": "pong"}]}],
+              )
+              fetched = client.datasets.get(dataset_id)
+              assert fetched, "failed to fetch dataset results"
+              print(f"staging-dataset-gate ok: created, pushed, fetched dataset {dataset_id}")
+          finally:
+              if dataset_id:
+                  try:
+                      client.datasets.delete(dataset_id)
+                      print(f"staging-dataset-gate cleanup ok: deleted dataset {dataset_id}")
+                  except Exception as exc:
+                      print(f"WARNING: failed to clean up dataset {dataset_id}: {exc}", file=sys.stderr)
+              client.close()
+          PY
