@@ -702,12 +702,15 @@ def _threshold(evals, metric, template, override, options):
         )
         if not isinstance(result, dict) or result.get("template_id") != tid or not isinstance(result.get("versions"), list):
             raise EvalRunError(f"Invalid versions for eval template {tid}")
-        versions = result["versions"]
-        version = next((v for v in versions if pin and v.get("id") == pin), None)
+        versions = [
+            v for v in result["versions"]
+            if isinstance(v, Mapping) and not v.get("deleted", False)
+        ]
+        version = next((v for v in versions if pin and str(v.get("id")) == str(pin)), None)
         if version is None:
             version = next((v for v in versions if v.get("is_default")), None)
         if version is None:
-            version = max(versions, key=lambda v: v["version_number"], default=None)
+            version = max(versions, key=lambda v: int(v.get("version_number") or 0), default=None)
         if version is None and pin:
             raise EvalRunError(f"Cannot resolve pinned version for eval template {tid}")
         if version is not None and version.get("pass_threshold") is not None:

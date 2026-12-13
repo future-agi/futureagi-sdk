@@ -55,6 +55,7 @@ def _mock_dataset_eval_api(
                        "pass_threshold": 0.5, "version_count": 1})
         if path.endswith("/versions/"):
             return ok({"template_id": TEMPLATE_JSON_ID, "versions": [
+                {"id": "removed", "version_number": 3, "is_default": False, "deleted": True, "pass_threshold": 0.99},
                 {"id": "new", "version_number": 2, "is_default": True, "pass_threshold": 0.5},
                 {"id": "pin", "version_number": 1, "is_default": False, "pass_threshold": 0.9},
             ]})

@@ -69,6 +69,7 @@ test.each([
 ])("threshold precedence: pin=$pin config=$config override=$passThreshold", async ({ config, pin, passThreshold, passed }) => {
   const metric = { ...attached, config, pinned_version_id: pin };
   const versions = { template_id: "t", versions: [
+    { id: "deleted", version_number: 3, is_default: false, deleted: true, pass_threshold: 0.99 },
     { id: "new", version_number: 2, is_default: true, pass_threshold: 0.5 },
     { id: "old", version_number: 1, is_default: false, pass_threshold: 0.9 },
   ] };

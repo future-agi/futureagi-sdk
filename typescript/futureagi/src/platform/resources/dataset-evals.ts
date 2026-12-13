@@ -96,8 +96,8 @@ async function threshold(
     }
     // The server returns live versions in descending order. A deleted pin
     // falls back to the default, or the newest if none is marked default.
-    const versions = data.versions.filter(isRecord);
-    const version = versions.find(v => pin && v.id === pin) ?? versions.find(v => v.is_default) ?? versions[0];
+    const versions = data.versions.filter(v => isRecord(v) && v.deleted !== true);
+    const version = versions.find(v => pin && String(v.id) === String(pin)) ?? versions.find(v => v.is_default) ?? versions[0];
     if (!version && pin) throw new EvalRunError("Cannot resolve pinned version for eval template " + id);
     if (version?.pass_threshold != null) return checkedThreshold(version.pass_threshold);
   }
