@@ -7,7 +7,6 @@ import json
 from typing import Any, Callable, Dict, List
 
 import httpx
-import pytest
 from fi.platform import (
     AsyncClient,
     AsyncScoreTracesTask,
