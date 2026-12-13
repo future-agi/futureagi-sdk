@@ -16,7 +16,7 @@ import respx
 
 from fi.gateway import AsyncGateway, Gateway
 
-BASE = "http://gw.test"
+BASE = "https://gw.test"
 URL = f"{BASE}/v1/chat/completions"
 MODEL = "claude-sonnet-4-20250514"
 TOOLS = [{"type": "function", "function": {"name": "lookup_order", "parameters": {"type": "object"}}}]
