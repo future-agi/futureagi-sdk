@@ -15,6 +15,7 @@
  */
 
 import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { SDKException } from '../utils/errors';
 import { Routes } from '../utils/routes';
@@ -165,7 +166,14 @@ class LabelListResponseHandler extends ResponseHandler<AnnotationLabel[]> {
 function buildUrl(base: string, route: string, params: Record<string, string> = {}): string {
     let url = `${base}/${route}`;
     for (const [key, val] of Object.entries(params)) {
-        url = url.replace(`{${key}}`, encodeURIComponent(val));
+        const raw = String(val ?? '');
+        if (!raw.trim()) {
+            throw new TypeError(`Path parameter '${key}' must not be empty`);
+        }
+        if (raw === '.' || raw === '..') {
+            throw new TypeError(`Path parameter '${key}' must not be '.' or '..'`);
+        }
+        url = url.replace(`{${key}}`, encodeURIComponent(raw));
     }
     return url;
 }
@@ -193,6 +201,10 @@ type Clearable<T> = T | typeof CLEAR;
 export { CLEAR };
 
 export class AnnotationQueue extends APIKeyAuth {
+    constructor(config: APIKeyAuthConfig = {}) {
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
+    }
+
     // ------------------------------------------------------------------
     // Queue CRUD
     // ------------------------------------------------------------------
@@ -560,6 +572,16 @@ export class AnnotationQueue extends APIKeyAuth {
         ) as Promise<AddItemsResponse>;
     }
 
+    /**
+     * List items in a queue with optional filters.
+     *
+     * `pageSize` is sent as the `limit` query parameter. A `page` past the last
+     * one is rejected by the server ("Invalid page.") and the call throws; it
+     * does not resolve to an empty array. The server filters by `assignedTo`
+     * only for `'me'`, so that is the only value accepted; any other value
+     * throws an SDKException before a request is sent. Omit `assignedTo` to
+     * list items for all assignees.
+     */
     async listItems(
         queueId: string,
         options?: {
@@ -570,9 +592,13 @@ export class AnnotationQueue extends APIKeyAuth {
             timeout?: number;
         },
     ): Promise<QueueItem[]> {
+        if (options?.assignedTo && options.assignedTo !== 'me') {
+            throw new SDKException("assignedTo supports only 'me'; the server does not filter by other users");
+        }
+        // The items endpoint's paginator reads 'limit' and rejects 'page_size'.
         const params: Record<string, any> = {
             page: options?.page ?? 1,
-            page_size: options?.pageSize ?? 50,
+            limit: options?.pageSize ?? 50,
         };
         if (options?.status) params.status = options.status;
         if (options?.assignedTo) params.assigned_to = options.assignedTo;

@@ -4,6 +4,7 @@ import {
   APIKeyAuthConfig,
   ResponseHandler,
 } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
@@ -240,7 +241,7 @@ export class Prompt extends APIKeyAuth {
    * List all prompt templates (raw JSON payload).
    */
   public static async listTemplates(options: APIKeyAuthConfig = {}): Promise<Record<string, any>> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const res = (await client.request({
         method: HttpMethod.GET,
@@ -259,7 +260,7 @@ export class Prompt extends APIKeyAuth {
     name: string,
     { label, version, ...options }: APIKeyAuthConfig & { label?: string; version?: string } = {},
   ): Promise<PromptTemplate> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       return await lookupTemplateByName(client, name, label, version);
     } finally {
@@ -272,7 +273,7 @@ export class Prompt extends APIKeyAuth {
    * Delete template by name (helper).
    */
   public static async deleteTemplateByName(name: string, options: APIKeyAuthConfig = {}): Promise<boolean> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const tmpl = (await client.request(
         {
@@ -337,7 +338,7 @@ export class Prompt extends APIKeyAuth {
     template?: PromptTemplate,
     options: APIKeyAuthConfig = {},
   ) {
-    super(options);
+    super({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
 
     if (template) {
       this.template = template;
@@ -760,6 +761,48 @@ export class Prompt extends APIKeyAuth {
         Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : `{{${name}}}`,
       );
 
+    const isPlainTextBlock = (part: any): boolean => {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
+      if (part.type !== 'text' || typeof part.text !== 'string') return false;
+      return Object.keys(part).every((k) => k === 'type' || k === 'text');
+    };
+
+    const normalizeContent = (content: any): string | any[] => {
+      if (content === null || content === undefined) {
+        return '';
+      }
+      if (typeof content === 'string') {
+        return substitute(content);
+      }
+      if (Array.isArray(content)) {
+        if (content.length === 0) {
+          return '';
+        }
+        if (content.every(isPlainTextBlock)) {
+          return content.map((part: any) => substitute(part.text)).join('');
+        }
+        return content.map((part: any) => {
+          if (part && typeof part === 'object' && !Array.isArray(part) && typeof part.text === 'string') {
+            return { ...part, text: substitute(part.text) };
+          }
+          if (typeof part === 'string') {
+            return substitute(part);
+          }
+          return part;
+        });
+      }
+      return substitute(String(content));
+    };
+
+    const isEmptySystemMessage = (role: string, content: string | any[]): boolean => {
+      if (role !== 'system') return false;
+      if (typeof content === 'string') return content.trim() === '';
+      if (Array.isArray(content)) {
+        return content.length === 0 || (content.every(isPlainTextBlock) && content.every((part: any) => part.text.trim() === ''));
+      }
+      return false;
+    };
+
     const compiled: Array<{ role: string; content: string | any[] }> = [];
     for (const msg of this.template.messages) {
       // Placeholder message support: { type: 'placeholder', name: 'messagesVar' }
@@ -769,15 +812,9 @@ export class Prompt extends APIKeyAuth {
         if (Array.isArray(arr)) {
           for (const it of arr) {
             const r = it.role;
-            const c = it.content;
-            if (Array.isArray(c)) {
-              const parts = c.map((part: any) =>
-                typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-              );
-              compiled.push({ role: r, content: parts });
-            } else {
-              compiled.push({ role: r, content: substitute(String(c)) });
-            }
+            const normalized = normalizeContent(it.content);
+            if (isEmptySystemMessage(r, normalized)) continue;
+            compiled.push({ role: r, content: normalized });
           }
           continue;
         }
@@ -787,16 +824,11 @@ export class Prompt extends APIKeyAuth {
       }
 
       const role: string = (msg as any).role;
-      const content: any = (msg as any).content;
-      if (Array.isArray(content)) {
-        // structured content – substitute only text fields
-        const newParts = content.map((part) =>
-          typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-        );
-        compiled.push({ role, content: newParts });
-      } else {
-        compiled.push({ role, content: substitute(String(content)) });
+      const normalized = normalizeContent((msg as any).content);
+      if (isEmptySystemMessage(role, normalized)) {
+        continue;
       }
+      compiled.push({ role, content: normalized });
     }
     return compiled;
   }
