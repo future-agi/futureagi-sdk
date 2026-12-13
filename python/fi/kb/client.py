@@ -154,6 +154,7 @@ class KnowledgeBase(APIKeyAuth):
                         f"Knowledge Base named '{kb_name}' not found when attempting to update."
                     )
 
+            self._valid_file_paths = []
             if file_paths:
                 try:
                     self._check_file_paths(file_paths)
@@ -388,6 +389,7 @@ class KnowledgeBase(APIKeyAuth):
             
             files = []
             
+            self._valid_file_paths = []
             try:
                 if file_paths:
                     self._check_file_paths(file_paths)
