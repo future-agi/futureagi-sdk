@@ -82,4 +82,27 @@ node --input-type=module -e '
   const skills = require("@future-agi/sdk/skills");
   if (root.ContextClient !== contexts.ContextClient || root.SkillsClient !== skills.SkillsClient || typeof contexts.ContextSnapshot !== "function") throw new Error("CommonJS snapshot exports missing");
 '
+echo "consumer: sandbox exports and license metadata (ESM and CommonJS)"
+node --input-type=module -e '
+  import fs from "node:fs";
+  import path from "node:path";
+  import { createRequire } from "node:module";
+  import { FutureAGIClient, Sandbox, SandboxError } from "@future-agi/sdk";
+  import { FutureAGIClient as SubClient, Sandbox as SubSandbox } from "@future-agi/sdk/sandbox";
+  if (FutureAGIClient !== SubClient || Sandbox !== SubSandbox || typeof SandboxError !== "function") {
+    throw new Error("ESM sandbox / FutureAGIClient exports missing");
+  }
+  const require = createRequire(import.meta.url);
+  const root = require("@future-agi/sdk");
+  const sub = require("@future-agi/sdk/sandbox");
+  if (root.FutureAGIClient !== sub.FutureAGIClient || root.Sandbox !== sub.Sandbox) {
+    throw new Error("CommonJS sandbox / FutureAGIClient exports missing");
+  }
+  const pkgDir = path.resolve("node_modules/@future-agi/sdk");
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
+  if (pkgJson.license !== "Apache-2.0") throw new Error(`Expected license Apache-2.0, got ${pkgJson.license}`);
+  for (const lf of ["LICENSE", "NOTICE"]) {
+    if (!fs.existsSync(path.join(pkgDir, lf))) throw new Error(`Packed npm tarball missing ${lf}`);
+  }
+'
 echo "consumer: ok"
