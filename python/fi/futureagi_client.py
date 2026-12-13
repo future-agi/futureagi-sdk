@@ -94,7 +94,7 @@ class _BearerSandboxTransportClient:
         if options is not None and getattr(options, "headers", None):
             headers.update(options.headers)
 
-        url = f"{self._base_url}/{path.lstrip("/")}"
+        url = f"{self._base_url}/{path.lstrip('/')}"
         resp = self._http.request(method, url, params=query, json=body, headers=headers)
         if resp.status_code == 404:
             raise NotFoundError(resp.text or "Not found", status_code=404)
