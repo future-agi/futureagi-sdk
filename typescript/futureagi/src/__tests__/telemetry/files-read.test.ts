@@ -368,6 +368,22 @@ it("an unmanaged builder batch yields only the count", () => {
   for (const word of ["private", "customer", "notes", "outside", "/"]) expect(text).not.toContain(word);
 });
 
+it("distinct lone-surrogate unmanaged paths keep distinct keys, as in Python", () => {
+  const low = "a\ud800b";
+  const high = "a\udc00b";
+  expect(filesReadModule.unmanagedKey(low)).not.toBe(filesReadModule.unmanagedKey(high));
+  // Python's rule: sha256(path.encode("utf-8", "surrogatepass")); a lone surrogate is 3 bytes.
+  const python = (bytes: number[]) => createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+  expect(filesReadModule.unmanagedKey(low)).toBe(python([0x61, 0xed, 0xa0, 0x80, 0x62]));
+  expect(filesReadModule.unmanagedKey(high)).toBe(python([0x61, 0xed, 0xb0, 0x80, 0x62]));
+  // Well-formed text, including a valid pair, hashes as plain UTF-8.
+  expect(filesReadModule.unmanagedKey("ref/é😀.md"))
+    .toBe(createHash("sha256").update("ref/é😀.md", "utf8").digest("hex"));
+  // The builder counts the two paths separately.
+  const built = filesReadAttrs(["SKILL.md"], [low, high, low]);
+  expect(built?.attrs[UNMANAGED]).toBe(2);
+});
+
 it("an unmanaged SDK read is a failure without files_read", async () => {
   const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
   await request(async () => {
@@ -539,6 +555,30 @@ it("unmanaged paths are counted once per version", async () => {
   expect(loads()).toHaveLength(1);
   expect(loads()[0].attributes[UNMANAGED]).toBe(1);
   expect(loads()[0].attributes[ORDINAL]).toBeUndefined();
+});
+
+it("unmanaged paths are marked seen only when the span kept unmanaged_count", async () => {
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  jest.spyOn(filesReadModule, "versionPaths").mockReturnValue(["SKILL.md"]);
+  const limitedExporter = new InMemorySpanExporter();
+  // Room for the version identity only: unmanaged_count is dropped.
+  const limited = new BasicTracerProvider({ spanLimits: { attributeCountLimit: 1 }, spanProcessors: [new SimpleSpanProcessor(limitedExporter)] });
+  try {
+    await request(async () => {
+      configure({ skillsTracing: "on", tracerProvider: limited });
+      await snapshot.readFile("reference/policy.md");
+      const first = limitedExporter.getFinishedSpans().filter((span) => span.name === "skill.load");
+      expect(first).toHaveLength(1);
+      expect(first[0].attributes).toEqual({ "fi.skill.version_id": VERSION });
+      expect(currentHistory().filesUnmanaged.size).toBe(0);
+      // A later read on an unrestricted provider still counts the path.
+      configure({ skillsTracing: "on", tracerProvider: provider });
+      await snapshot.readFile("reference/policy.md");
+      expect([...currentHistory().filesUnmanaged.keys()]).toEqual([`${VERSION}:delivered`]);
+    });
+  } finally { await limited.shutdown(); }
+  expect(loads()).toHaveLength(1);
+  expect(loads()[0].attributes[UNMANAGED]).toBe(1);
 });
 
 it.each([1, 2])("an ordinal is marked reported only when the span kept it (limit %i)", async (limit) => {

@@ -9,6 +9,7 @@ from . import _agent_name, _otel, _status
 from ._files_read import (
     FILES_READ_PREFIX,
     ORDINAL,
+    UNMANAGED,
     checked_files_read,
     files_read_attrs,
     version_paths,
@@ -83,6 +84,21 @@ def _retained_ordinals(span, written):
     return ordinals
 
 
+def _unmanaged_recorded(span, written):
+    """True when the span kept the written unmanaged_count together with the version identity.
+
+    A span without readable attributes is trusted. A span whose provider limits the
+    attribute count may have dropped it; those paths stay uncounted.
+    """
+    count = written.get(UNMANAGED)
+    stored = getattr(span, "attributes", None)
+    if count is None:
+        return False
+    if not isinstance(stored, Mapping):
+        return True
+    return stored.get(_VERSION) == written.get(_VERSION) and stored.get(UNMANAGED) == count
+
+
 def _scope_attrs(state, span, *, linked_context=None):
     attrs = {}
     context = sys.modules.get("opentelemetry.context")
@@ -108,10 +124,11 @@ def _scope_attrs(state, span, *, linked_context=None):
     return attrs
 
 
-def _emit(name, attrs, provider, start, *, failed=False, retained=None):
+def _emit(name, attrs, provider, start, *, failed=False, retained=None, counted=None):
     """Emit one load span; True when it was recording.
 
     When ``retained`` is a list, the ordinals the span actually kept are appended.
+    When ``counted`` is a list, True is appended if the span kept unmanaged_count.
     """
     if provider is None:
         return False
@@ -166,6 +183,8 @@ def _emit(name, attrs, provider, start, *, failed=False, retained=None):
             return False
         if retained is not None:
             retained.extend(_retained_ordinals(span, bounded))
+        if counted is not None and _unmanaged_recorded(span, bounded):
+            counted.append(True)
         if failed:
             span.set_status(trace.Status(trace.StatusCode.ERROR))
     finally:
@@ -333,9 +352,10 @@ class Read:
                 # from the checked ordinals, so a builder result can add nothing else.
                 # A repeated read with nothing new still updates the skill list below.
                 retained = []
+                counted = []
                 if (checked and set(built.attrs) <= set(checked)
                         and _emit("skill.load", {**attrs, **checked}, self.provider, self.start,
-                                  retained=retained)):
+                                  retained=retained, counted=counted)):
                     kept = set(retained)
                     bits = 0
                     for ordinal in checked.get(ORDINAL, ()):
@@ -343,7 +363,8 @@ class Read:
                             bits |= 1 << ordinal
                     if bits:
                         history.files_read[key] = recorded | bits
-                    if built.new_unmanaged:
+                    # Mark unmanaged paths seen only when the span kept unmanaged_count.
+                    if built.new_unmanaged and counted:
                         history.files_unmanaged[key] = seen | built.new_unmanaged
                     _status.recorded(attrs, self.evidence)
             if mode == "on":

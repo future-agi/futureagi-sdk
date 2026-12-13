@@ -3,7 +3,7 @@ import type { Selector, SnapshotIdentity } from "../context/types";
 import { activeContext, allowlisted, Attributes, carrierSource, CARRIER_KEY, mode, provider, recording, safe, SCOPE_KEY, setAttributes } from "./otel";
 import { agentIdentity, fillIdentity, inheritedSource, writeContextName } from "./agent-name";
 import { closure, errorType, identityAttrs, linkedSkill, selectorAttrs, SnapshotLike, validIdentity } from "./identity";
-import { checkedFilesRead, codepointOrder, FILES_READ_PREFIX, filesReadAttrs, manifestVerified, ORDINAL, versionPaths } from "./files-read";
+import { checkedFilesRead, codepointOrder, FILES_READ_PREFIX, filesReadAttrs, manifestVerified, ORDINAL, UNMANAGED, versionPaths } from "./files-read";
 import type { FilesReadAttributes } from "./files-read";
 import { deliveryState, fileHistory, ScopeState } from "./registry";
 import { logFirstLoad, recordLastLoad } from "./status";
@@ -78,9 +78,21 @@ function retainedOrdinals(span: Span, written: Readonly<Record<string, unknown>>
     || !value.every((item, i) => item === ordinals[i])) return [];
   return ordinals;
 }
+/** True when the span kept the written unmanaged_count together with the version identity.
+ * A span without readable attributes is trusted. A span whose provider limits the
+ * attribute count may have dropped it; those paths stay uncounted. */
+function unmanagedRecorded(span: Span, written: Readonly<Record<string, unknown>>): boolean {
+  const count = written[UNMANAGED];
+  const stored = (span as Span & { attributes?: unknown }).attributes;
+  if (count === undefined) return false;
+  if (!stored || typeof stored !== "object") return true;
+  const readable = stored as Readonly<Record<string, unknown>>;
+  return readable[VERSION] === written[VERSION] && readable[UNMANAGED] === count;
+}
 /** Emit one load span; true when it was recording. When `retained` is given, the
- * ordinals the span actually kept are appended to it. */
-function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false, filesRead: FilesReadAttributes = {}, retained?: number[]): boolean {
+ * ordinals the span actually kept are appended to it. When `counted` is given, true
+ * is appended if the span kept unmanaged_count. */
+function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false, filesRead: FilesReadAttributes = {}, retained?: number[], counted?: boolean[]): boolean {
   if (!ticket.provider) return false;
   const files = checkedFilesRead({ ...attrs, ...filesRead });
   if (!files) return false; // Malformed files_read: no span, so nothing is recorded as reported.
@@ -97,6 +109,7 @@ function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = 
     if (recorded) {
       for (const [key, value] of Object.entries(bounded)) span.setAttribute(key, (Array.isArray(value) ? [...value] : value) as AttributeValue);
       if (retained) retained.push(...retainedOrdinals(span, bounded));
+      if (counted && unmanagedRecorded(span, bounded)) counted.push(true);
       if (failed) span.setStatus({ code: 2 }); // ERROR; never record exception messages/content.
     }
   } finally { span.end(); }
@@ -159,12 +172,14 @@ function loadSkill(ticket: DeliveryTicket, id: SnapshotIdentity, selector: Selec
     const checked = built ? checkedFilesRead({ ...built.attrs }) : undefined;
     // A repeated read with nothing new still updates the skill list below.
     const retained: number[] = [];
-    if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs, retained)) {
+    const counted: boolean[] = [];
+    if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs, retained, counted)) {
       // The recorded bits come from the checked ordinals the span kept, never from the builder's own mask.
       let bits = BigInt(0);
       for (const ordinal of checked[ORDINAL] ?? []) if (retained.includes(ordinal)) bits |= BigInt(1) << BigInt(ordinal);
       if (bits !== BigInt(0)) filesRead.set(key, recorded | bits);
-      if (built.newUnmanaged.size > 0) filesUnmanaged.set(key, new Set([...seen, ...built.newUnmanaged]));
+      // Mark unmanaged paths seen only when the span kept unmanaged_count.
+      if (built.newUnmanaged.size > 0 && counted.length > 0) filesUnmanaged.set(key, new Set([...seen, ...built.newUnmanaged]));
       recordLastLoad(id.name, id.version, evidence);
     }
   }
