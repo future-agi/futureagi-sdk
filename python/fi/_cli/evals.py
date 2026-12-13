@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Dict, Optional
 
 from fi.platform import APIError, Client, EvalRunError, ScoreTracesError
 
@@ -29,6 +29,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
             sys.stderr.write(f"error: invalid --config JSON: {exc}\n")
             return 2
 
+    if args.fail_under is not None and (not 0 <= args.fail_under <= 1 or args.no_wait):
+        sys.stderr.write("error: --fail-under requires a value in [0, 1] and a completed run\n")
+        return 2
     client = _build_client(args)
     try:
         result = client.evals.run(
@@ -73,15 +76,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
             sys.stdout.write(f"  row[{row.row_index}] ({row.row_id}): {cols}\n")
 
-    if not args.no_wait and result.status != "completed":
-        return 1
-    if args.fail_under is not None:
-        if result.summary.pass_rate < args.fail_under:
-            return 1
+    if args.no_wait:
         return 0
-    if result.summary.failed > 0:
+    if result.status != "completed" or not result.summary.total_rows or result.summary.pending:
         return 1
-    return 0
+    minimum = args.fail_under if args.fail_under is not None else 1.0
+    return int(result.summary.passed / result.summary.total_rows < minimum)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
@@ -102,7 +102,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=120.0, help="polling timeout in seconds (default: 120)")
     p.add_argument("--poll-interval", type=float, default=2.0, help="poll interval in seconds (default: 2)")
     p.add_argument("--pass-threshold", type=float, default=None, help="numeric score threshold for pass/fail")
-    p.add_argument("--fail-under", type=float, default=None, help="exit 1 if pass_rate is below this value (0..1)")
+    p.add_argument("--fail-under", type=float, default=None, help="exit 1 if pass_rate is below this value (0..1, default: 1)")
     p.add_argument("--no-wait", action="store_true", help="start evals without polling for completion")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(handler=_cmd_run)
