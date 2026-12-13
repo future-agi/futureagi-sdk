@@ -389,6 +389,15 @@ registry ABI before the integration is qualified.
 All runtime, packaging and provider tests for this change require cloud
 qualification. No local execution is a substitute for that gate.
 
+## Target Service & Credentials
+
+| Surface | Target Service | Credentials |
+|---|---|---|
+| Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`client.sandboxes`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+
+Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+
 ## Contributing
 
 1. Fork the repo and create your branch from `main`.  

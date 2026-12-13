@@ -50,9 +50,15 @@ jobs:
         # for THIS tag's commit, never publish based on an earlier green SHA.
         run: python .github/scripts/release_guard.py validate-tag --tag "$TAG" --wait-seconds 3900
 
+  staging-gate:
+    name: Pre-publish staging dataset gate
+    needs: verify
+    uses: ./.github/workflows/staging-dataset-gate.yml
+    secrets: inherit
+
   python:
     name: PyPI
-    needs: verify
+    needs: [verify, staging-gate]
     if: startsWith(inputs.tag || github.event.client_payload.tag, 'python-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -123,7 +129,7 @@ jobs:
 
   typescript:
     name: npm
-    needs: verify
+    needs: [verify, staging-gate]
     if: startsWith(inputs.tag || github.event.client_payload.tag, 'typescript-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15

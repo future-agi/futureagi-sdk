@@ -247,7 +247,15 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
-    sb_parser = subparsers.add_parser("sandbox", help="manage Future AGI sandboxes")
+    sb_parser = subparsers.add_parser(
+        "sandbox",
+        help="manage Future AGI platform sandboxes (requires FI_API_KEY and FI_SECRET_KEY)",
+        description=(
+            "Manage Future AGI platform sandboxes. Targets the Future AGI platform "
+            "(FI_BASE_URL) using workspace credentials (FI_API_KEY and FI_SECRET_KEY); "
+            "distinct from Omega local or server runtime workflows."
+        ),
+    )
     commands = sb_parser.add_subparsers(dest="sandbox_command", metavar="ACTION")
 
     def add(name: str, help_text: str, fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> argparse.ArgumentParser:

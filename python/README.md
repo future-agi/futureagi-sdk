@@ -414,6 +414,17 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 
 ---
 
+## Target Service & Credentials
+
+| Surface | Target Service | Credentials |
+|---|---|---|
+| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
+
+---
+
 ## 📄 License
 
 This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.

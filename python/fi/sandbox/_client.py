@@ -1,4 +1,10 @@
-"""Sync and async Sandbox clients built on the shared `fi.platform` transport."""
+"""Sync and async Sandbox clients built on the shared `fi.platform` transport.
+
+Target service & credentials:
+    Targets the Future AGI platform (`FI_BASE_URL`) using workspace credentials
+    (`FI_API_KEY` and `FI_SECRET_KEY`). Distinct from Omega local or server
+    runtime workflows.
+"""
 
 from __future__ import annotations
 
