@@ -153,7 +153,7 @@ class HttpClient:
         params = config.params or {}
         # Don't turn an empty GET configuration into a JSON request body.
         # Keep explicit nonempty payloads and the existing default for writes.
-        json = config.json or (None if config.method == HttpMethod.GET else {})
+        json = config.json_body or (None if config.method == HttpMethod.GET else {})
         timeout = config.timeout or self._default_timeout
         files = config.files or {}
         data = config.data or {}

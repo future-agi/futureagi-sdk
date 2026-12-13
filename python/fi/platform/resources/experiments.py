@@ -4,6 +4,11 @@ Provides typed run sources, the `ExperimentRun` / `AsyncExperimentRun` handle
 (wait, rows, stats, eval_stats, download, cancel/stop, rerun, rerun_cells,
 compare, add_eval, run_evaluations), and `client.experiments.run(...)` supporting
 both structured experiment-create responses and legacy string fallbacks.
+
+Target service & credentials:
+    Targets the Future AGI platform (`FI_BASE_URL`) using workspace credentials
+    (`FI_API_KEY` and `FI_SECRET_KEY`). Distinct from Omega local score
+    comparison and Omega server runtime workflows.
 """
 
 from __future__ import annotations
@@ -2019,3 +2024,20 @@ class AsyncExperiments(AsyncExperimentsResource):
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
+
+
+__all__ = [
+    "PromptSource",
+    "AgentSource",
+    "InlineMessagesSource",
+    "EvalMetric",
+    "HttpSource",
+    "A2ASource",
+    "McpToolSource",
+    "VoiceSource",
+    "HarnessSource",
+    "ExperimentRun",
+    "AsyncExperimentRun",
+    "Experiments",
+    "AsyncExperiments",
+]
