@@ -1,4 +1,4 @@
-"""Regression tests for OME-1676: PEP 420 sibling namespace co-installation."""
+"""Regression tests for PEP 420 sibling namespace co-installation."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def test_shared_utils_errors_exports_eval_compatibility_classes():
 
 
 def test_futureagi_coexists_with_pure_pep420_sibling_in_both_path_orders(tmp_path: Path):
-    """OME-1676: Installing futureagi alongside a pure PEP 420 fi.* package works in any order."""
+    """Installing futureagi alongside a pure PEP 420 fi.* package works in any order."""
     sibling = tmp_path / "sibling_site"
     (sibling / "fi" / "evals").mkdir(parents=True)
     (sibling / "fi" / "alk").mkdir(parents=True)

@@ -1,4 +1,4 @@
-"""`futureagi evals run` CLI command: execute eval templates over a dataset and report scores + summary (OME-1363)."""
+"""`futureagi evals run` CLI command: execute eval templates over a dataset and report scores + summary."""
 
 from __future__ import annotations
 
@@ -73,7 +73,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
             sys.stdout.write(f"  row[{row.row_index}] ({row.row_id}): {cols}\n")
 
-    if args.fail_under is not None and result.summary.pass_rate < args.fail_under:
+    if not args.no_wait and result.status != "completed":
+        return 1
+    if args.fail_under is not None:
+        if result.summary.pass_rate < args.fail_under:
+            return 1
+        return 0
+    if result.summary.failed > 0:
         return 1
     return 0
 

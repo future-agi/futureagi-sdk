@@ -1,4 +1,4 @@
-"""Unit tests for 0.9.0 security P3 follow-ups (OME-1132):
+"""Unit tests for 0.9.0 security follow-ups:
 - Unparseable Location header origin / '(unreadable)' fallback in fi.api.auth & _http_guard
 - Context credential and resolution lease redirect refusal on any 3xx in platform transport
 """
