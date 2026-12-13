@@ -573,8 +573,9 @@ export class AnnotationQueue extends APIKeyAuth {
      * `pageSize` is sent as the `limit` query parameter. A `page` past the last
      * one is rejected by the server ("Invalid page.") and the call throws; it
      * does not resolve to an empty array. The server filters by `assignedTo`
-     * only for the value `'me'` (items assigned to the calling user); any other
-     * value is accepted but ignored, so the items are not filtered by assignee.
+     * only for `'me'`, so that is the only value accepted; any other value
+     * throws an SDKException before a request is sent. Omit `assignedTo` to
+     * list items for all assignees.
      */
     async listItems(
         queueId: string,
@@ -586,6 +587,9 @@ export class AnnotationQueue extends APIKeyAuth {
             timeout?: number;
         },
     ): Promise<QueueItem[]> {
+        if (options?.assignedTo && options.assignedTo !== 'me') {
+            throw new SDKException("assignedTo supports only 'me'; the server does not filter by other users");
+        }
         // The items endpoint's paginator reads 'limit' and rejects 'page_size'.
         const params: Record<string, any> = {
             page: options?.page ?? 1,

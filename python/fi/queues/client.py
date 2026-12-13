@@ -661,10 +661,12 @@ class AnnotationQueue(APIKeyAuth):
         ``page_size`` is sent as the ``limit`` query parameter. A ``page`` past
         the last one is rejected by the server (``"Invalid page."``) and raises
         ``SDKException``; it does not return an empty list. The server filters
-        by ``assigned_to`` only for the value ``"me"`` (items assigned to the
-        calling user); any other value is accepted but ignored, so the items
-        are not filtered by assignee.
+        by ``assigned_to`` only for ``"me"``, so that is the only value
+        accepted; any other value raises ``ValueError`` before a request is
+        sent. Omit ``assigned_to`` to list items for all assignees.
         """
+        if assigned_to and assigned_to != "me":
+            raise ValueError("assigned_to supports only 'me'; the server does not filter by other users")
         if not queue_id and not queue_name:
             raise ValueError("Provide either queue_id or queue_name")
         resolved_id = queue_id or self._get_queue_id_from_name(queue_name)
