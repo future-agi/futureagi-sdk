@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { beginRead, failRead, finishRead } from "../telemetry/hooks";
 import { copyClosure, rememberClosure } from "../telemetry/identity";
 import { api, mode, safe } from "../telemetry/otel";
+import { codepointOrder, manifestDigest } from "../telemetry/files-read";
 import type {
   FileMetadata,
   ResolutionLease,
@@ -12,6 +13,7 @@ import type {
   SnapshotSource,
 } from "./types";
 
+export { manifestDigest };
 export const CHUNK_BYTES = 32768;
 export const PAGE_SIZE = 25;
 const MAX_FILES = 200;
@@ -170,24 +172,6 @@ function file(raw: unknown): FileMetadata {
     sha256: hash(value.sha256),
     sizeBytes: integer(value.size_bytes, "file size", 0, MAX_FILE_BYTES),
   });
-}
-function codepointOrder(a: string, b: string): number {
-  const left = Array.from(a, (char) => char.codePointAt(0)!);
-  const right = Array.from(b, (char) => char.codePointAt(0)!);
-  for (let i = 0; i < Math.min(left.length, right.length); i++)
-    if (left[i] !== right[i]) return left[i] - right[i];
-  return left.length - right.length;
-}
-export function manifestDigest(files: readonly FileMetadata[]): string {
-  const pairs = [...files]
-    .sort((a, b) => codepointOrder(a.path, b.path))
-    .map((item) => [item.path, item.sha256]);
-  // Match Python json.dumps(ensure_ascii=True), including UTF-16 surrogate pairs.
-  const ascii = JSON.stringify(pairs).replace(
-    /[\u007f-\uffff]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
-  return `sha256:${createHash("sha256").update(ascii, "utf8").digest("hex")}`;
 }
 function sameIdentity(a: SnapshotIdentity, b: SnapshotIdentity): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
