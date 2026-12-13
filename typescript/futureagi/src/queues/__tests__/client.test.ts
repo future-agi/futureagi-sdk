@@ -394,9 +394,19 @@ describe('AnnotationQueue', () => {
 
             const config = mockRequest.mock.calls[0][0];
             expect(config.method).toBe('GET');
-            expect(config.params.status).toBe('pending');
-            expect(config.params.page).toBe(2);
-            expect(config.params.page_size).toBe(10);
+            expect(config.params).toEqual({ page: 2, limit: 10, status: 'pending' });
+            expect(config.params.page_size).toBeUndefined();
+            expect(result).toHaveLength(1);
+        });
+
+        it('should send default page and limit', async () => {
+            mockRequest.mockResolvedValueOnce([]);
+
+            await client.listItems('q1');
+
+            const config = mockRequest.mock.calls[0][0];
+            expect(config.params).toEqual({ page: 1, limit: 50 });
+            expect(config.params.page_size).toBeUndefined();
         });
     });
 
