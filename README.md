@@ -183,6 +183,56 @@ dataset.add_evaluation(
 print("✓ Dataset created with automated evaluations")
 ```
 
+### Run dataset checks in CI
+
+Use the installed `futureagi` command or the platform client. Set `FI_API_KEY`,
+`FI_SECRET_KEY` and your deployment's `FI_BASE_URL` before running. This example
+checks a dataset named `support-handoffs` with a `text` column:
+
+```bash
+futureagi evals run --dataset support-handoffs --eval is_json --eval one_line --json
+```
+
+```python
+from fi.platform import Client
+
+with Client() as client:
+    report = client.evals.run(dataset="support-handoffs", eval_templates=["is_json", "one_line"])
+    print(report.status, report.summary)
+    for row in report.rows:
+        print(row.row_id, row.scores, row.passed)
+```
+
+```typescript
+import { Client } from "@future-agi/sdk";
+
+const report = await new Client().evals.run({
+  dataset: "support-handoffs",
+  evalTemplates: ["is_json", "one_line"],
+});
+console.log(report.status, report.summary);
+for (const row of report.rows) console.log(row.rowId, row.scores, row.passed);
+```
+
+Use a dataset UUID instead of a name if names collide. Existing evaluations run
+with their saved configuration. Missing templates are attached by exact name;
+inputs map to same-named columns by default. To use different columns for a
+new attachment, supply `config.mapping` as input names to column IDs, for example
+`--config '{"mapping":{"text":"YOUR_COLUMN_UUID"}}'`. This setting applies to
+all new attachments in that invocation. Runs update the dataset. Avoid overlapping
+runs of the same evaluations because status and scores belong to each attachment.
+
+A row passes only when every check passes. Numeric scores use the saved run
+override, attachment threshold, pinned or default version threshold, then the
+template threshold (default 0.5). Use `--pass-threshold`, `pass_threshold` in
+Python or `passThreshold` in TypeScript to override this for one report. Missing
+or errored scores fail the row. The CLI exits nonzero on failure or timeout.
+Use `--fail-under 0.95` to require 95% of rows instead of all rows.
+
+A timeout or `--no-wait` returns `pending` without reading old scores and does
+not cancel the run. Explicit `--no-wait` exits successfully on submission; it
+cannot be combined with `--fail-under`.
+
 ### 🎨 Prompt Workbench
 
 Version control and A/B test your prompts:

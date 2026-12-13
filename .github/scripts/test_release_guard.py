@@ -410,10 +410,10 @@ class AuthorizationTests(unittest.TestCase):
                 FakeGitHub().validate_tag(tag)
 
 
+class AsciiDigitTests(unittest.TestCase):
+    """Python's \\d also matches non-ASCII decimal digits; versions and tags must use 0-9 only."""
 
-
-class HardeningTests(unittest.TestCase):
-    NON_ASCII = ['١.2.3', '0.７.0', '0.7.٠']
+    NON_ASCII = ['١.2.3', '0.７.0', '0.7.٠']  # Arabic-Indic one, fullwidth seven, Arabic-Indic zero
 
     def test_rejects_non_ascii_digit_versions(self):
         self.assertEqual(version('1.2.3'), (1, 2, 3))

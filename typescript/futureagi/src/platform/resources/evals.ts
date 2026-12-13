@@ -19,6 +19,7 @@ import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
+import { type EvalRunParams, type EvalRunResult, runDatasetEvals } from "./dataset-evals";
 
 /** What `client.evals.scoreTraces` takes. */
 export interface ScoreTracesParams {
@@ -368,6 +369,11 @@ async function waitScores(s: Scoring, timeoutMs: number, pollIntervalMs: number,
 
 /** `client.evals`: every generated `evals.*` method, plus the hand-written additions in this file. */
 export class Evals extends EvalsResource {
+  /** Attach missing templates and return a complete snapshot of scores, or a pending/failed status. */
+  run(params: EvalRunParams, options?: RequestOptions): Promise<EvalRunResult> {
+    return runDatasetEvals(this._t, this, params, options);
+  }
+
   /**
    * Score traces with an eval template in one call: finds the template by name, gets or creates the
    * project's eval config for it (named `configName`, default the template name), starts a historical

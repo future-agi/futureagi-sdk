@@ -244,6 +244,28 @@ class InvalidAuthError(SDKException):
         return "INVALID_FI_CLIENT_AUTHENTICATION"
 
 
+class EndpointRemovedError(SDKException):
+    """An SDK method's backend endpoint does not exist (HTTP 404); the HTTP error is kept as ``__cause__``."""
+
+    def __init__(self, method: str, replacement: str, cause: Optional[Exception] = None) -> None:
+        self.method = method
+        self.replacement = replacement
+        message = (
+            f"{method} is no longer supported: the Future AGI backend has no endpoint for it (HTTP 404). "
+            f"{replacement}"
+        )
+        super().__init__(message=message, cause=cause)
+
+    def get_message(self) -> str:
+        return self.custom_message
+
+    def get_error_code(self) -> str:
+        return "ENDPOINT_REMOVED"
+
+    def __reduce__(self):
+        return type(self), (self.method, self.replacement)
+
+
 class InvalidAdditionalHeaders(SDKException):
     """Exception raised when additional headers are invalid."""
 

@@ -11,7 +11,14 @@ from . import sandbox as sandbox_cmd
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="futureagi", description="Future AGI command-line interface.")
+    parser = argparse.ArgumentParser(
+        prog="futureagi",
+        description=(
+            "Future AGI platform command-line interface. Targets the Future AGI "
+            "platform (FI_BASE_URL) using workspace credentials (FI_API_KEY and "
+            "FI_SECRET_KEY), distinct from Omega local or server runtime workflows."
+        ),
+    )
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     sandbox_cmd.register(subparsers)
     evals_cmd.register(subparsers)

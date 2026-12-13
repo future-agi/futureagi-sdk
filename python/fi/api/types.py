@@ -21,14 +21,19 @@ class RequestConfig(BaseModel):
     params: Optional[Dict[str, Any]] = {}
     files: Optional[Dict[str, Any]] = {}
     data: Optional[Dict[str, Any]] = {}
-    json: Optional[Dict[str, Any]] = {}
+    json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json")
     timeout: Optional[int] = None
     retry_attempts: int = 3
     retry_delay: float = 1.0
 
-    # Prevent pydantic from warning about the `json` field shadowing the
-    # `.json()` model method (see https://errors.pydantic.dev/latest/warnings/#field-name-shadowing).
-    model_config = ConfigDict(protected_namespaces=())
+    # Use `json_body` with `alias="json"` so RequestConfig does not trigger
+    # Pydantic field-name shadowing warnings while remaining compatible with
+    # `RequestConfig(json=...)` and `config.json`.
+    model_config = ConfigDict(protected_namespaces=(), populate_by_name=True)
+
+    @property
+    def json(self) -> Optional[Dict[str, Any]]:  # type: ignore[override]
+        return self.json_body
 
 
 class ModelProvider(str, Enum):

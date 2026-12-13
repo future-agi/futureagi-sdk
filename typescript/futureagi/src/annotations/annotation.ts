@@ -1,4 +1,5 @@
 import { APIKeyAuth } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { SDKException, InvalidAuthError } from '../utils/errors';
@@ -24,6 +25,8 @@ export class Annotation extends APIKeyAuth {
         fiBaseUrl: options.fiBaseUrl,
         timeout: options.timeout,
         allowInsecureHttp: options.allowInsecureHttp,
+        defaultHeaders: options.defaultHeaders,
+        userAgent: options.userAgent ?? handwrittenUserAgent(),
     });
   }
 

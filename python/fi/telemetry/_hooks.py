@@ -2,10 +2,18 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from time import time_ns
 
 from . import _agent_name, _otel, _status
-from ._files_read import ORDINAL, checked_files_read, files_read_attrs, version_paths
+from ._files_read import (
+    FILES_READ_PREFIX,
+    ORDINAL,
+    UNMANAGED,
+    checked_files_read,
+    files_read_attrs,
+    version_paths,
+)
 from ._identity import (
     LocalModificationError,
     context_attrs,
@@ -19,22 +27,76 @@ from ._identity import (
 from ._registry import registry
 
 _EMPTY_CARRIER = _otel.carrier({})
+_VERSION = "fi.skill.version_id"
+
+
+def _immutable_inventory(manifest):
+    """True only when neither the file list nor the identity digest can change."""
+    from fi.context.snapshot import FileMetadata, SnapshotIdentity, SnapshotManifest
+    return (type(manifest) is SnapshotManifest and type(manifest.identity) is SnapshotIdentity
+            and type(manifest.files) is tuple
+            and all(type(item) is FileMetadata for item in manifest.files))
 
 
 def _manifest_verified(manifest):
     """files_read only for a manifest that hashes to its identity digest.
 
-    The result is cached per manifest.
+    The result is cached only for an immutable inventory. A caller-owned file list,
+    such as a list given to the public constructor, is verified again on each read,
+    so a later change to it cannot shift an ordinal under the verified digest.
     """
+    from fi.context.snapshot import manifest_digest
+    if not _immutable_inventory(manifest):
+        return manifest_digest(manifest.files) == manifest.identity.digest
     verified = getattr(manifest, "_telemetry_manifest_verified", None)
     if verified is None:
-        from fi.context.snapshot import manifest_digest
         verified = manifest_digest(manifest.files) == manifest.identity.digest
         try:
             object.__setattr__(manifest, "_telemetry_manifest_verified", verified)
         except (AttributeError, TypeError):
             pass  # Not cacheable: recompute on the next read.
     return verified
+
+
+def _rank(key):
+    """Write priority under a span attribute limit: version identity, then file evidence."""
+    if key == _VERSION:
+        return 0
+    if key.startswith(FILES_READ_PREFIX):
+        return 1
+    return 2 if key.startswith("fi.skill.") else 3
+
+
+def _retained_ordinals(span, written):
+    """The written ordinals the span kept together with the written version identity.
+
+    A span without readable attributes is trusted. A span whose provider limits the
+    attribute count may have dropped them; those ordinals stay unreported.
+    """
+    ordinals = written.get(ORDINAL, ())
+    stored = getattr(span, "attributes", None)
+    if not ordinals or not isinstance(stored, Mapping):
+        return ordinals
+    value = stored.get(ORDINAL)
+    if (stored.get(_VERSION) != written.get(_VERSION)
+            or not isinstance(value, (tuple, list)) or tuple(value) != tuple(ordinals)):
+        return ()
+    return ordinals
+
+
+def _unmanaged_recorded(span, written):
+    """True when the span kept the written unmanaged_count together with the version identity.
+
+    A span without readable attributes is trusted. A span whose provider limits the
+    attribute count may have dropped it; those paths stay uncounted.
+    """
+    count = written.get(UNMANAGED)
+    stored = getattr(span, "attributes", None)
+    if count is None:
+        return False
+    if not isinstance(stored, Mapping):
+        return True
+    return stored.get(_VERSION) == written.get(_VERSION) and stored.get(UNMANAGED) == count
 
 
 def _scope_attrs(state, span, *, linked_context=None):
@@ -62,7 +124,12 @@ def _scope_attrs(state, span, *, linked_context=None):
     return attrs
 
 
-def _emit(name, attrs, provider, start, *, failed=False):
+def _emit(name, attrs, provider, start, *, failed=False, retained=None, counted=None):
+    """Emit one load span; True when it was recording.
+
+    When ``retained`` is a list, the ordinals the span actually kept are appended.
+    When ``counted`` is a list, True is appended if the span kept unmanaged_count.
+    """
     if provider is None:
         return False
     files_read = checked_files_read(attrs)
@@ -71,9 +138,16 @@ def _emit(name, attrs, provider, start, *, failed=False):
         return False
     trace = sys.modules["opentelemetry.trace"]
     tracer = provider.get_tracer("futureagi.context" if name == "context.load" else "futureagi.skills")
-    # Identity fields have priority over optional carrier attributes at the cap.
+    # On a skill.load with file evidence, the version identity and that evidence
+    # have priority over optional attributes at the cap. Every other load keeps
+    # identity fields first, in sorted order.
+    prioritized = name == "skill.load" and bool(files_read)
+    if prioritized:
+        order = sorted(attrs, key=lambda key: (_rank(key), key))
+    else:
+        order = sorted(attrs, key=lambda key: (not key.startswith("fi.skill."), key))
     bounded = {}
-    for key in sorted(attrs, key=lambda key: (not key.startswith("fi.skill."), key)):
+    for key in order:
         value = attrs[key]
         # OTel accepts homogeneous arrays and numbers as attributes. The
         # agent identity fields on a load are strings, regardless of which
@@ -99,10 +173,18 @@ def _emit(name, attrs, provider, start, *, failed=False):
     # processor from backfilling omitted fields from a previous context.
     context = sys.modules["opentelemetry.context"]
     parent = context.set_value(_otel.CARRIER_KEY, _EMPTY_CARRIER)
-    span = tracer.start_span(name, context=parent, kind=trace.SpanKind.INTERNAL, attributes=bounded, start_time=start)
+    # At its attribute count limit the OTel SDK evicts the oldest attribute, so on a
+    # prioritized load the highest-priority keys are written last.
+    # _retained_ordinals checks the result.
+    ordered = dict(reversed(list(bounded.items()))) if prioritized else bounded
+    span = tracer.start_span(name, context=parent, kind=trace.SpanKind.INTERNAL, attributes=ordered, start_time=start)
     try:
         if not span.is_recording():
             return False
+        if retained is not None:
+            retained.extend(_retained_ordinals(span, bounded))
+        if counted is not None and _unmanaged_recorded(span, bounded):
+            counted.append(True)
         if failed:
             span.set_status(trace.Status(trace.StatusCode.ERROR))
     finally:
@@ -253,21 +335,38 @@ class Read:
                         and _emit("skill.load", attrs, self.provider, self.start)):
                     state.history.loads.add(key)
                     _status.recorded(attrs, self.evidence)
-            elif _manifest_verified(snapshot.manifest):
-                recorded = state.history.files_read.get(key, 0)
+            elif not _manifest_verified(snapshot.manifest):
+                # A manifest that does not hash to its identity digest does not tie
+                # this file to the version: record no load, and neither add the
+                # version to the skill list nor enrich the trace with it.
+                return
+            else:
+                history = state.history
+                recorded = history.files_read.get(key, 0)
+                seen = history.files_unmanaged.get(key, frozenset())
                 version = version_paths(snapshot.manifest.files, mount)
                 reads = version if self.path is None else (self.path[len(mount):],)
-                built = files_read_attrs(version, reads, recorded)
+                built = files_read_attrs(version, reads, recorded, seen)
                 checked = None if built is None else checked_files_read(built.attrs)
                 # Only the checked files_read keys are written, and the recorded bits come
                 # from the checked ordinals, so a builder result can add nothing else.
-                if checked and set(built.attrs) <= set(checked):
+                # A repeated read with nothing new still updates the skill list below.
+                retained = []
+                counted = []
+                if (checked and set(built.attrs) <= set(checked)
+                        and _emit("skill.load", {**attrs, **checked}, self.provider, self.start,
+                                  retained=retained, counted=counted)):
+                    kept = set(retained)
                     bits = 0
                     for ordinal in checked.get(ORDINAL, ()):
-                        bits |= 1 << ordinal
-                    if _emit("skill.load", {**attrs, **checked}, self.provider, self.start):
-                        state.history.files_read[key] = recorded | bits
-                        _status.recorded(attrs, self.evidence)
+                        if ordinal in kept:
+                            bits |= 1 << ordinal
+                    if bits:
+                        history.files_read[key] = recorded | bits
+                    # Mark unmanaged paths seen only when the span kept unmanaged_count.
+                    if built.new_unmanaged and counted:
+                        history.files_unmanaged[key] = seen | built.new_unmanaged
+                    _status.recorded(attrs, self.evidence)
             if mode == "on":
                 state.add_skill(attrs)
                 _enrich(state, self.current, mode)
