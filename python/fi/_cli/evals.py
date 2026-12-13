@@ -1,4 +1,4 @@
-"""`futureagi evals run` CLI command: execute eval templates over a dataset and report scores + summary (OME-1363)."""
+"""`futureagi evals run` CLI command: execute eval templates over a dataset and report scores + summary."""
 
 from __future__ import annotations
 
