@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
+from enum import Enum, unique
 from typing import Optional, Union, List
 
 from .constants import (
@@ -7,8 +8,34 @@ from .constants import (
     MAX_NUMBER_OF_EMBEDDINGS,
     SECRET_KEY_ENVVAR_NAME,
 )
-from .types import Environments, ModelTypes
-from ._http_guard import ERROR_CODE as _INSECURE_HTTP_ORIGIN
+
+# Keep in sync with fi.utils._http_guard.ERROR_CODE without importing httpx here.
+_INSECURE_HTTP_ORIGIN = "insecure_http_origin"
+
+
+# Define the shared enums here so importing errors never loads dataframe helpers.
+# fi.utils.types re-exports them; retain that public module path for existing pickles.
+class ModelTypes(Enum):
+    """Model types for dataset"""
+
+    __module__ = "fi.utils.types"
+
+    GENERATIVE_LLM = "GenerativeLLM"
+    GENERATIVE_IMAGE = "GenerativeImage"
+
+    @classmethod
+    def get_choices(cls):
+        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+@unique
+class Environments(Enum):
+    __module__ = "fi.utils.types"
+
+    TRAINING = 1
+    VALIDATION = 2
+    PRODUCTION = 3
+    CORPUS = 4
 
 
 class SDKException(Exception):
@@ -217,6 +244,28 @@ class InvalidAuthError(SDKException):
         return "INVALID_FI_CLIENT_AUTHENTICATION"
 
 
+class EndpointRemovedError(SDKException):
+    """An SDK method's backend endpoint does not exist (HTTP 404); the HTTP error is kept as ``__cause__``."""
+
+    def __init__(self, method: str, replacement: str, cause: Optional[Exception] = None) -> None:
+        self.method = method
+        self.replacement = replacement
+        message = (
+            f"{method} is no longer supported: the Future AGI backend has no endpoint for it (HTTP 404). "
+            f"{replacement}"
+        )
+        super().__init__(message=message, cause=cause)
+
+    def get_message(self) -> str:
+        return self.custom_message
+
+    def get_error_code(self) -> str:
+        return "ENDPOINT_REMOVED"
+
+    def __reduce__(self):
+        return type(self), (self.method, self.replacement)
+
+
 class InvalidAdditionalHeaders(SDKException):
     """Exception raised when additional headers are invalid."""
 
@@ -381,3 +430,56 @@ class TemplateNotFound(SDKException):
 
     def get_error_code(self) -> str:
         return "TEMPLATE_NOT_FOUND"
+
+
+class EvaluationRefused(SDKException):
+    """The server refused an evaluation request (e.g., billing or policy denial)."""
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 403,
+        code: Optional[str] = None,
+        cause: Optional[Exception] = None,
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        super().__init__(message=message, cause=cause)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_REFUSED"
+
+
+class EvaluationBatchDenied(SDKException):
+    """The server stopped an evaluation batch partway through.
+
+    Items before ``failed_index`` already ran; their results are in
+    ``completed_results``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int,
+        code: Optional[str],
+        completed_results: list,
+        failed_index: Optional[int],
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.completed_results = completed_results
+        self.failed_index = failed_index
+        super().__init__(message=message)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_BATCH_DENIED"
+
+
+class EvaluationBadRequestError(EvaluationRefused):
+    """The server rejected an evaluation request with HTTP 400."""
+
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message=message, status_code=status_code)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_BAD_REQUEST"

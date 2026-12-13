@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers all 218 of the product's MCP tools (same names), the
+It covers all 243 of the product's MCP tools (same names), the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -370,6 +370,64 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 `sdkgen/generator/` is one module per concern: `catalog.py` loads and validates (every emitter starts from its `Op` list), `python.py` and `typescript.py` only emit text, and `__init__.py` maps outputs to paths. Adding a surface is a new emitter plus one entry in `build()`.
 
+### Bundle uploads and secret comparison
+
+The operation descriptions in `catalog/operations.yaml` are the source for both
+SDKs' method documentation and the generated reference. Regenerate them with
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
+includes product TH-11282.
+
+`upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
+`scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.
+It returns `bundle_artifact_id`, `digest`, `source_digest` and `generator_version`.
+Pass the artifact ID with `kind: "bundle"` to job creation. The server limit is
+200 MiB by default (`HARNESS_BUNDLE_UPLOAD_MAX_BYTES`); the SDK has no local size
+check, and Python buffers the file in memory. Use a 600 s timeout for large uploads:
+
+```python
+from fi.platform import RequestOptions
+
+with open("authoring.tar.gz", "rb") as archive:
+    bundle = client.simulation.jobs.upload_bundle(
+        file=("authoring.tar.gz", archive), options=RequestOptions(timeout=600),
+    )
+statuses = client.simulation.environments.secrets.compare(
+    environment_id, values={"API_TOKEN": candidate},
+).model_dump()
+if statuses["API_TOKEN"] == "unchanged":
+    pass  # A rerun can reuse the existing credentials.
+```
+
+TypeScript uses `{timeout: 600000}` (milliseconds) as the last options argument.
+Bundle upload HTTP 422 codes are `bundle_too_large`, `bundle_archive_invalid`,
+`bundle_unsafe_path`, `bundle_unexpected_path`, `bundle_authoring_missing`,
+`bundle_schema_unsupported`, `bundle_file_mismatch` and `bundle_unlisted_file`.
+Subsequent job creation can return 404 `bundle_not_found` or 409
+`bundle_version_mismatch`, with `expected` as a list of accepted generator
+versions and `got` as the uploaded version. Read codes from `APIError.code`.
+Uploads are limited to 6 per user per minute; comparisons to 30. HTTP 429 includes
+`Retry-After`; the SDK retries up to its configured limit. Upload POST timeouts
+and 5xx responses are not automatically retried.
+
+`upload_secret_file(file=..., environment_name=...)` uploads a credential file
+without placing its contents in job JSON. The limit is 5 MiB per file (HTTP 413
+above it). Valid non-reserved environment names are accepted; runner-reserved
+names and `SIMULATOR_*` are rejected. On the hosted provider,
+`GOOGLE_APPLICATION_CREDENTIALS` requires UTF-8 service-account JSON with `type`,
+`project_id`, `client_email` and `private_key`, and returns the name
+`GOOGLE_APPLICATION_CREDENTIALS_JSON`. Other allowed names accept arbitrary
+credential files. It returns `environment_name`, `secret_ref` and `size` in bytes;
+pass the returned name and reference in `simulation.jobs.set_secret_values`'s
+`files` to attach it to an agent version.
+
+Before reruns, `secrets.compare(environment_id, values=...)` compares string
+candidates against the outstanding agent-version request, falling back to the
+default agent version. It does not mutate secrets or start a run. The response
+contains per-name `new` / `unchanged` / `different` statuses, never values or
+fingerprints. Python returns `HarnessSecretCompareResponse`; use `.model_dump()`
+to read its per-name statuses. These responses are untyped in both SDKs.
+Never log the candidate values.
+
 ## Responses that don't match the contract
 
 Live testing showed the contract is often wrong about responses. The SDK handles this in three layers:
@@ -377,7 +435,7 @@ Live testing showed the contract is often wrong about responses. The SDK handles
 - **The transport** unwraps the backend's `{status, result}` envelope whenever it is present, because the contract leaves it out on many operations.
 - **The generator** loosens patterns drf-yasg always gets wrong. Every `SerializerMethodField` comes out as a read-only `string`, and untyped `ListField`s come out as lists of strings; both are typed `Any` / `unknown`. Free-form `object` fields are `Any`. Output list items may be null. Numbers are accepted where the contract says string.
 - **The generator** also makes every PATCH body partial (the backend accepts any subset of the fields; drf-yasg documents the create serializer's required fields), types `x-json-value` inputs as any JSON value (`Any` / `JsonValue`: a string or number as much as an object), and lists each response model's contract-required fields in `__required__` for strict mode.
-- **`contract_fix`** in the catalog corrects one operation, with a `note` naming the backend bug; the generation target stays the selected surface, and the fix is the narrowest that makes it right. Response-side options: `returns: Definition` (the response is really another definition of the contract, e.g. a create that answers with the detail serializer), `returns: {field: type}` (an object the contract has no definition for; one named `<Resource><Method>Result` is generated), `optional_in_response: [field]` (a write-only input the serializer also documents as a required output), `page_items` (an "array" that is really a page object) and `untyped` (the schema is simply wrong). Request-side options: `body_fields: {field: type}` patches single fields and keeps the rest of the contract's body, so a field the backend adds later still reaches the SDK; `body: {field: type}` replaces the whole body, only for a contract that documents the wrong serializer altogether (drf-yasg often shows the *response* serializer as the request body); `body_required: [...]` overrides which fields are required (e.g. a PATCH that is not partial); `query: {field: type}` adds filters the contract leaves out. Types are `string | integer | number | boolean | object | array | file | json`, or `X[]` for a list; a value may be `{type: T, as: argument_name}` when the wire name makes a poor argument. **Every fix is checked against the contract:** once the backend has fixed its contract, a fix that no longer changes anything (`body` equal to the contract's body, a `query` field the contract has, a `returns` the contract already states, ...) fails the build, so it gets removed instead of becoming a second permanent contract.
+- **`contract_fix`** in the catalog corrects one operation, with a `note` naming the backend bug; the generation target stays the selected surface, and the fix is the narrowest that makes it right. Response-side options: `returns: Definition` (the response is really another definition of the contract, e.g. a create that answers with the detail serializer), `returns: {field: type}` (an object the contract has no definition for; one named `<Resource><Method>Result` is generated), `optional_in_response: [field]` (a write-only input the serializer also documents as a required output), `page_items` (an "array" that is really a page object) and `untyped` (the schema is simply wrong). Request-side options: `body_fields: {field: type}` patches single fields and keeps the rest of the contract's body, so a field the backend adds later still reaches the SDK; `body: {field: type}` replaces the whole body, only for a contract that documents the wrong serializer altogether (drf-yasg often shows the *response* serializer as the request body); `body_required: [...]` overrides which fields are required (e.g. a PATCH that is not partial); `query: {field: type}` adds filters the contract leaves out, or, for a query field the contract has, only renames its argument with `as` (a query `id` beside a path `id`). Types are `string | integer | number | boolean | object | array | file | json`, or `X[]` for a list; a value may be `{type: T, as: argument_name}` when the wire name makes a poor argument. **Every fix is checked against the contract:** once the backend has fixed its contract, a fix that no longer changes anything (`body` equal to the contract's body, a `query` field the contract has, a `returns` the contract already states, ...) fails the build, so it gets removed instead of becoming a second permanent contract.
 - **`operation.multipart: true`** sends body fields as form data and `file`-typed params as uploads (`client.file_knowledge_bases.create(name=..., files=[path, ("a.txt", b"...")])`). A file argument is a path, bytes, an open binary file, or a `(filename, bytes)` pair; in TypeScript a path, `Uint8Array`, `Blob`, or `{ name, data }`.
 - **`operation.decode: text | auto`** for a response that is not JSON: `text` returns the body as a string, `auto` does so unless the response says it is JSON (`annotation_queues.export`, which returns CSV for `export_format=csv`). The method's return type becomes `str` / `Any` (`string` / `unknown`).
 
@@ -463,7 +521,7 @@ product commit; the sync refreshes SQL, Epoch and Skills and changes no other op
 From the SDK checkout, with `PRODUCT_REPO` a clean checkout at the product commit:
 
 ```sh
-product_commit=b83e5c731e2e801ba0776f2cdedb952a44382e4c
+product_commit=e41b1a417a1d914d8aea363089b0661d33b90f87
 sdk_baseline=a3e9e0d2f9ef95a60a4135b77fc77dd4123e7114
 catalog="$PRODUCT_REPO/futureagi/mcp_server/catalog"
 python sdkgen/sync_scoped_contract.py "$PRODUCT_REPO" "$product_commit" "$sdk_baseline"
@@ -486,11 +544,11 @@ The sync reads Git blobs, verifies all scoped MCP mappings and Epoch description
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
 and auth schemes. MCP name parity is exact: against the product commit above the
-catalog names all 218 product tools, with none missing and none extra.
+catalog names all 243 product tools, with none missing and none extra.
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The
-`BACKEND_VERSION` pin (`v1.62.0`) serves 173 of the 218 tool names (its 184, less the
+`BACKEND_VERSION` pin (`v1.62.0`) serves 173 of the 243 tool names (its 184, less the
 11 retired). Promotion to `main` pins a published backend release whose MCP manifest
 matches the catalog (`check_mcp_parity.py --ref`) and passes the pinned-image E2E job;
 a passing paired build is not a substitute.
