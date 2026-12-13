@@ -245,11 +245,11 @@ it.each(invalid)("checkedFilesRead rejects %#", async (entry) => {
 });
 
 it("malformed input gives no result", () => {
-  const many = Array.from({ length: 201 }, (_, i) => `f${String(i).padStart(3, "0")}`);
+  const many = Array.from({ length: 1001 }, (_, i) => `f${String(i).padStart(4, "0")}`);
   expect(filesReadAttrs(["b", "a"], ["a"])).toBeUndefined();
   expect(filesReadAttrs(["a", "a"], ["a"])).toBeUndefined();
   expect(filesReadAttrs([], ["a"])).toBeUndefined();
-  expect(filesReadAttrs(many, ["f000"])).toBeUndefined();
+  expect(filesReadAttrs(many, ["f0000"])).toBeUndefined();
   expect(filesReadAttrs(["a", "b"], ["a", 1 as unknown as string])).toBeUndefined();
   expect(filesReadAttrs(["a", "b"], ["a"], BigInt(-1))).toBeUndefined();
   expect(validOrdinals([true], 4)).toBe(false);
@@ -258,6 +258,17 @@ it("malformed input gives no result", () => {
   expect(validOrdinals([1, 1], 4)).toBe(false);
   expect(validOrdinals(Array.from({ length: 33 }, (_, i) => i), 200)).toBe(false);
   expect(validOrdinals(["0"], 4)).toBe(false);
+});
+
+it("ordinal 999 of a 1000-file skill is exported", async () => {
+  const paths = ["SKILL.md", ...Array.from({ length: 999 }, (_, i) => `ref/f${String(i).padStart(3, "0")}.md`)];
+  const { snapshot, texts } = snapshotOf(paths);
+  await request(async () => {
+    expect(await snapshot.readFile("ref/f998.md")).toBe(texts["ref/f998.md"]);
+  });
+  expect(loads()).toHaveLength(1);
+  expect(loads()[0].attributes[ORDINAL]).toEqual([999]);
+  expect(loads()[0].attributes[DROPPED]).toBeUndefined();
 });
 
 it.each(["versionPaths", "filesReadAttrs"] as const)("builder failure keeps bytes (%s)", async (name) => {

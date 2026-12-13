@@ -24,10 +24,12 @@ from .doctor import doctor
 from .journal import Authorization, SafeProject, parse_plan, recover, write_plan
 from .lock import (
     CONTEXT_LOCK,
+    MAX_CONTEXT_FILES,
     Identity,
     InstallationError,
     SkillIdentity,
     SourceBundle,
+    check_install_inventory,
     parse_lock,
 )
 from .materialize import (
@@ -142,11 +144,11 @@ class Registry:
                 3,
             ) from exc
         try:
-            snapshot = (
-                ContextClient(self.client)
-                .resolve(name, label=label, version=version)
-                .read_all()
+            resolved = ContextClient(self.client).resolve(
+                name, label=label, version=version
             )
+            check_install_inventory(resolved.manifest.files, MAX_CONTEXT_FILES)
+            snapshot = resolved.read_all()
         except ResolutionExpiredError as exc:
             raise InstallationError(
                 "resolution_expired",

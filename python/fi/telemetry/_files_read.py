@@ -6,7 +6,7 @@ from typing import NamedTuple
 FILES_READ_MAX = 32
 # Mirrors fi.context.snapshot.MAX_FILES (a test keeps them equal); telemetry does not
 # import fi.context at module load.
-MAX_FILES = 200
+MAX_FILES = 1000
 FILES_READ_PREFIX = "fi.skill.files_read."
 ORDINAL = FILES_READ_PREFIX + "ordinal"
 DROPPED = FILES_READ_PREFIX + "dropped_count"

@@ -296,13 +296,24 @@ def test_builder_rejects_malformed_input():
     assert build(("b", "a"), ["a"]) is None
     assert build(("a", "a"), ["a"]) is None
     assert build((), ["a"]) is None
-    assert build(tuple(f"f{i:03d}" for i in range(201)), ["f000"]) is None
+    assert build(tuple(f"f{i:04d}" for i in range(1001)), ["f0000"]) is None
     assert build(("a",), [1]) is None
     assert build(("a",), ["a"], -1) is None
     assert valid((0,), 4)
     assert not valid((4,), 4)
     for bad in [(True,), (-1,), (1, 1), tuple(range(33)), [0], ("0",)]:
         assert not valid(bad, 200)
+
+
+def test_ordinal_999_of_a_1000_file_skill_is_exported(tracing):
+    tracer, exporter, _ = tracing
+    paths = ["SKILL.md"] + [f"ref/f{i:03d}.md" for i in range(999)]
+    snapshot, texts = snapshot_of(paths)
+    with tracer.start_as_current_span("request"):
+        assert snapshot.read_file("ref/f998.md") == texts["ref/f998.md"]
+    (span,) = loads(exporter)
+    assert ordinals(span) == [999]
+    assert DROPPED not in span.attributes
 
 
 @pytest.mark.parametrize("name", ["version_paths", "files_read_attrs"])

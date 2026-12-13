@@ -8,7 +8,7 @@ export const ORDINAL = "fi.skill.files_read.ordinal";
 export const DROPPED = "fi.skill.files_read.dropped_count";
 export const UNMANAGED = "fi.skill.files_read.unmanaged_count";
 // Mirrors MAX_FILES in context/snapshot.ts (a test keeps them equal).
-export const MAX_FILES = 200;
+export const MAX_FILES = 1000;
 const ZERO = BigInt(0);
 const ONE = BigInt(1);
 

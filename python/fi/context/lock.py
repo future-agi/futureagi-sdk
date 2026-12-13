@@ -11,7 +11,7 @@ import json
 import re
 import unicodedata
 from datetime import datetime, timezone
-from typing import Literal, Mapping
+from typing import Literal, Mapping, Sized
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -21,6 +21,7 @@ CONTEXT_LOCK = ".futureagi-context.lock.json"
 SKILLS_LOCK = ".futureagi-skills.lock.json"
 MAX_FILE_BYTES = 512 * 1024
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
+MAX_CONTEXT_FILES = 200
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 HASH = re.compile(r"[a-f0-9]{64}\Z")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
@@ -33,6 +34,16 @@ class InstallationError(Exception):
         super().__init__(message)
         self.code = code
         self.exit_code = exit_code
+
+
+def check_install_inventory(manifest_files: Sized, maximum: int) -> None:
+    """Refuse a version whose manifest already exceeds the local install limit."""
+    if len(manifest_files) > maximum:
+        raise InstallationError(
+            "install_limit_exceeded",
+            f"This version has more files than local installation supports (at most {maximum}).",
+            6,
+        )
 
 
 def sha256(content: bytes) -> str:
@@ -258,7 +269,7 @@ class Materialization(FrozenModel):
 class ContextLock(Identity):
     schema_version: Literal[1] = Field(default=1, alias="schema")
     descriptor_sha256: str
-    files: list[FileMeta] = Field(min_length=2, max_length=200)
+    files: list[FileMeta] = Field(min_length=2, max_length=MAX_CONTEXT_FILES)
     materialization: Materialization
 
     _descriptor = field_validator("descriptor_sha256")(hash_value)
@@ -351,7 +362,7 @@ class SourceBundle(FrozenModel):
     def verified(self) -> SourceBundle:
         validate_paths(list(self.files), source=True)
         if (
-            not 2 <= len(self.files) <= 200
+            not 2 <= len(self.files) <= MAX_CONTEXT_FILES
             or sum(map(len, self.files.values())) > MAX_BUNDLE_BYTES
         ):
             raise ValueError("Invalid complete context size")
