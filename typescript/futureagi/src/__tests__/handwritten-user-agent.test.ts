@@ -211,6 +211,8 @@ describe('hand-written TypeScript SDK User-Agent', () => {
     test('prompt get/delete and label assign/remove helpers send handwritten UA', async () => {
         const payload = {
             status: true,
+            id: 'tmpl-1',
+            name: 'tmpl',
             result: {
                 id: 'tmpl-1',
                 name: 'tmpl',
