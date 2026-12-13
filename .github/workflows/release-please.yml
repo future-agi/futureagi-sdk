@@ -21,16 +21,17 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The release app key is read only inside this main-only environment.
+    environment: release-bot
     permissions:
       contents: read
       actions: read
-      pull-requests: write # GITHUB_TOKEN approves only the guarded bot version PR
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
       - name: Require successful CI and E2E for the current main commit
@@ -49,7 +50,7 @@ jobs:
             echo '::error::Configure RELEASE_BOT_APP_ID and RELEASE_BOT_PRIVATE_KEY; see sdkgen/RELEASING.md.'
             exit 1
           }
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349  # v2.2.2
         if: steps.gate.outputs.ready == 'true'
         id: app-token
         with:
@@ -57,7 +58,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           owner: future-agi
           repositories: futureagi-sdk
-      - uses: googleapis/release-please-action@v4
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071  # v4.4.1
         if: steps.gate.outputs.ready == 'true'
         id: release
         with:
@@ -72,31 +73,12 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
         # release-please emits no prs_created output for an unchanged PR. A
-        # previous failed approval must not leave that PR permanently stranded.
+        # previous failed run must not leave that PR permanently stranded.
+        # The guard validates the version PR and outputs its number and the
+        # head it validated. Nothing here approves or merges it: a person does.
         run: python .github/scripts/release_guard.py reconcile --bot "$BOT"
-      - name: Validate and approve only generated version changes
-        if: steps.candidate.outputs.number != ''
-        id: approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ steps.candidate.outputs.number }}
-          BOT: ${{ steps.app-token.outputs.app-slug }}[bot]
-        run: |
-          python .github/scripts/release_guard.py approve --number "$NUMBER" --bot "$BOT"
-          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
-      - name: Queue the validated release PR behind required checks
-        if: steps.approval.outputs.head != ''
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-          NUMBER: ${{ steps.approval.outputs.number }}
-          HEAD: ${{ steps.approval.outputs.head }}
-        run: |
-          # Compare-and-swap against the exact diff the guard approved.
-          # No --admin or bypass: normal protected-branch checks still apply.
-          gh pr merge --auto --squash --match-head-commit "$HEAD" "$NUMBER"
-      - uses: actions/create-github-app-token@v2
-        if: steps.approval.outputs.head != ''
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349  # v2.2.2
+        if: steps.candidate.outputs.head != ''
         id: docs-token
         with:
           app-id: ${{ vars.RELEASE_BOT_APP_ID || secrets.RELEASE_BOT_APP_ID }}
@@ -105,7 +87,7 @@ jobs:
           repositories: docs
           permission-contents: write
       - name: Open the docs reference PR as a draft for this release candidate
-        if: steps.approval.outputs.head != ''
+        if: steps.candidate.outputs.head != ''
         # The version PR's head carries the manifest with the versions about to
         # ship. future-agi/docs opens a DRAFT reference PR keyed by those versions;
         # publish.yml's `released` dispatch marks the same PR ready once both
@@ -113,7 +95,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.docs-token.outputs.token }}
-          HEAD: ${{ steps.approval.outputs.head }}
+          HEAD: ${{ steps.candidate.outputs.head }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           jq -n --arg ref "$HEAD" --arg source "$SOURCE" \
