@@ -129,12 +129,18 @@ packed_typescript() {
   for mode in off on; do
     node opt-in.mjs "$mode" || return
   done
+  cp "$SDK_ROOT/python/tests/telemetry/packed_files_read.mjs" "$fixture/files-read.mjs"
+  for mode in on load_only; do
+    node files-read.mjs "$mode" || return
+  done
 }
 run packed-typescript-interop packed_typescript
 run sdk-vector-parity cmp "$SDK_ROOT/python/tests/telemetry/vectors/processor_v1.json" \
   "$SDK_ROOT/typescript/futureagi/src/__tests__/telemetry/vectors/processor_v1.json"
 run traceai-vector-parity cmp "$SDK_ROOT/python/tests/telemetry/vectors/processor_v1.json" \
   "$TRACEAI_ROOT/typescript/packages/fi-core/src/__tests__/vectors/processor_v1.json"
+run sdk-files-read-vector-parity cmp "$SDK_ROOT/python/tests/telemetry/vectors/files_read_v1.json" \
+  "$SDK_ROOT/typescript/futureagi/src/__tests__/telemetry/vectors/files_read_v1.json"
 printf 'Verification failures: %s; logs and packages: %s\n' "$failures" "$ARTIFACTS"
 if [[ "$failures" = 0 ]]; then
   (cd "$ARTIFACTS" && sha256sum ./*.whl ./*.tgz > SHA256SUMS)

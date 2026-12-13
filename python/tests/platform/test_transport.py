@@ -6,6 +6,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import fi.platform as fp
 import httpx
@@ -14,6 +15,40 @@ from fi.platform import _transport
 from fi.utils.errors import SDKException
 
 BASE = "http://backend.test"
+
+
+@pytest.mark.parametrize("installed_version", ["1.2.3", None])
+def test_transport_with_foreign_fi_package(installed_version):
+    code = """
+import sys
+import types
+from importlib.metadata import PackageNotFoundError
+from unittest.mock import patch
+
+# Another distribution owns fi/__init__.py and does not define __version__.
+fi = types.ModuleType("fi")
+fi.__path__ = [sys.argv[1]]
+sys.modules["fi"] = fi
+assert not hasattr(fi, "__version__")
+installed_version = sys.argv[2]
+with patch("importlib.metadata.version") as version:
+    if installed_version:
+        version.return_value = installed_version
+    else:
+        version.side_effect = PackageNotFoundError("futureagi")
+    import fi.platform._transport
+    from fi.platform import Client
+    with Client(api_key="k", secret_key="s", base_url="http://backend.test") as client:
+        config = fi.platform._transport.Config("k", "s", "http://backend.test", 30, 0)
+        assert config.headers()["User-Agent"] == "futureagi-python/" + (installed_version or "0.0.0")
+    assert version.call_args_list
+    assert all(call.args == ("futureagi",) for call in version.call_args_list)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(Path(__file__).resolve().parents[2] / "fi"), installed_version or ""],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture(autouse=True)

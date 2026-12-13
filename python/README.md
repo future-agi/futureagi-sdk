@@ -64,9 +64,14 @@ with agent_scope(agent="refund-agent"):
         # Later spans in this scope carry the loaded skill-version lists.
 ```
 
-A load is recorded on the first read of **any** file of a skill version inside a
-recording trace. A supporting-file first read has `fi.skill.load.root_file=false`.
-The SDK emits one `skill.load` per version and evidence level per scope. This means
+A load is recorded on the first read of **each** file of a skill version inside a
+recording trace. A read of a supporting file alone has
+`fi.skill.load.root_file=false`. The SDK emits one `skill.load` per read that
+reaches new files of a version, per evidence level, per scope; a `read_all` is one
+load. Declarations are recorded once per version. Each load lists the newly read
+files as `fi.skill.files_read.ordinal`: positions in the published version's
+path-sorted file list, at most 32 per load, with `fi.skill.files_read.dropped_count`
+for the rest. No file path, name or content hash is sent. This means
 **Loaded**, not that a model followed the instructions. `delivered` means **Given
 to the app**, `agent_read` means **Read by the agent**, and `declared` means
 **Reported by the app**. `declare_skill(snapshot_or_lock_entry)` records the last

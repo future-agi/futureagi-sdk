@@ -3,6 +3,8 @@ import type { Selector, SnapshotIdentity } from "../context/types";
 import { activeContext, allowlisted, Attributes, carrierSource, CARRIER_KEY, mode, provider, recording, safe, SCOPE_KEY, setAttributes } from "./otel";
 import { agentIdentity, fillIdentity, inheritedSource, writeContextName } from "./agent-name";
 import { closure, errorType, identityAttrs, linkedSkill, selectorAttrs, SnapshotLike, validIdentity } from "./identity";
+import { checkedFilesRead, FILES_READ_PREFIX, filesReadAttrs, manifestVerified, ORDINAL, versionPaths } from "./files-read";
+import type { FilesReadAttributes } from "./files-read";
 import { deliveryState, ScopeState } from "./registry";
 import { logFirstLoad, recordLastLoad } from "./status";
 
@@ -16,6 +18,8 @@ interface DeliveryTicket extends ReadTicket {
   readonly state: ScopeState;
   readonly mode: "on" | "load_only";
 }
+// version is undefined when the manifest does not hash to its identity digest.
+interface FilesReadInput { readonly version: readonly string[] | undefined; readonly reads: readonly string[] }
 export function beginRead(enabled = true): ReadTicket | undefined {
   if (!enabled || mode() === "off") return undefined;
   return safe(() => {
@@ -51,14 +55,19 @@ function scopeAttrs(ticket: DeliveryTicket): Attributes {
   if (id !== undefined) attrs['gen_ai.agent.id'] = id;
   return allowlisted(attrs);
 }
-function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false): boolean {
+function emit(ticket: DeliveryTicket, name: string, attrs: Attributes, failed = false, filesRead: FilesReadAttributes = {}): boolean {
   if (!ticket.provider) return false;
+  const files = checkedFilesRead({ ...attrs, ...filesRead });
+  if (!files) return false; // Malformed files_read: no span, so nothing is recorded as reported.
+  const extra = Object.entries(files);
+  const plain = Object.entries(attrs).filter(([key]) => !key.startsWith(FILES_READ_PREFIX)).slice(0, 64 - extra.length);
   const span = ticket.provider.getTracer(name === "context.load" ? "futureagi.context" : "futureagi.skills")
     .startSpan(name, { kind: 0, startTime: ticket.started }, ticket.parent);
   const recorded = span.isRecording();
   try {
     if (recorded) {
-      setAttributes(span, Object.fromEntries(Object.entries(attrs).slice(0, 64)));
+      setAttributes(span, Object.fromEntries(plain));
+      for (const [key, value] of extra) span.setAttribute(key, typeof value === "number" ? value : [...(value as readonly number[])]);
       if (failed) span.setStatus({ code: 2 }); // ERROR; never record exception messages/content.
     }
   } finally { span.end(); }
@@ -100,18 +109,34 @@ function loadContext(ticket: DeliveryTicket, snapshot: SnapshotLike, enrichCurre
   if (!ticket.state.history.contexts.has(version) && emit(ticket, "context.load", { ...scopeAttrs(ticket), ...attrs, ...linked })) ticket.state.history.contexts.add(version);
   if (enrichCurrent) enrich(ticket, changed);
 }
-function loadSkill(ticket: DeliveryTicket, id: SnapshotIdentity, selector: Selector, via: string, evidence: string, root: boolean, extra: Attributes = {}): void {
+function loadSkill(ticket: DeliveryTicket, id: SnapshotIdentity, selector: Selector, via: string, evidence: string, root: boolean, extra: Attributes = {}, files?: FilesReadInput): void {
   if (!validIdentity(id)) return;
-  const key = `${id.versionId}:${evidence}`;
   const attrs: Attributes = { ...identityAttrs(id, selector), ...scopeAttrs(ticket),
     "fi.skill.load.via": via, "fi.skill.load.evidence": evidence,
     "fi.skill.load.cached": false, "fi.skill.load.root_file": root, ...extra };
-  if (!ticket.state.history.loads.has(key) && emit(ticket, "skill.load", attrs)) {
-    ticket.state.history.loads.add(key);
-    recordLastLoad(id.name, id.version, evidence);
+  const history = ticket.state.history;
+  const key = `${id.versionId}:${evidence}`;
+  if (files === undefined) {
+    if (!history.loads.has(key) && emit(ticket, "skill.load", attrs)) { history.loads.add(key); recordLastLoad(id.name, id.version, evidence); }
+  } else if (files.version !== undefined) {
+    const recorded = history.filesRead.get(key) ?? BigInt(0);
+    const built = filesReadAttrs(files.version, files.reads, recorded);
+    const checked = built ? checkedFilesRead({ ...built.attrs }) : undefined;
+    if (built && checked && emit(ticket, "skill.load", attrs, false, built.attrs)) {
+      // The recorded bits come from the checked ordinals, never from the builder's own mask.
+      let bits = BigInt(0);
+      for (const ordinal of checked[ORDINAL] ?? []) bits |= BigInt(1) << BigInt(ordinal);
+      history.filesRead.set(key, recorded | bits);
+      recordLastLoad(id.name, id.version, evidence);
+    }
   }
   if (ticket.mode === "on") ticket.state.addSkill(attrs);
   enrich(ticket);
+}
+function filesInput(snapshot: SnapshotLike, mount: string, path?: string): FilesReadInput {
+  if (!manifestVerified(snapshot.manifest)) return { version: undefined, reads: [] };
+  const version = versionPaths(snapshot.manifest.files, mount);
+  return { version, reads: path === undefined ? version : [path.slice(mount.length)] };
 }
 export function enterContext(snapshot: SnapshotLike): void {
   const read = beginRead();
@@ -127,13 +152,13 @@ export function finishRead(read: ReadTicket | undefined, snapshot: SnapshotLike,
       loadSkill(ticket, snapshot.identity, snapshot.manifest.requested, path === undefined ? "sdk.read_all" : "sdk.read_file", "delivered", path === undefined || path === "SKILL.md", {
         "fi.skill.files": snapshot.manifest.files.length,
         "fi.skill.bytes": snapshot.manifest.files.reduce((total, file) => total + file.sizeBytes, 0),
-      });
+      }, filesInput(snapshot, "", path));
     } else if (path === undefined || path === "AGENTS.md") loadContext(ticket, snapshot);
     else {
       const link = linkedSkill(snapshot, path);
       if (link) {
         loadContext(ticket, snapshot);
-        loadSkill(ticket, link.identity, link.requested, "context.read", "delivered", path === `${link.mount}SKILL.md`, { "fi.skill.via_context.version_id": snapshot.identity.versionId });
+        loadSkill(ticket, link.identity, link.requested, "context.read", "delivered", path === `${link.mount}SKILL.md`, { "fi.skill.via_context.version_id": snapshot.identity.versionId }, filesInput(snapshot, link.mount, path));
       }
     }
   });

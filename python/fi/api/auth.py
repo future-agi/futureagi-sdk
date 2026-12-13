@@ -24,6 +24,8 @@ from fi.utils import _http_guard as _guard
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
+_redirect_origin = _guard.redirect_origin_or_unreadable
+
 T = TypeVar("T")
 U = TypeVar("U")
 

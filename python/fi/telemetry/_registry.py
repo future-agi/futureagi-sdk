@@ -13,6 +13,7 @@ class History:
     loads: set = field(default_factory=set)
     failures: set = field(default_factory=set)
     contexts: set = field(default_factory=set)
+    files_read: dict = field(default_factory=dict)
 
 
 @dataclass

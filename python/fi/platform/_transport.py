@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import math
 import os
 import random
 import time
 import uuid
 import warnings
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
@@ -163,11 +165,12 @@ def operation_options(options: RequestOptions | None, headers: Mapping[str, Any]
 
 def with_idempotency_key(options: RequestOptions | None, key: str | None) -> RequestOptions:
     """The call's options with an `Idempotency-Key` header: the key given, else one already in the
-    headers, else a new one. Set once per call, so every retry of it sends the same key."""
+    headers, else the options' own idempotency_key, else a new one. Set once per call, so every retry
+    of it sends the same key (and never a second key beside the options' own)."""
     headers = dict((options.headers if options else None) or {})
     given = next((value for name, value in headers.items() if name.lower() == "idempotency-key"), None)
     headers = {name: value for name, value in headers.items() if name.lower() != "idempotency-key"}
-    headers["Idempotency-Key"] = key or given or str(uuid.uuid4())
+    headers["Idempotency-Key"] = key or given or (options.idempotency_key if options else None) or str(uuid.uuid4())
     return replace(options or RequestOptions(), headers=headers)
 
 
@@ -223,17 +226,30 @@ def _merge_headers(*layers: Mapping[str, str] | None) -> dict[str, str]:
 
 def _origin(url: str) -> str:
     u = httpx.URL(url)
+    if not u.scheme or not u.host:
+        raise ValueError("URL has no scheme or host")
     return f"{u.scheme}://{u.host}:{u.port or (443 if u.scheme == 'https' else 80)}".lower()
+
+
+def _is_context_or_lease(config: Config, headers: Mapping[str, str]) -> bool:
+    return isinstance(config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers)
 
 
 def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tuple[str, str]:
     """(url, method) to follow a redirect with. Only a target on the client's own origin is
     followed: the credentials travel in custom headers (`X-Api-Key`, `X-Secret-Key`) that
     neither httpx nor browsers strip on a cross-origin redirect, so one is refused instead."""
-    target = str(response.request.url.join(response.headers["location"]))
-    if _origin(target) != _origin(base_url):
+    raw_location = response.headers.get("location") or ""
+    try:
+        target = str(response.request.url.join(raw_location))
+        target_origin = _origin(target)
+    except (httpx.InvalidURL, ValueError) as exc:
         raise APIConnectionError(
-            f"{response.status_code} redirect to {target} was not followed: it leaves {base_url} and the API keys would go with it"
+            f"{response.status_code} redirect to (unreadable) was not followed: it leaves {base_url} and the API keys would go with it"
+        ) from exc
+    if target_origin != _origin(base_url):
+        raise APIConnectionError(
+            f"{response.status_code} redirect to {target_origin} was not followed: it leaves {base_url} and the API keys would go with it"
         )
     if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
         method = "GET"  # the way browsers and httpx re-issue these
@@ -285,8 +301,11 @@ class Config:
     def headers(self, options: RequestOptions | None = None) -> dict[str, str]:
         self.validate_headers(self.default_headers)
         self.validate_headers(options.headers if options else None)
-        from fi import __version__
-        headers = {"User-Agent": f"futureagi-python/{__version__}"}
+        try:
+            sdk_version = version("futureagi")
+        except PackageNotFoundError:
+            sdk_version = "0.0.0"
+        headers = {"User-Agent": f"futureagi-python/{sdk_version}"}
         if isinstance(self.auth, ContextAuth):
             headers["Authorization"] = f"Context {self.auth.credential}"
         else:
@@ -437,7 +456,9 @@ def _backoff(attempt: int, response: httpx.Response | None) -> float:
     retry_after = response.headers.get("retry-after") if response is not None else None
     if retry_after:
         try:
-            return min(float(retry_after), 30.0)
+            parsed = float(retry_after)
+            if math.isfinite(parsed) and parsed >= 0:
+                return min(parsed, 30.0)
         except ValueError:
             pass
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
@@ -468,14 +489,20 @@ class SyncTransport:
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
+                    if _is_context_or_lease(self.config, headers):
+                        raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
+                    raise APIConnectionError(
+                        f"redirect to (unreadable) was not followed: it leaves {self.config.base_url} and the API keys would go with it"
+                    ) from exc
                 if _can_retry(op, None, attempt, retries):
                     time.sleep(_backoff(attempt, None))
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
+                raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
-                if isinstance(self.config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers):
-                    raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
@@ -534,14 +561,20 @@ class AsyncTransport:
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
+                    if _is_context_or_lease(self.config, headers):
+                        raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
+                    raise APIConnectionError(
+                        f"redirect to (unreadable) was not followed: it leaves {self.config.base_url} and the API keys would go with it"
+                    ) from exc
                 if _can_retry(op, None, attempt, retries):
                     await asyncio.sleep(_backoff(attempt, None))
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
+                raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
-                if isinstance(self.config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers):
-                    raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
