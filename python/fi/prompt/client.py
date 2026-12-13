@@ -2,11 +2,12 @@ import hashlib as _hashlib
 import re
 import time
 import threading
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
@@ -122,7 +123,8 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
 
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         if response.status_code == 404:
             raise TemplateNotFound(_template_name_param(response))
@@ -130,12 +132,16 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
             detail = None
             try:
                 detail = response.json()
-                error_code = detail.get("error_code") if isinstance(detail, dict) else None
             except Exception:
-                error_code = None
+                detail = None
 
-            if error_code == "TEMPLATE_ALREADY_EXIST":
-                raise TemplateAlreadyExists(detail.get("name", "<unknown>"))
+            # The server's error envelope puts the code at the top level ("code"), and keeps a dict "result"
+            # with "error_code" and "name" when the view gives one; older servers send "error_code" at the top.
+            if isinstance(detail, dict):
+                result = detail.get("result") if isinstance(detail.get("result"), dict) else {}
+                codes = (detail.get("code"), detail.get("error_code"), result.get("error_code"))
+                if "TEMPLATE_ALREADY_EXIST" in codes:
+                    raise TemplateAlreadyExists(detail.get("name") or result.get("name") or "<unknown>")
 
             # Handle specific "No version found for label" error from get-by-name
             if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
@@ -166,6 +172,13 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
 
 # "No version 'v2' found for this template" (and "... for template 'x'").
 _MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
+
+# The by-name route's answer when more than one template has the name ("... get() returned more than one
+# PromptTemplate -- it returned 2!").
+_DUPLICATE_NAMES = "returned more than one PromptTemplate"
+
+# The server's message when it refuses to create a template under a name it already has.
+_TEMPLATE_EXISTS_TEXT = "A template with this name already exists."
 
 
 def _template_name_param(response) -> str:
@@ -278,6 +291,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
 
         response = auth_client.request(
@@ -301,6 +315,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -314,9 +329,18 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if template and not template.id:
             try:
                 self.template = self._fetch_template_by_name(template.name)
-            except Exception as e:
+            except TemplateNotFound:
                 logger.warning(
                     "Template not found in the backend. Create a new template before running."
+                )
+                self.template = template
+            except Exception as exc:  # noqa: BLE001 - logged here; create() repeats the lookup and raises the error
+                # The constructor raises nothing for a lookup that failed (a refused plain-http request included).
+                # This is not read as "not found": create() looks the name up again and raises the error.
+                logger.warning(
+                    "Could not check whether template '%s' exists in the backend (%s).",
+                    template.name,
+                    type(exc).__name__,
                 )
                 self.template = template
         else:
@@ -373,6 +397,21 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if self.template.id:
             raise TemplateAlreadyExists(self.template.name)
 
+        if self.template.name:
+            # Only a definite "not found" lets the create go ahead. A name the server holds more than once is
+            # reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request,
+            # a transport failure, a server error) is raised as it is and nothing is created.
+            try:
+                self._fetch_template_by_name(self.template.name)
+            except TemplateNotFound:
+                pass
+            except SDKException as exc:
+                if type(exc) is SDKException and _DUPLICATE_NAMES in str(exc):
+                    raise TemplateAlreadyExists(self.template.name) from exc
+                raise
+            else:
+                raise TemplateAlreadyExists(self.template.name)
+
         method = HttpMethod.POST
         url = self._base_url + "/" + Routes.create_template.value
 
@@ -400,14 +439,24 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             "placeholders": placeholders,
         }
 
-        response = self.request(
-            config=RequestConfig(
-                method=method,
-                url=url,
-                json=json,
-            ),
-            response_handler=PromptResponseHandler,
-        )
+        try:
+            response = self.request(
+                config=RequestConfig(
+                    method=method,
+                    url=url,
+                    json=json,
+                ),
+                response_handler=PromptResponseHandler,
+            )
+        except TemplateAlreadyExists as exc:
+            if exc.template_name == "<unknown>":
+                raise TemplateAlreadyExists(self.template.name) from exc
+            raise
+        except SDKException as exc:
+            # A server that refuses a duplicate name with only the message text (no code) means the same thing.
+            if type(exc) is SDKException and str(exc) == _TEMPLATE_EXISTS_TEXT:
+                raise TemplateAlreadyExists(self.template.name) from exc
+            raise
 
         self.template.id = response["id"]
         self.template.name = response["name"]
@@ -516,17 +565,20 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
 
         try:
             tmpl: PromptTemplate = client.request(
                 config=RequestConfig(
                     method=HttpMethod.GET,
-                    url=client._base_url + "/" + Routes.prompt_label_get_by_name.value,
+                    url=client._base_url + "/" + Routes.get_template_by_name.value,
                     params={"name": name},
                 ),
                 response_handler=PromptResponseHandler,
             )
+            if not getattr(tmpl, "id", None):
+                raise SDKException(f"The server returned no id for template '{name}'; nothing was deleted.")
 
             client.request(
                 config=RequestConfig(
@@ -543,11 +595,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     # Keep existing methods but update them to work with PromptTemplate
     def _fetch_template_by_name(self, name: str) -> PromptTemplate:
-        """Fetch template configuration by exact name using dedicated endpoint"""
+        """Fetch a template by exact name alone (the server's default version, else its latest one).
+
+        The label route answers a name without a label or version with HTTP 400, so it is not used here.
+        """
         response = self.request(
             config=RequestConfig(
                 method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.prompt_label_get_by_name.value,
+                url=self._base_url + "/" + Routes.get_template_by_name.value,
                 params={"name": name},
             ),
             response_handler=PromptResponseHandler,
@@ -642,6 +697,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
         # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
         cache_key = f"{prompt_cache.make_key(name, version=version, label=label)}|scope:{_template_cache_scope(client)}"
@@ -894,9 +950,58 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         return True
 
+    @staticmethod
+    def _is_plain_text_block(part: Any) -> bool:
+        return (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            and set(part.keys()) <= {"type", "text"}
+        )
+
+    @classmethod
+    def _normalize_compiled_content(cls, content: Any, substitute) -> Any:
+        """Normalize content blocks and apply variable substitution without stringifying lists."""
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return substitute(content)
+        if isinstance(content, list):
+            if not content:
+                return ""
+            if all(cls._is_plain_text_block(part) for part in content):
+                return "".join(substitute(part["text"]) for part in content)
+            normalized_parts: list[Any] = []
+            for part in content:
+                if isinstance(part, dict):
+                    copied = dict(part)
+                    if isinstance(copied.get("text"), str):
+                        copied["text"] = substitute(copied["text"])
+                    normalized_parts.append(copied)
+                elif isinstance(part, str):
+                    normalized_parts.append(substitute(part))
+                else:
+                    normalized_parts.append(part)
+            return normalized_parts
+        return substitute(str(content))
+
+    @classmethod
+    def _is_empty_system_message(cls, role: Any, content: Any) -> bool:
+        if role != "system":
+            return False
+        if content is None:
+            return True
+        if isinstance(content, str):
+            return content.strip() == ""
+        if isinstance(content, list):
+            return len(content) == 0 or (
+                all(cls._is_plain_text_block(part) for part in content)
+                and all(part["text"].strip() == "" for part in content)
+            )
+        return False
+
     def compile(self, **kwargs) -> list[dict]:
-        """Return a fully-rendered list of chat messages. By Substituting variables and placeholders.
-        """
+        """Return a fully-rendered list of chat messages by substituting variables and placeholders."""
 
         if not self.template or not self.template.messages:
             raise ValueError("Template must be loaded before compilation.")
@@ -922,9 +1027,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     # Insert each provided chat message
                     for ph_msg in kwargs[ph_name]:
                         if isinstance(ph_msg, dict) and "role" in ph_msg and "content" in ph_msg:
+                            ph_role = ph_msg["role"]
+                            ph_content = self._normalize_compiled_content(
+                                ph_msg["content"], _substitute_vars
+                            )
+                            if self._is_empty_system_message(ph_role, ph_content):
+                                continue
                             compiled.append({
-                                "role": ph_msg["role"],
-                                "content": _substitute_vars(str(ph_msg["content"])),
+                                "role": ph_role,
+                                "content": ph_content,
                             })
                         else:
                             raise ValueError(
@@ -939,9 +1050,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 content = getattr(msg, "content", msg.get("content") if isinstance(msg, dict) else None)
                 if role is None:
                     raise ValueError("Message object missing 'role' attribute")
+                normalized = self._normalize_compiled_content(content, _substitute_vars)
+                if self._is_empty_system_message(role, normalized):
+                    continue
                 compiled.append({
                     "role": role,
-                    "content": _substitute_vars(str(content)),
+                    "content": normalized,
                 })
 
         return compiled
