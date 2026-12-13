@@ -73,8 +73,8 @@ describeIf(areEnvVarsSet)('Dataset Integration Tests', () => {
         const rows = [
             createRow({
                 cells: [
-                    createCell({ column_id: questionColId, row_id: 'row-1', value: 'What is FutureAGI?' }),
-                    createCell({ column_id: answerColId, row_id: 'row-1', value: 'An AI evaluation platform.' }),
+                    createCell({ column_id: questionColId, row_id: 'row-1', column_name: 'question', value: 'What is FutureAGI?' }),
+                    createCell({ column_id: answerColId, row_id: 'row-1', column_name: 'answer', value: 'An AI evaluation platform.' }),
                 ],
             }),
         ];
