@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import httpx
-import pytest
 from fi.platform import AsyncClient, Client
 
 BASE = "https://backend.test"
@@ -50,28 +50,30 @@ def test_simulation_environments_run_serializes_max_credits():
     assert "max_credits" not in captured[0][2]
 
 
-@pytest.mark.asyncio
-async def test_async_simulation_environments_run_serializes_max_credits():
-    captured: list[tuple[str, str, dict[str, object]]] = []
+def test_async_simulation_environments_run_serializes_max_credits():
+    async def _run() -> None:
+        captured: list[tuple[str, str, dict[str, object]]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8"))
-        captured.append((request.method, request.url.path, body))
-        return httpx.Response(200, json=_run_response(body.get("max_credits")))
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured.append((request.method, request.url.path, body))
+            return httpx.Response(200, json=_run_response(body.get("max_credits")))
 
-    client = AsyncClient(
-        api_key="k",
-        secret_key="s",
-        base_url=BASE,
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-        max_retries=0,
-    )
-    try:
-        started = await client.simulation.environments.run(ENV_ID, trials=1, max_credits=2)
-        assert started.test_execution_id == "te-1"
-        assert captured == [("POST", RUN_PATH, {"trials": 1, "max_credits": 2})]
-    finally:
-        await client.aclose()
+        client = AsyncClient(
+            api_key="k",
+            secret_key="s",
+            base_url=BASE,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            max_retries=0,
+        )
+        try:
+            started = await client.simulation.environments.run(ENV_ID, trials=1, max_credits=2)
+            assert started.test_execution_id == "te-1"
+            assert captured == [("POST", RUN_PATH, {"trials": 1, "max_credits": 2})]
+        finally:
+            await client.aclose()
+
+    asyncio.run(_run())
 
 
 def test_simulation_environments_run_plan_returns_cost_estimate():
