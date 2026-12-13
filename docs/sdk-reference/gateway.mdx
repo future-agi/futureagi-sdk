@@ -269,6 +269,7 @@ for await (const item of client.gateway.requestLogs.list()) {
 ```python Python
 client.gateway.request_logs.list(
     *,
+    status_code: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     user_id: str | None | NotGiven = NOT_GIVEN,
     session_id: str | None | NotGiven = NOT_GIVEN,
@@ -276,7 +277,6 @@ client.gateway.request_logs.list(
     request_id: str | None | NotGiven = NOT_GIVEN,
     model: str | None | NotGiven = NOT_GIVEN,
     provider: str | None | NotGiven = NOT_GIVEN,
-    status_code: str | None | NotGiven = NOT_GIVEN,
     min_status_code: int | None | NotGiven = NOT_GIVEN,
     max_status_code: int | None | NotGiven = NOT_GIVEN,
     is_error: bool | None | NotGiven = NOT_GIVEN,
@@ -304,6 +304,8 @@ client.gateway.request_logs.list(
 client.gateway.requestLogs.list(params: GatewayRequestLogsListParams = {}, options?: RequestOptions): Pager<models.AgentccRequestLog>
 
 export interface GatewayRequestLogsListParams {
+  /** Comma-separated HTTP status codes from 100 to 599. */
+  status_code?: string | null;
   limit?: number | null;
   user_id?: string | null;
   session_id?: string | null;
@@ -314,8 +316,6 @@ export interface GatewayRequestLogsListParams {
   model?: string | null;
   /** Comma-separated provider names. */
   provider?: string | null;
-  /** Comma-separated HTTP status codes. */
-  status_code?: string | null;
   min_status_code?: number | null;
   max_status_code?: number | null;
   is_error?: boolean | null;
@@ -341,6 +341,9 @@ export interface GatewayRequestLogsListParams {
 
 #### Parameters
 
+<ParamField query="status_code" type="string" optional>
+  Comma-separated HTTP status codes from 100 to 599.
+</ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="user_id" type="string" optional />
 <ParamField query="session_id" type="string" optional />
@@ -353,9 +356,6 @@ export interface GatewayRequestLogsListParams {
 </ParamField>
 <ParamField query="provider" type="string" optional>
   Comma-separated provider names.
-</ParamField>
-<ParamField query="status_code" type="string" optional>
-  Comma-separated HTTP status codes.
 </ParamField>
 <ParamField query="min_status_code" type="integer" optional />
 <ParamField query="max_status_code" type="integer" optional />

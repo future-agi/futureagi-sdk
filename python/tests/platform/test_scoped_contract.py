@@ -92,8 +92,8 @@ def test_a_skills_only_sync_keeps_every_pinned_scope_as_the_paired_slice_has_it(
     result = compose(("skills",))
     assert (result["paths"], result["definitions"]) == (SPEC["paths"], SPEC["definitions"])
     sources, committed = result["x-contract-sources"], SPEC["x-contract-sources"]
-    assert {name: sources[name] for name in ("sql", "epoch", "other")} == {
-        name: committed[name] for name in ("sql", "epoch", "other")}
+    assert {name: sources[name] for name in ("sql", "epoch", "rl", "other")} == {
+        name: committed[name] for name in ("sql", "epoch", "rl", "other")}
     assert sources["skills"]["backend_commit"] == "0" * 40
     assert sources["skills"]["tools"] == committed["skills"]["tools"]
 
@@ -199,7 +199,7 @@ def test_scoped_groups_come_from_one_commit_and_the_rest_from_the_baseline(scope
     result = compose()
     assert (result["paths"], result["definitions"]) == (SPEC["paths"], SPEC["definitions"])
     sources = result["x-contract-sources"]
-    assert set(sources) == {"sql", "epoch", "skills", "other"}
+    assert set(sources) == {"sql", "epoch", "skills", "rl", "other"}
     assert sources["sql"]["tools"] == sorted(SQL_PROJECTIONS) and sources["epoch"]["tools"] == sorted(EPOCH_TOOLS)
     assert {k: v for k, v in sources["sql"].items() if k != "tools"} == {k: v for k, v in sources["epoch"].items() if k != "tools"}
     assert len(sources["skills"]["tools"]) == 13
@@ -429,3 +429,43 @@ def test_scoped_sync_cannot_restore_removed_product_route_from_baseline(scoped_s
     del state["source"]["paths"][route]
     with pytest.raises(ValueError, match="selected operation missing on product"):
         compose()
+
+
+def test_create_rl_run_accepts_mcp_idempotency_header_and_required_fields(paired_sync):
+    compose, state = paired_sync
+    tool = state["tools"]["create_rl_run"]
+    tool["request"]["parameters"]["headers"] = {"idempotency_key": "Idempotency-Key"}
+    tool["inputSchema"]["properties"]["idempotency_key"] = {
+        "type": "string", "minLength": 1, "maxLength": 255,
+        "description": "Any unique value; reuse it to repeat this call safely.",
+    }
+    tool["inputSchema"]["required"].append("idempotency_key")
+    result = compose(("rl",))
+    assert "create_rl_run" in result["x-contract-sources"]["rl"]["tools"]
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("bad_header", "placement"),
+    ("extra_loc", "placement"),
+    ("missing_idempotency_required", "required"),
+    ("missing_mcp_required", "required"),
+    ("bad_idempotency_schema", r"input schema mismatch: simulation\.rl\.runs\.create\.idempotency_key"),
+])
+def test_create_rl_run_rejects_mcp_idempotency_header_or_required_drift(paired_sync, mutation, message):
+    compose, state = paired_sync
+    tool = state["tools"]["create_rl_run"]
+    tool["request"]["parameters"]["headers"] = {"idempotency_key": "Idempotency-Key"}
+    tool["inputSchema"]["properties"]["idempotency_key"] = {"type": "string", "minLength": 1, "maxLength": 255}
+    tool["inputSchema"]["required"].append("idempotency_key")
+    if mutation == "bad_header":
+        tool["request"]["parameters"]["headers"] = {"idempotency_key": "X-Other"}
+    elif mutation == "extra_loc":
+        tool["request"]["parameters"]["cookies"] = []
+    elif mutation == "missing_idempotency_required":
+        tool["inputSchema"]["required"].remove("idempotency_key")
+    elif mutation == "missing_mcp_required":
+        tool["inputSchema"]["required"].remove("env_name")
+    else:
+        tool["inputSchema"]["properties"]["idempotency_key"]["maxLength"] = 64
+    with pytest.raises(ValueError, match=message):
+        compose(("rl",))
