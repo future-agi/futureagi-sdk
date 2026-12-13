@@ -6,6 +6,7 @@ import asyncio
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import fi.platform as fp
 import httpx
@@ -14,6 +15,40 @@ from fi.platform import _transport
 from fi.utils.errors import SDKException
 
 BASE = "http://backend.test"
+
+
+@pytest.mark.parametrize("installed_version", ["1.2.3", None])
+def test_transport_with_foreign_fi_package(installed_version):
+    code = """
+import sys
+import types
+from importlib.metadata import PackageNotFoundError
+from unittest.mock import patch
+
+# Another distribution owns fi/__init__.py and does not define __version__.
+fi = types.ModuleType("fi")
+fi.__path__ = [sys.argv[1]]
+sys.modules["fi"] = fi
+assert not hasattr(fi, "__version__")
+installed_version = sys.argv[2]
+with patch("importlib.metadata.version") as version:
+    if installed_version:
+        version.return_value = installed_version
+    else:
+        version.side_effect = PackageNotFoundError("futureagi")
+    import fi.platform._transport
+    from fi.platform import Client
+    with Client(api_key="k", secret_key="s", base_url="http://backend.test") as client:
+        config = fi.platform._transport.Config("k", "s", "http://backend.test", 30, 0)
+        assert config.headers()["User-Agent"] == "futureagi-python/" + (installed_version or "0.0.0")
+    assert version.call_args_list
+    assert all(call.args == ("futureagi",) for call in version.call_args_list)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(Path(__file__).resolve().parents[2] / "fi"), installed_version or ""],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +90,109 @@ def test_429_is_retried_for_any_method():
         return httpx.Response(429, headers={"retry-after": "0"}) if len(calls) == 1 else _dataset_response()
 
     assert _client(handler, max_retries=1).datasets.create(new_dataset_name="x").dataset_id == "d1"
+    assert len(calls) == 2
+
+
+_PARTIAL_BATCH_BODY = {
+    "status": False,
+    "error": "Evaluation rate limit reached",
+    "completed_results": [{"eval_id": "eval-0", "value": "Pass"}],
+    "failed_index": 1,
+}
+_BATCH_REQUEST = {"inputs": {"input": ["a", "b"], "output": ["A", "B"]}, "is_async": False}
+
+
+def test_429_with_completed_batch_items_is_not_resent():
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=_PARTIAL_BATCH_BODY) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    with pytest.raises(fp.RateLimitError) as exc:
+        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+    assert len(calls) == 1
+    assert exc.value.body == _PARTIAL_BATCH_BODY
+    assert exc.value.body["completed_results"][0]["eval_id"] == "eval-0"
+    assert exc.value.body["failed_index"] == 1
+
+
+def test_async_429_with_completed_batch_items_is_not_resent():
+    calls: list[int] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=_PARTIAL_BATCH_BODY) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    async def scenario() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
+            with pytest.raises(fp.RateLimitError) as exc:
+                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+        assert exc.value.body == _PARTIAL_BATCH_BODY
+
+    asyncio.run(scenario())
+    assert len(calls) == 1
+
+
+_NO_INDEX_BODIES = [
+    {"status": False, "completed_results": [{"eval_id": "eval-0"}]},
+    {"status": False, "completed_results": [{"eval_id": "eval-0"}], "failed_index": None},
+]
+
+
+@pytest.mark.parametrize("body", _NO_INDEX_BODIES)
+def test_429_with_completed_items_and_no_failed_index_is_not_resent(body):
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=body) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    with pytest.raises(fp.RateLimitError) as exc:
+        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+    assert len(calls) == 1
+    assert exc.value.body == body
+
+
+def test_async_429_with_completed_items_and_no_failed_index_is_not_resent():
+    calls: list[int] = []
+    body = _NO_INDEX_BODIES[0]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=body) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
+
+    async def scenario() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
+            with pytest.raises(fp.RateLimitError) as exc:
+                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+        assert exc.value.body == body
+
+    asyncio.run(scenario())
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"completed_results": [], "failed_index": 0},
+        {"completed_results": []},
+        {"completed_results": "eval-0", "failed_index": 1},
+        {"result": {"completed_results": [{"eval_id": "eval-0"}], "failed_index": 1}},
+        [1],
+    ],
+)
+def test_429_without_completed_batch_items_is_still_retried(body):
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(429, json=body, headers={"retry-after": "0"}) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {"ok": 1}})
+
+    assert _client(handler, max_retries=1).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST) == {"ok": 1}
     assert len(calls) == 2
 
 

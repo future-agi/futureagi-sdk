@@ -1,0 +1,22 @@
+---
+title: "Other response models"
+description: "The 7 response models returned by the other resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+---
+
+The models returned by `client.integrations`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
+
+## Models
+
+<div class="sdk-ref-table">
+
+| Model | Fields |
+|---|---|
+| <span id="integrationconnectionlist">`IntegrationConnectionList`</span> | `id: string`, `platform: string`, `display_name: string`, `host_url: string`, `status: string`, `status_message: string`, `external_project_name: string`, `last_synced_at: string`, `total_traces_synced: integer`, `total_spans_synced: integer`, `total_scores_synced: integer`, `backfill_completed: boolean`, `backfill_progress: any`, `sync_interval_seconds: integer`, `created_at: string` |
+| <span id="integrationconnectionlistresult">`IntegrationConnectionListResult`</span> | `metadata:` [`PaginationMetadata`](#paginationmetadata), `connections:` [`IntegrationConnectionList`](#integrationconnectionlist)[] |
+| <span id="paginationmetadata">`PaginationMetadata`</span> | `total_count: integer`, `current_page: integer`, `page_size: integer`, `total_pages: integer`, `next_page: integer` |
+| <span id="sourcebranch">`SourceBranch`</span> | `name: string`, `is_default: boolean` |
+| <span id="sourcebranchesresult">`SourceBranchesResult`</span> | `branches:` [`SourceBranch`](#sourcebranch)[] |
+| <span id="sourcerepositoriesresult">`SourceRepositoriesResult`</span> | `repositories:` [`SourceRepository`](#sourcerepository)[], `next_page: integer` |
+| <span id="sourcerepository">`SourceRepository`</span> | `id: integer`, `full_name: string`, `default_branch: string`, `private: boolean` |
+
+</div>
