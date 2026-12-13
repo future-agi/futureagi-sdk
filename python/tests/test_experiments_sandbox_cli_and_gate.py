@@ -270,3 +270,23 @@ def test_readme_and_contributing_markdown_links_are_valid():
                 continue
             resolved = (path.parent / target).resolve()
             assert resolved.exists(), f"Broken relative link {target!r} in {path}"
+
+
+def test_npm_and_pypi_package_metadata_are_complete():
+    import json
+
+    ts_pkg = json.loads((REPO_ROOT / "typescript" / "futureagi" / "package.json").read_text(encoding="utf-8"))
+    assert "README.md" in ts_pkg["files"]
+    assert (REPO_ROOT / "typescript" / "futureagi" / "README.md").is_file()
+    assert ts_pkg.get("homepage")
+    assert ts_pkg.get("repository")
+    assert len(ts_pkg.get("keywords", [])) >= 10
+    assert "futureagi" in ts_pkg["keywords"]
+
+    py_toml = (REPO_ROOT / "python" / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'readme = "README.md"' in py_toml
+    assert (REPO_ROOT / "python" / "README.md").is_file()
+    assert 'homepage = "https://www.futureagi.com"' in py_toml
+    assert 'repository = "https://github.com/future-agi/futureagi-sdk"' in py_toml
+    assert 'keywords = [' in py_toml
+    assert '"futureagi"' in py_toml

@@ -61,6 +61,7 @@
   },
   "files": [
     "dist",
+    "README.md",
     "LICENSE",
     "NOTICE"
   ],
@@ -92,7 +93,17 @@
     "model-evaluation",
     "accuracy",
     "esm",
-    "esnext"
+    "esnext",
+    "futureagi",
+    "llm",
+    "observability",
+    "tracing",
+    "sandbox",
+    "experiments",
+    "datasets",
+    "prompts",
+    "agents",
+    "sdk"
   ],
   "author": "Future AGI <no-reply@futureagi.com>",
   "repository": {
