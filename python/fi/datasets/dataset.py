@@ -918,7 +918,10 @@ class Dataset(APIKeyAuth):
             )
             file_path = temp_path
         elif not file_path:
-            file_path = f"{name}.csv"
+            safe_name = os.path.basename(str(name or "").strip())
+            if not safe_name or safe_name in (".", "..") or safe_name != str(name or "").strip():
+                raise DatasetError(f"Unsafe dataset name for default output filename: {name!r}")
+            file_path = f"{safe_name}.csv"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
@@ -955,6 +958,7 @@ class Dataset(APIKeyAuth):
             raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
+        max_pages = 10_000
         # Only the extension of the caller's path is used, never its directory.
         staged = get_tempfile_path(DATASET_TEMP_FILE_PREFIX, extension)
         columns: Optional[List[str]] = None
@@ -962,7 +966,7 @@ class Dataset(APIKeyAuth):
         frames: List[pd.DataFrame] = []
         try:
             with tqdm(desc="Downloading dataset") as pbar:
-                while True:
+                while params["current_page_index"] < max_pages:
                     pbar.set_postfix({"page": params["current_page_index"] + 1})
                     dataset_table = self.request_with_retry(
                         config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
@@ -989,13 +993,15 @@ class Dataset(APIKeyAuth):
                     else:
                         frames.append(page)
                     params["current_page_index"] += 1
-                    total_pages = (
-                        dataset_table.metadata.get("total_pages")
-                        or dataset_table.metadata.get("totalPages")
-                    )
-                    if (
-                        total_pages == params["current_page_index"]
-                    ):
+                    metadata = dataset_table.metadata if isinstance(dataset_table.metadata, dict) else {}
+                    raw_total = metadata.get("total_pages")
+                    if raw_total is None:
+                        raw_total = metadata.get("totalPages")
+                    try:
+                        total_pages = int(raw_total) if raw_total is not None else 0
+                    except (ValueError, TypeError):
+                        total_pages = 0
+                    if total_pages <= params["current_page_index"] or not dataset_table.rows:
                         pbar.update(1)
                         break
             if extension == ".json":
