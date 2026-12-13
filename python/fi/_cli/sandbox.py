@@ -1,4 +1,4 @@
-"""`futureagi sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list (OME-99)."""
+"""`futureagi sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list."""
 
 from __future__ import annotations
 
