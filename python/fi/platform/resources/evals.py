@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import time
 from collections import Counter
@@ -25,16 +26,15 @@ from typing import (
     Tuple,
     Union,
 )
+from urllib.parse import quote
 
 from .._errors import APIError
 from .._transport import NOT_GIVEN, NotGiven, RequestOptions
 from .base import (
-    AsyncDatasetsEvalsResource,
     AsyncDatasetsResource,
     AsyncEvalsResource,
     AsyncProjectsResource,
     AsyncTracesResource,
-    DatasetsEvalsResource,
     DatasetsResource,
     EvalsResource,
     ProjectsResource,
@@ -166,7 +166,7 @@ def _trace_uuid(trace_id: Any) -> str:
 def _check_timing(timeout_s: Optional[float], poll_interval_s: Optional[float]) -> None:
     for name, value in (("timeout_s", timeout_s), ("poll_interval_s", poll_interval_s)):
         if value is not None:
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ScoreTracesError(f"{name} must be a positive number of seconds")
 
 
@@ -671,167 +671,96 @@ def _normalize_eval_templates(eval_templates: Union[str, Sequence[str]]) -> List
     return cleaned
 
 
-def _stats_still_running(stats_payload: Any, eval_names: Sequence[str], user_eval_ids: Sequence[str]) -> bool:
-    d = _as_dict(stats_payload)
-    if not d:
-        return False
-    status = str(d.get("status") or "").lower()
-    if status in ("pending", "running", "in_progress", "queued"):
-        return True
-    for key in ("pending", "running", "in_progress", "in_progress_count", "pending_count"):
-        val = d.get(key)
-        if isinstance(val, int) and val > 0:
-            return True
-    entries = d.get("evals") or d.get("stats") or d.get("columns")
-    if isinstance(entries, list):
-        wanted_ids = set(user_eval_ids)
-        wanted_names = set(eval_names)
-        for item in entries:
-            idict = _as_dict(item)
-            if not idict:
-                continue
-            eid = str(idict.get("id") or idict.get("user_eval_id") or "")
-            ename = str(idict.get("name") or idict.get("eval_name") or "")
-            if (wanted_ids and eid in wanted_ids) or (wanted_names and ename in wanted_names) or (not eid and not ename):
-                st = str(idict.get("status") or "").lower()
-                if st in ("pending", "running", "in_progress", "queued"):
-                    return True
-                for k in ("pending", "running", "in_progress", "remaining"):
-                    v = idict.get(k)
-                    if isinstance(v, int) and v > 0:
-                        return True
-    return False
+def _pass_threshold(value):
+    if isinstance(value, bool):
+        raise EvalRunError("pass_threshold must be a number between 0 and 1")
+    try:
+        threshold = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise EvalRunError("Invalid evaluation pass threshold") from exc
+    if not 0 <= threshold <= 1:
+        raise EvalRunError("pass_threshold must be between 0 and 1")
+    return threshold
 
 
-def _extract_cell_score(
-    cell: Any,
-    pass_threshold: Optional[float],
-) -> Tuple[Optional[float], Any, Optional[bool], Optional[str]]:
-    if cell is None:
-        return None, None, None, None
-    if isinstance(cell, Mapping):
-        status_str = str(cell.get("status") or "").lower()
-        if status_str in ("pending", "running", "in_progress"):
-            return None, None, None, None
-        if cell.get("error") is True or status_str in ("errored", "error", "failed"):
-            err = str(cell.get("explanation") or cell.get("error_message") or cell.get("reason") or "evaluation errored")
-            return None, None, False, err
-        raw_score = cell.get("score")
-        score = float(raw_score) if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool) else None
-        result = cell.get("result") if "result" in cell else cell.get("value")
-        passed = _verdict(result)
-        if passed is None and isinstance(cell.get("passed"), bool):
-            passed = cell["passed"]
-        if passed is None and score is not None and pass_threshold is not None:
-            passed = score >= pass_threshold
-        return score, result, passed, None
-    if isinstance(cell, bool):
-        return (1.0 if cell else 0.0), cell, cell, None
-    if isinstance(cell, (int, float)):
-        score = float(cell)
-        passed = (score >= pass_threshold) if pass_threshold is not None else None
-        return score, cell, passed, None
-    v = _verdict(cell)
-    return (1.0 if v is True else (0.0 if v is False else None)), cell, v, None
+def _threshold(evals, metric, template, override, options):
+    # The top-level run_config has synthetic defaults. Only config records
+    # whether the user actually set a threshold on this attachment.
+    config = metric.get("config") or {}
+    for value in (override, (config.get("run_config") or {}).get("pass_threshold"),
+                  config.get("pass_threshold")):
+        if value is not None:
+            return _pass_threshold(value)
+
+    pin = metric.get("pinned_version_id")
+    if pin or template.has_unsaved_changes or (template.version_count or 0) > 1:
+        # The template detail is a working copy. The runner uses an immutable
+        # pin or the default version (newest when no version is flagged).
+        tid = metric["template_id"]
+        result = yield evals._t.raw(
+            "GET", f"/model-hub/eval-templates/{quote(tid, safe='')}/versions/", options=options,
+        )
+        if not isinstance(result, dict) or result.get("template_id") != tid or not isinstance(result.get("versions"), list):
+            raise EvalRunError(f"Invalid versions for eval template {tid}")
+        versions = [
+            v for v in result["versions"]
+            if isinstance(v, Mapping) and not v.get("deleted", False)
+        ]
+        version = next((v for v in versions if pin and str(v.get("id")) == str(pin)), None)
+        if version is None:
+            version = next((v for v in versions if v.get("is_default")), None)
+        if version is None:
+            version = max(versions, key=lambda v: int(v.get("version_number") or 0), default=None)
+        if version is None and pin:
+            raise EvalRunError(f"Cannot resolve pinned version for eval template {tid}")
+        if version is not None and version.get("pass_threshold") is not None:
+            return _pass_threshold(version["pass_threshold"])
+    return _pass_threshold(template.pass_threshold if template.pass_threshold is not None else 0.5)
 
 
-def _extract_user_eval_items(raw: Any) -> List[Dict[str, Any]]:
-    if isinstance(raw, list):
-        return [dict(item) for item in raw if isinstance(item, Mapping)]
-    d = _as_dict(raw)
-    for key in ("evals", "items", "results", "data"):
-        val = d.get(key)
-        if isinstance(val, list):
-            return [dict(item) for item in val if isinstance(item, Mapping)]
-    return []
+def _auto_mapping(columns, template):
+    config = template.config or {}
+    optional = config.get("optional_keys") or config.get("optionalKeys") or []
+    mapping = {}
+    for key in template.required_keys or config.get("requiredKeys") or []:
+        ids = [c.id for c in columns if c and c.name == key and c.id]
+        if not ids and key in optional:
+            continue
+        if len(ids) != 1:
+            raise EvalRunError(f"Expected one column named {key!r}; supply config.mapping with column IDs")
+        mapping[key] = ids[0]
+    return mapping
 
 
-def _table_page_rows(page: Mapping[str, Any]) -> List[Any]:
-    for key in ("table", "rows", "data", "items"):
-        val = page.get(key)
-        if isinstance(val, list):
-            return val
-    return []
+def _extract_cell_score(cell, threshold):
+    if not isinstance(cell, dict) or cell.get("status") not in (None, "pass"):
+        return None, None, False, "Missing or errored evaluation cell"
+    result = cell.get("cell_value")
+    value = result.get("score") if isinstance(result, dict) else result
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if value in ("passed", "pass", "true", "yes"):
+            return 1.0, result, True, None
+        if value in ("failed", "fail", "false", "no"):
+            return 0.0, result, False, None
+        # Choice results in the table's text field can be JSON or Python repr.
+        choice = re.fullmatch(r"""\{\s*['"]score['"]\s*:\s*([^,]+),\s*['"]choices?['"]\s*:.*\}""", value)
+        if choice:
+            value = choice[1]
+        if not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?", value):
+            return None, result, False, "Unscorable evaluation result"
+    if isinstance(value, bool):
+        return float(value), result, value, None
+    try:
+        score = float(value)
+    except (TypeError, ValueError, OverflowError):
+        score = math.nan
+    if not 0 <= score <= 1:
+        return None, result, False, "Unscorable evaluation result"
+    return score, result, score >= threshold, None
 
 
-def _table_next_page_index(page: Mapping[str, Any], current_page: int, page_row_count: int) -> Optional[int]:
-    if page_row_count <= 0:
-        return None
-    meta = _as_dict(page.get("metadata"))
-    has_more = meta.get("has_more")
-    if isinstance(has_more, bool):
-        if not has_more:
-            return None
-        nxt = meta.get("next_page_index")
-        if isinstance(nxt, int) and nxt > current_page:
-            return nxt
-        return current_page + 1
-    total_pages = meta.get("total_pages")
-    if total_pages is None:
-        total_pages = page.get("total_pages")
-    if isinstance(total_pages, int) and current_page + 1 < total_pages:
-        return current_page + 1
-    return None
-
-
-def _fetch_all_dataset_table_sync(
-    datasets: DatasetsResource,
-    dataset_id: str,
-    options: Optional[RequestOptions],
-) -> Dict[str, Any]:
-    merged_rows: List[Any] = []
-    column_config: Any = None
-    page_index = 0
-    for _ in range(10_000):
-        page = _as_dict(datasets.get(dataset_id, extra_query={"current_page_index": page_index, "page_size": 100}, options=options))
-        if column_config is None:
-            column_config = page.get("column_config") or page.get("columns") or []
-        page_rows = _table_page_rows(page)
-        merged_rows.extend(page_rows)
-        next_idx = _table_next_page_index(page, page_index, len(page_rows))
-        if next_idx is None:
-            break
-        page_index = next_idx
-    return {"column_config": column_config or [], "table": merged_rows}
-
-
-async def _fetch_all_dataset_table_async(
-    datasets: AsyncDatasetsResource,
-    dataset_id: str,
-    options: Optional[RequestOptions],
-) -> Dict[str, Any]:
-    merged_rows: List[Any] = []
-    column_config: Any = None
-    page_index = 0
-    for _ in range(10_000):
-        page = _as_dict(await datasets.get(dataset_id, extra_query={"current_page_index": page_index, "page_size": 100}, options=options))
-        if column_config is None:
-            column_config = page.get("column_config") or page.get("columns") or []
-        page_rows = _table_page_rows(page)
-        merged_rows.extend(page_rows)
-        next_idx = _table_next_page_index(page, page_index, len(page_rows))
-        if next_idx is None:
-            break
-        page_index = next_idx
-    return {"column_config": column_config or [], "table": merged_rows}
-
-
-def _parse_dataset_eval_rows(
-    table_payload: Any,
-    eval_names: Sequence[str],
-    pass_threshold: Optional[float],
-) -> Tuple[List[EvalRowScore], EvalRunSummary]:
-    d = _as_dict(table_payload)
-    raw_columns = d.get("column_config") or d.get("columns") or []
-    col_id_to_name: Dict[str, str] = {}
-    for col in raw_columns:
-        cd = _as_dict(col)
-        cid = cd.get("id") or cd.get("column_id")
-        cname = cd.get("name") or cd.get("column_name")
-        if _non_empty(cid) and _non_empty(cname):
-            col_id_to_name[str(cid)] = str(cname)
-
-    raw_rows = d.get("table") if isinstance(d.get("table"), list) else (d.get("rows") or d.get("data") or [])
+def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
     rows_out: List[EvalRowScore] = []
     per_eval_counts: Dict[str, Dict[str, Any]] = {
         name: {"passed": 0, "failed": 0, "pending": 0, "scores": []} for name in eval_names
@@ -841,31 +770,13 @@ def _parse_dataset_eval_rows(
     pending_rows = 0
 
     for idx, raw_row in enumerate(raw_rows):
-        rd = _as_dict(raw_row)
-        row_id = str(rd.get("id") or rd.get("row_id") or idx)
-        # Support either {cells: [{column_id/column_name, value/result/score}]} or direct {col_name: val}
-        cell_map: Dict[str, Any] = {}
-        cells = rd.get("cells")
-        if isinstance(cells, list):
-            for c in cells:
-                cd = _as_dict(c)
-                cname = cd.get("column_name") or cd.get("name") or col_id_to_name.get(str(cd.get("column_id") or ""))
-                if _non_empty(cname):
-                    cell_map[str(cname)] = cd["value"] if "value" in cd else cd
-        elif isinstance(cells, Mapping):
-            for k, v in cells.items():
-                cname = col_id_to_name.get(str(k), str(k))
-                cell_map[cname] = v
-        for k, v in rd.items():
-            if k not in ("id", "row_id", "cells", "order") and k not in cell_map:
-                cell_map[k] = v
-
+        row_id = raw_row["row_id"]
         scores: Dict[str, Optional[float]] = {}
         results: Dict[str, Any] = {}
         passed: Dict[str, Optional[bool]] = {}
         errors: Dict[str, Optional[str]] = {}
         for name in eval_names:
-            sc, res, ok, err = _extract_cell_score(cell_map.get(name), pass_threshold)
+            sc, res, ok, err = _extract_cell_score(raw_row.get(columns[name]), thresholds[name])
             scores[name] = sc
             results[name] = res
             passed[name] = ok
@@ -921,6 +832,101 @@ def _parse_dataset_eval_rows(
         per_eval=per_eval_summary,
     )
     return rows_out, summary
+
+
+def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config, model,
+                 wait, timeout_s, poll_interval_s, pass_threshold, options):
+    """Share all attachment, polling and paging decisions between sync and async clients."""
+    def attached():
+        return datasets.evals.list(dataset_id, eval_type="user", options=options)
+
+    existing = (yield attached()).evals
+    if existing is None:
+        raise EvalRunError("Missing attached evaluations")
+    selected, additions, details = {}, {}, {}
+    columns = None
+    for name in names:
+        matches = [m for m in existing if m and m.get("name") == name]
+        if len(matches) > 1:
+            raise EvalRunError(f"Ambiguous attached evaluation: {name}")
+        metric = matches[0] if matches else None
+        tid = metric["template_id"] if metric else (yield evals._scoring_template(name, options))
+        details[name] = yield evals.templates.get(tid, options=options)
+        if metric:
+            selected[name] = metric["id"]
+        else:
+            settings = dict(config or {})
+            if "mapping" not in settings:
+                if columns is None:
+                    columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+                settings["mapping"] = _auto_mapping(columns, details[name])
+            additions[name] = tid, settings
+
+    # add_user_eval returns a message, not the ID accepted by start_evals_process.
+    for name, (tid, settings) in additions.items():
+        yield datasets.evals.add(dataset_id, name=name, template_id=tid, config=settings,
+                                 model=model if model is not None else NOT_GIVEN, run=False, options=options)
+    if additions:
+        metrics = (yield attached()).evals or []
+        for name, (tid, _) in additions.items():
+            ids = [m["id"] for m in metrics if m and m.get("name") == name and m.get("template_id") == tid]
+            if len(ids) != 1:
+                raise EvalRunError(f"Cannot identify newly attached evaluation: {name}")
+            selected[name] = ids[0]
+
+    ids = [selected[name] for name in names]
+    yield datasets.evals.run(dataset_id, user_eval_ids=ids, options=options)
+    deadline = time.monotonic() + timeout_s
+    status = "pending"
+    rows = []
+    thresholds = {}
+    score_columns = {}
+    while wait:
+        metrics = {m["id"]: m for m in (yield attached()).evals or [] if m}
+        states = [metrics.get(eid, {}).get("status") for eid in ids]
+        if any(state not in ("NotStarted", "Queued", "Running", "Processing", "Completed") for state in states):
+            status = "failed"
+            break
+        if all(state == "Completed" for state in states):
+            status = "completed"
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        yield sleep(min(remaining, poll_interval_s))
+
+    # Never expose stale cells from a previous invocation on failure or timeout.
+    if status == "completed":
+        for name in names:
+            metric = metrics[selected[name]]
+            if metric.get("template_id") != details[name].id or not metric.get("column_id"):
+                raise EvalRunError(f"Missing or changed score column for {name}")
+            thresholds[name] = yield from _threshold(evals, metric, details[name], pass_threshold, options)
+            score_columns[name] = metric["column_id"]
+        cursor = None
+        index = 0
+        seen = set()
+        while True:
+            page = yield datasets.get(dataset_id, exact_snapshot=True, current_page_index=index,
+                                      page_size=100, cursor=cursor or NOT_GIVEN, options=options)
+            meta = page.metadata
+            if not meta or meta.error_messages or not meta.is_exact or not page.table:
+                raise EvalRunError("Dataset is empty or scored snapshot is incomplete")
+            for row in page.table:
+                if not row or not row.row_id or row.row_id in seen:
+                    raise EvalRunError("Missing or repeated dataset row ID")
+                seen.add(row.row_id)
+                rows.append(row.model_dump())
+            if not meta.has_more:
+                if len(rows) != meta.total_rows:
+                    raise EvalRunError("Incomplete dataset row count")
+                break
+            if not meta.next_cursor or meta.next_cursor == cursor or meta.next_page_index != index + 1:
+                raise EvalRunError("Missing or repeated dataset cursor")
+            cursor, index = meta.next_cursor, index + 1
+
+    scored, summary = _parse_dataset_eval_rows(rows, names, score_columns, thresholds)
+    return EvalRunResult(dataset_id, dataset_name, names, ids, status, scored, summary)
 
 
 class Evals(EvalsResource):
@@ -1136,78 +1142,18 @@ class Evals(EvalsResource):
         templates = _normalize_eval_templates(eval_templates)
         _check_timing(timeout_s, poll_interval_s)
 
+        if pass_threshold is not None:
+            _pass_threshold(pass_threshold)
         datasets = DatasetsResource(self._t)
-        ds_evals = DatasetsEvalsResource(self._t)
         dataset_id, dataset_name = self._resolve_dataset(datasets, dataset, options)
-
-        existing_items = _extract_user_eval_items(ds_evals.list(dataset_id, extra_query={"eval_type": "user"}, options=options))
-        existing_by_name = {
-            str(e.get("name")): str(e.get("id"))
-            for e in existing_items
-            if _non_empty(e.get("name")) and _non_empty(e.get("id"))
-        }
-
-        user_eval_ids: List[str] = []
-        for tname in templates:
-            if tname in existing_by_name:
-                user_eval_ids.append(existing_by_name[tname])
-                continue
-            template_id = self._scoring_template(tname, options)
-            added = ds_evals.add(
-                dataset_id,
-                name=tname,
-                template_id=template_id,
-                config=dict(config) if config is not None else {},
-                model=model if model is not None else NOT_GIVEN,
-                run=False,
-                options=options,
-            )
-            ad = _as_dict(added)
-            eid = ad.get("id") or ad.get("user_eval_id") or ad.get("eval_id")
-            if not _non_empty(eid):
-                refreshed = _extract_user_eval_items(ds_evals.list(dataset_id, extra_query={"eval_type": "user"}, options=options))
-                for item in refreshed:
-                    if str(item.get("name") or "") == tname and _non_empty(item.get("id")):
-                        eid = str(item["id"])
-                        existing_by_name[tname] = eid
-                        break
-            if not _non_empty(eid):
-                raise EvalRunError(f'failed to attach eval template "{tname}" to dataset {dataset_id}')
-            user_eval_ids.append(str(eid))
-
-        ds_evals.run(dataset_id, user_eval_ids=user_eval_ids, options=options)
-
-        still_pending = not wait
-        rows: List[EvalRowScore] = []
-        summary: Optional[EvalRunSummary] = None
-        if wait:
-            deadline = time.monotonic() + float(timeout_s)
+        steps = _dataset_run(self, datasets, time.sleep, dataset_id, dataset_name, templates,
+                             config, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
+        result = None
+        try:
             while True:
-                stats = ds_evals.stats(dataset_id, options=options)
-                if not _stats_still_running(stats, templates, user_eval_ids):
-                    table = _fetch_all_dataset_table_sync(datasets, dataset_id, options)
-                    rows, summary = _parse_dataset_eval_rows(table, templates, pass_threshold)
-                    if summary.pending == 0:
-                        still_pending = False
-                        break
-                if time.monotonic() + float(poll_interval_s) > deadline:
-                    still_pending = True
-                    break
-                time.sleep(float(poll_interval_s))
-
-        if summary is None:
-            table = _fetch_all_dataset_table_sync(datasets, dataset_id, options)
-            rows, summary = _parse_dataset_eval_rows(table, templates, pass_threshold)
-        status: TraceScoreStatus = "pending" if (still_pending or summary.pending > 0) else "completed"
-        return EvalRunResult(
-            dataset_id=dataset_id,
-            dataset_name=dataset_name,
-            eval_names=templates,
-            user_eval_ids=user_eval_ids,
-            status=status,
-            rows=rows,
-            summary=summary,
-        )
+                result = steps.send(result)
+        except StopIteration as done:
+            return done.value
 
     def _resolve_dataset(
         self, datasets: DatasetsResource, dataset: str, options: Optional[RequestOptions]
@@ -1441,78 +1387,18 @@ class AsyncEvals(AsyncEvalsResource):
         templates = _normalize_eval_templates(eval_templates)
         _check_timing(timeout_s, poll_interval_s)
 
+        if pass_threshold is not None:
+            _pass_threshold(pass_threshold)
         datasets = AsyncDatasetsResource(self._t)
-        ds_evals = AsyncDatasetsEvalsResource(self._t)
         dataset_id, dataset_name = await self._resolve_dataset(datasets, dataset, options)
-
-        existing_items = _extract_user_eval_items(await ds_evals.list(dataset_id, extra_query={"eval_type": "user"}, options=options))
-        existing_by_name = {
-            str(e.get("name")): str(e.get("id"))
-            for e in existing_items
-            if _non_empty(e.get("name")) and _non_empty(e.get("id"))
-        }
-
-        user_eval_ids: List[str] = []
-        for tname in templates:
-            if tname in existing_by_name:
-                user_eval_ids.append(existing_by_name[tname])
-                continue
-            template_id = await self._scoring_template(tname, options)
-            added = await ds_evals.add(
-                dataset_id,
-                name=tname,
-                template_id=template_id,
-                config=dict(config) if config is not None else {},
-                model=model if model is not None else NOT_GIVEN,
-                run=False,
-                options=options,
-            )
-            ad = _as_dict(added)
-            eid = ad.get("id") or ad.get("user_eval_id") or ad.get("eval_id")
-            if not _non_empty(eid):
-                refreshed = _extract_user_eval_items(await ds_evals.list(dataset_id, extra_query={"eval_type": "user"}, options=options))
-                for item in refreshed:
-                    if str(item.get("name") or "") == tname and _non_empty(item.get("id")):
-                        eid = str(item["id"])
-                        existing_by_name[tname] = eid
-                        break
-            if not _non_empty(eid):
-                raise EvalRunError(f'failed to attach eval template "{tname}" to dataset {dataset_id}')
-            user_eval_ids.append(str(eid))
-
-        await ds_evals.run(dataset_id, user_eval_ids=user_eval_ids, options=options)
-
-        still_pending = not wait
-        rows: List[EvalRowScore] = []
-        summary: Optional[EvalRunSummary] = None
-        if wait:
-            deadline = time.monotonic() + float(timeout_s)
+        steps = _dataset_run(self, datasets, asyncio.sleep, dataset_id, dataset_name, templates,
+                             config, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
+        result = None
+        try:
             while True:
-                stats = await ds_evals.stats(dataset_id, options=options)
-                if not _stats_still_running(stats, templates, user_eval_ids):
-                    table = await _fetch_all_dataset_table_async(datasets, dataset_id, options)
-                    rows, summary = _parse_dataset_eval_rows(table, templates, pass_threshold)
-                    if summary.pending == 0:
-                        still_pending = False
-                        break
-                if time.monotonic() + float(poll_interval_s) > deadline:
-                    still_pending = True
-                    break
-                await asyncio.sleep(float(poll_interval_s))
-
-        if summary is None:
-            table = await _fetch_all_dataset_table_async(datasets, dataset_id, options)
-            rows, summary = _parse_dataset_eval_rows(table, templates, pass_threshold)
-        status: TraceScoreStatus = "pending" if (still_pending or summary.pending > 0) else "completed"
-        return EvalRunResult(
-            dataset_id=dataset_id,
-            dataset_name=dataset_name,
-            eval_names=templates,
-            user_eval_ids=user_eval_ids,
-            status=status,
-            rows=rows,
-            summary=summary,
-        )
+                result = await steps.send(result)
+        except StopIteration as done:
+            return done.value
 
     async def _resolve_dataset(
         self, datasets: AsyncDatasetsResource, dataset: str, options: Optional[RequestOptions]
