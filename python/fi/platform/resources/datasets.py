@@ -11,11 +11,18 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union, cast
 from urllib.parse import quote
 
-from .._transport import RequestOptions
-from .base import AsyncDatasetsResource, DatasetsResource
+from .. import _operations as _ops
+from .. import models
+from .._transport import RequestOptions, _parse
+from .base import (
+    AsyncDatasetsPromptsResource,
+    AsyncDatasetsResource,
+    DatasetsPromptsResource,
+    DatasetsResource,
+)
 from .experiments import (
     AsyncExperimentRun,
     AsyncExperiments,
@@ -289,8 +296,85 @@ def _column_ref_from_result(result: Mapping[str, Any], fallback_name: Optional[s
     return str(fallback_name or "")
 
 
+def _parse_prompt_stats(data: Any, strict: bool) -> models.DatasetRunPromptStatsResult:
+    """Validate dataset prompt stats while accepting nullable `avg_time` when no prompt runs completed."""
+    if isinstance(data, Mapping) and "avg_time" in data and data.get("avg_time") is None:
+        validated = _parse(
+            _ops.OP_DATASETS_PROMPTS_STATS,
+            models.DatasetRunPromptStatsResult,
+            {**data, "avg_time": 0},
+            strict,
+        )
+        if isinstance(validated, models.DatasetRunPromptStatsResult):
+            return validated.model_copy(update={"avg_time": None})
+        return cast(models.DatasetRunPromptStatsResult, data)
+    return cast(
+        models.DatasetRunPromptStatsResult,
+        _parse(
+            _ops.OP_DATASETS_PROMPTS_STATS,
+            models.DatasetRunPromptStatsResult,
+            data,
+            strict,
+        ),
+    )
+
+
+class DatasetsPrompts(DatasetsPromptsResource):
+    """`client.datasets.prompts`: accepts nullable `avg_time` when a dataset has no completed prompt runs."""
+
+    def stats(
+        self,
+        dataset_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.DatasetRunPromptStatsResult:
+        """Return dataset prompt IDs and token, cost and timing statistics. This is not execution status; use get_dataset for cell outputs and status.
+
+        GET /model-hub/dataset/{dataset_id}/run-prompt-stats/
+        """
+        path = {"dataset_id": dataset_id}
+        query = {**(extra_query or {})}
+        data = self._t.request(
+            _ops.OP_DATASETS_PROMPTS_STATS,
+            path=path,
+            query=query,
+            body=None,
+            options=options,
+        )
+        return _parse_prompt_stats(data, self._t.config.strict_responses)
+
+
+class AsyncDatasetsPrompts(AsyncDatasetsPromptsResource):
+    """Async `client.datasets.prompts`: accepts nullable `avg_time` when a dataset has no completed prompt runs."""
+
+    async def stats(
+        self,
+        dataset_id: str,
+        *,
+        extra_query: Dict[str, Any] | None = None,
+        options: RequestOptions | None = None,
+    ) -> models.DatasetRunPromptStatsResult:
+        """Return dataset prompt IDs and token, cost and timing statistics. This is not execution status; use get_dataset for cell outputs and status.
+
+        GET /model-hub/dataset/{dataset_id}/run-prompt-stats/
+        """
+        path = {"dataset_id": dataset_id}
+        query = {**(extra_query or {})}
+        data = await self._t.request(
+            _ops.OP_DATASETS_PROMPTS_STATS,
+            path=path,
+            query=query,
+            body=None,
+            options=options,
+        )
+        return _parse_prompt_stats(data, self._t.config.strict_responses)
+
+
 class Datasets(DatasetsResource):
     """`client.datasets`: generated `datasets.*` methods plus native dataset-run options."""
+
+    _children: Dict[str, type] = {**DatasetsResource._children, "prompts": DatasetsPrompts}
 
     def run_experiment(
         self,
@@ -1230,6 +1314,8 @@ class Datasets(DatasetsResource):
 
 class AsyncDatasets(AsyncDatasetsResource):
     """`client.datasets` for `AsyncClient`: async native dataset-run options."""
+
+    _children: Dict[str, type] = {**AsyncDatasetsResource._children, "prompts": AsyncDatasetsPrompts}
 
     async def run_experiment(
         self,
