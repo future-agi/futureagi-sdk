@@ -2,11 +2,12 @@ import hashlib as _hashlib
 import re
 import time
 import threading
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
@@ -290,6 +291,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
 
         response = auth_client.request(
@@ -313,6 +315,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -562,6 +565,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
 
         try:
@@ -693,6 +697,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            user_agent=handwritten_user_agent(),
         )
         # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
         cache_key = f"{prompt_cache.make_key(name, version=version, label=label)}|scope:{_template_cache_scope(client)}"
@@ -945,9 +950,58 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         return True
 
+    @staticmethod
+    def _is_plain_text_block(part: Any) -> bool:
+        return (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+            and set(part.keys()) <= {"type", "text"}
+        )
+
+    @classmethod
+    def _normalize_compiled_content(cls, content: Any, substitute) -> Any:
+        """Normalize content blocks and apply variable substitution without stringifying lists."""
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return substitute(content)
+        if isinstance(content, list):
+            if not content:
+                return ""
+            if all(cls._is_plain_text_block(part) for part in content):
+                return "".join(substitute(part["text"]) for part in content)
+            normalized_parts: list[Any] = []
+            for part in content:
+                if isinstance(part, dict):
+                    copied = dict(part)
+                    if isinstance(copied.get("text"), str):
+                        copied["text"] = substitute(copied["text"])
+                    normalized_parts.append(copied)
+                elif isinstance(part, str):
+                    normalized_parts.append(substitute(part))
+                else:
+                    normalized_parts.append(part)
+            return normalized_parts
+        return substitute(str(content))
+
+    @classmethod
+    def _is_empty_system_message(cls, role: Any, content: Any) -> bool:
+        if role != "system":
+            return False
+        if content is None:
+            return True
+        if isinstance(content, str):
+            return content.strip() == ""
+        if isinstance(content, list):
+            return len(content) == 0 or (
+                all(cls._is_plain_text_block(part) for part in content)
+                and all(part["text"].strip() == "" for part in content)
+            )
+        return False
+
     def compile(self, **kwargs) -> list[dict]:
-        """Return a fully-rendered list of chat messages. By Substituting variables and placeholders.
-        """
+        """Return a fully-rendered list of chat messages by substituting variables and placeholders."""
 
         if not self.template or not self.template.messages:
             raise ValueError("Template must be loaded before compilation.")
@@ -973,9 +1027,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     # Insert each provided chat message
                     for ph_msg in kwargs[ph_name]:
                         if isinstance(ph_msg, dict) and "role" in ph_msg and "content" in ph_msg:
+                            ph_role = ph_msg["role"]
+                            ph_content = self._normalize_compiled_content(
+                                ph_msg["content"], _substitute_vars
+                            )
+                            if self._is_empty_system_message(ph_role, ph_content):
+                                continue
                             compiled.append({
-                                "role": ph_msg["role"],
-                                "content": _substitute_vars(str(ph_msg["content"])),
+                                "role": ph_role,
+                                "content": ph_content,
                             })
                         else:
                             raise ValueError(
@@ -990,9 +1050,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 content = getattr(msg, "content", msg.get("content") if isinstance(msg, dict) else None)
                 if role is None:
                     raise ValueError("Message object missing 'role' attribute")
+                normalized = self._normalize_compiled_content(content, _substitute_vars)
+                if self._is_empty_system_message(role, normalized):
+                    continue
                 compiled.append({
                     "role": role,
-                    "content": _substitute_vars(str(content)),
+                    "content": normalized,
                 })
 
         return compiled
