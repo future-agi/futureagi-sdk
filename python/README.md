@@ -70,9 +70,28 @@ recording trace. A read of a supporting file alone has
 reaches new files of a version, per evidence level, per scope; a `read_all` is one
 load. Declarations are recorded once per version. Each load lists the newly read
 files as `fi.skill.files_read.ordinal`: positions in the published version's
-path-sorted file list, at most 32 per load, with `fi.skill.files_read.dropped_count`
-for the rest. No file path, name or content hash is sent. This means
-**Loaded**, not that a model followed the instructions. `delivered` means **Given
+path-sorted file list, at most 32 per load. `fi.skill.files_read.dropped_count`
+counts the newly read files beyond those 32 that are not yet reported; a later
+traced read of such a file reports its ordinal. `fi.skill.files_read.unmanaged_count`
+counts the distinct paths in one read batch that are outside the published version,
+each once per version and evidence level, without the paths. An SDK read of such a
+path fails before delivery, so SDK loads do not carry it. A file is marked reported
+only when the load span kept its ordinal: on a provider with a low attribute limit,
+an ordinal the span dropped is reported by a later read. No file path, name or
+content hash is sent; `fi.skill.digest` is the whole version's manifest digest.
+
+`delivered` and `agent_read` loads are recorded only for a verified manifest: one
+whose file list hashes to its identity digest. A read whose manifest fails that
+check still returns the bytes, but records no `skill.load`, does not add the version
+to `fi.skills.*` and does not enrich the current or a later span. Snapshots the SDK
+resolves are verified when built, and that result is cached. A manifest passed
+directly to `ContextSnapshot` with a file list other than a tuple of `FileMetadata`
+is checked on each read, so a
+later change to that list cannot be reported under the old digest. A repeated read
+of an already reported file is different: it records no new load but still counts
+as a verified read for the version lists.
+
+A load means **Loaded**, not that a model followed the instructions. `delivered` means **Given
 to the app**, `agent_read` means **Read by the agent**, and `declared` means
 **Reported by the app**. `declare_skill(snapshot_or_lock_entry)` records the last
 kind explicitly; it never proves a file read. Fetches and connected-app delivery

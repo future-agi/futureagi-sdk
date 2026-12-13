@@ -13,6 +13,7 @@ import type { LockedSkill } from "../../telemetry";
 import * as filesReadModule from "../../telemetry/files-read";
 import { checkedFilesRead, codepointOrder, DROPPED, FILES_READ_MAX, FILES_READ_PREFIX, filesReadAttrs, MAX_FILES, ORDINAL, UNMANAGED, validOrdinals, versionPaths } from "../../telemetry/files-read";
 import { PROCESSOR_KEY, REGISTRY_KEY } from "../../telemetry/otel";
+import { ScopeState } from "../../telemetry/registry";
 import type { TraceRegistry } from "../../telemetry/registry";
 
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -49,12 +50,12 @@ function sourceFor(texts: Readonly<Record<string, string>>, identity: SnapshotId
   return { source, chunk };
 }
 /** A skill snapshot built directly in server order; file i holds "synthetic file i". */
-function snapshotOf(paths: readonly string[], digestOverride?: string) {
+function snapshotOf(paths: readonly string[], digestOverride?: string, versionId = VERSION) {
   const texts: Record<string, string> = {};
   paths.forEach((path, i) => { texts[path] = `synthetic file ${i}`; });
   const files = metadata(texts, paths);
   const manifest: SnapshotManifest = {
-    identity: { kind: "skill", resourceId: ID, versionId: VERSION, version: 3, name: "refund", digest: digestOverride ?? manifestDigest(files) },
+    identity: { kind: "skill", resourceId: ID, versionId, version: 3, name: "refund", digest: digestOverride ?? manifestDigest(files) },
     requested: { label: "production" }, lease: LEASE, files,
   };
   const { source, chunk } = sourceFor(texts, manifest.identity);
@@ -111,21 +112,31 @@ function username(): string {
 function filesReadKeys(span: ReadableSpan): string[] {
   return Object.keys(span.attributes).filter((key) => key.startsWith(FILES_READ_PREFIX));
 }
-/** No path text on any span; only the three keys; ordinals cover the version exactly once. */
-function assertNoPath(spans: readonly ReadableSpan[], size: number): void {
+/** No path text or per-file content hash on any span; only the three keys; ordinals
+ * cover the version exactly once. The aggregate manifest digests are legitimate. */
+function assertNoPath(spans: readonly ReadableSpan[], size: number, manifest: SnapshotManifest): void {
   const { dirs, owners, customers, extensions } = golden.privacy_fuzz;
   const words = [...dirs, ...owners, ...customers].map((word) => word.toLowerCase());
   const user = username();
   const needles = ["/", "\\", "-notes", ...extensions, homedir(), ...(user.length >= 3 && !/^[0-9a-f]+$/i.test(user) ? [user] : [])]
     .filter((needle) => needle.length > 0);
+  // The actual per-file content hashes of the fixture, distinct from the aggregate digest.
+  const hashes = new Set(manifest.files.map((file) => file.sha256));
+  expect(hashes.size).toBe(manifest.files.length);
+  expect(hashes.has(manifest.identity.digest.split(":")[1])).toBe(false);
+  const digests: unknown[] = [];
   const ordinals: number[] = [];
   for (const span of spans) {
     for (const [key, value] of Object.entries(span.attributes)) {
+      const leaked = (text: string) => [...hashes].filter((hash) => text.toLowerCase().includes(hash));
+      expect(leaked(key)).toEqual([]);
+      if (key.endsWith(".digest")) digests.push(value);
       const strings = typeof value === "string" ? [value]
         : Array.isArray(value) ? (value as readonly unknown[]).filter((item): item is string => typeof item === "string") : [];
       for (const text of strings) {
         for (const needle of needles) expect(text).not.toContain(needle);
         for (const word of words) expect(text.toLowerCase()).not.toContain(word);
+        expect(leaked(text)).toEqual([]);
       }
       if (!key.startsWith(FILES_READ_PREFIX)) continue;
       expect([ORDINAL, DROPPED, UNMANAGED]).toContain(key);
@@ -138,6 +149,12 @@ function assertNoPath(spans: readonly ReadableSpan[], size: number): void {
     }
   }
   expect([...ordinals].sort((a, b) => a - b)).toEqual(Array.from({ length: size }, (_, i) => i));
+  // The scan did see hash-shaped values: the aggregate digests, none a file hash.
+  expect(digests.length).toBeGreaterThan(0);
+  for (const value of digests) {
+    expect(typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value)).toBe(true);
+    expect(hashes.has(String(value).split(":")[1])).toBe(false);
+  }
 }
 
 let exporter: InMemorySpanExporter;
@@ -171,6 +188,16 @@ async function request(callback: () => Promise<void>) {
 function currentHistory() {
   const traceId = trace.getActiveSpan()!.spanContext().traceId;
   return (globalThis as unknown as Record<symbol, TraceRegistry>)[REGISTRY_KEY].state(traceId)!.history;
+}
+/** The active (parent) span's attributes. */
+function activeAttributes(): Record<string, unknown> {
+  return (trace.getActiveSpan() as unknown as { attributes: Record<string, unknown> }).attributes;
+}
+/** The attributes the processor stamps on a span started after the reads. */
+function following(): Record<string, unknown> {
+  const span = provider.getTracer("test").startSpan("following");
+  span.end();
+  return { ...(span as unknown as { attributes: Record<string, unknown> }).attributes };
 }
 
 it("fixture constants", () => {
@@ -281,7 +308,8 @@ it.each(["singles_first", "read_all_first"] as const)("never emits a path (fuzze
   const paths = corpus();
   expect(paths).toHaveLength(121);
   const version = versionPaths(paths.map((path) => ({ path })));
-  const { snapshot } = snapshotOf(paths);
+  const { snapshot, manifest, texts } = snapshotOf(paths);
+  expect(new Set(manifest.files.map((file) => file.sha256))).toEqual(new Set(Object.values(texts).map(sha)));
   await request(async () => {
     if (order === "read_all_first") {
       await snapshot.readAll();
@@ -307,7 +335,7 @@ it.each(["singles_first", "read_all_first"] as const)("never emits a path (fuzze
     }
   });
   expect(loads()).toHaveLength(order === "singles_first" ? 121 : 90);
-  assertNoPath(exporter.getFinishedSpans(), 121);
+  assertNoPath(exporter.getFinishedSpans(), 121, manifest);
 });
 
 it("never emits a path through a linked context (fuzzed)", async () => {
@@ -326,7 +354,7 @@ it("never emits a path through a linked context (fuzzed)", async () => {
       expect(fresh[0].attributes[ORDINAL]).toEqual([version.indexOf(path)]);
     }
   });
-  assertNoPath(exporter.getFinishedSpans(), 121);
+  assertNoPath(exporter.getFinishedSpans(), 121, manifest);
 });
 
 it("an unmanaged builder batch yields only the count", () => {
@@ -417,27 +445,221 @@ it("load_only shares files_read history", async () => {
     await snapshot.readFile("reference/policy.md");
     expect(loads()).toHaveLength(1);
     expect(loads()[0].attributes[ORDINAL]).toEqual([1]);
+    expect(activeAttributes()["fi.skills.version_ids"]).toBeUndefined();
     configure({ skillsTracing: "on" });
     await snapshot.readFile("reference/policy.md");
     expect(loads()).toHaveLength(1);
+    // A successful repeated read adds no load but still propagates the version.
+    expect(activeAttributes()["fi.skills.version_ids"]).toEqual([VERSION]);
+    expect(following()["fi.skills.version_ids"]).toEqual([VERSION]);
     await snapshot.readFile("SKILL.md");
     expect(loads()).toHaveLength(2);
     expect(loads()[1].attributes[ORDINAL]).toEqual([0]);
   });
 });
 
-it("an unverified manifest emits no load", async () => {
+it("an unverified manifest emits no load and propagates nothing", async () => {
   const paths = ["SKILL.md", "reference/policy.md"];
   const unverified = snapshotOf(paths, "sha256:" + "0".repeat(64));
   const verified = snapshotOf(paths);
   await request(async () => {
     expect(await unverified.snapshot.readFile("SKILL.md")).toBe("synthetic file 0");
+    expect(await unverified.snapshot.readFile("reference/policy.md")).toBe("synthetic file 1");
     expect(loads()).toHaveLength(0);
     expect(currentHistory().filesRead.size).toBe(0);
+    // The rejected version reaches neither the parent nor a following span.
+    expect(activeAttributes()["fi.skills.version_ids"]).toBeUndefined();
+    expect(following()["fi.skills.version_ids"]).toBeUndefined();
     await verified.snapshot.readFile("SKILL.md");
+    expect(following()["fi.skills.version_ids"]).toEqual([VERSION]);
   });
   expect(loads()).toHaveLength(1);
   expect(loads()[0].attributes[ORDINAL]).toEqual([0]);
+});
+
+it.each(["same_trace", "fresh_trace"] as const)("a caller-owned manifest is verified on each read (%s)", async (scope) => {
+  const { snapshot, manifest } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  const files = manifest.files as FileMetadata[];
+  const earlier: FileMetadata = { path: ".earlier.md", sha256: sha("x"), sizeBytes: 1 };
+  await request(async () => {
+    expect(await snapshot.readFile("SKILL.md")).toBe("synthetic file 0");
+    expect(loads().map((span) => span.attributes[ORDINAL])).toEqual([[0]]);
+    if (scope === "same_trace") {
+      files.unshift(earlier); // sorts before both: would shift policy to ordinal 2
+      expect(await snapshot.readFile("reference/policy.md")).toBe("synthetic file 1");
+      expect(loads()).toHaveLength(1);
+      expect(currentHistory().filesRead.get(`${VERSION}:delivered`)).toBe(BigInt(1));
+    }
+  });
+  if (scope === "fresh_trace") {
+    files.unshift(earlier);
+    await request(async () => {
+      expect(await snapshot.readFile("reference/policy.md")).toBe("synthetic file 1");
+      expect(activeAttributes()["fi.skills.version_ids"]).toBeUndefined();
+    });
+    expect(loads()).toHaveLength(1);
+  }
+  // Restored to the published inventory, it verifies again.
+  files.splice(files.indexOf(earlier), 1);
+  await request(async () => { await snapshot.readFile("reference/policy.md"); });
+  expect(loads().map((span) => span.attributes[ORDINAL])).toEqual([[0], [1]]);
+});
+
+it("a caller-owned context manifest changed after readAll propagates no linked skill", async () => {
+  const { snapshot, manifest } = contextOf([{ mount: "skills/refund/", skillId: ID, versionId: VERSION, paths: ["SKILL.md", "reference/policy.md"] }]);
+  const files = manifest.files as FileMetadata[];
+  const earlier: FileMetadata = { path: ".earlier.md", sha256: sha("x"), sizeBytes: 1 };
+  await request(async () => {
+    await snapshot.readAll();
+    files.unshift(earlier);
+    expect(await snapshot.readFile("skills/refund/reference/policy.md")).toBe("synthetic file 1");
+    expect(loads()).toHaveLength(0);
+    expect(activeAttributes()["fi.skills.version_ids"]).toBeUndefined();
+    expect(following()["fi.skills.version_ids"]).toBeUndefined();
+    files.splice(files.indexOf(earlier), 1);
+    await snapshot.readFile("skills/refund/reference/policy.md");
+    expect(following()["fi.skills.version_ids"]).toEqual([VERSION]);
+  });
+  expect(loads().map((span) => span.attributes[ORDINAL])).toEqual([[1]]);
+});
+
+it("unmanaged paths are counted once per version", async () => {
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  // SDK reads cannot reach a path outside the version; narrow the version instead.
+  jest.spyOn(filesReadModule, "versionPaths").mockReturnValue(["SKILL.md"]);
+  await request(async () => {
+    await snapshot.readFile("reference/policy.md");
+    await snapshot.readFile("reference/policy.md");
+    const history = currentHistory();
+    // History keeps a digest of the unmanaged path, never the path itself.
+    expect([...history.filesUnmanaged.entries()]).toEqual([[`${VERSION}:delivered`, new Set([sha("reference/policy.md")])]]);
+    expect(JSON.stringify([...history.filesUnmanaged.values()].map((set) => [...set]))).not.toContain("policy");
+    expect(history.filesRead.size).toBe(0);
+  });
+  expect(loads()).toHaveLength(1);
+  expect(loads()[0].attributes[UNMANAGED]).toBe(1);
+  expect(loads()[0].attributes[ORDINAL]).toBeUndefined();
+});
+
+it.each([1, 2])("an ordinal is marked reported only when the span kept it (limit %i)", async (limit) => {
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  const limitedExporter = new InMemorySpanExporter();
+  const limited = new BasicTracerProvider({ spanLimits: { attributeCountLimit: limit }, spanProcessors: [new SimpleSpanProcessor(limitedExporter)] });
+  try {
+    await request(async () => {
+      configure({ skillsTracing: "on", tracerProvider: limited });
+      await snapshot.readFile("reference/policy.md");
+      const first = limitedExporter.getFinishedSpans().filter((span) => span.name === "skill.load");
+      expect(first).toHaveLength(1);
+      // The version identity has the highest priority, then the file evidence.
+      if (limit === 1) {
+        expect(first[0].attributes).toEqual({ "fi.skill.version_id": VERSION });
+        expect(currentHistory().filesRead.size).toBe(0);
+      } else {
+        expect(first[0].attributes).toEqual({ "fi.skill.version_id": VERSION, [ORDINAL]: [1] });
+        expect(currentHistory().filesRead.get(`${VERSION}:delivered`)).toBe(BigInt(2));
+      }
+      // A retry in the same trace on an unrestricted provider reports a dropped
+      // ordinal once, and a kept ordinal not again.
+      configure({ skillsTracing: "on", tracerProvider: provider });
+      await snapshot.readFile("reference/policy.md");
+      expect(currentHistory().filesRead.get(`${VERSION}:delivered`)).toBe(BigInt(2));
+      await snapshot.readFile("reference/policy.md");
+    });
+  } finally { await limited.shutdown(); }
+  if (limit === 1) {
+    expect(loads()).toHaveLength(1);
+    expect(loads()[0].attributes).toMatchObject({ [ORDINAL]: [1], "fi.skill.version_id": VERSION });
+  } else expect(loads()).toHaveLength(0);
+});
+
+it.each([1, 2])("the skills processor cannot take a load's identity slots (limit %i)", async (limit) => {
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  const other = snapshotOf(["SKILL.md"], undefined, BILLING_VERSION);
+  const limitedExporter = new InMemorySpanExporter();
+  const limited = new BasicTracerProvider({ spanLimits: { attributeCountLimit: limit },
+    spanProcessors: [new FutureAGISkillsSpanProcessor(), new SimpleSpanProcessor(limitedExporter)] });
+  const fileLoads = () => limitedExporter.getFinishedSpans().filter((span) => span.name === "skill.load");
+  try {
+    await request(async () => {
+      // A second version already in the trace: the registry holds fi.skills.* for it.
+      await other.snapshot.readFile("SKILL.md");
+      expect(following()["fi.skills.version_ids"]).toEqual([BILLING_VERSION]);
+      configure({ skillsTracing: "on", tracerProvider: limited });
+      // The processor on the limited provider stamps an ordinary span from the registry.
+      limited.getTracer("test").startSpan("probe").end();
+      const probe = limitedExporter.getFinishedSpans().find((span) => span.name === "probe")!;
+      expect(Object.keys(probe.attributes).some((key) => key.startsWith("fi.skills."))).toBe(true);
+      await snapshot.readFile("reference/policy.md");
+      expect(fileLoads()).toHaveLength(1);
+      // The load span is not backfilled, so the version identity keeps its slot.
+      if (limit === 1) {
+        expect(fileLoads()[0].attributes).toEqual({ "fi.skill.version_id": VERSION });
+        expect(currentHistory().filesRead.get(`${VERSION}:delivered`)).toBeUndefined();
+      } else {
+        expect(fileLoads()[0].attributes).toEqual({ "fi.skill.version_id": VERSION, [ORDINAL]: [1] });
+        expect(currentHistory().filesRead.get(`${VERSION}:delivered`)).toBe(BigInt(2));
+        // Marked reported: a reread on the same limited provider adds no load.
+        await snapshot.readFile("reference/policy.md");
+        expect(fileLoads()).toHaveLength(1);
+      }
+    });
+  } finally { await limited.shutdown(); }
+});
+
+it("only a skill.load with files_read uses the priority order", async () => {
+  const { snapshot, manifest, texts } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  const agent = contextOf([{ mount: "skills/refund/", skillId: ID, versionId: VERSION, paths: ["SKILL.md"] }]);
+  await request(async () => {
+    await agent.snapshot.readFile("AGENTS.md");
+    await snapshot.readFile("reference/policy.md");
+    declareSkill(new VerifiedSnapshot(manifest, texts));
+  });
+  const contextLoads = exporter.getFinishedSpans().filter((span) => span.name === "context.load");
+  expect(contextLoads).toHaveLength(1);
+  expect(loads()).toHaveLength(2);
+  const [delivered, declared] = loads();
+  // The file load writes the version identity first.
+  expect(Object.keys(delivered.attributes)[0]).toBe("fi.skill.version_id");
+  // Every other load keeps its insertion order: the identity as built, not code-point sorted.
+  expect(Object.keys(declared.attributes)[0]).toBe("fi.skill.id");
+  expect(Object.keys(contextLoads[0].attributes)[0]).toBe("fi.context.id");
+});
+
+it("a registry created by the previous SDK keeps read telemetry on", async () => {
+  // The previous SDK's history and registry, as published on the same v1 symbol.
+  class PreviousHistory {
+    readonly loads = new Set<string>();
+    readonly failures = new Set<string>();
+    readonly contexts = new Set<string>();
+  }
+  class PreviousRegistry {
+    readonly v = 1;
+    private readonly entries = new Map<string, { born: number; state: ScopeState }>();
+    state(traceId: string, create = false, publish = create): ScopeState | undefined {
+      let entry = this.entries.get(traceId);
+      if (!entry && create) {
+        entry = { born: Date.now(), state: new ScopeState({}, new PreviousHistory() as never) };
+        this.entries.set(traceId, entry);
+      }
+      if (entry && publish) entry.state.visible = true;
+      return entry?.state;
+    }
+    get(traceId: string) { const state = this.state(traceId); return state?.visible ? state.propagationAttrs : undefined; }
+    get size(): number { return this.entries.size; }
+  }
+  const previous = new PreviousRegistry();
+  (globalThis as unknown as Record<symbol, unknown>)[REGISTRY_KEY] = previous;
+  const { snapshot } = snapshotOf(["SKILL.md", "reference/policy.md"]);
+  await request(async () => {
+    await snapshot.readFile("reference/policy.md");
+    await snapshot.readFile("reference/policy.md");
+    await snapshot.readFile("SKILL.md");
+    const history = previous.state(trace.getActiveSpan()!.spanContext().traceId)!.history as unknown as Record<string, unknown>;
+    expect(history.filesRead).toEqual(new Map([[`${VERSION}:delivered`, BigInt(3)]]));
+    expect(following()["fi.skills.version_ids"]).toEqual([VERSION]);
+  });
+  expect(loads().map((span) => span.attributes[ORDINAL])).toEqual([[1], [0]]);
 });
 
 it("history is one bigint per version and evidence", async () => {
@@ -448,6 +670,7 @@ it("history is one bigint per version and evidence", async () => {
     const history = currentHistory();
     expect(history.filesRead.size).toBe(1);
     expect(history.filesRead.get(`${VERSION}:delivered`)).toBe((BigInt(1) << BigInt(200)) - BigInt(1));
+    expect(history.filesUnmanaged.size).toBe(0);
     expect(history.loads.size).toBe(0);
   });
   expect(loads()).toHaveLength(200);
