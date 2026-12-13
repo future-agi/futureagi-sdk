@@ -30,13 +30,41 @@ def require(condition, message):
 
 
 def version(value):
-    require(isinstance(value, str) and re.fullmatch(r"\d+\.\d+\.\d+", value), "Only stable semantic versions may release automatically")
+    require(isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value), "Only stable semantic versions may release automatically")
     return tuple(map(int, value.split(".")))
 
 
 def valid_bump(old, new):
     major, minor, patch = version(old)
     return version(new) in {(major, minor, patch + 1), (major, minor + 1, 0), (major + 1, 0, 0)}
+
+
+def validate_json_version_file(path, before, after, old, new):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, f"Invalid {path}: duplicate key")
+            result[key] = value
+        return result
+
+    normalized = []
+    try:
+        for content, expected in ((before, old), (after, new)):
+            data = json.loads(content, object_pairs_hook=unique_object)
+            require(isinstance(data, dict), f"Invalid {path}: root must be an object")
+            require(data.get('version') == expected, "Package version disagrees with manifest")
+            data.pop('version')
+            if path.endswith('package-lock.json'):
+                packages = data.get('packages')
+                root = packages.get('') if isinstance(packages, dict) else None
+                require(isinstance(root, dict), "Lockfile must contain the root package")
+                require(root.get('version') == expected, "Lockfile root version disagrees with manifest")
+                root.pop('version')
+            # Canonical JSON rejects NaN/Infinity and distinguishes booleans from ints (True == 1 in Python).
+            normalized.append(json.dumps(data, sort_keys=True, allow_nan=False))
+    except ValueError:
+        raise GuardError(f"Invalid {path}") from None
+    require(normalized[0] == normalized[1], f"{path} changes more than its root package version")
 
 
 def validate_version_changes(before, after):
@@ -61,18 +89,7 @@ def validate_version_changes(before, after):
                 continue
             a, b = before[path], after[path]
             if path.endswith(('package.json', 'package-lock.json')):
-                a, b = json.loads(a), json.loads(b)
-                require(a.get('version') == old[name] and b.get('version') == new[name], "Package version disagrees with manifest")
-                a.pop('version'); b.pop('version')
-                if path.endswith('package-lock.json'):
-                    root_a = a.get('packages', {}).get('')
-                    root_b = b.get('packages', {}).get('')
-                    require(isinstance(root_a, dict) and isinstance(root_b, dict), "Lockfile must contain the root package")
-                    require(root_a.get('version') == old[name] and root_b.get('version') == new[name], "Lockfile root version disagrees with manifest")
-                    root_a.pop('version'); root_b.pop('version')
-                # Every dependency entry, constraint, integrity/resolved value,
-                # script, and metadata field must remain byte-value equivalent.
-                require(a == b, f"{path} changes more than its root package version")
+                validate_json_version_file(path, a, b, old[name], new[name])
             elif path.endswith('/src/telemetry/version.ts'):
                 # This is executable source: allow only the exact old -> new wire constant.
                 line = 'export const SDK_VERSION = "{}"; // x-release-please-version\n'
@@ -216,7 +233,7 @@ class GitHub:
         return head
 
     def validate_tag(self, tag, wait_seconds=0):
-        require(re.fullmatch(r'(python|typescript)-v\d+\.\d+\.\d+', tag), 'Invalid release tag')
+        require(re.fullmatch(r'(python|typescript)-v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Invalid release tag')
         obj = self.api('git/ref/tags/' + tag)['object']
         # A branch with a tag-shaped name is not a release. Support annotated
         # tags, but bound peeling to avoid malformed/cyclic remote references.

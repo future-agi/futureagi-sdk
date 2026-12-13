@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from release_guard import GitHub, GuardError, MANIFEST, PACKAGES, RELEASE_BRANCH, validate_version_changes
+from release_guard import GitHub, GuardError, MANIFEST, PACKAGES, RELEASE_BRANCH, validate_version_changes, version
 
 
 def fixture():
@@ -408,6 +408,43 @@ class AuthorizationTests(unittest.TestCase):
         for tag in ['dev', 'main', 'v0.7.0', 'python-v0.7.0-rc.1', '../main']:
             with self.subTest(tag=tag), self.assertRaises(GuardError):
                 FakeGitHub().validate_tag(tag)
+
+
+
+
+class HardeningTests(unittest.TestCase):
+    NON_ASCII = ['١.2.3', '0.７.0', '0.7.٠']
+
+    def test_rejects_non_ascii_digit_versions(self):
+        self.assertEqual(version('1.2.3'), (1, 2, 3))
+        for bad in self.NON_ASCII:
+            with self.subTest(version=bad), self.assertRaisesRegex(GuardError, 'Only stable semantic versions'):
+                version(bad)
+
+    def test_rejects_non_ascii_digit_tags(self):
+        for bad in self.NON_ASCII:
+            with self.subTest(tag=bad), self.assertRaisesRegex(GuardError, 'Invalid release tag'):
+                FakeGitHub().validate_tag('python-v' + bad)
+
+    def test_rejects_duplicate_json_keys_and_nan_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        dup = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": 2, "lockfileVersion": 3')
+        with self.assertRaisesRegex(GuardError, 'duplicate key'):
+            validate_version_changes(before, {**after, lock_path: dup})
+        nan_lock = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": NaN')
+        with self.assertRaisesRegex(GuardError, 'Invalid '):
+            validate_version_changes(before, {**after, lock_path: nan_lock})
+
+    def test_rejects_boolean_to_int_coercion_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        b_lock = json.loads(before[lock_path])
+        a_lock = json.loads(after[lock_path])
+        b_lock['requires'] = True
+        a_lock['requires'] = 1
+        with self.assertRaisesRegex(GuardError, 'changes more than its root package version'):
+            validate_version_changes({**before, lock_path: json.dumps(b_lock)}, {**after, lock_path: json.dumps(a_lock)})
 
 
 if __name__ == '__main__':
