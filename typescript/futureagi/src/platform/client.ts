@@ -97,6 +97,17 @@ export class Client {
   request(method: string, path: string, args: RequestArgs & { unwrap?: string | null; multipart?: boolean; decode?: Operation["decode"] } = {}, options?: RequestOptions): Promise<unknown> {
     return this.transport.raw(method, path, args, options);
   }
+
+  toJSON(): Record<string, unknown> {
+    return {
+      baseUrl: this.transport.config.baseUrl,
+      workspaceId: this.transport.config.workspaceId,
+    };
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): string {
+    return `Client(baseUrl=${JSON.stringify(this.transport.config.baseUrl)})`;
+  }
 }
 
 // The generated resources (`client.datasets`, ...) are declared through interface merging, so

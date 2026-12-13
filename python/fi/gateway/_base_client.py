@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import random
 import time
 from abc import ABC
@@ -116,8 +117,8 @@ def redact_callback_request(options: RequestOptions) -> RequestOptions:
 
 
 def _stream_result(stream: Any) -> Any:
-    """What a finished stream adds up to for session accounting: its cost header and the usage
-    its last event carried (none when the caller closed it early)."""
+    """What a stream read to its end adds up to for session accounting: its cost header and the
+    usage its last event carried (none if no event carried usage)."""
     return SimpleNamespace(agentcc=stream.agentcc, usage=stream.usage)
 
 
@@ -297,7 +298,9 @@ class BaseClient(ABC):
             retry_after = response_headers.get("retry-after") or response_headers.get("Retry-After")
             if retry_after is not None:
                 try:
-                    return min(float(retry_after), rc.backoff_max)
+                    parsed = float(retry_after)
+                    if math.isfinite(parsed) and parsed >= 0:
+                        return min(parsed, rc.backoff_max)
                 except (ValueError, TypeError):
                     pass
 
@@ -651,8 +654,9 @@ class SyncBaseClient(BaseClient):
         """A `Stream` over a streaming request, with the same callbacks and session accounting as
         a plain request: `on_request_start` now, `on_stream_start` once the response is in,
         `on_stream_chunk` per event, and when the stream closes `on_stream_end`, `on_request_end`
-        and the session's counters (`on_error` instead if it failed). The session is the one
-        active when the request starts, as for a plain request."""
+        and the session's counters (`on_error` instead if it failed or was closed before its end,
+        and then nothing is added to the session). The session is the one active when the
+        request starts, as for a plain request."""
         from fi.gateway._streaming import Stream
         from fi.gateway.callbacks.base import CallbackResponse, StreamInfo
 

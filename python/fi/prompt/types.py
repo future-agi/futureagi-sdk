@@ -1,7 +1,7 @@
 import uuid
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # Base class for all messages
@@ -80,8 +80,7 @@ class ModelConfig(BaseModel):
     tool_choice: Optional[str] = None
     tools: Optional[List[dict]] = None
 
-    class Config:
-        frozen = True
+    model_config = ConfigDict(frozen=True)
 
 
 class PromptTemplate(BaseModel):
