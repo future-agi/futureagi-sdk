@@ -1,0 +1,258 @@
+"""CLI runner for `python -m fi.experiments run TARGET ...` compatible with `fagi eval run`."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import importlib
+import importlib.util
+import json
+import sys
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m fi.experiments",
+        description="Future AGI code-first experiments runner.",
+    )
+    sub = parser.add_subparsers(dest="subcommand")
+    run_p = sub.add_parser(
+        "run",
+        help="Run Python code-first evaluation targets (file.py, dir, file.py:attr, or module:attr)",
+        description=(
+            "Run Python evaluation targets such as run.py, a directory of *_eval.py / eval_*.py files, "
+            "file.py:attribute, or package.module:attribute."
+        ),
+    )
+    run_p.add_argument(
+        "target",
+        metavar="TARGET",
+        help="Target path or callable spec (file.py, dir, file.py:attr, or package.module:attr)",
+    )
+    run_p.add_argument("--dataset", default=None, help="Path to JSON, JSONL, or CSV dataset rows")
+    run_p.add_argument("--fail-under", type=float, default=None, help="Minimum mean score required to pass")
+    run_p.add_argument(
+        "--max-error-rate",
+        type=float,
+        default=None,
+        help="Maximum fraction of failed trials allowed (0.0 to 1.0)",
+    )
+    run_p.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON report")
+    run_p.add_argument("--no-env-file", action="store_true", help="Do not load .env files automatically")
+    run_p.add_argument("--env-file", default=None, help="Optional .env file path")
+    run_p.add_argument("--no-upload", action="store_true", help="Run locally without uploading results")
+    run_p.add_argument("--no-trace", action="store_true", help="Disable tracing during local run")
+    run_p.add_argument("--resume", default=None, metavar="RUN_ID", help="Resume an interrupted run by ID")
+    run_p.add_argument("--filter", default=None, metavar="LABEL", help="Filter runs by label")
+    run_p.add_argument("--help-all", action="store_true", help="Show full option reference")
+    return parser
+
+
+def _load_dataset(path_str: Optional[str]) -> List[Dict[str, Any]]:
+    if not path_str:
+        return [{}]
+    p = Path(path_str)
+    if not p.is_file():
+        raise FileNotFoundError(f"dataset file not found: {path_str}")
+    suffix = p.suffix.lower()
+    if suffix == ".jsonl":
+        rows: List[Dict[str, Any]] = []
+        for line in p.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped:
+                obj = json.loads(stripped)
+                rows.append(obj if isinstance(obj, dict) else {"input": obj})
+        return rows
+    if suffix == ".json":
+        parsed = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(parsed, list):
+            return [r if isinstance(r, dict) else {"input": r} for r in parsed]
+        if isinstance(parsed, dict):
+            return [parsed]
+        return [{"input": parsed}]
+    if suffix == ".csv":
+        with p.open("r", encoding="utf-8", newline="") as fh:
+            return [dict(row) for row in csv.DictReader(fh)]
+    raise ValueError(f"unsupported dataset format: {p.suffix}")
+
+
+def _load_module_from_file(file_path: Path) -> Any:
+    mod_name = f"_fi_exp_target_{uuid.uuid4().hex[:10]}"
+    spec = importlib.util.spec_from_file_location(mod_name, str(file_path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load module from {file_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
+    if ":" in target_spec:
+        mod_or_path, attr = target_spec.rsplit(":", 1)
+        p = Path(mod_or_path)
+        if p.is_file() or mod_or_path.endswith(".py"):
+            if not p.is_file():
+                raise FileNotFoundError(f"target file not found: {mod_or_path}")
+            module = _load_module_from_file(p)
+        else:
+            module = importlib.import_module(mod_or_path)
+        fn = getattr(module, attr)
+        if not callable(fn):
+            raise TypeError(f"target {target_spec} is not callable")
+        return [(f"{p.name if p.is_file() else mod_or_path}:{attr}", fn)]
+
+    p = Path(target_spec)
+    files: List[Path] = []
+    if p.is_dir():
+        files = sorted(
+            [f for f in p.iterdir() if f.is_file() and f.suffix == ".py" and (f.name.startswith("eval_") or f.name.endswith("_eval.py"))]
+        )
+    elif p.is_file():
+        files = [p]
+    else:
+        raise FileNotFoundError(f"target not found: {target_spec}")
+
+    found: List[Tuple[str, Callable[..., Any]]] = []
+    for f in files:
+        module = _load_module_from_file(f)
+        for preferred in ("evaluate", "run", "main", "task"):
+            fn = getattr(module, preferred, None)
+            if callable(fn):
+                found.append((f"{f.name}:{preferred}", fn))
+                break
+        else:
+            for attr_name in sorted(dir(module)):
+                if attr_name.startswith("eval_"):
+                    fn = getattr(module, attr_name)
+                    if callable(fn):
+                        found.append((f"{f.name}:{attr_name}", fn))
+    return found
+
+
+def _coerce_score(value: Any) -> Optional[float]:
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, dict):
+        if "score" in value:
+            return _coerce_score(value["score"])
+        if "passed" in value:
+            return 1.0 if value["passed"] else 0.0
+    return None
+
+
+def _emit_error(code: str, message: str, exit_code: int) -> int:
+    payload = {"error": {"code": code, "message": message, "exit_code": exit_code}}
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+    return exit_code
+
+
+def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.help_all:
+        parser.parse_args(["run", "--help"])
+        return 0
+    try:
+        rows = _load_dataset(args.dataset)
+    except FileNotFoundError as exc:
+        return _emit_error("DATASET_NOT_FOUND", str(exc), 2)
+    except Exception as exc:
+        return _emit_error("INVALID_DATASET", str(exc), 2)
+
+    try:
+        targets = _discover_targets(args.target)
+    except FileNotFoundError as exc:
+        return _emit_error("NOT_FOUND", str(exc), 2)
+    except Exception as exc:
+        return _emit_error("IMPORT_FAILED", str(exc), 3)
+
+    if args.filter:
+        targets = [(lbl, fn) for lbl, fn in targets if args.filter in lbl]
+    if not targets:
+        return _emit_error("NOT_FOUND", f"no evaluation targets discovered for {args.target}", 2)
+
+    runs_out: List[Dict[str, Any]] = []
+    worst = 0
+
+    for label, fn in targets:
+        run_id = args.resume or f"local-{uuid.uuid4().hex[:12]}"
+        completed = 0
+        failed = 0
+        scores: List[float] = []
+        for row in rows:
+            try:
+                out = fn(row) if row else fn({})
+                score = _coerce_score(out)
+                if score is not None:
+                    scores.append(score)
+                completed += 1
+            except Exception:
+                failed += 1
+
+        trials = len(rows)
+        mean_score = (sum(scores) / len(scores)) if scores else (1.0 if failed == 0 else 0.0)
+        error_rate = (failed / trials) if trials > 0 else 0.0
+
+        gate_code = 0
+        if args.fail_under is not None and mean_score < args.fail_under:
+            gate_code = 1
+        elif args.max_error_rate is not None and error_rate > args.max_error_rate:
+            gate_code = 5
+        elif failed > 0 and args.max_error_rate is None and args.fail_under is None:
+            gate_code = 5
+
+        if gate_code == 1 or (gate_code == 5 and worst == 0):
+            worst = gate_code
+
+        runs_out.append(
+            {
+                "label": label,
+                "run_id": run_id,
+                "name": label,
+                "status": "completed" if failed == 0 else "failed",
+                "url": None,
+                "url_note": "local run" if args.no_upload else None,
+                "journal_dir": None,
+                "summary": {
+                    "trials": trials,
+                    "completed": completed,
+                    "failed": failed,
+                    "skipped": 0,
+                    "mean_score": round(mean_score, 6),
+                },
+                "gate": {
+                    "exit_code": gate_code,
+                    "passed": gate_code == 0,
+                },
+            }
+        )
+
+    report = {"exit_code": worst, "runs": runs_out}
+    sys.stdout.write(json.dumps(report) + "\n")
+    sys.stdout.flush()
+    return worst
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    parser = _build_parser()
+    if "--help-all" in raw:
+        # Handle `python -m fi.experiments run --help-all` directly without requiring TARGET.
+        if raw and raw[0] == "run":
+            parser.parse_args(["run", "--help"])
+            return 0
+        parser.parse_args(["--help"])
+        return 0
+    args = parser.parse_args(raw)
+    if args.subcommand == "run":
+        return _run_command(args, parser)
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

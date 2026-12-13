@@ -8,13 +8,15 @@ credentials and resolution leases never enter the campaign review document.
 from __future__ import annotations
 
 import json
+from typing import TYPE_CHECKING
 from uuid import UUID
-
-from fi.platform import Client, RequestOptions
 
 from .journal import InstallPlan, decode, parse_plan
 from .lock import CONTEXT_LOCK, InstallationError, canonical_json, parse_lock, sha256
 from .materialize import _validate_context_plan, inspect_plan, plan_install
+
+if TYPE_CHECKING:
+    from fi.platform import Client
 
 ROOT = "/model-hub/skills/contexts/campaigns/"
 
@@ -168,6 +170,8 @@ class CampaignClient:
         idempotency_key: str,
         parent_campaign_id: str | None = None,
     ) -> object:
+        from fi.platform import RequestOptions
+
         return self.client.request(
             "POST",
             ROOT,
@@ -222,6 +226,8 @@ class CampaignClient:
         plan_digest: str,
         idempotency_key: str,
     ) -> object:
+        from fi.platform import RequestOptions
+
         return self.client.request(
             "POST",
             self._path(campaign_id, binding_id) + "claim/",

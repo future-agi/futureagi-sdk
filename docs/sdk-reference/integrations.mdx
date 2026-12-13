@@ -1,0 +1,202 @@
+---
+title: "Integrations"
+description: "Reference for client.integrations in the Future AGI Python and TypeScript SDKs: integrations.connections.list, integrations.connections.repositories.branches, integrations.connections.repositories.list."
+---
+
+`client.integrations` on `fi.Client` (Python) and `client.integrations` on `Client` from `@future-agi/sdk` (TypeScript), with the nested resources `client.integrations.connections`, `client.integrations.connections.repositories`. The models these methods return are on [Other response models](/docs/sdk/reference/other-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
+
+## Methods
+
+<div class="sdk-ref-table">
+
+| Method | Description |
+|---|---|
+| [`integrations.connections.list`](#integrationsconnectionslist) | List the workspace's integration connections. |
+| [`integrations.connections.repositories.branches`](#integrationsconnectionsrepositoriesbranches) | List the branches of a repository a GitHub connection can read (repository_id is the id from integrations.connections.repositories.list), with is_default on the default branch. |
+| [`integrations.connections.repositories.list`](#integrationsconnectionsrepositorieslist) | List the repositories a GitHub connection can read (connection_id from integrations.connections.list), optionally filtered by q. |
+
+</div>
+
+## client.integrations
+
+## client.integrations.connections
+
+TypeScript: `client.integrations.connections`.
+
+### integrations.connections.list
+
+List the workspace's integration connections. Pass platform github to find its GitHub App connection. Its id is the connection_id that integrations.connections.repositories.list and integrations.connections.repositories.branches take, and its external_project_name is the installation_id that agents.scans.create and agents.connect need for a private repository. Page with page_number (from 0) and page_size; page and limit are refused.
+
+<ApiEndpoint method="GET" path="/integrations/connections/" />
+
+**MCP tool**: `list_integration_connections`
+
+<CodeGroup>
+
+```python Python
+result = client.integrations.connections.list()
+```
+
+```typescript TypeScript
+const result = await client.integrations.connections.list();
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.integrations.connections.list(
+    *,
+    page: int | None | NotGiven = NOT_GIVEN,
+    limit: int | None | NotGiven = NOT_GIVEN,
+    page_number: int | None | NotGiven = NOT_GIVEN,
+    page_size: int | None | NotGiven = NOT_GIVEN,
+    platform: Literal['langfuse', 'datadog', 'posthog', 'pagerduty', 'mixpanel', 'cloud_storage', 'message_queue', 'linear', 'slack', 'github'] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.IntegrationConnectionListResult
+```
+
+```typescript TypeScript
+client.integrations.connections.list(params: IntegrationsConnectionsListParams = {}, options?: RequestOptions): Promise<models.IntegrationConnectionListResult>
+
+export interface IntegrationsConnectionsListParams {
+  /** A page number within the paginated result set. */
+  page?: number | null;
+  /** Number of results to return per page. */
+  limit?: number | null;
+  page_number?: number | null;
+  page_size?: number | null;
+  platform?: "langfuse" | "datadog" | "posthog" | "pagerduty" | "mixpanel" | "cloud_storage" | "message_queue" | "linear" | "slack" | "github" | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField query="page" type="integer" optional>
+  A page number within the paginated result set.
+</ParamField>
+<ParamField query="limit" type="integer" optional>
+  Number of results to return per page.
+</ParamField>
+<ParamField query="page_number" type="integer" optional />
+<ParamField query="page_size" type="integer" optional />
+<ParamField query="platform" type="string" optional enum={["langfuse", "datadog", "posthog", "pagerduty", "mixpanel", "cloud_storage", "message_queue", "linear", "slack", "github"]} />
+
+#### Returns
+
+[`IntegrationConnectionListResult`](/docs/sdk/reference/other-models#integrationconnectionlistresult).
+
+## client.integrations.connections.repositories
+
+TypeScript: `client.integrations.connections.repositories`.
+
+### integrations.connections.repositories.branches
+
+List the branches of a repository a GitHub connection can read (repository_id is the id from integrations.connections.repositories.list), with is_default on the default branch. Pass a branch name as ref to agents.scans.create or agents.connect. Reads GitHub.
+
+<ApiEndpoint method="GET" path="/integrations/connections/{connection_id}/repositories/{repository_id}/branches/" />
+
+**MCP tool**: `list_source_branches`
+
+<CodeGroup>
+
+```python Python
+result = client.integrations.connections.repositories.branches("your-connection-id", "your-repository-id")
+```
+
+```typescript TypeScript
+const result = await client.integrations.connections.repositories.branches("your-connection-id", "your-repository-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.integrations.connections.repositories.branches(
+    connection_id: str,
+    repository_id: str,
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SourceBranchesResult
+```
+
+```typescript TypeScript
+client.integrations.connections.repositories.branches(connectionId: string, repositoryId: string, options?: RequestOptions): Promise<models.SourceBranchesResult>
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="connection_id" type="string" required>
+  Positional argument `connection_id`.
+</ParamField>
+<ParamField path="repository_id" type="string" required>
+  Positional argument `repository_id`.
+</ParamField>
+
+#### Returns
+
+[`SourceBranchesResult`](/docs/sdk/reference/other-models#sourcebranchesresult).
+
+### integrations.connections.repositories.list
+
+List the repositories a GitHub connection can read (connection_id from integrations.connections.list), optionally filtered by q. next_page is the page to ask for next, or null on the last page. Each repository has id, full_name, default_branch and private. Pass full_name as repository to agents.scans.create or agents.connect, and for a private one also visibility private and the connection's installation_id. Reads GitHub.
+
+<ApiEndpoint method="GET" path="/integrations/connections/{connection_id}/repositories/" />
+
+**MCP tool**: `list_source_repositories`
+
+<CodeGroup>
+
+```python Python
+result = client.integrations.connections.repositories.list("your-connection-id")
+```
+
+```typescript TypeScript
+const result = await client.integrations.connections.repositories.list("your-connection-id");
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.integrations.connections.repositories.list(
+    connection_id: str,
+    *,
+    q: str | None | NotGiven = NOT_GIVEN,
+    page: int | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SourceRepositoriesResult
+```
+
+```typescript TypeScript
+client.integrations.connections.repositories.list(connectionId: string, params: IntegrationsConnectionsRepositoriesListParams = {}, options?: RequestOptions): Promise<models.SourceRepositoriesResult>
+
+export interface IntegrationsConnectionsRepositoriesListParams {
+  q?: string | null;
+  page?: number | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="connection_id" type="string" required>
+  Positional argument `connection_id`.
+</ParamField>
+<ParamField query="q" type="string" optional />
+<ParamField query="page" type="integer" optional />
+
+#### Returns
+
+[`SourceRepositoriesResult`](/docs/sdk/reference/other-models#sourcerepositoriesresult).
