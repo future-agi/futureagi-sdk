@@ -304,9 +304,9 @@ class AgentFixAttemptVerdict(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['changed_files', 'counted', 'id', 'must_pass_regressions', 'number', 'patch_available', 'pull_request_url', 'state', 'summary', 'tiers'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
-    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
     step: Optional[str] = Field(default=None)  # one of: variations, reproduce, search, verify, done
-    ending: Optional[str] = Field(default=None)  # one of: ready, no_improvement, not_reproduced, out_of_budget, failed
+    ending: Optional[str] = Field(default=None)  # one of: ready, no_improvement, not_reproduced, out_of_budget, out_of_time, failed
     failure: Optional[AgentFixFailure] = Field(default=None)
     summary: Optional[str] = Field(default=None)
     tiers: Optional[List[Optional[AgentFixAttemptTier]]] = Field(default=None)
@@ -331,6 +331,7 @@ class AgentFixCandidate(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'pull_request_url', 'version_number'])
     id: Optional[str] = Field(default=None)
     attempt: Optional[int] = Field(default=None)
+    display_number: Optional[int] = Field(default=None)
     agent_version_id: Optional[str] = Field(default=None)
     version_number: Optional[int] = Field(default=None)
     summary: Optional[str] = Field(default=None)
@@ -347,6 +348,7 @@ class AgentFixCandidateDetail(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_version_id', 'pull_request_url', 'version_number'])
     id: Optional[str] = Field(default=None)
     attempt: Optional[int] = Field(default=None)
+    display_number: Optional[int] = Field(default=None)
     agent_version_id: Optional[str] = Field(default=None)
     version_number: Optional[int] = Field(default=None)
     summary: Optional[str] = Field(default=None)
@@ -517,7 +519,7 @@ class AgentFixIssueEnvironment(_Model):
 
 
 class AgentFixIssueEpoch(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['environment_id', 'id', 'limited_validation', 'retryable', 'state'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['continuable', 'environment_id', 'id', 'limited_validation', 'retryable', 'state'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
     environment_id: Optional[str] = Field(default=None)
@@ -525,6 +527,7 @@ class AgentFixIssueEpoch(_Model):
     step: Optional[str] = Field(default=None)  # one of: variations, reproduce, search, verify, done
     failure_code: Optional[str] = Field(default=None)
     retryable: Optional[bool] = Field(default=None)
+    continuable: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
     pull_request_url: Optional[str] = Field(default=None)
 
@@ -680,7 +683,9 @@ class AgentFixLaunchOptions(_Model):
     held_back_from: Optional[str] = Field(default=None)  # one of: locked_version, sample
     locked_version_label: Optional[str] = Field(default=None)
     agent_constraints: Optional[AgentEpochConstraints] = Field(default=None)
+    quotas: Optional[AgentFixOrgQuotas] = Field(default=None)
     must_pass_summary: Optional[AgentFixMustPassSummary] = Field(default=None)
+    excluded_without_sub_goal_count: Optional[int] = Field(default=None)
 
 
 class AgentFixLaunchScenario(_Model):
@@ -726,6 +731,19 @@ class AgentFixMustPassSummary(_Model):
     rerun_with_candidate: Optional[int] = Field(default=None)
 
 
+class AgentFixOrgQuotas(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['max_queued', 'max_running', 'monthly_runs_limit', 'monthly_runs_used', 'monthly_spend_credits', 'monthly_spend_limit_credits', 'queued', 'running'])
+    running: Optional[int] = Field(default=None)
+    max_running: Optional[int] = Field(default=None)
+    queued: Optional[int] = Field(default=None)
+    max_queued: Optional[int] = Field(default=None)
+    monthly_runs_used: Optional[int] = Field(default=None)
+    monthly_runs_limit: Optional[int] = Field(default=None)
+    monthly_spend_credits: Optional[float] = Field(default=None)
+    monthly_spend_limit_credits: Optional[int] = Field(default=None)
+    remaining_spend_credits: Optional[float] = Field(default=None)
+
+
 class AgentFixOutsideAttempts(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['max', 'used'])
     used: Optional[int] = Field(default=None)
@@ -762,6 +780,14 @@ class AgentFixPlan(_Model):
 class AgentFixPullRequest(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['pull_request_url'])
     pull_request_url: Optional[str] = Field(default=None)
+
+
+class AgentFixQueue(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['ahead', 'position', 'reason'])
+    position: Optional[int] = Field(default=None)
+    ahead: Optional[int] = Field(default=None)
+    reason: Optional[str] = Field(default=None)  # one of: org_limit, platform_capacity
+    estimated_wait_seconds: Optional[int] = Field(default=None)
 
 
 class AgentFixRecheckPreview(_Model):
@@ -836,7 +862,7 @@ class AgentFixRun(_Model):
     source_run_number: Optional[int] = Field(default=None)
     base_agent_version_id: Optional[str] = Field(default=None)
     agent: Optional[AgentFixAgent] = Field(default=None)
-    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
     stage: Optional[str] = Field(default=None)
     step: Optional[str] = Field(default=None)  # one of: variations, reproduce, search, verify, done
     plan: Optional[AgentFixPlan] = Field(default=None)
@@ -852,6 +878,7 @@ class AgentFixRun(_Model):
     lineage_spent_credits: Optional[float] = Field(default=None)
     lineage_budget_credits: Optional[float] = Field(default=None)
     estimated_seconds_remaining: Optional[int] = Field(default=None)
+    queue: Optional[AgentFixQueue] = Field(default=None)
     notify_me: Optional[bool] = Field(default=None)
     agent_moved_on: Optional[bool] = Field(default=None)
     current_agent_version: Optional[AgentFixCheckedVersion] = Field(default=None)
@@ -865,6 +892,7 @@ class AgentFixRun(_Model):
     issue: Optional[AgentFixEpochIssue] = Field(default=None)
     from_issue: Optional[bool] = Field(default=None)
     check_runs: Optional[List[Optional[AgentFixCheckRun]]] = Field(default=None)
+    variations_progress: Optional[AgentFixVariationsProgress] = Field(default=None)
     candidates: Optional[List[Optional[AgentFixCandidate]]] = Field(default=None)
     started_at: Optional[str] = Field(default=None)
     finished_at: Optional[str] = Field(default=None)
@@ -884,7 +912,7 @@ class AgentFixRunDetail(_Model):
     source_run_number: Optional[int] = Field(default=None)
     base_agent_version_id: Optional[str] = Field(default=None)
     agent: Optional[AgentFixAgent] = Field(default=None)
-    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases
+    state: Optional[str] = Field(default=None)  # one of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases
     stage: Optional[str] = Field(default=None)
     step: Optional[str] = Field(default=None)  # one of: variations, reproduce, search, verify, done
     plan: Optional[AgentFixPlan] = Field(default=None)
@@ -900,6 +928,7 @@ class AgentFixRunDetail(_Model):
     lineage_spent_credits: Optional[float] = Field(default=None)
     lineage_budget_credits: Optional[float] = Field(default=None)
     estimated_seconds_remaining: Optional[int] = Field(default=None)
+    queue: Optional[AgentFixQueue] = Field(default=None)
     notify_me: Optional[bool] = Field(default=None)
     agent_moved_on: Optional[bool] = Field(default=None)
     current_agent_version: Optional[AgentFixCheckedVersion] = Field(default=None)
@@ -913,6 +942,7 @@ class AgentFixRunDetail(_Model):
     issue: Optional[AgentFixEpochIssue] = Field(default=None)
     from_issue: Optional[bool] = Field(default=None)
     check_runs: Optional[List[Optional[AgentFixCheckRun]]] = Field(default=None)
+    variations_progress: Optional[AgentFixVariationsProgress] = Field(default=None)
     candidates: Optional[List[Optional[AgentFixCandidateDetail]]] = Field(default=None)
     started_at: Optional[str] = Field(default=None)
     finished_at: Optional[str] = Field(default=None)
@@ -934,6 +964,17 @@ class AgentFixStoppedAtBudget(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['of', 'tried'])
     tried: Optional[int] = Field(default=None)
     of: Optional[int] = Field(default=None)
+
+
+class AgentFixVariationsProgress(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['check_total', 'checked_count', 'elapsed_seconds', 'phase', 'submitted_count', 'target_count', 'written_count'])
+    phase: Optional[str] = Field(default=None)  # one of: writing, checking
+    target_count: Optional[int] = Field(default=None)
+    submitted_count: Optional[int] = Field(default=None)
+    written_count: Optional[int] = Field(default=None)
+    checked_count: Optional[int] = Field(default=None)
+    check_total: Optional[int] = Field(default=None)
+    elapsed_seconds: Optional[int] = Field(default=None)
 
 
 class AgentFixVerdict(_Model):
@@ -6419,7 +6460,7 @@ class RlEpisodeGrading(_Model):
 
 
 class RlEvaluation(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['checkpoint_id', 'coverage_too_low', 'env_name', 'evaluation_id', 'graded', 'limited_validation', 'mode', 'reward_definition', 'running', 'split', 'state', 'test_exposures', 'test_tasks', 'total', 'trials_per_task', 'ungraded', 'ungraded_by', 'waiting'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['checkpoint_id', 'coverage_too_low', 'env_name', 'evaluation_id', 'graded', 'limited_validation', 'mode', 'per_task', 'reward_definition', 'running', 'split', 'state', 'test_exposures', 'test_tasks', 'total', 'trials_per_task', 'ungraded', 'ungraded_by', 'waiting'])
     evaluation_id: Optional[str] = Field(default=None)
     env_name: Optional[str] = Field(default=None)
     checkpoint_id: Optional[str] = Field(default=None)
@@ -6437,6 +6478,7 @@ class RlEvaluation(_Model):
     running: Optional[int] = Field(default=None)
     waiting: Optional[int] = Field(default=None)
     ungraded_by: Optional[Any] = Field(default=None)
+    per_task: Optional[List[Optional[RlEvaluationPerTask]]] = Field(default=None)
     pass_rate: Optional[float] = Field(default=None)
     pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
     coverage_too_low: Optional[bool] = Field(default=None)
@@ -6446,6 +6488,15 @@ class RlEvaluation(_Model):
     provenance: Optional[RlEvaluationProvenance] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     ended_at: Optional[str] = Field(default=None)
+
+
+class RlEvaluationPerTask(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['failed', 'passed', 'task_id', 'trials', 'ungraded'])
+    task_id: Optional[str] = Field(default=None)
+    trials: Optional[int] = Field(default=None)
+    passed: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+    ungraded: Optional[int] = Field(default=None)
 
 
 class RlEvaluationProvenance(_Model):
@@ -7629,6 +7680,31 @@ class SkillsContextVersionInspection(_Model):
     reason: Optional[str] = Field(default=None)
 
 
+class SkillsHubCheck(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['code', 'message', 'severity'])
+    code: Optional[str] = Field(default=None)
+    severity: Optional[str] = Field(default=None)  # one of: error, warning, info
+    message: Optional[str] = Field(default=None)
+    path: Optional[str] = Field(default=None)
+    line: Optional[int] = Field(default=None)
+    detail: Optional[Any] = Field(default=None)
+
+
+class SkillsHubCheckSummary(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['errors', 'infos', 'warnings'])
+    errors: Optional[int] = Field(default=None)
+    warnings: Optional[int] = Field(default=None)
+    infos: Optional[int] = Field(default=None)
+
+
+class SkillsHubChecksResult(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['items'])
+    items: Optional[List[Optional[SkillsHubCheck]]] = Field(default=None)
+    summary: Optional[SkillsHubCheckSummary] = Field(default=None)
+    tokens: Optional[SkillsHubTokens] = Field(default=None)
+    frontmatter: Optional[Any] = Field(default=None)
+
+
 class SkillsHubDraftSummary(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['updated_at', 'user'])
     user: Optional[Dict[str, Any]] = Field(default=None)
@@ -7700,6 +7776,47 @@ class SkillsHubManifestFile(_Model):
     size_bytes: Optional[int] = Field(default=None)
     sha256: Optional[str] = Field(default=None)
     content: Optional[str] = Field(default=None)
+
+
+class SkillsHubPushOutcome(_Model):
+    release_revision: Optional[int] = Field(default=None)
+    evidence: Optional[Dict[str, Any]] = Field(default=None)
+    skill: Optional[SkillsHubSkillSummary] = Field(default=None)
+    version: Optional[Dict[str, Any]] = Field(default=None)
+    unchanged: Optional[bool] = Field(default=None)
+    dry_run: Optional[bool] = Field(default=None)
+    action: Optional[str] = Field(default=None)  # one of: create, publish, unchanged
+    name: Optional[str] = Field(default=None)
+    skill_id: Optional[str] = Field(default=None)
+    head_version: Optional[int] = Field(default=None)
+    head_digest: Optional[str] = Field(default=None)
+    candidate_digest: Optional[str] = Field(default=None)
+    next_version: Optional[int] = Field(default=None)
+    labels: Optional[List[Optional[str]]] = Field(default=None)
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    file_count: Optional[int] = Field(default=None)
+    total_bytes: Optional[int] = Field(default=None)
+    changes: Optional[Dict[str, Any]] = Field(default=None)
+    checks: Optional[SkillsHubChecksResult] = Field(default=None)
+
+
+class SkillsHubPushPreview(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['action', 'candidate_digest', 'dry_run', 'file_count', 'labels', 'name', 'release_revision', 'tags', 'total_bytes'])
+    dry_run: Optional[bool] = Field(default=None)
+    action: Optional[str] = Field(default=None)  # one of: create, publish, unchanged
+    name: Optional[str] = Field(default=None)
+    skill_id: Optional[str] = Field(default=None)
+    head_version: Optional[int] = Field(default=None)
+    head_digest: Optional[str] = Field(default=None)
+    release_revision: Optional[int] = Field(default=None)
+    candidate_digest: Optional[str] = Field(default=None)
+    next_version: Optional[int] = Field(default=None)
+    labels: Optional[List[Optional[str]]] = Field(default=None)
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    file_count: Optional[int] = Field(default=None)
+    total_bytes: Optional[int] = Field(default=None)
+    changes: Optional[Dict[str, Any]] = Field(default=None)
+    checks: Optional[SkillsHubChecksResult] = Field(default=None)
 
 
 class SkillsHubPushResult(_Model):
@@ -7788,6 +7905,13 @@ class SkillsHubSkillSummary(_Model):
     fetches_7d: Optional[int] = Field(default=None)
     file_count: Optional[int] = Field(default=None)
     used_by: Optional[int] = Field(default=None)
+
+
+class SkillsHubTokens(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['metadata', 'skill_md', 'total'])
+    metadata: Optional[int] = Field(default=None)
+    skill_md: Optional[int] = Field(default=None)
+    total: Optional[int] = Field(default=None)
 
 
 class SourceBranch(_Model):
@@ -8663,11 +8787,13 @@ AgentFixLaunchSuggested.model_rebuild()
 AgentFixLaunchSurface.model_rebuild()
 AgentFixMakeDefault.model_rebuild()
 AgentFixMustPassSummary.model_rebuild()
+AgentFixOrgQuotas.model_rebuild()
 AgentFixOutsideAttempts.model_rebuild()
 AgentFixOutsideCandidate.model_rebuild()
 AgentFixOverride.model_rebuild()
 AgentFixPlan.model_rebuild()
 AgentFixPullRequest.model_rebuild()
+AgentFixQueue.model_rebuild()
 AgentFixRecheckPreview.model_rebuild()
 AgentFixRecheckSpec.model_rebuild()
 AgentFixReport.model_rebuild()
@@ -8676,6 +8802,7 @@ AgentFixRun.model_rebuild()
 AgentFixRunDetail.model_rebuild()
 AgentFixShipReadiness.model_rebuild()
 AgentFixStoppedAtBudget.model_rebuild()
+AgentFixVariationsProgress.model_rebuild()
 AgentFixVerdict.model_rebuild()
 AgentFixVerdictTier.model_rebuild()
 AgentFixVerdictTierPart.model_rebuild()
@@ -9187,6 +9314,7 @@ Risk.model_rebuild()
 RlEpisode.model_rebuild()
 RlEpisodeGrading.model_rebuild()
 RlEvaluation.model_rebuild()
+RlEvaluationPerTask.model_rebuild()
 RlEvaluationProvenance.model_rebuild()
 RlObservations.model_rebuild()
 RlPolicyView.model_rebuild()
@@ -9296,6 +9424,9 @@ SkillsContextOwnDraft.model_rebuild()
 SkillsContextSelector.model_rebuild()
 SkillsContextSnapshotDescriptor.model_rebuild()
 SkillsContextVersionInspection.model_rebuild()
+SkillsHubCheck.model_rebuild()
+SkillsHubCheckSummary.model_rebuild()
+SkillsHubChecksResult.model_rebuild()
 SkillsHubDraftSummary.model_rebuild()
 SkillsHubEvidenceCurrentness.model_rebuild()
 SkillsHubFileChunk.model_rebuild()
@@ -9303,6 +9434,8 @@ SkillsHubLabelOut.model_rebuild()
 SkillsHubLabelSummary.model_rebuild()
 SkillsHubManifest.model_rebuild()
 SkillsHubManifestFile.model_rebuild()
+SkillsHubPushOutcome.model_rebuild()
+SkillsHubPushPreview.model_rebuild()
 SkillsHubPushResult.model_rebuild()
 SkillsHubRequested.model_rebuild()
 SkillsHubSkillAttachedAgent.model_rebuild()
@@ -9310,6 +9443,7 @@ SkillsHubSkillAttachedAgentSelector.model_rebuild()
 SkillsHubSkillDetail.model_rebuild()
 SkillsHubSkillPermissions.model_rebuild()
 SkillsHubSkillSummary.model_rebuild()
+SkillsHubTokens.model_rebuild()
 SourceBranch.model_rebuild()
 SourceBranchesResult.model_rebuild()
 SourceRepositoriesResult.model_rebuild()
@@ -9449,11 +9583,13 @@ __all__ = [
     'AgentFixLaunchSurface',
     'AgentFixMakeDefault',
     'AgentFixMustPassSummary',
+    'AgentFixOrgQuotas',
     'AgentFixOutsideAttempts',
     'AgentFixOutsideCandidate',
     'AgentFixOverride',
     'AgentFixPlan',
     'AgentFixPullRequest',
+    'AgentFixQueue',
     'AgentFixRecheckPreview',
     'AgentFixRecheckSpec',
     'AgentFixReport',
@@ -9462,6 +9598,7 @@ __all__ = [
     'AgentFixRunDetail',
     'AgentFixShipReadiness',
     'AgentFixStoppedAtBudget',
+    'AgentFixVariationsProgress',
     'AgentFixVerdict',
     'AgentFixVerdictTier',
     'AgentFixVerdictTierPart',
@@ -9973,6 +10110,7 @@ __all__ = [
     'RlEpisode',
     'RlEpisodeGrading',
     'RlEvaluation',
+    'RlEvaluationPerTask',
     'RlEvaluationProvenance',
     'RlObservations',
     'RlPolicyView',
@@ -10082,6 +10220,9 @@ __all__ = [
     'SkillsContextSelector',
     'SkillsContextSnapshotDescriptor',
     'SkillsContextVersionInspection',
+    'SkillsHubCheck',
+    'SkillsHubCheckSummary',
+    'SkillsHubChecksResult',
     'SkillsHubDraftSummary',
     'SkillsHubEvidenceCurrentness',
     'SkillsHubFileChunk',
@@ -10089,6 +10230,8 @@ __all__ = [
     'SkillsHubLabelSummary',
     'SkillsHubManifest',
     'SkillsHubManifestFile',
+    'SkillsHubPushOutcome',
+    'SkillsHubPushPreview',
     'SkillsHubPushResult',
     'SkillsHubRequested',
     'SkillsHubSkillAttachedAgent',
@@ -10096,6 +10239,7 @@ __all__ = [
     'SkillsHubSkillDetail',
     'SkillsHubSkillPermissions',
     'SkillsHubSkillSummary',
+    'SkillsHubTokens',
     'SourceBranch',
     'SourceBranchesResult',
     'SourceRepositoriesResult',

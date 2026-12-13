@@ -54,4 +54,8 @@ export interface AnnotationOptions {
   timeout?: number;
   /** Send keyed requests over plain http to hosts that are not loopback (also FI_ALLOW_INSECURE_HTTP=1). */
   allowInsecureHttp?: boolean;
+  /** Additional default headers sent on every request. */
+  defaultHeaders?: Record<string, string>;
+  /** Override the default User-Agent header. */
+  userAgent?: string;
 }
