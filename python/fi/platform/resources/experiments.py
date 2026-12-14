@@ -1407,6 +1407,228 @@ class Experiments(ExperimentsResource):
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
+    def upload_results(
+        self,
+        items: Sequence[Mapping[str, Any]],
+        *,
+        dataset_id: Optional[str] = None,
+        name: Optional[str] = None,
+        run_id: Optional[str] = None,
+        dataset_version_id: Optional[str] = None,
+        expected_items: Optional[int] = None,
+        batch_size: int = 100,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> Dict[str, Any]:
+        """Upload per-row experiment run results with automatic <=100 row batching."""
+        if not (1 <= batch_size <= 100):
+            raise ValueError("batch_size must be between 1 and 100")
+        rows = [dict(r) for r in items]
+        target_run_id = (run_id or "").strip()
+        target_exp_id = ""
+        if not target_run_id:
+            if not dataset_id or not name:
+                raise ValueError("dataset_id and name are required when run_id is not provided")
+            create_body: Dict[str, Any] = {
+                "dataset_id": dataset_id,
+                "name": name,
+                "expected_items": len(rows) if expected_items is None else int(expected_items),
+            }
+            if dataset_version_id is not None:
+                create_body["dataset_version_id"] = dataset_version_id
+            created_raw = self._t.raw(
+                "POST",
+                "/model-hub/experiment-runs/",
+                body=create_body,
+                unwrap=None,
+                options=options,
+            )
+            created = _extract_result(created_raw)
+            if isinstance(created, Mapping):
+                target_run_id = str(created.get("run_id") or created.get("id") or "").strip()
+                target_exp_id = str(created.get("experiment_id") or created.get("id") or "").strip()
+            if not target_run_id:
+                raise ValueError("Server created experiment run without returning run_id")
+        batch_count = 0
+        for idx in range(0, len(rows), batch_size):
+            batch = rows[idx : idx + batch_size]
+            self._t.raw(
+                "POST",
+                f"/model-hub/experiment-runs/{quote(target_run_id, safe='')}/results/",
+                body={"items": batch},
+                unwrap=None,
+                options=options,
+            )
+            batch_count += 1
+        out: Dict[str, Any] = {
+            "run_id": target_run_id,
+            "uploaded_count": len(rows),
+            "batch_count": batch_count,
+        }
+        if target_exp_id:
+            out["experiment_id"] = target_exp_id
+        if wait:
+            handle = self.open(target_exp_id or target_run_id, options=options)
+            handle.wait(timeout=timeout, poll_interval=poll_interval, options=options, sleep_fn=sleep_fn)
+            out["status"] = handle.status
+            out["experiment"] = handle.raw
+        return out
+
+    def pairwise_judge(
+        self,
+        experiment_id: str,
+        *,
+        candidate_a: Optional[str] = None,
+        candidate_b: Optional[str] = None,
+        judge_template_id: Optional[str] = None,
+        model: Optional[str] = None,
+        criteria: Optional[str] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        """Start a pairwise judge job comparing two candidates on an experiment."""
+        body: Dict[str, Any] = dict(extra)
+        if candidate_a is not None:
+            body["candidate_a"] = candidate_a
+        if candidate_b is not None:
+            body["candidate_b"] = candidate_b
+        if judge_template_id is not None:
+            body["judge_template_id"] = judge_template_id
+        if model is not None:
+            body["model"] = model
+        if criteria is not None:
+            body["criteria"] = criteria
+        if row_ids is not None:
+            body["row_ids"] = list(row_ids)
+        res = self._t.raw(
+            "POST",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/",
+            body=body,
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        out = dict(data) if isinstance(data, Mapping) else {"result": data}
+        if wait:
+            _validate_wait_args(timeout, poll_interval)
+            job_id = str(out.get("job_id") or out.get("id") or "").strip()
+            if job_id:
+                deadline = time.monotonic() + timeout
+                while not _is_terminal_status(_extract_status(out)):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Pairwise judge job {job_id} did not finish within {timeout}s")
+                    sleep_fn(min(poll_interval, max(0.0, deadline - time.monotonic())))
+                    out = self.get_pairwise_judge(experiment_id, job_id, options=options)
+        return out
+
+    def get_pairwise_judge(
+        self,
+        experiment_id: str,
+        job_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = self._t.raw(
+            "GET",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/{quote(job_id, safe='')}/",
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def cancel_pairwise_judge(
+        self,
+        experiment_id: str,
+        job_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = self._t.raw(
+            "POST",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/{quote(job_id, safe='')}/cancel/",
+            body={},
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def pairwise_summary(
+        self,
+        experiment_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = self._t.raw(
+            "GET",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/summary/",
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def start_review(
+        self,
+        dataset_id: str,
+        *,
+        name: str,
+        experiment_id: Optional[str] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        reviewer_ids: Optional[Sequence[str]] = None,
+        instructions: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        """Create a dataset/experiment result review session."""
+        body: Dict[str, Any] = {"name": name, **extra}
+        if experiment_id is not None:
+            body["experiment_id"] = experiment_id
+        if row_ids is not None:
+            body["row_ids"] = list(row_ids)
+        if reviewer_ids is not None:
+            body["reviewer_ids"] = list(reviewer_ids)
+        if instructions is not None:
+            body["instructions"] = instructions
+        res = self._t.raw(
+            "POST",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/result-reviews/",
+            body=body,
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def list_reviews(
+        self,
+        dataset_id: str,
+        *,
+        experiment_id: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> List[Dict[str, Any]]:
+        """List result reviews for a dataset (optionally filtered by experiment_id)."""
+        query: Dict[str, Any] = {}
+        if experiment_id is not None:
+            query["experiment_id"] = experiment_id
+        res = self._t.raw(
+            "GET",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/result-reviews/",
+            query=query or None,
+            unwrap=None,
+            options=options,
+        )
+        return _extract_list_items(_extract_result(res))
+
 class AsyncExperiments(AsyncExperimentsResource):
     """`client.experiments` for `AsyncClient`: async `ExperimentRun` workflows."""
 
@@ -2025,6 +2247,225 @@ class AsyncExperiments(AsyncExperimentsResource):
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
 
+
+    async def upload_results(
+        self,
+        items: Sequence[Mapping[str, Any]],
+        *,
+        dataset_id: Optional[str] = None,
+        name: Optional[str] = None,
+        run_id: Optional[str] = None,
+        dataset_version_id: Optional[str] = None,
+        expected_items: Optional[int] = None,
+        batch_size: int = 100,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+    ) -> Dict[str, Any]:
+        """Upload per-row experiment run results with automatic <=100 row batching."""
+        if not (1 <= batch_size <= 100):
+            raise ValueError("batch_size must be between 1 and 100")
+        rows = [dict(r) for r in items]
+        target_run_id = (run_id or "").strip()
+        target_exp_id = ""
+        if not target_run_id:
+            if not dataset_id or not name:
+                raise ValueError("dataset_id and name are required when run_id is not provided")
+            create_body: Dict[str, Any] = {
+                "dataset_id": dataset_id,
+                "name": name,
+                "expected_items": len(rows) if expected_items is None else int(expected_items),
+            }
+            if dataset_version_id is not None:
+                create_body["dataset_version_id"] = dataset_version_id
+            created_raw = await self._t.raw(
+                "POST",
+                "/model-hub/experiment-runs/",
+                body=create_body,
+                unwrap=None,
+                options=options,
+            )
+            created = _extract_result(created_raw)
+            if isinstance(created, Mapping):
+                target_run_id = str(created.get("run_id") or created.get("id") or "").strip()
+                target_exp_id = str(created.get("experiment_id") or created.get("id") or "").strip()
+            if not target_run_id:
+                raise ValueError("Server created experiment run without returning run_id")
+        batch_count = 0
+        for idx in range(0, len(rows), batch_size):
+            batch = rows[idx : idx + batch_size]
+            await self._t.raw(
+                "POST",
+                f"/model-hub/experiment-runs/{quote(target_run_id, safe='')}/results/",
+                body={"items": batch},
+                unwrap=None,
+                options=options,
+            )
+            batch_count += 1
+        out: Dict[str, Any] = {
+            "run_id": target_run_id,
+            "uploaded_count": len(rows),
+            "batch_count": batch_count,
+        }
+        if target_exp_id:
+            out["experiment_id"] = target_exp_id
+        if wait:
+            handle = await self.open(target_exp_id or target_run_id, options=options)
+            await handle.wait(timeout=timeout, poll_interval=poll_interval, options=options, sleep_fn=sleep_fn)
+            out["status"] = handle.status
+            out["experiment"] = handle.raw
+        return out
+
+    async def pairwise_judge(
+        self,
+        experiment_id: str,
+        *,
+        candidate_a: Optional[str] = None,
+        candidate_b: Optional[str] = None,
+        judge_template_id: Optional[str] = None,
+        model: Optional[str] = None,
+        criteria: Optional[str] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        wait: bool = False,
+        timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        options: Optional[RequestOptions] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if candidate_a is not None:
+            body["candidate_a"] = candidate_a
+        if candidate_b is not None:
+            body["candidate_b"] = candidate_b
+        if judge_template_id is not None:
+            body["judge_template_id"] = judge_template_id
+        if model is not None:
+            body["model"] = model
+        if criteria is not None:
+            body["criteria"] = criteria
+        if row_ids is not None:
+            body["row_ids"] = list(row_ids)
+        res = await self._t.raw(
+            "POST",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/",
+            body=body,
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        out = dict(data) if isinstance(data, Mapping) else {"result": data}
+        if wait:
+            _validate_wait_args(timeout, poll_interval)
+            job_id = str(out.get("job_id") or out.get("id") or "").strip()
+            if job_id:
+                deadline = time.monotonic() + timeout
+                while not _is_terminal_status(_extract_status(out)):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Pairwise judge job {job_id} did not finish within {timeout}s")
+                    await sleep_fn(min(poll_interval, max(0.0, deadline - time.monotonic())))
+                    out = await self.get_pairwise_judge(experiment_id, job_id, options=options)
+        return out
+
+    async def get_pairwise_judge(
+        self,
+        experiment_id: str,
+        job_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = await self._t.raw(
+            "GET",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/{quote(job_id, safe='')}/",
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    async def cancel_pairwise_judge(
+        self,
+        experiment_id: str,
+        job_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = await self._t.raw(
+            "POST",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/judges/{quote(job_id, safe='')}/cancel/",
+            body={},
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    async def pairwise_summary(
+        self,
+        experiment_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        res = await self._t.raw(
+            "GET",
+            f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/pairwise/summary/",
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    async def start_review(
+        self,
+        dataset_id: str,
+        *,
+        name: str,
+        experiment_id: Optional[str] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        reviewer_ids: Optional[Sequence[str]] = None,
+        instructions: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"name": name, **extra}
+        if experiment_id is not None:
+            body["experiment_id"] = experiment_id
+        if row_ids is not None:
+            body["row_ids"] = list(row_ids)
+        if reviewer_ids is not None:
+            body["reviewer_ids"] = list(reviewer_ids)
+        if instructions is not None:
+            body["instructions"] = instructions
+        res = await self._t.raw(
+            "POST",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/result-reviews/",
+            body=body,
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    async def list_reviews(
+        self,
+        dataset_id: str,
+        *,
+        experiment_id: Optional[str] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> List[Dict[str, Any]]:
+        query: Dict[str, Any] = {}
+        if experiment_id is not None:
+            query["experiment_id"] = experiment_id
+        res = await self._t.raw(
+            "GET",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/result-reviews/",
+            query=query or None,
+            unwrap=None,
+            options=options,
+        )
+        return _extract_list_items(_extract_result(res))
 
 __all__ = [
     "PromptSource",

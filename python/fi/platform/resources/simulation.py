@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Literal, Optional, TypedDict
 
 from .. import models
 from .._errors import NotFoundError
-from .._transport import NOT_GIVEN, NotGiven, RequestOptions
+from .._transport import NOT_GIVEN, NotGiven, RequestOptions, _path_segment
 from .base import (
     AsyncSimulationResource,
     AsyncSimulationRlEvaluationsResource,
@@ -343,8 +343,9 @@ class Simulation(SimulationResource):
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
+            path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
             status = _poll(
-                lambda: _get(self._t.raw("GET", f"/simulate/test-executions/{execution_id}/", query={"limit": 1}), "status"),
+                lambda: _get(self._t.raw("GET", path, query={"limit": 1}), "status"),
                 _execution_settled,
                 f"test execution {execution_id}",
                 max(deadline - time.monotonic(), poll_interval),
@@ -391,9 +392,10 @@ class AsyncSimulation(AsyncSimulationResource):
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
+            path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
 
             async def read() -> Any:
-                return _get(await self._t.raw("GET", f"/simulate/test-executions/{execution_id}/", query={"limit": 1}), "status")
+                return _get(await self._t.raw("GET", path, query={"limit": 1}), "status")
 
             status = await _apoll(read, _execution_settled, f"test execution {execution_id}", max(deadline - time.monotonic(), poll_interval), poll_interval)
         return {"job": job, "execution_status": status or None}
