@@ -6,7 +6,7 @@ Only changes merged to `main` are eligible for a public SDK release. A push to `
 
 Once both **CI** and **E2E** succeed on the current `main` push:
 
-1. `release-please.yml` uses the release app to create or update a version/changelog PR.
+1. `release-please.yml` uses the release app to create or update a version PR.
 2. `release_guard.py` verifies the app author, same-repository release branch, up-to-date main base, exact head, complete diff, and version-only changes. GitHub Actions approves that machine-generated PR, not ordinary code PRs.
 3. The release app enables normal auto-merge. Required **CI Pass** and **E2E Tests Pass** still gate merging; no admin bypass is used.
 4. After the version commit lands on main and its own main-push checks succeed, release-please creates the package tags and GitHub releases.
@@ -79,9 +79,9 @@ Allowed changes:
 - `python/fi/__init__.py`: only its `__version__` declaration.
 - `typescript/futureagi/package.json`: only its `version` property.
 - `typescript/futureagi/package-lock.json`: only the top-level `version` and `packages[""].version`, matching the manifest. Dependency versions, constraints, integrity hashes, resolved URLs, scripts, and all other lockfile content must remain unchanged.
-- The corresponding package `CHANGELOG.md` files.
+- No `CHANGELOG.md`: `release-please-config.json` sets `skip-changelog`, release notes live in each GitHub Release, and the guard refuses a version PR that writes any `CHANGELOG.md`.
 
-No application code, dependency updates, scripts, workflow edits, renamed/deleted files, or new packages are automatically approved. A changed version must match all of that package's version files and include its changelog. Approval is bound to the validated head SHA; organization stale-review dismissal invalidates it on subsequent pushes.
+No application code, dependency updates, scripts, workflow edits, renamed/deleted files, or new packages are automatically approved. A changed version must match all of that package's version files. Approval is bound to the validated head SHA; organization stale-review dismissal invalidates it on subsequent pushes.
 
 The generator/transport SDK tests are separate from these release-authorization tests. `CI Pass` depends on both.
 
