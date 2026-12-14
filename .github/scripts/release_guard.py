@@ -44,6 +44,34 @@ def valid_bump(old, new):
     return version(new) in {(major, minor, patch + 1), (major, minor + 1, 0), (major + 1, 0, 0)}
 
 
+def validate_json_version_file(path, before, after, old, new):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, f"Invalid {path}: duplicate key")
+            result[key] = value
+        return result
+
+    normalized = []
+    try:
+        for content, expected in ((before, old), (after, new)):
+            data = json.loads(content, object_pairs_hook=unique_object)
+            require(isinstance(data, dict), f"Invalid {path}: root must be an object")
+            require(data.get('version') == expected, "Package version disagrees with manifest")
+            data.pop('version')
+            if path.endswith('package-lock.json'):
+                packages = data.get('packages')
+                root = packages.get('') if isinstance(packages, dict) else None
+                require(isinstance(root, dict), "Lockfile must contain the root package")
+                require(root.get('version') == expected, "Lockfile root version disagrees with manifest")
+                root.pop('version')
+            # Canonical JSON rejects NaN/Infinity and distinguishes booleans from ints (True == 1 in Python).
+            normalized.append(json.dumps(data, sort_keys=True, allow_nan=False))
+    except ValueError:
+        raise GuardError(f"Invalid {path}") from None
+    require(normalized[0] == normalized[1], f"{path} changes more than its root package version")
+
+
 def validate_version_changes(before, after):
     """Only known version fields may differ; no CHANGELOG, source or config edits."""
     old, new = json.loads(before[MANIFEST]), json.loads(after[MANIFEST])
@@ -64,18 +92,7 @@ def validate_version_changes(before, after):
             require(path in after, f"Version bump missing {path}")
             a, b = before[path], after[path]
             if path.endswith(('package.json', 'package-lock.json')):
-                a, b = json.loads(a), json.loads(b)
-                require(a.get('version') == old[name] and b.get('version') == new[name], "Package version disagrees with manifest")
-                a.pop('version'); b.pop('version')
-                if path.endswith('package-lock.json'):
-                    root_a = a.get('packages', {}).get('')
-                    root_b = b.get('packages', {}).get('')
-                    require(isinstance(root_a, dict) and isinstance(root_b, dict), "Lockfile must contain the root package")
-                    require(root_a.get('version') == old[name] and root_b.get('version') == new[name], "Lockfile root version disagrees with manifest")
-                    root_a.pop('version'); root_b.pop('version')
-                # Every dependency entry, constraint, integrity/resolved value,
-                # script, and metadata field must remain byte-value equivalent.
-                require(a == b, f"{path} changes more than its root package version")
+                validate_json_version_file(path, a, b, old[name], new[name])
             elif path.endswith('/src/telemetry/version.ts'):
                 # This is executable source: allow only the exact old -> new wire constant.
                 line = 'export const SDK_VERSION = "{}"; // x-release-please-version\n'

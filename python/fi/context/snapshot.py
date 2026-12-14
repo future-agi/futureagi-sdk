@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Mapping, Sequence
 from uuid import UUID
 
-MAX_FILES = 200
+MAX_FILES = 1000
 MAX_FILE_BYTES = 512 * 1024
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 CHUNK_BYTES = 32768
