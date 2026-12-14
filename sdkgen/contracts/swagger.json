@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "0ce147aa4264c191e1d3e8f542559499d1428827",
+      "openapi_sha256": "b4fc82cb15aefca4af41a1afce5218b839cd84545c0c83fb380abc5899012c7a",
+      "mcp_sha256": "62c7dba19722800b3ea561ee255860ae1c0b5937478a4c402e066c1f75f5ea74",
+      "tools_yaml_sha256": "8016b1451c9f0c87235e72e8752a751d1523939fc68c5f7b2f21ca73e4fec66c",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "0ce147aa4264c191e1d3e8f542559499d1428827",
+      "openapi_sha256": "b4fc82cb15aefca4af41a1afce5218b839cd84545c0c83fb380abc5899012c7a",
+      "mcp_sha256": "62c7dba19722800b3ea561ee255860ae1c0b5937478a4c402e066c1f75f5ea74",
+      "tools_yaml_sha256": "8016b1451c9f0c87235e72e8752a751d1523939fc68c5f7b2f21ca73e4fec66c",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "0ce147aa4264c191e1d3e8f542559499d1428827",
+      "openapi_sha256": "b4fc82cb15aefca4af41a1afce5218b839cd84545c0c83fb380abc5899012c7a",
+      "mcp_sha256": "62c7dba19722800b3ea561ee255860ae1c0b5937478a4c402e066c1f75f5ea74",
+      "tools_yaml_sha256": "8016b1451c9f0c87235e72e8752a751d1523939fc68c5f7b2f21ca73e4fec66c",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -108,18 +108,18 @@
       ]
     },
     "rl": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "0ce147aa4264c191e1d3e8f542559499d1428827",
+      "openapi_sha256": "b4fc82cb15aefca4af41a1afce5218b839cd84545c0c83fb380abc5899012c7a",
+      "mcp_sha256": "62c7dba19722800b3ea561ee255860ae1c0b5937478a4c402e066c1f75f5ea74",
+      "tools_yaml_sha256": "8016b1451c9f0c87235e72e8752a751d1523939fc68c5f7b2f21ca73e4fec66c",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "3c3a353a0e1230f40bf826ad0dc4a9aa8376ebbb",
-      "slice_sha256": "bcc89d9e7af78242b4ae5fe0c9f09580ba4f526c7d1dc2e34ff858bf06fc499a",
+      "sdk_commit": "b9de30fd8967a5e06d13f3e57725f6686eb22d4f",
+      "slice_sha256": "f53ea7612c8f101dd9dadb311212f81f9f646a91f428f8e8b16e6753a13e0b0f",
       "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9"
     }
   },
@@ -27402,6 +27402,13 @@
           "type": "number",
           "x-nullable": true
         },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "notify_me": {
           "title": "Notify me",
           "type": "boolean",
@@ -27652,6 +27659,13 @@
           "type": "number",
           "x-nullable": true
         },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "notify_me": {
           "title": "Notify me",
           "type": "boolean",
@@ -27875,6 +27889,13 @@
         },
         "limits": {
           "$ref": "#/definitions/AgentFixLaunchLimits"
+        },
+        "engine_models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "readOnly": true
         },
         "blocked": {
           "$ref": "#/definitions/AgentFixLaunchBlocked"
@@ -28590,6 +28611,12 @@
             "minLength": 1
           },
           "default": []
+        },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "reply_latency_margin_pct": {
           "title": "Reply latency margin pct",

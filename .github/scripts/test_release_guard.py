@@ -14,7 +14,6 @@ def fixture():
         MANIFEST: json.dumps(old),
         'python/pyproject.toml': '[tool.poetry]\nname = "futureagi"\nversion = "0.6.14"\n',
         'python/fi/__init__.py': '__version__ = "0.6.14"  # x-release-please-version\nfrom pkgutil import extend_path\n',
-        'python/CHANGELOG.md': None,
         'typescript/futureagi/package.json': json.dumps({'name': '@future-agi/sdk', 'version': '0.1.2', 'scripts': {'build': 'tsc'}}),
         'typescript/futureagi/package-lock.json': json.dumps({
             'name': '@future-agi/sdk', 'version': '0.1.2', 'lockfileVersion': 3,
@@ -24,9 +23,8 @@ def fixture():
             },
         }),
         'typescript/futureagi/src/telemetry/version.ts': 'export const SDK_VERSION = "0.1.2"; // x-release-please-version\n',
-        'typescript/futureagi/CHANGELOG.md': None,
     }
-    after = {key: (value.replace('0.6.14', '0.7.0').replace('0.1.2', '0.2.0') if value else '# Changelog\n\nNew version.') for key, value in before.items()}
+    after = {key: value.replace('0.6.14', '0.7.0').replace('0.1.2', '0.2.0') for key, value in before.items()}
     after[MANIFEST] = json.dumps(new)
     return before, after
 
@@ -68,7 +66,7 @@ class VersionDiffTests(unittest.TestCase):
 
     def test_lockfile_matches_real_release_please_diff(self):
         before, after = fixture()
-        self.assertEqual(len(after), 8)
+        self.assertEqual(len(after), 6)
         path = 'typescript/futureagi/package-lock.json'
         old, new = json.loads(before[path]), json.loads(after[path])
         self.assertEqual(old['packages']['node_modules/fixture'], new['packages']['node_modules/fixture'])
@@ -136,9 +134,19 @@ class VersionDiffTests(unittest.TestCase):
 
     def test_rejects_file_deletion(self):
         before, after = fixture()
-        after['python/CHANGELOG.md'] = None
+        after['python/pyproject.toml'] = None
         with self.assertRaises(GuardError):
             validate_version_changes(before, after)
+
+    def test_rejects_changelog_in_version_pr(self):
+        for path in ('python/CHANGELOG.md', 'typescript/futureagi/CHANGELOG.md', 'CHANGELOG.md'):
+            for added in (False, True):
+                with self.subTest(path=path, added=added):
+                    before, after = fixture()
+                    before[path] = None if added else '# Changelog\n'
+                    after[path] = '# Changelog\n\nNew version.'
+                    with self.assertRaisesRegex(GuardError, 'CHANGELOG'):
+                        validate_version_changes(before, after)
 
     def test_rejects_new_manifest_package(self):
         before, after = fixture()
@@ -335,6 +343,35 @@ class AuthorizationTests(unittest.TestCase):
         self.assertEqual(github.posts[0][1]['commit_id'], 'head')
         self.assertEqual(github.posts[0][1]['event'], 'APPROVE')
 
+    def test_approves_a_single_package_bump(self):
+        for package, other in (('python', 'typescript/futureagi'), ('typescript/futureagi', 'python')):
+            with self.subTest(package=package):
+                github = FakeGitHub()
+                for path in PACKAGES[other]:
+                    del github.before[path]; del github.after[path]
+                versions = json.loads(github.before[MANIFEST])
+                versions[package] = json.loads(github.after[MANIFEST])[package]
+                github.after[MANIFEST] = json.dumps(versions)
+                github.pr['changed_files'] = len(github.after)
+                self.assertEqual(github.approve(1, 'futureagi-release-bot[bot]'), 'head')
+                self.assertEqual(len(github.posts), 1)
+                self.assertEqual(github.posts[0][1]['commit_id'], 'head')
+                self.assertEqual(github.posts[0][1]['event'], 'APPROVE')
+
+    def test_never_approves_a_version_pr_that_writes_a_changelog(self):
+        github = FakeGitHub()
+        # A python-only bump keeps the diff under the size limit, so the
+        # refusal comes from the CHANGELOG rule rather than truncation.
+        for path in PACKAGES['typescript/futureagi']:
+            del github.before[path]; del github.after[path]
+        github.after[MANIFEST] = json.dumps({'python': '0.7.0', 'typescript/futureagi': '0.1.2'})
+        github.before['python/CHANGELOG.md'] = '# Changelog\n'
+        github.after['python/CHANGELOG.md'] = '# Changelog\n\nNew version.'
+        github.pr['changed_files'] = len(github.after)
+        with self.assertRaisesRegex(GuardError, 'CHANGELOG'):
+            github.approve(1, 'futureagi-release-bot[bot]')
+        self.assertEqual(github.posts, [])
+
     def test_existing_approval_is_not_duplicated(self):
         github = FakeGitHub(); github.already_approved = True
         github.approve(1, 'futureagi-release-bot[bot]')
@@ -425,6 +462,26 @@ class AsciiDigitTests(unittest.TestCase):
         for bad in self.NON_ASCII:
             with self.subTest(tag=bad), self.assertRaisesRegex(GuardError, 'Invalid release tag'):
                 FakeGitHub().validate_tag('python-v' + bad)
+
+    def test_rejects_duplicate_json_keys_and_nan_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        dup = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": 2, "lockfileVersion": 3')
+        with self.assertRaisesRegex(GuardError, 'duplicate key'):
+            validate_version_changes(before, {**after, lock_path: dup})
+        nan_lock = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": NaN')
+        with self.assertRaisesRegex(GuardError, 'Invalid '):
+            validate_version_changes(before, {**after, lock_path: nan_lock})
+
+    def test_rejects_boolean_to_int_coercion_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        b_lock = json.loads(before[lock_path])
+        a_lock = json.loads(after[lock_path])
+        b_lock['requires'] = True
+        a_lock['requires'] = 1
+        with self.assertRaisesRegex(GuardError, 'changes more than its root package version'):
+            validate_version_changes({**before, lock_path: json.dumps(b_lock)}, {**after, lock_path: json.dumps(a_lock)})
 
 
 if __name__ == '__main__':

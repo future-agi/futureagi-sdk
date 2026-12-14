@@ -12,12 +12,17 @@ import urllib.parse
 import urllib.request
 
 PACKAGES = {
-    "python": ("python/pyproject.toml", "python/fi/__init__.py", "python/CHANGELOG.md"),
-    "typescript/futureagi": ("typescript/futureagi/package.json", "typescript/futureagi/package-lock.json", "typescript/futureagi/src/telemetry/version.ts", "typescript/futureagi/CHANGELOG.md"),
+    "python": ("python/pyproject.toml", "python/fi/__init__.py"),
+    "typescript/futureagi": ("typescript/futureagi/package.json", "typescript/futureagi/package-lock.json", "typescript/futureagi/src/telemetry/version.ts"),
 }
 MANIFEST = ".release-please-manifest.json"
 RELEASE_BRANCH = "release-please--branches--main"
 REQUIRED_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/e2e.yml"}
+CHANGELOG_NAME = "CHANGELOG.md"
+
+
+def is_changelog(path):
+    return path == CHANGELOG_NAME or path.endswith('/' + CHANGELOG_NAME)
 
 
 class GuardError(RuntimeError):
@@ -39,8 +44,36 @@ def valid_bump(old, new):
     return version(new) in {(major, minor, patch + 1), (major, minor + 1, 0), (major + 1, 0, 0)}
 
 
+def validate_json_version_file(path, before, after, old, new):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, f"Invalid {path}: duplicate key")
+            result[key] = value
+        return result
+
+    normalized = []
+    try:
+        for content, expected in ((before, old), (after, new)):
+            data = json.loads(content, object_pairs_hook=unique_object)
+            require(isinstance(data, dict), f"Invalid {path}: root must be an object")
+            require(data.get('version') == expected, "Package version disagrees with manifest")
+            data.pop('version')
+            if path.endswith('package-lock.json'):
+                packages = data.get('packages')
+                root = packages.get('') if isinstance(packages, dict) else None
+                require(isinstance(root, dict), "Lockfile must contain the root package")
+                require(root.get('version') == expected, "Lockfile root version disagrees with manifest")
+                root.pop('version')
+            # Canonical JSON rejects NaN/Infinity and distinguishes booleans from ints (True == 1 in Python).
+            normalized.append(json.dumps(data, sort_keys=True, allow_nan=False))
+    except ValueError:
+        raise GuardError(f"Invalid {path}") from None
+    require(normalized[0] == normalized[1], f"{path} changes more than its root package version")
+
+
 def validate_version_changes(before, after):
-    """Only known version fields and package changelogs may differ; no source/config edits."""
+    """Only known version fields may differ; no CHANGELOG, source or config edits."""
     old, new = json.loads(before[MANIFEST]), json.loads(after[MANIFEST])
     require(set(old) == set(new) == set(PACKAGES), "Manifest package set changed")
     changed = {name for name in PACKAGES if old[name] != new[name]}
@@ -50,29 +83,16 @@ def validate_version_changes(before, after):
         require(valid_bump(old[name], new[name]), f"Unexpected version bump for {name}")
         allowed.update(PACKAGES[name])
     paths = set(before) | set(after)
-    require(paths <= allowed, "Release PR changes files outside the version/changelog allowlist")
+    require(not any(is_changelog(path) for path in paths), "Release PR writes a CHANGELOG.md; release-please must run with skip-changelog")
+    require(paths <= allowed, "Release PR changes files outside the version allowlist")
     require(all(after.get(path) is not None for path in paths), "Release PR deletes a file")
-    require(all(before.get(path) is not None or path.endswith('/CHANGELOG.md') for path in paths), "Release PR adds a non-changelog file")
+    require(all(before.get(path) is not None for path in paths), "Release PR adds a file")
     for name in changed:
         for path in PACKAGES[name]:
             require(path in after, f"Version bump missing {path}")
-            if path.endswith('/CHANGELOG.md'):
-                require(after[path].strip(), "Empty changelog")
-                continue
             a, b = before[path], after[path]
             if path.endswith(('package.json', 'package-lock.json')):
-                a, b = json.loads(a), json.loads(b)
-                require(a.get('version') == old[name] and b.get('version') == new[name], "Package version disagrees with manifest")
-                a.pop('version'); b.pop('version')
-                if path.endswith('package-lock.json'):
-                    root_a = a.get('packages', {}).get('')
-                    root_b = b.get('packages', {}).get('')
-                    require(isinstance(root_a, dict) and isinstance(root_b, dict), "Lockfile must contain the root package")
-                    require(root_a.get('version') == old[name] and root_b.get('version') == new[name], "Lockfile root version disagrees with manifest")
-                    root_a.pop('version'); root_b.pop('version')
-                # Every dependency entry, constraint, integrity/resolved value,
-                # script, and metadata field must remain byte-value equivalent.
-                require(a == b, f"{path} changes more than its root package version")
+                validate_json_version_file(path, a, b, old[name], new[name])
             elif path.endswith('/src/telemetry/version.ts'):
                 # This is executable source: allow only the exact old -> new wire constant.
                 line = 'export const SDK_VERSION = "{}"; // x-release-please-version\n'
@@ -160,11 +180,12 @@ class GitHub:
         files = self.api(f'pulls/{number}/files?per_page=100')
         allowed = {MANIFEST} | {path for package in PACKAGES.values() for path in package}
         require(len(files) == pr['changed_files'] and 0 < len(files) <= len(allowed), 'Unexpected or truncated release diff')
-        require(all(f['status'] in ('modified', 'added') for f in files), 'Release PR renames or deletes files')
+        require(all(f['status'] == 'modified' for f in files), 'Release PR adds, renames or deletes files')
         paths = {f['filename'] for f in files}
         require(MANIFEST in paths, 'Release manifest is missing from the diff')
+        require(not any(is_changelog(path) for path in paths), 'Release PR writes a CHANGELOG.md; release-please must run with skip-changelog')
         require(paths <= allowed, 'Release PR includes code or workflow changes')
-        before = {path: self.content(path, base, optional=path.endswith('/CHANGELOG.md')) for path in paths}
+        before = {path: self.content(path, base) for path in paths}
         after = {path: self.content(path, head) for path in paths}
         validate_version_changes(before, after)
         # Bind approval to the validated commit; stale reviews are dismissed by the org rule.
@@ -211,7 +232,7 @@ class GitHub:
             return head
         self.api(f'pulls/{number}/reviews', method='POST', data={
             'event': 'APPROVE', 'commit_id': head,
-            'body': 'Automated release-only approval: verified release-bot identity, same-repository main target, exact head, version/changelog-only diff, and consistent one-step version bumps. Required CI/E2E checks still govern merging.',
+            'body': 'Automated release-only approval: verified release-bot identity, same-repository main target, exact head, version-only diff, and consistent one-step version bumps. Required CI/E2E checks still govern merging.',
         })
         return head
 

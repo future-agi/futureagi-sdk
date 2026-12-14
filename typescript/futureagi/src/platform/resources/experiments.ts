@@ -1123,4 +1123,232 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  async uploadResults(
+    items: ReadonlyArray<Record<string, unknown>>,
+    params: {
+      readonly datasetId?: string;
+      readonly name?: string;
+      readonly runId?: string;
+      readonly datasetVersionId?: string;
+      readonly expectedItems?: number;
+      readonly batchSize?: number;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+    } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const batchSize = params.batchSize ?? 100;
+    if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
+      throw new Error("batchSize must be an integer between 1 and 100");
+    }
+    let targetRunId = (params.runId ?? "").trim();
+    let targetExpId = "";
+    if (!targetRunId) {
+      if (!params.datasetId || !params.name) {
+        throw new Error("datasetId and name are required when runId is not provided");
+      }
+      const createBody: Record<string, unknown> = {
+        dataset_id: params.datasetId,
+        name: params.name,
+        expected_items: params.expectedItems ?? items.length,
+      };
+      if (params.datasetVersionId) {
+        createBody.dataset_version_id = params.datasetVersionId;
+      }
+      const createdRes = await this._raw(
+        "POST",
+        "/model-hub/experiment-runs/",
+        { body: createBody },
+        options,
+      );
+      const created = extractResult(createdRes);
+      if (isRecord(created)) {
+        targetRunId = String(created.run_id ?? created.id ?? "").trim();
+        targetExpId = String(created.experiment_id ?? created.id ?? "").trim();
+      }
+      if (!targetRunId) {
+        throw new Error("Server created experiment run without returning run_id");
+      }
+    }
+    let batchCount = 0;
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      await this._raw(
+        "POST",
+        `/model-hub/experiment-runs/${encodeURIComponent(targetRunId)}/results/`,
+        { body: { items: batch } },
+        options,
+      );
+      batchCount += 1;
+    }
+    const out: Record<string, unknown> = {
+      run_id: targetRunId,
+      uploaded_count: items.length,
+      batch_count: batchCount,
+    };
+    if (targetExpId) {
+      out.experiment_id = targetExpId;
+    }
+    if (params.wait) {
+      const handle = await this.open(targetExpId || targetRunId, options);
+      await handle.wait({
+        timeoutMs: params.timeoutMs,
+        pollIntervalMs: params.pollIntervalMs,
+        options,
+      });
+      out.status = handle.status;
+      out.experiment = handle.raw;
+    }
+    return out;
+  }
+
+  async pairwiseJudge(
+    experimentId: string,
+    params: {
+      readonly candidateA?: string;
+      readonly candidateB?: string;
+      readonly judgeTemplateId?: string;
+      readonly model?: string;
+      readonly criteria?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly wait?: boolean;
+      readonly timeoutMs?: number;
+      readonly pollIntervalMs?: number;
+      readonly [key: string]: unknown;
+    } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const {
+      candidateA,
+      candidateB,
+      judgeTemplateId,
+      model,
+      criteria,
+      rowIds,
+      wait,
+      timeoutMs = 600_000,
+      pollIntervalMs = 2_000,
+      ...rest
+    } = params;
+    const body: Record<string, unknown> = { ...rest };
+    if (candidateA !== undefined) body.candidate_a = candidateA;
+    if (candidateB !== undefined) body.candidate_b = candidateB;
+    if (judgeTemplateId !== undefined) body.judge_template_id = judgeTemplateId;
+    if (model !== undefined) body.model = model;
+    if (criteria !== undefined) body.criteria = criteria;
+    if (rowIds !== undefined) body.row_ids = [...rowIds];
+    const res = await this._raw(
+      "POST",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/`,
+      { body },
+      options,
+    );
+    const data = extractResult(res);
+    let out: Record<string, unknown> = isRecord(data) ? { ...data } : { result: data };
+    if (wait) {
+      const jobId = String(out.job_id ?? out.id ?? "").trim();
+      if (jobId) {
+        const deadline = Date.now() + timeoutMs;
+        const terminalStates = new Set(["completed", "complete", "succeeded", "success", "failed", "error", "canceled", "cancelled", "stopped"]);
+        while (!terminalStates.has(String(out.status ?? out.state ?? "").trim().toLowerCase())) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Pairwise judge job ${jobId} did not finish within ${timeoutMs}ms`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()))));
+          out = await this.getPairwiseJudge(experimentId, jobId, options);
+        }
+      }
+    }
+    return out;
+  }
+
+  async getPairwiseJudge(
+    experimentId: string,
+    jobId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/${encodeURIComponent(jobId)}/`,
+      {},
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async cancelPairwiseJudge(
+    experimentId: string,
+    jobId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/${encodeURIComponent(jobId)}/cancel/`,
+      { body: {} },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async pairwiseSummary(
+    experimentId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/summary/`,
+      {},
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async startReview(
+    datasetId: string,
+    params: {
+      readonly name: string;
+      readonly experimentId?: string;
+      readonly rowIds?: ReadonlyArray<string>;
+      readonly reviewerIds?: ReadonlyArray<string>;
+      readonly instructions?: string;
+      readonly [key: string]: unknown;
+    },
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const { name, experimentId, rowIds, reviewerIds, instructions, ...rest } = params;
+    const body: Record<string, unknown> = { name, ...rest };
+    if (experimentId !== undefined) body.experiment_id = experimentId;
+    if (rowIds !== undefined) body.row_ids = [...rowIds];
+    if (reviewerIds !== undefined) body.reviewer_ids = [...reviewerIds];
+    if (instructions !== undefined) body.instructions = instructions;
+    const res = await this._raw(
+      "POST",
+      `/model-hub/datasets/${encodeURIComponent(datasetId)}/result-reviews/`,
+      { body },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async listReviews(
+    datasetId: string,
+    params: { readonly experimentId?: string } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>[]> {
+    const query: Record<string, string> = {};
+    if (params.experimentId) query.experiment_id = params.experimentId;
+    const res = await this._raw(
+      "GET",
+      `/model-hub/datasets/${encodeURIComponent(datasetId)}/result-reviews/`,
+      { query: Object.keys(query).length ? query : undefined },
+      options,
+    );
+    return extractListItems(extractResult(res));
+  }
+
 }

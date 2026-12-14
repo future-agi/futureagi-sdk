@@ -605,6 +605,7 @@ export interface AgentFixLaunchOptions {
   surfaces?: Array<AgentFixLaunchSurface | null> | null;
   defaults?: AgentFixLaunchDefaults | null;
   limits?: AgentFixLaunchLimits | null;
+  engine_models?: unknown[] | null;
   blocked?: AgentFixLaunchBlocked | null;
   variations_blocked?: AgentFixFailure | null;
   held_back_scenario_keys?: Array<string | null> | null;
@@ -747,6 +748,7 @@ export interface AgentFixRequest {
   variations_pending?: boolean | null;
   variation_parents?: unknown | null;
   allowed_models?: Array<string | null> | null;
+  proposer_model?: string | null;
   reply_latency_margin_pct?: number | null;
   cost_margin_pct?: number | null;
   cost_limit_usd?: number | null;

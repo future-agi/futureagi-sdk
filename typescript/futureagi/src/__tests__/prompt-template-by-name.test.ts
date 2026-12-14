@@ -128,7 +128,7 @@ function movedLabelLookup(method: string, url: URL): Reply {
 
 /** The label lookup by name only answers with the envelope of "tpl-delete"; a DELETE of that id succeeds. */
 function deleteLookup(method: string, url: URL): Reply {
-  if (method === "GET" && url.pathname === LABEL_ROUTE && url.searchParams.get("name") === NAME) {
+  if (method === "GET" && url.pathname === BY_NAME_ROUTE && url.searchParams.get("name") === NAME) {
     return json(200, { status: true, result: savedTemplate("tpl-delete", "v1") });
   }
   if (method === "DELETE" && url.pathname === `${TEMPLATES_ROUTE}tpl-delete`) return json(200, { status: true, result: "deleted" });
@@ -240,16 +240,16 @@ describe("Prompt.getTemplateByName() reads the template out of the label lookup'
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`]);
   });
 
-  test("control: when the production label has no version, the flat template of the lookup by name is returned", async () => {
+  test("control: when the production label has no version and allowDefaultFallback is set, the flat template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(fallbackLookup);
-    const template = await Prompt.getTemplateByName(NAME, options as any);
+    const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);
     expect(read(template, options)).toEqual(expected("tpl-by-name", "v4"));
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`, `GET ${BY_NAME_ROUTE}?name=${NAME}`]);
   });
 
-  test("when the production label has no version, the wrapped template of the lookup by name is returned", async () => {
+  test("when the production label has no version and allowDefaultFallback is set, the wrapped template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(wrappedFallbackLookup);
-    const template = await Prompt.getTemplateByName(NAME, options as any);
+    const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);
     expect(read(template, options)).toEqual(expected("tpl-by-name", "v4"));
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`, `GET ${BY_NAME_ROUTE}?name=${NAME}`]);
   });
@@ -271,7 +271,7 @@ describe("Prompt.deleteTemplateByName() deletes the template that the label look
   test("the DELETE request goes to the id of the template in `result`", async () => {
     const { listener, options } = await setUp(deleteLookup);
     await expect(Prompt.deleteTemplateByName(NAME, options as any)).resolves.toBe(true);
-    expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}`, `DELETE ${TEMPLATES_ROUTE}tpl-delete`]);
+    expect(listener.requests).toEqual([`GET ${BY_NAME_ROUTE}?name=${NAME}`, `DELETE ${TEMPLATES_ROUTE}tpl-delete`]);
   });
 });
 

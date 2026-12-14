@@ -103,9 +103,11 @@ Changes from upstream:
     configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
-    longer sent. `create_headers(guardrail_policy=)` sends `X-Guardrail-Policy` when the value is
-    `log-only`, `disabled` or `strict` (the only values the gateway accepts), and warns otherwise.
-    The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; unchanged;
+    longer sent. `create_headers(guardrail_policy=)` and per-request `guardrail_policy=` send
+    `X-Guardrail-Policy` when the value is `log-only`, `disabled` or `strict` (the only values
+    the gateway accepts) and raise `ValueError` for unsupported values (including policy IDs)
+    before provider dispatch; `GatewayConfig(guardrails=...).to_headers()` (dataclass and Pydantic)
+    similarly raises `ValueError` so requested guardrail policies are never silently ignored;
   - the cache TTL was sent as a bare number (`"300"`), which the gateway's duration parser
     ignores; a number is now sent as seconds with a unit (`"300s"`), strings such as `"10m"` as
     given. A float `request_timeout` is sent as whole milliseconds (the gateway ignores `"30.5"`);

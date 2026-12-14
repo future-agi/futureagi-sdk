@@ -403,18 +403,22 @@ def test_gateway_config_sections_without_a_header_are_not_sent(caplog: pytest.Lo
     cfg = GatewayConfig(
         fallback=FallbackConfig(targets=[FallbackTarget(model="m2")]),
         retry=RetryConfig(max_retries=3),
-        guardrails=GuardrailConfig(input_guardrails=["pii-filter"]),
         cache=CacheConfig(strategy="semantic"),
         timeout=TimeoutConfig(connect=5.0),
     )
     request = _send({"config": cfg})
     assert _agentcc_names(request) == []  # none of these sections has a header
-    assert "x-guardrail-policy" not in request.headers  # policy ids are key/org configuration
     assert cfg.to_headers() == {}
     messages = _warnings(caplog)
     assert len(messages) == 1  # one message for the fields, given once
-    for name in ("fallback", "retry", "guardrails", "cache.strategy", "timeout.connect"):
+    for name in ("fallback", "retry", "cache.strategy", "timeout.connect"):
         assert name in messages[0]
+
+
+def test_gateway_config_guardrails_fails_closed() -> None:
+    cfg = GatewayConfig(guardrails=GuardrailConfig(input_guardrails=["pii-filter"]))
+    with pytest.raises(ValueError, match="guardrails"):
+        cfg.to_headers()
 
 
 def test_honoured_config_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
@@ -451,11 +455,10 @@ def test_create_headers_guardrail_mode(mode: str) -> None:
 
 
 @pytest.mark.parametrize("value", ["pg-1", "warn", "pii-filter,toxicity", "STRICT"])
-def test_create_headers_guardrail_value_that_is_not_a_mode(value: str, caplog: pytest.LogCaptureFixture) -> None:
-    """Any other value is a 400 on the gateway; it is not sent, with a warning."""
-    caplog.set_level(logging.WARNING, logger="agentcc")
-    assert create_headers(guardrail_policy=value) == {}
-    assert len(_warnings(caplog)) == 1
+def test_create_headers_guardrail_value_that_is_not_a_mode(value: str) -> None:
+    """Any other value is rejected before provider dispatch instead of silently falling back."""
+    with pytest.raises(ValueError, match="guardrail_policy"):
+        create_headers(guardrail_policy=value)
 
 
 def test_create_headers_sends_only_what_the_gateway_reads(caplog: pytest.LogCaptureFixture) -> None:

@@ -298,7 +298,7 @@ describe("APIKeyAuth with its own keys and an adapter function that sets an http
 // --- a request without a key ----------------------------------------------------------------------------------
 
 describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const))("an adapter function set as %s", (_name, placement) => {
-  test("HttpClient without a key: an https request through the proxy the function sets, with a user name and password of its own, goes in absolute form with the proxy's own Basic value and succeeds with 200", async () => {
+  test("HttpClient without a key: an https request through the proxy the function sets, with a user name and password of its own, goes through a CONNECT tunnel with the proxy's own Basic value and succeeds with 200", async () => {
     const target = await tlsTarget();
     const proxy = await proxySink();
     const creds = proxyCredentials();
@@ -308,19 +308,21 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
     const seen = {
       result,
       connects: proxy.connects.length,
+      connectLines: proxy.connects.map(firstLine),
       absolute: proxy.absolute.map(firstLine),
-      proxyAuthorization: proxy.absolute.map((head) => headerValues(head, "proxy-authorization")),
-      keyHeaders: proxy.absolute.map((head) => [...headerValues(head, "x-api-key"), ...headerValues(head, "x-secret-key"), ...headerValues(head, "authorization")]),
+      proxyAuthorization: proxy.connects.map((head) => headerValues(head, "proxy-authorization")),
+      keyHeaders: proxy.connects.map((head) => [...headerValues(head, "x-api-key"), ...headerValues(head, "x-secret-key"), ...headerValues(head, "authorization")]),
       targetConnections: target.connections,
     };
     record(`unkeyed, ${placement.name}`, seen);
     expect(seen).toEqual({
       result: "status 200",
-      connects: 0,
-      absolute: [`GET ${base}/v1/probe HTTP/1.1`],
+      connects: 1,
+      connectLines: [`CONNECT ${SHIM}:${target.port} HTTP/1.1`],
+      absolute: [],
       proxyAuthorization: [[creds.basic]],
       keyHeaders: [[]],
-      targetConnections: 0,
+      targetConnections: 1,
     });
   });
 });
@@ -328,7 +330,7 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
 // --- a copy of the config, a proxy chosen by the SDK, and a redirect hop ---------------------------------------
 
 describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const))("an adapter function set as %s", (_name, placement) => {
-  test("HttpClient without a key: a function that hands axios a copy of the config with a proxy of its own user name and password gets 200 through that proxy in absolute form", async () => {
+  test("HttpClient without a key: a function that hands axios a copy of the config with a proxy of its own user name and password gets 200 through that proxy via CONNECT", async () => {
     const target = await tlsTarget();
     const proxy = await proxySink();
     const creds = proxyCredentials();
@@ -340,12 +342,13 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
     const result = await withEnv({}, () => outcome(() => placement.get(client, copying)));
     const seen = {
       result,
+      connectLines: proxy.connects.map(firstLine),
       absolute: proxy.absolute.map(firstLine),
-      proxyAuthorization: proxy.absolute.map((head) => headerValues(head, "proxy-authorization")),
+      proxyAuthorization: proxy.connects.map((head) => headerValues(head, "proxy-authorization")),
       targetConnections: target.connections,
     };
     record(`unkeyed copy, ${placement.name}`, seen);
-    expect(seen).toEqual({ result: "status 200", absolute: [`GET ${base}/v1/probe HTTP/1.1`], proxyAuthorization: [[creds.basic]], targetConnections: 0 });
+    expect(seen).toEqual({ result: "status 200", connectLines: [`CONNECT ${SHIM}:${target.port} HTTP/1.1`], absolute: [], proxyAuthorization: [[creds.basic]], targetConnections: 1 });
   });
 
   test.each([

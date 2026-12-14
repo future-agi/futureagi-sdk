@@ -1,10 +1,14 @@
-"""Future AGI Sandbox client (sync & async) with logs, fork, pause, and templates parity."""
+"""Sandbox client SDK (sync and async)."""
 
 from ._client import (
     AsyncSandbox,
     AsyncSandboxes,
+    CommandFailedError,
+    CommandIncompleteError,
+    CommandResult,
     ExecResult,
     Sandbox,
+    SandboxConnectionError,
     Sandboxes,
     SandboxError,
     SandboxHibernatedError,
@@ -12,12 +16,16 @@ from ._client import (
 )
 
 __all__ = [
-    "AsyncSandbox",
-    "AsyncSandboxes",
     "ExecResult",
+    "CommandResult",
     "Sandbox",
     "Sandboxes",
+    "AsyncSandbox",
+    "AsyncSandboxes",
     "SandboxError",
-    "SandboxHibernatedError",
     "SandboxNotFoundError",
+    "SandboxHibernatedError",
+    "SandboxConnectionError",
+    "CommandIncompleteError",
+    "CommandFailedError",
 ]
