@@ -237,8 +237,13 @@ class BaseClient(ABC):
 
         # 6. Per-request AgentCC params
         if agentcc_params:
+            from ._header_contract import guardrail_policy_headers
+
             for key, value in agentcc_params.items():
                 if value is NOT_GIVEN or value is None:
+                    continue
+                if key == "guardrail_policy":
+                    _put_headers(headers, guardrail_policy_headers(value, "guardrail_policy"))
                     continue
                 header_name = AGENTCC_PARAM_TO_HEADER.get(key)
                 if header_name:

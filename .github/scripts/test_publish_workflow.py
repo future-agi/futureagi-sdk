@@ -131,6 +131,38 @@ class PublishGatingTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn('verify', jobs[name]['needs'])
 
+    def test_live_publish_jobs_need_in_file_staging_dataset_gate(self):
+        text = PUBLISH.read_text(encoding='utf-8')
+        jobs = parse_jobs(text)
+        self.assertIn('staging-dataset-gate', jobs)
+        gate = jobs['staging-dataset-gate']
+        self.assertIsNone(gate['uses'])
+        self.assertIn('verify', gate['needs'])
+        self.assertTrue(gate['checkouts'] and all(gate['checkouts']))
+        self.assertIn('.github/scripts/staging_dataset_gate.py', text)
+        for name in PUBLISH_JOBS:
+            with self.subTest(job=name):
+                self.assertIn('staging-dataset-gate', jobs[name]['needs'])
+
+    def test_allows_in_file_gate_pinned_to_verify_sha(self):
+        gated = (
+            GOOD.replace(
+                '  python:\n    needs: verify',
+                '  staging-dataset-gate:\n'
+                '    needs: verify\n'
+                '    steps:\n'
+                '      - uses: actions/checkout@v4\n'
+                '        with:\n'
+                '          ref: ${{ needs.verify.outputs.sha }}\n'
+                '  python:\n'
+                '    needs: [verify, staging-dataset-gate]',
+            ).replace(
+                '  typescript:\n    needs:\n      - verify',
+                '  typescript:\n    needs:\n      - verify\n      - staging-dataset-gate',
+            )
+        )
+        self.assertEqual(publish_gating_errors(gated), [])
+
     def test_good_fixture_passes(self):
         self.assertEqual(publish_gating_errors(GOOD), [])
         jobs = parse_jobs(GOOD)
