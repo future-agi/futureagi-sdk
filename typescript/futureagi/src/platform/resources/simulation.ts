@@ -15,7 +15,7 @@
 
 import { NotFoundError } from "../errors";
 import type * as models from "../models";
-import type { RequestOptions, Transport } from "../transport";
+import { pathSegment, type RequestOptions, type Transport } from "../transport";
 import {
   SimulationResource,
   SimulationRlEvaluationsResource,
@@ -228,10 +228,11 @@ export class Simulation extends SimulationResource {
     if (!executionId) {
       return { job, executionStatus: null };
     }
+    const executionPath = `/simulate/test-executions/${pathSegment("simulation.waitForRun", "testExecutionId", executionId)}/`;
     const every = opts?.pollIntervalMs ?? 5000;
     const status = await poll(
       async () => {
-        const value = field(await this._t.raw("GET", `/simulate/test-executions/${encodeURIComponent(executionId)}/`, { query: { limit: 1 } }), "status");
+        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }), "status");
         return typeof value === "string" ? value : "";
       },
       // An execution without a status cannot be waited on (the CLI's pollRun returns then too).

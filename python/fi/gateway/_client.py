@@ -363,9 +363,7 @@ class AgentCC:
         self.close()
 
     def __repr__(self) -> str:
-        key = self._api_key
-        key_preview = f"{key[:10]}...{key[-4:]}" if len(key) > 14 else "***"
-        return f"AgentCC(base_url={self._base_url!r}, api_key={key_preview!r})"
+        return f"AgentCC(base_url={self._base_url!r}, api_key='***')"
 
 
 class AsyncAgentCC:
@@ -708,6 +706,4 @@ class AsyncAgentCC:
         await self.aclose()
 
     def __repr__(self) -> str:
-        key = self._api_key
-        key_preview = f"{key[:10]}...{key[-4:]}" if len(key) > 14 else "***"
-        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key={key_preview!r})"
+        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"

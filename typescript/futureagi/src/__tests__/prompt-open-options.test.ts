@@ -12,7 +12,13 @@
 // server error, a dropped connection, any other bad request) is raised as it is and no create request is sent; a name
 // the server holds more than once is raised as TemplateAlreadyExists. A duplicate refusal from the create request is
 // raised as TemplateAlreadyExists for the name of the template, whichever field of the error body carries its code, or
-// when the body carries only the server's message for it.
+// when the body carries only the server's message for it. A template that exists without a "production" version is
+// adopted at its default version, with a warning, and not created.
+//
+// Prompt.getTemplateByName() with neither a version nor a label asks for the "production" label. When the server answers
+// that the label or the template does not exist, it rejects with TemplateNotFound and does not fetch the default
+// version, unless the caller passes `allowDefaultFallback: true` (the default version is fetched, with a warning) or a
+// `fallback` template (returned as given, with a warning). Any other failure of the lookup is raised with either option.
 //
 // Every listener here is on the loopback address. The host name below resolves to 127.0.0.1 through a lookup shim, so
 // a request to it counts as a request to a host that is not loopback while its bytes land in a listener of this file.
@@ -26,7 +32,7 @@ import * as net from "node:net";
 import { HttpClient } from "../api/auth";
 import { Prompt } from "../prompt/client";
 import { PromptTemplate } from "../prompt/types";
-import { InvalidAuthError, SDKException, ServerError, TemplateAlreadyExists } from "../utils/errors";
+import { InvalidAuthError, SDKException, ServerError, TemplateAlreadyExists, TemplateNotFound } from "../utils/errors";
 
 /** Milliseconds from a monotonic clock. */
 const clockMs = (): number => Number(process.hrtime.bigint()) / 1e6;
@@ -170,9 +176,9 @@ function foundTemplate(id: string, name: string): Record<string, unknown> {
   };
 }
 
-/** The label lookup finds the template. */
+/** The label lookup finds the template (wrapped as { status, result } as the backend sends it). */
 const lookupFinds = (name: string) => (method: string, path: string): Reply =>
-  method === "GET" && path === LABEL_ROUTE ? json(200, foundTemplate("tpl-found", name)) : json(404, { result: "not here" });
+  method === "GET" && path === LABEL_ROUTE ? json(200, { status: true, result: foundTemplate("tpl-found", name) }) : json(404, { result: "not here" });
 
 /** The label lookup answers that the label has no version, and the lookup by name finds the template. */
 const fallbackFinds = (name: string) => (method: string, path: string): Reply => {
@@ -404,6 +410,8 @@ describe("without the option, FI_ALLOW_INSECURE_HTTP=1 lets Prompt.open() reach 
       rejected: outcome.settled && outcome.rejected,
       errorText: outcome.settled && outcome.rejected ? String(outcome.error) : undefined,
       templateId: client.template?.id,
+      templateVersion: client.template?.version,
+      templateMessages: client.template?.messages,
       received: sinks.target.requests,
       targetCarriesKeys: sinks.target.count(keys) > 0,
       proxyConnections: sinks.proxy.connections,
@@ -415,6 +423,8 @@ describe("without the option, FI_ALLOW_INSECURE_HTTP=1 lets Prompt.open() reach 
       rejected: false,
       errorText: undefined,
       templateId: "tpl-found",
+      templateVersion: "v1",
+      templateMessages: [{ role: "user", content: "Hello {{who}}" }],
       received: [`GET ${LABEL_ROUTE}`],
       targetCarriesKeys: true,
       proxyConnections: 0,
@@ -567,6 +577,169 @@ describe("Prompt.open() raises a duplicate refusal from the create request as Te
       templateId: undefined,
       alreadyExists: true,
       templateName: name,
+    });
+  });
+});
+
+// --- a missing "production" label -----------------------------------------------------------------------------
+
+/** The label route's answer when no version of the template has the label. */
+const LABEL_MISSING = json(400, { result: "No version found for label production" });
+
+/** The label route answers `label`; the by-name route answers `byName`, by default with the template. */
+const labelThenByName = (label: Reply, byName: Reply = json(200, foundTemplate("tpl-by-name", "by-name"))) =>
+  (method: string, path: string): Reply => {
+    if (method === "GET" && path === LABEL_ROUTE) return label;
+    if (method === "GET" && path === BY_NAME_ROUTE) return byName;
+    return json(404, { result: "not here" });
+  };
+
+/** The console warnings that name `name`. */
+const warningsFor = (warn: jest.SpyInstance, name: string): string[] =>
+  warn.mock.calls.map((args) => args.map(String).join(" ")).filter((text) => text.includes(name));
+
+/** What Prompt.getTemplateByName() did with `lookup` (version, label, fallback, allowDefaultFallback), as the caller and
+ * the listener saw it. */
+async function getByNameOutcome(respond: (method: string, path: string) => Reply, lookup: Record<string, unknown> = {}) {
+  const name = `tpl-${randomBytes(4).toString("hex")}`;
+  const sinks = await setUp(respond);
+  const keys = [marker("gok"), marker("gos")];
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  const outcome = await settleWithin(
+    Prompt.getTemplateByName(name, {
+      fiApiKey: keys[0],
+      fiSecretKey: keys[1],
+      fiBaseUrl: sinks.baseUrl,
+      timeout: 3_000,
+      retryAttempts: 1,
+      ...lookup,
+    } as any),
+    BOUND_MS,
+  );
+  const error = outcome.settled && outcome.rejected ? outcome.error : undefined;
+  const value = outcome.settled && !outcome.rejected ? outcome.value : undefined;
+  const result = {
+    settled: outcome.settled,
+    rejected: outcome.settled && outcome.rejected,
+    received: [...sinks.target.requests],
+    warnings: warningsFor(warn, name).length,
+  };
+  if (process.env.FI_TEST_TRACE) console.log(JSON.stringify({ ...result, error: String(error) }));
+  return { name, error, value, result };
+}
+
+const NOT_FOUND_ANSWERS: Array<[string, Reply]> = [
+  ["that no version has the label", LABEL_MISSING],
+  ["404", json(404, { detail: "Not found." })],
+  ["that the name is not found", NAME_NOT_FOUND],
+];
+
+describe("Prompt.getTemplateByName() with neither a version nor a label does not use the default version unasked", () => {
+  test.each(NOT_FOUND_ANSWERS)("a label lookup answered %s rejects with TemplateNotFound for the name and the default version is not fetched", async (_label, reply) => {
+    const { name, error, result } = await getByNameOutcome(labelThenByName(reply));
+    expect({
+      ...result,
+      notFound: error instanceof TemplateNotFound,
+      templateName: (error as TemplateNotFound | undefined)?.templateName,
+    }).toEqual({
+      settled: true,
+      rejected: true,
+      received: [`GET ${LABEL_ROUTE}`],
+      warnings: 0,
+      notFound: true,
+      templateName: name,
+    });
+  });
+
+  test("with allowDefaultFallback: true, a label with no version is answered with the default version and a warning", async () => {
+    const { value, result } = await getByNameOutcome(labelThenByName(LABEL_MISSING), { allowDefaultFallback: true });
+    expect({ ...result, templateId: (value as PromptTemplate | undefined)?.id }).toEqual({
+      settled: true,
+      rejected: false,
+      received: [`GET ${LABEL_ROUTE}`, `GET ${BY_NAME_ROUTE}`],
+      warnings: 1,
+      templateId: "tpl-by-name",
+    });
+  });
+
+  test("with a fallback template, a label with no version is answered with that template as given and a warning, and nothing else is fetched", async () => {
+    const fallback = template({ name: "local-copy", version: "local" });
+    const { value, result } = await getByNameOutcome(labelThenByName(LABEL_MISSING), { fallback });
+    expect({ ...result, isFallback: value === fallback }).toEqual({
+      settled: true,
+      rejected: false,
+      received: [`GET ${LABEL_ROUTE}`],
+      warnings: 1,
+      isFallback: true,
+    });
+  });
+
+  test("with a fallback template and allowDefaultFallback: true, the fallback is returned when the default version is not found either", async () => {
+    const fallback = template({ name: "local-copy", version: "local" });
+    const { value, result } = await getByNameOutcome(labelThenByName(LABEL_MISSING, NAME_NOT_FOUND), {
+      fallback,
+      allowDefaultFallback: true,
+    });
+    expect({ ...result, isFallback: value === fallback }).toEqual({
+      settled: true,
+      rejected: false,
+      received: [`GET ${LABEL_ROUTE}`, `GET ${BY_NAME_ROUTE}`],
+      warnings: 1,
+      isFallback: true,
+    });
+  });
+
+  const EXPLICIT_MISSING: Array<[string, Record<string, unknown>, Reply]> = [
+    ["an explicit label with no version", { label: "staging" }, json(400, { result: "No version found for label staging" })],
+    ["an explicit version the template does not have", { version: "v9" }, json(400, { result: "No version 'v9' found for this template" })],
+  ];
+
+  test.each(EXPLICIT_MISSING)("with a fallback template, %s is answered with that template", async (_label, lookup, reply) => {
+    const fallback = template({ name: "local-copy", version: "local" });
+    const { value, result } = await getByNameOutcome(labelThenByName(reply), { ...lookup, fallback });
+    expect({ ...result, isFallback: value === fallback }).toEqual({
+      settled: true,
+      rejected: false,
+      received: [`GET ${LABEL_ROUTE}`],
+      warnings: 1,
+      isFallback: true,
+    });
+  });
+
+  // Controls: these failures were raised before the options existed too; they pin that neither option hides them.
+  test.each(LOOKUP_FAILURES)("control: with both options, a label lookup answered with %s rejects with that error", async (_label, reply, expected) => {
+    const fallback = template({ name: "local-copy", version: "local" });
+    const { error, value, result } = await getByNameOutcome(labelThenByName(reply), { fallback, allowDefaultFallback: true });
+    expect({
+      ...result,
+      received: undefined,
+      defaultFetched: result.received.includes(`GET ${BY_NAME_ROUTE}`),
+      expectedError: expected(error),
+      isFallback: value === fallback,
+    }).toEqual({
+      settled: true,
+      rejected: true,
+      received: undefined,
+      defaultFetched: false,
+      warnings: 0,
+      expectedError: true,
+      isFallback: false,
+    });
+  });
+});
+
+describe("Prompt.open() adopts a template that exists without a 'production' version", () => {
+  test("the default version is adopted with a warning and no create request is sent", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { name, summary } = await openOutcome(labelThenByName(LABEL_MISSING));
+    expect({ ...summary, warnings: warningsFor(warn, name).length }).toEqual({
+      settled: true,
+      rejected: false,
+      lookedUp: true,
+      createAttempts: 0,
+      createsReceived: 0,
+      templateId: "tpl-by-name",
+      warnings: 1,
     });
   });
 });
