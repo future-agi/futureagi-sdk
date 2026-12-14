@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import re
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -46,12 +47,44 @@ class _FakeAsyncTransport:
 
 
 def test_staging_dataset_gate_workflow_calls_valid_datasets_api():
-    wf = (REPO_ROOT / ".github" / "workflows" / "staging-dataset-gate.yml").read_text(encoding="utf-8")
-    assert "datasets.evals.add" not in wf, "staging-dataset-gate must not call datasets.evals.add with invalid kwargs"
-    assert "client.datasets.run_evaluation(" in wf
-    assert "client.datasets.get_table(" in wf
+    publish_wf = (REPO_ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    gate_wf = (REPO_ROOT / ".github" / "workflows" / "staging-dataset-gate.yml").read_text(encoding="utf-8")
+    gate_script = (REPO_ROOT / ".github" / "scripts" / "staging_dataset_gate.py").read_text(encoding="utf-8")
 
-    # Validate exact keyword arguments used in staging-dataset-gate against Datasets.run_evaluation signature
+    assert "staging-dataset-gate:" in publish_wf
+    assert "python -I -W error .github/scripts/staging_dataset_gate.py" in publish_wf
+    assert "python -I -W error .github/scripts/staging_dataset_gate.py" in gate_wf
+
+    # Gate script must only invoke real SDK methods/kwargs (no TypeErrors or stale names).
+    assert "datasets.evals.add" not in gate_script
+    assert "datasets.add_rows" not in gate_script
+    assert "datasets.get_table" not in gate_script
+    assert "new_dataset_name=" in gate_script
+    assert "client.datasets.columns.add(" in gate_script
+    assert "client.datasets.rows.add(" in gate_script
+    assert "client.datasets.run_evaluation(" in gate_script
+    assert "client.datasets.get(" in gate_script
+    assert "dataset_ids=[dataset_id]" in gate_script
+
+    # Validate exact keyword arguments used in staging-dataset-gate against real SDK signatures.
+    from fi.platform.resources.base import DatasetsColumnsResource, DatasetsRowsResource
+
+    inspect.signature(Datasets.create).bind(
+        object(),
+        new_dataset_name="sdk-staging-gate-123",
+        model_type="GenerativeLLM",
+        is_sdk=True,
+    )
+    inspect.signature(DatasetsColumnsResource.add).bind(
+        object(),
+        "ds-123",
+        new_columns_data=[{"name": "input", "data_type": "text"}],
+    )
+    inspect.signature(DatasetsRowsResource.add).bind(
+        object(),
+        "ds-123",
+        rows=[{"cells": [{"column_name": "input", "value": "ping"}]}],
+    )
     sig = inspect.signature(Datasets.run_evaluation)
     bound = sig.bind(
         object(),  # self
@@ -65,6 +98,104 @@ def test_staging_dataset_gate_workflow_calls_valid_datasets_api():
     assert bound.arguments["dataset_id"] == "ds-123"
     assert bound.arguments["wait"] is True
     assert bound.arguments["timeout"] == 300
+    inspect.signature(Datasets.get).bind(object(), "ds-123")
+    inspect.signature(Datasets.delete).bind(object(), dataset_ids=["ds-123"])
+
+
+def test_staging_dataset_gate_executes_against_real_platform_client_under_strict_warnings(monkeypatch):
+    import importlib
+    import warnings
+    import httpx
+    from fi.platform import BetaWarning, Client, _stability
+
+    monkeypatch.setattr(_stability, "_warned", set())
+    scripts_dir = str(REPO_ROOT / ".github" / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    gate_mod = importlib.import_module("staging_dataset_gate")
+
+    seen: list[tuple[str, str, Any]] = []
+    dataset_uuid = "11111111-1111-1111-1111-111111111111"
+    eval_col_uuid = "22222222-2222-2222-2222-222222222222"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else None
+        seen.append((request.method, request.url.path, body))
+        path = request.url.path
+        if request.method == "POST" and path == "/model-hub/develops/create-empty-dataset/":
+            assert body["new_dataset_name"].startswith("sdk-staging-gate-")
+            return httpx.Response(200, json={
+                "status": True,
+                "result": {
+                    "dataset_id": dataset_uuid,
+                    "dataset_name": body["new_dataset_name"],
+                    "message": "created",
+                },
+            })
+        if request.method == "POST" and path == f"/model-hub/develops/{dataset_uuid}/add_columns/":
+            return httpx.Response(200, json={
+                "status": True,
+                "result": {
+                    "message": "columns added",
+                    "data": [
+                        {"id": "c1", "name": "input", "data_type": "text"},
+                        {"id": "c2", "name": "output", "data_type": "text"},
+                    ],
+                },
+            })
+        if request.method == "POST" and path == f"/model-hub/develops/{dataset_uuid}/add_rows/":
+            return httpx.Response(200, json={"status": True, "result": "rows added"})
+        if request.method == "POST" and path == f"/model-hub/develops/{dataset_uuid}/add_user_eval/":
+            assert body["template_id"] == "tpl-123"
+            assert body["run"] is True
+            return httpx.Response(200, json={"status": True, "result": {"id": eval_col_uuid, "name": "staging-gate-eval"}})
+        if request.method == "GET" and path == f"/model-hub/develops/{dataset_uuid}/get-dataset-table/":
+            return httpx.Response(200, json={
+                "status": True,
+                "result": {
+                    "metadata": {"total_pages": 1},
+                    "column_config": [
+                        {"id": "c1", "name": "input"},
+                        {"id": "c2", "name": "output"},
+                        {"id": eval_col_uuid, "name": "staging-gate-eval", "status": "completed"},
+                    ],
+                    "table": [
+                        {
+                            "row_id": "row-1",
+                            "cells": [
+                                {"column_id": eval_col_uuid, "column_name": "staging-gate-eval", "value": 1.0, "score": 1.0},
+                            ],
+                        }
+                    ],
+                },
+            })
+        if request.method == "DELETE" and path == "/model-hub/develops/delete_dataset/":
+            assert body == {"dataset_ids": [dataset_uuid]}
+            return httpx.Response(200, json={"status": True, "result": "deleted"})
+        raise AssertionError(f"Unexpected HTTP call: {request.method} {path}")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://staging.example.com", http_client=http)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            created_id = gate_mod.run_staging_dataset_gate(
+                client,
+                eval_template_id="tpl-123",
+                beta_warning=BetaWarning,
+                timeout=30.0,
+            )
+
+    assert created_id == dataset_uuid
+    assert [entry[:2] for entry in seen] == [
+        ("POST", "/model-hub/develops/create-empty-dataset/"),
+        ("POST", f"/model-hub/develops/{dataset_uuid}/add_columns/"),
+        ("POST", f"/model-hub/develops/{dataset_uuid}/add_rows/"),
+        ("POST", f"/model-hub/develops/{dataset_uuid}/add_user_eval/"),
+        ("GET", f"/model-hub/develops/{dataset_uuid}/get-dataset-table/"),
+        ("GET", f"/model-hub/develops/{dataset_uuid}/get-dataset-table/"),
+        ("GET", f"/model-hub/develops/{dataset_uuid}/get-dataset-table/"),
+        ("DELETE", "/model-hub/develops/delete_dataset/"),
+    ]
 
 
 # ── Experiments upload_results, pairwise_judge, start_review, list_reviews ──
