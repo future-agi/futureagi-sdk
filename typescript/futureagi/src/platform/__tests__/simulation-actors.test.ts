@@ -101,8 +101,8 @@ describe("simulation environment actors", () => {
 
   // A "." or ".." id would be resolved away by URL parsing, and the request would reach the environment's own route.
   const refused: Array<[string, RegExp, RegExp]> = [
-    [".", /actor_id cannot be "\." or "\.\."/, /import_id cannot be "\." or "\.\."/],
-    ["..", /actor_id cannot be "\." or "\.\."/, /import_id cannot be "\." or "\.\."/],
+    [".", /actor_id must not be "\." or "\.\."/, /import_id must not be "\." or "\.\."/],
+    ["..", /actor_id must not be "\." or "\.\."/, /import_id must not be "\." or "\.\."/],
     ["", /actor_id is empty/, /import_id is empty/],
   ];
   test.each(refused)("actors.delete and evidenceImports.discard refuse the id %j before any request", async (bad, actorError, importError) => {
@@ -128,7 +128,7 @@ describe("simulation environment actors", () => {
     await expect(environments.evidenceImports.get(ENV, "..")).rejects.toThrow(TypeError);
     await expect(environments.evidenceImports.draft(ENV, ".")).rejects.toThrow(TypeError);
     // the first id of a path as well
-    await expect(environments.actors.delete("..", "caller")).rejects.toThrow(/id cannot be "\." or "\.\."/);
+    await expect(environments.actors.delete("..", "caller")).rejects.toThrow(/id must not be "\." or "\.\."/);
     await expect(c.knowledgeBases.delete("..")).rejects.toThrow(TypeError);
     await expect(c.knowledgeBases.delete(".")).rejects.toThrow(TypeError);
     expect(seen).toEqual([]);
@@ -174,12 +174,12 @@ describe("simulation environment actors", () => {
     const given = settledRun();
     const giving = client(given.fetch).simulation.waitForRun("j1", { ...FAST, testExecutionId: bad });
     await expect(giving).rejects.toThrow(TypeError);
-    await expect(giving).rejects.toThrow(/testExecutionId cannot be "\." or "\.\."/);
+    await expect(giving).rejects.toThrow(/testExecutionId must not be "\." or "\.\."/);
     expect(given.paths).toEqual([JOB]);
 
     // the job's own test_execution_id as well
     const fromJob = settledRun(bad);
-    await expect(client(fromJob.fetch).simulation.waitForRun("j1", FAST)).rejects.toThrow(/testExecutionId cannot be "\." or "\.\."/);
+    await expect(client(fromJob.fetch).simulation.waitForRun("j1", FAST)).rejects.toThrow(/testExecutionId must not be "\." or "\.\."/);
     expect(fromJob.paths).toEqual([JOB]);
   });
 

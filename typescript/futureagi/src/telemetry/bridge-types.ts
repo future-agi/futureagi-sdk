@@ -11,7 +11,7 @@ export interface Context {
 /** Only the operations used on the child span emitted by the bridge. */
 interface EmittedSpan<MutationResult = void> {
   isRecording(): boolean;
-  setAttribute(key: string, value: string | number | boolean | string[]): MutationResult;
+  setAttribute(key: string, value: string | number | boolean | string[] | number[]): MutationResult;
   setStatus(status: { code: number; message?: string }): MutationResult;
   end(): void;
 }

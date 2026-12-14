@@ -64,10 +64,34 @@ with agent_scope(agent="refund-agent"):
         # Later spans in this scope carry the loaded skill-version lists.
 ```
 
-A load is recorded on the first read of **any** file of a skill version inside a
-recording trace. A supporting-file first read has `fi.skill.load.root_file=false`.
-The SDK emits one `skill.load` per version and evidence level per scope. This means
-**Loaded**, not that a model followed the instructions. `delivered` means **Given
+A load is recorded on the first read of **each** file of a skill version inside a
+recording trace. A read of a supporting file alone has
+`fi.skill.load.root_file=false`. The SDK emits one `skill.load` per read that
+reaches new files of a version, per evidence level, per scope; a `read_all` is one
+load. Declarations are recorded once per version. Each load lists the newly read
+files as `fi.skill.files_read.ordinal`: positions in the published version's
+path-sorted file list, at most 32 per load. `fi.skill.files_read.dropped_count`
+counts the newly read files beyond those 32 that are not yet reported; a later
+traced read of such a file reports its ordinal. `fi.skill.files_read.unmanaged_count`
+counts the distinct paths in one read batch that are outside the published version,
+each once per version and evidence level, without the paths. An SDK read of such a
+path fails before delivery, so SDK loads do not carry it. A file is marked reported
+only when the load span kept its ordinal: on a provider with a low attribute limit,
+an ordinal the span dropped is reported by a later read. No file path, name or
+content hash is sent; `fi.skill.digest` is the whole version's manifest digest.
+
+`delivered` and `agent_read` loads are recorded only for a verified manifest: one
+whose file list hashes to its identity digest. A read whose manifest fails that
+check still returns the bytes, but records no `skill.load`, does not add the version
+to `fi.skills.*` and does not enrich the current or a later span. Snapshots the SDK
+resolves are verified when built, and that result is cached. A manifest passed
+directly to `ContextSnapshot` with a file list other than a tuple of `FileMetadata`
+is checked on each read, so a
+later change to that list cannot be reported under the old digest. A repeated read
+of an already reported file is different: it records no new load but still counts
+as a verified read for the version lists.
+
+A load means **Loaded**, not that a model followed the instructions. `delivered` means **Given
 to the app**, `agent_read` means **Read by the agent**, and `declared` means
 **Reported by the app**. `declare_skill(snapshot_or_lock_entry)` records the last
 kind explicitly; it never proves a file read. Fetches and connected-app delivery
@@ -262,32 +286,32 @@ template = PromptTemplate(
 
 # Create and version the template
 client = Prompt(template)
-await client.open()  # Draft v1
-await client.commitCurrentVersion("Initial version", set_as_default=True)
+client.create()  # Draft v1
+client.commit_current_version("Initial version", set_default=True)
 
-# Assign deployment labels
-await client.labels().assign("Production", "v1")
+# Assign a deployment label to the committed version
+client.assign_label("Production", version="v1")
 
-# Compile with variables
-compiled = client.compile({"customer_name": "Bob", "issue_type": "refund"})
+# Compile with variables (keyword arguments)
+compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
 
 **A/B Testing Example:**
 
 ```python
-import OpenAI from "openai"
+import random
+
+from openai import OpenAI  # pip install openai
 from fi.prompt import Prompt
 
-# Fetch different variants
-variant_a = await Prompt.getTemplateByName("customer_support", label="variant-a")
-variant_b = await Prompt.getTemplateByName("customer_support", label="variant-b")
+# Fetch different variants (each call returns a Prompt)
+variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
+variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
 # Randomly select and use
-import random
 selected = random.choice([variant_a, variant_b])
-client = Prompt(selected)
-compiled = client.compile({"customer_name": "Alice", "issue_type": "refund"})
+compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
 openai = OpenAI(api_key="your_key")
@@ -310,20 +334,20 @@ kb_client = KnowledgeBase(
 # Create a knowledge base with documents
 kb = kb_client.create_kb(
     name="product_docs",
-    file_paths=["manual.pdf", "faq.txt", "guide.md"]
+    file_paths=["manual.pdf", "faq.txt", "guide.docx"]
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.file_names)}")
+print(f"  Files uploaded: {len(kb.kb.files)}")
 
-# Update with more files
+# Update with more files (knowledge bases are addressed by name)
 updated_kb = kb_client.update_kb(
-    kb_id=kb.kb.id,
+    kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
-# Delete specific files
-kb_client.delete_files_from_kb(file_ids=["file_id_here"])
+# Delete specific files by file name
+kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])
@@ -406,6 +430,17 @@ Work with text, images, audio, video, or any data type. Our platform is truly da
 
 ### ⚡ 2-Minute Integration
 Just a few lines of code and your data starts flowing. No complex setup, no lengthy onboarding.
+
+---
+
+## Target Service & Credentials
+
+| Surface | Target Service | Credentials |
+|---|---|---|
+| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
 
 ---
 

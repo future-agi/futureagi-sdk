@@ -4,6 +4,7 @@ import {
   APIKeyAuthConfig,
   ResponseHandler,
 } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
@@ -15,6 +16,19 @@ import {
   TemplateNotFound,
 } from '../utils/errors';
 import { insecureHttpCause } from '../utils/plain-http';
+
+/** The error code of the server's refusal to create a template under a name it already has. */
+const TEMPLATE_EXISTS_CODE = 'TEMPLATE_ALREADY_EXIST';
+
+/** The server's message for the same refusal when it sends no code. */
+const TEMPLATE_EXISTS_TEXT = 'A template with this name already exists.';
+
+/** The server's answer for a template name it does not have. */
+const TEMPLATE_NOT_FOUND_TEXT = 'No PromptTemplate matches the given query';
+
+/** The by-name route's answer when more than one template has the name ("... get() returned more than one
+ * PromptTemplate -- it returned 2!"). */
+const DUPLICATE_NAMES_TEXT = 'returned more than one PromptTemplate';
 
 /**
  * Simple JSON handler – returns parsed JSON on success, handles common auth/not-found errors.
@@ -143,17 +157,23 @@ class PromptResponseHandler extends ResponseHandler<
     }
     if (response.status === 400) {
       const detail = response.data ?? {};
-      const errorCode = detail.error_code;
-      // Map "template not found" phrasing used by backend to our TemplateNotFound exception
-      if (detail?.result && typeof detail.result === 'string') {
-        const lowercase = detail.result.toLowerCase();
-        if (lowercase.includes('no prompttemplate matches') || lowercase.includes('failed to retrieve template')) {
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        // The server's error envelope puts the code at the top level ("code"), and keeps a dict "result" with
+        // "error_code" and "name" when the view gives one; older servers send "error_code" at the top.
+        const result =
+          detail.result && typeof detail.result === 'object' && !Array.isArray(detail.result) ? detail.result : {};
+        if ([detail.code, detail.error_code, result.error_code].includes(TEMPLATE_EXISTS_CODE)) {
+          throw new TemplateAlreadyExists(detail.name || result.name || '<unknown>');
+        }
+
+        // The server reports a name it does not have as HTTP 400 with these words rather than 404. The
+        // "Failed to retrieve template" prefix alone is not a not-found: that route puts it on every error it catches.
+        const text = [detail.result, detail.message, detail.detail]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ');
+        if (text.includes(TEMPLATE_NOT_FOUND_TEXT)) {
           throw new TemplateNotFound('unknown');
         }
-      }
-
-      if (errorCode === 'TEMPLATE_ALREADY_EXIST') {
-        throw new TemplateAlreadyExists(detail.name ?? '<unknown>');
       }
 
       const msg =
@@ -240,7 +260,7 @@ export class Prompt extends APIKeyAuth {
    * List all prompt templates (raw JSON payload).
    */
   public static async listTemplates(options: APIKeyAuthConfig = {}): Promise<Record<string, any>> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const res = (await client.request({
         method: HttpMethod.GET,
@@ -259,7 +279,7 @@ export class Prompt extends APIKeyAuth {
     name: string,
     { label, version, ...options }: APIKeyAuthConfig & { label?: string; version?: string } = {},
   ): Promise<PromptTemplate> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       return await lookupTemplateByName(client, name, label, version);
     } finally {
@@ -272,16 +292,20 @@ export class Prompt extends APIKeyAuth {
    * Delete template by name (helper).
    */
   public static async deleteTemplateByName(name: string, options: APIKeyAuthConfig = {}): Promise<boolean> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
+      // The lookup by name alone: the label route answers a name without a label or version with HTTP 400.
       const tmpl = (await client.request(
         {
           method: HttpMethod.GET,
-          url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
+          url: `${client.baseUrl}/${Routes.get_template_by_name}`,
           params: { name },
         } as RequestConfig,
         PromptResponseHandler,
       )) as PromptTemplate;
+      if (!tmpl?.id) {
+        throw new SDKException(`The server returned no id for template '${name}'; nothing was deleted.`);
+      }
 
       await client.request(
         {
@@ -337,7 +361,7 @@ export class Prompt extends APIKeyAuth {
     template?: PromptTemplate,
     options: APIKeyAuthConfig = {},
   ) {
-    super(options);
+    super({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
 
     if (template) {
       this.template = template;
@@ -357,11 +381,14 @@ export class Prompt extends APIKeyAuth {
       return this;
     }
 
-    // Attempt to fetch existing template by name; propagate any errors.
-    if (this.template.name) {
+    // Look the name up first. Only a definite "not found" lets the create go ahead. A name the server holds more than
+    // once is reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request, a
+    // transport failure, a server error) is raised as it is and nothing is created.
+    const name = this.template.name;
+    if (name) {
       try {
         // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup.
-        const remote = await lookupTemplateByName(this, this.template.name);
+        const remote = await lookupTemplateByName(this, name);
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
@@ -372,9 +399,13 @@ export class Prompt extends APIKeyAuth {
         if (refusal) {
           throw refusal;
         }
-        // In production, treat any error during lookup as "not found" and proceed to create
-        // This handles cases where the lookup endpoint is unstable but create works
-        // Template truly does not exist – proceed to create below
+        if (!(err instanceof TemplateNotFound)) {
+          if (err instanceof SDKException && err.constructor === SDKException && err.message.includes(DUPLICATE_NAMES_TEXT)) {
+            throw new TemplateAlreadyExists(name, undefined, err);
+          }
+          throw err;
+        }
+        // The server does not have the name: create it below.
       }
     }
 
@@ -414,6 +445,21 @@ export class Prompt extends APIKeyAuth {
         PromptResponseHandler,
       );
     } catch (error) {
+      if (error instanceof TemplateAlreadyExists) {
+        if (error.templateName === '<unknown>' && this.template.name) {
+          throw new TemplateAlreadyExists(this.template.name, undefined, error);
+        }
+        throw error;
+      }
+      // A server that refuses a duplicate name with only the message text (no code) means the same thing.
+      if (
+        error instanceof SDKException &&
+        error.constructor === SDKException &&
+        error.message === TEMPLATE_EXISTS_TEXT &&
+        this.template.name
+      ) {
+        throw new TemplateAlreadyExists(this.template.name, undefined, error);
+      }
       throw error;
     }
 
@@ -760,6 +806,48 @@ export class Prompt extends APIKeyAuth {
         Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : `{{${name}}}`,
       );
 
+    const isPlainTextBlock = (part: any): boolean => {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
+      if (part.type !== 'text' || typeof part.text !== 'string') return false;
+      return Object.keys(part).every((k) => k === 'type' || k === 'text');
+    };
+
+    const normalizeContent = (content: any): string | any[] => {
+      if (content === null || content === undefined) {
+        return '';
+      }
+      if (typeof content === 'string') {
+        return substitute(content);
+      }
+      if (Array.isArray(content)) {
+        if (content.length === 0) {
+          return '';
+        }
+        if (content.every(isPlainTextBlock)) {
+          return content.map((part: any) => substitute(part.text)).join('');
+        }
+        return content.map((part: any) => {
+          if (part && typeof part === 'object' && !Array.isArray(part) && typeof part.text === 'string') {
+            return { ...part, text: substitute(part.text) };
+          }
+          if (typeof part === 'string') {
+            return substitute(part);
+          }
+          return part;
+        });
+      }
+      return substitute(String(content));
+    };
+
+    const isEmptySystemMessage = (role: string, content: string | any[]): boolean => {
+      if (role !== 'system') return false;
+      if (typeof content === 'string') return content.trim() === '';
+      if (Array.isArray(content)) {
+        return content.length === 0 || (content.every(isPlainTextBlock) && content.every((part: any) => part.text.trim() === ''));
+      }
+      return false;
+    };
+
     const compiled: Array<{ role: string; content: string | any[] }> = [];
     for (const msg of this.template.messages) {
       // Placeholder message support: { type: 'placeholder', name: 'messagesVar' }
@@ -769,15 +857,9 @@ export class Prompt extends APIKeyAuth {
         if (Array.isArray(arr)) {
           for (const it of arr) {
             const r = it.role;
-            const c = it.content;
-            if (Array.isArray(c)) {
-              const parts = c.map((part: any) =>
-                typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-              );
-              compiled.push({ role: r, content: parts });
-            } else {
-              compiled.push({ role: r, content: substitute(String(c)) });
-            }
+            const normalized = normalizeContent(it.content);
+            if (isEmptySystemMessage(r, normalized)) continue;
+            compiled.push({ role: r, content: normalized });
           }
           continue;
         }
@@ -787,16 +869,11 @@ export class Prompt extends APIKeyAuth {
       }
 
       const role: string = (msg as any).role;
-      const content: any = (msg as any).content;
-      if (Array.isArray(content)) {
-        // structured content – substitute only text fields
-        const newParts = content.map((part) =>
-          typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-        );
-        compiled.push({ role, content: newParts });
-      } else {
-        compiled.push({ role, content: substitute(String(content)) });
+      const normalized = normalizeContent((msg as any).content);
+      if (isEmptySystemMessage(role, normalized)) {
+        continue;
       }
+      compiled.push({ role, content: normalized });
     }
     return compiled;
   }

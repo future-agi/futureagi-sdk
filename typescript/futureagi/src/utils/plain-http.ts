@@ -227,7 +227,10 @@ export async function sendDirect(url: string, init: DirectInit, proxy?: ProxyEnd
     return null;
   }
   if (target.username !== "" || target.password !== "") {
-    throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${url}`);
+    const redactedTarget = new URL(target.toString());
+    redactedTarget.username = "";
+    redactedTarget.password = "";
+    throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${redactedTarget.toString()}`);
   }
   const prepared = init.body === undefined || init.body === null ? undefined : new Response(init.body as ConstructorParameters<typeof Response>[0]);
   const payload = prepared === undefined ? undefined : new Uint8Array(await prepared.arrayBuffer());
@@ -572,16 +575,20 @@ export function tunnelAgent(modules: TunnelModules, proxy: ProxyEndpoint, secure
       (Base.prototype as unknown as { addRequest(request: unknown, options: unknown): void }).addRequest.call(this, request, { ...options, [WATCH]: watch });
     }
 
-    createConnection(options: Record<string, unknown>, callback: (error: Error | null, socket?: import("node:net").Socket) => void): undefined {
-      const host = String(options.host || options.hostname || "localhost");
-      const port = Number(options.port) || (secure ? 443 : 80);
+    createConnection(
+      options: import("node:net").NetConnectOpts,
+      callback?: (error: Error | null, socket: import("node:stream").Duplex) => void,
+    ): import("node:stream").Duplex {
+      const opts = options as unknown as Record<string | symbol, unknown>;
+      const host = String(opts.host || opts.hostname || "localhost");
+      const port = Number(opts.port) || (secure ? 443 : 80);
       const target = authority(host, port);
       const toProxy: import("node:net").Socket =
         proxy.protocol === "https:"
           ? tls.connect({ host: proxy.hostname, port: proxy.port, servername: net.isIP(proxy.hostname) ? undefined : proxy.hostname })
           : net.connect({ host: proxy.hostname, port: proxy.port });
       let settled = false;
-      const watch = options[WATCH as unknown as string] as { gone?: () => void } | undefined;
+      const watch = opts[WATCH] as { gone?: () => void } | undefined;
       const fail = (error: Error) => {
         if (!settled) {
           settled = true;
@@ -589,7 +596,7 @@ export function tunnelAgent(modules: TunnelModules, proxy: ProxyEndpoint, secure
             watch.gone = undefined;
           }
           toProxy.destroy();
-          callback(error);
+          callback?.(error, toProxy);
         }
       };
       if (watch) {
@@ -598,7 +605,7 @@ export function tunnelAgent(modules: TunnelModules, proxy: ProxyEndpoint, secure
       toProxy.once("error", fail);
       const onClose = () => fail(new Error(`The proxy at ${where} closed the connection before the tunnel to ${target} was open.`));
       toProxy.once("close", onClose);
-      const timeout = Number(options.timeout);
+      const timeout = Number(opts.timeout);
       if (timeout > 0) {
         toProxy.setTimeout(timeout, () =>
           fail(Object.assign(new Error(`The tunnel to ${target} through the proxy at ${where} was not open after ${timeout} ms.`), { code: "ETIMEDOUT" })),
@@ -641,15 +648,15 @@ export function tunnelAgent(modules: TunnelModules, proxy: ProxyEndpoint, secure
           toProxy.unshift(rest);
         }
         if (!secure) {
-          callback(null, toProxy);
+          callback?.(null, toProxy);
           return;
         }
-        const servername = typeof options.servername === "string" && options.servername !== "" ? options.servername : net.isIP(host.replace(/^\[|\]$/g, "")) ? undefined : host;
+        const servername = typeof opts.servername === "string" && opts.servername !== "" ? opts.servername : net.isIP(host.replace(/^\[|\]$/g, "")) ? undefined : host;
         // `host` names the target, so its certificate is checked against the target (also for an IP address).
-        callback(null, tls.connect({ ...(tlsSettings ?? {}), socket: toProxy, host: host.replace(/^\[|\]$/g, ""), servername }));
+        callback?.(null, tls.connect({ ...(tlsSettings ?? {}), socket: toProxy, host: host.replace(/^\[|\]$/g, ""), servername }));
       };
       toProxy.on("data", onData);
-      return undefined;
+      return undefined as unknown as import("node:stream").Duplex;
     }
   }
   const agent = new TunnelAgent({ keepAlive: true });
