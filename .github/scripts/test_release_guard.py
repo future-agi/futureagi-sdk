@@ -426,6 +426,26 @@ class AsciiDigitTests(unittest.TestCase):
             with self.subTest(tag=bad), self.assertRaisesRegex(GuardError, 'Invalid release tag'):
                 FakeGitHub().validate_tag('python-v' + bad)
 
+    def test_rejects_duplicate_json_keys_and_nan_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        dup = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": 2, "lockfileVersion": 3')
+        with self.assertRaisesRegex(GuardError, 'duplicate key'):
+            validate_version_changes(before, {**after, lock_path: dup})
+        nan_lock = after[lock_path].replace('"lockfileVersion": 3', '"lockfileVersion": NaN')
+        with self.assertRaisesRegex(GuardError, 'Invalid '):
+            validate_version_changes(before, {**after, lock_path: nan_lock})
+
+    def test_rejects_boolean_to_int_coercion_in_lockfile(self):
+        lock_path = 'typescript/futureagi/package-lock.json'
+        before, after = fixture()
+        b_lock = json.loads(before[lock_path])
+        a_lock = json.loads(after[lock_path])
+        b_lock['requires'] = True
+        a_lock['requires'] = 1
+        with self.assertRaisesRegex(GuardError, 'changes more than its root package version'):
+            validate_version_changes({**before, lock_path: json.dumps(b_lock)}, {**after, lock_path: json.dumps(a_lock)})
+
 
 if __name__ == '__main__':
     unittest.main()
