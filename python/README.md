@@ -8,7 +8,7 @@
 
 [![PyPI version](https://badge.fury.io/py/futureagi.svg)](https://pypi.org/project/futureagi/)
 [![Python Support](https://img.shields.io/pypi/pyversions/futureagi.svg)](https://pypi.org/project/futureagi/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 [Documentation](https://docs.futureagi.com) | [Website](https://www.futureagi.com) | [Community](https://www.linkedin.com/company/futureagi)
 
@@ -391,9 +391,9 @@ print(reply.choices[0].message.content)
 ## 📚 Documentation
 
 - **[Complete Documentation](https://docs.futureagi.com)**
-- **[Dataset SDK Guide](https://docs.futureagi.com/future-agi/get-started/dataset/adding-dataset/using-sdk)**
+- **[Dataset SDK Guide](https://docs.futureagi.com/products/dataset/how-to/adding-dataset/using-sdk)**
 - **[Prompt Workbench Guide](https://docs.futureagi.com/products/prompt/how-to/prompt-workbench-using-sdk)**
-- **[Knowledge Base Guide](https://docs.futureagi.com/future-agi/get-started/knowledge-base/how-to/create-kb-using-sdk)**
+- **[Knowledge Base Guide](https://docs.futureagi.com/products/knowledge-base/how-to/create-kb-using-sdk)**
 - **[API Reference](https://docs.futureagi.com)**
 
 ---
@@ -446,7 +446,7 @@ Platform dataset experiments, evaluations, and sandboxes always run against the 
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+This project is licensed under the MIT License - see the [LICENSE.md](../LICENSE) file for details.
 
 ---
 
