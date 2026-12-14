@@ -7,8 +7,12 @@ import pickle
 
 import httpx
 import pytest
-
-from fi.platform._errors import APIError, AuthenticationError, BadRequestError, error_from_response
+from fi.platform._errors import (
+    APIError,
+    AuthenticationError,
+    BadRequestError,
+    error_from_response,
+)
 from fi.platform._transport import AsyncTransport, Config, Operation, SyncTransport
 
 
