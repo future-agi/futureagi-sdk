@@ -636,3 +636,34 @@ def test_docs_reference_covers_every_sdk_operation_once():
                     if line.startswith("#")
                 } | set(re.findall(r'<span id="([a-z0-9_-]+)">', page_text))
                 assert anchor in anchors, (name, page, anchor)
+
+
+def test_docs_reference_uses_the_curated_examples_that_work_as_written():
+    """The queue and experiment examples must not be the empty lists the server rejects."""
+    from sdkgen.generator import docs as docsgen
+
+    spec, ops, _ = generate.load_ops()
+    pages = docsgen.emit_pages(spec, ops)
+    queues, experiments = pages["annotation-queues.mdx"], pages["experiments.mdx"]
+    assert "label_ids=[]" not in queues and "label_ids: []" not in queues
+    assert "client.annotations.labels.create(" in queues
+    assert 'settings={"no_of_stars": 5}' in queues
+    assert '"source_type": "trace", "source_id": "your-trace-id"' in queues
+    assert "prompt_config=[]" not in experiments and "user_eval_metrics=[]" not in experiments
+    for field in ('"prompt_version"', '"template_id"', '"config": {"mapping"'):
+        assert field in experiments
+    assert "Both `prompt_config` and `user_eval_metrics` must be non-empty." in experiments
+    for op_id, curated in docsgen.CURATED_EXAMPLES.items():
+        page = next(text for text in pages.values() if f"### {op_id}\n" in text)
+        assert curated["python"] in page and curated["typescript"] in page, op_id
+
+
+def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
+    from sdkgen.generator import docs as docsgen
+
+    spec, ops, _ = generate.load_ops()
+    monkeypatch.setitem(
+        docsgen.CURATED_EXAMPLES, "datasets.frobnicate", {"python": "x", "typescript": "x"}
+    )
+    with pytest.raises(ValueError, match="datasets.frobnicate"):
+        docsgen.emit_pages(spec, ops)
