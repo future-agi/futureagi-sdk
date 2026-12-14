@@ -127,6 +127,9 @@ const partialBodies = new WeakSet<object>();
 /** Streamed bodies whose reading has started: a later attempt cannot send them again. */
 const readSources = new WeakSet<object>();
 
+/** Errors of a request that failed after a redirect hop: an earlier hop reached a server, so it may have been acted on. */
+const failedAfterRedirect = new WeakSet<object>();
+
 type StreamLike = {
     pipe?: unknown; on?: unknown; once?: unknown; removeListener?: unknown; resume?: () => void; pause?: () => void; destroy?: (error?: Error) => void;
     getHeaders?: () => Record<string, string>; readableEnded?: boolean; readableDidRead?: boolean; destroyed?: boolean; errored?: unknown;
@@ -275,15 +278,27 @@ function discardBody(data: unknown): void {
 /** A request target in absolute form (`scheme://host/path`), as axios writes it for a request to a proxy. */
 const ABSOLUTE_FORM = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+/** Whether `agent` is the CONNECT-tunneling agent axios (>= 1.20) installs for a `config.proxy` setting. */
+function isAxiosInstalledTunnel(agent: unknown): boolean {
+    if (typeof agent !== 'object' || agent === null) {
+        return false;
+    }
+    return Object.getOwnPropertySymbols(agent).some((sym) => sym.description === 'axios.http.installedTunnel');
+}
+
 /** A transport for the axios http adapter that creates the request with `http.ClientRequest` and `agent`, so a
  * process-wide wrapper of `http.request` or `https.request` does not pick its agent, and refuses it when its agent is
  * not `agent` or when it is addressed to a proxy. */
 function agentTransport(agent: http.Agent, how: string, timeout?: number): { request(options: http.RequestOptions, callback: (response: http.IncomingMessage) => void): http.ClientRequest } {
     return {
         request(options, callback) {
-            // A request in absolute form is addressed to a proxy: one that an adapter function set after the request was judged.
-            if (ABSOLUTE_FORM.test(String(options.path ?? ''))) {
-                throw insecureHttpError(`The request to ${originOf(String(options.path))} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
+            // A request in absolute form or carrying an axios-installed tunnel agent is addressed to a proxy
+            // set by an adapter function after the client judged the request.
+            if (ABSOLUTE_FORM.test(String(options.path ?? '')) || isAxiosInstalledTunnel(options.agent)) {
+                const where = ABSOLUTE_FORM.test(String(options.path ?? ''))
+                    ? originOf(String(options.path))
+                    : String(options.hostname || options.host || 'target');
+                throw insecureHttpError(`The request to ${where} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
             }
             // `timeout` also bounds the wait for a connection (a proxy tunnel included), before axios's own timer starts.
             const request = new http.ClientRequest({ ...options, agent, ...(timeout ? { timeout } : {}) }, callback);
@@ -464,7 +479,15 @@ function judgedAdapter(inner: InternalAxiosRequestConfig['adapter'], allowInsecu
             throw new AxiosError('Maximum number of redirects exceeded', 'ERR_FR_TOO_MANY_REDIRECTS', config, response.request, response);
         }
         discardBody(response.data);
-        return adapter(nextHop(config, state, response, keyed, allowInsecureHttp));
+        try {
+            return await adapter(nextHop(config, state, response, keyed, allowInsecureHttp));
+        } catch (error) {
+            // This hop reached a server: whatever fails after it, the request may have been acted on.
+            if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+                failedAfterRedirect.add(error as object);
+            }
+            throw error;
+        }
     };
     adapter[JUDGED] = true;
     return adapter;
@@ -519,13 +542,15 @@ function judgedAgent(inner: http.Agent, allowInsecureHttp: unknown, secure = fal
             if (name === 'addRequest') {
                 return (request: RequestInternals, options: Record<string, unknown>) => {
                     const absolute = ABSOLUTE_FORM.test(request.path);
+                    const lateProxyTunnel = isAxiosInstalledTunnel(target);
                     const headers = request.getHeaders();
                     const judged = absolute ? Object.fromEntries(Object.entries(headers).filter(([name]) => name.trim().toLowerCase() !== 'proxy-authorization')) : headers;
-                    if (!carriesKey(judged) && !(absolute && chainKeyed)) {
+                    if (!carriesKey(judged) && !((absolute || lateProxyTunnel) && chainKeyed)) {
                         return target.addRequest(request, options);
                     }
-                    if (absolute && !/^http:/i.test(request.path)) {
-                        return request.onSocket(null, insecureHttpError(`The request to ${originOf(request.path)} was not sent: it carries credentials and would reach a proxy outside a CONNECT tunnel.`));
+                    if ((absolute && !/^http:/i.test(request.path)) || lateProxyTunnel) {
+                        const where = absolute ? originOf(request.path) : String(options.hostname || options.host || 'target');
+                        return request.onSocket(null, insecureHttpError(`The request to ${where} was not sent: it carries credentials and would reach a proxy set after the client read the request.`));
                     }
                     if (!absolute && secure) {
                         return target.addRequest(request, options);
@@ -569,6 +594,30 @@ const NOT_RETRIED = new Set([
 /** Whether an error without an HTTP response is a refusal (see `NOT_RETRIED`, and a proxy's refusal of a tunnel). */
 function notRetried(error: AxiosError): boolean {
     return (error.code !== undefined && NOT_RETRIED.has(error.code)) || isTunnelRefusal(error);
+}
+
+/** Methods that `HttpClient.request` may send again after any failure: sending one twice has the effect of sending it once. */
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']);
+
+/** Error codes of a connection that failed before any byte of the request was written: the name lookup failed, or the
+ * host refused the connection. A timeout is not one of them: axios has one timer for the connection and the answer. */
+const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/** Whether a failed request provably never reached a server: an axios error with no response, with a code of
+ * `NEVER_SENT`, on the first hop (not after a redirect). Any other failure may have been received and acted on. */
+function provablyUnsent(error: unknown): boolean {
+    return (
+        error instanceof AxiosError &&
+        !error.response &&
+        !failedAfterRedirect.has(error) &&
+        error.code !== undefined &&
+        NEVER_SENT.has(error.code)
+    );
+}
+
+/** The number of attempts: `value` when it is a number (0 or less is one attempt), else `fallback`. */
+function attemptsOf(value: unknown, fallback: number): number {
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : fallback;
 }
 
 /**
@@ -670,7 +719,7 @@ export class HttpClient {
     constructor(config: HttpClientConfig = {}) {
         this._baseUrl = (config.baseUrl || get_base_url()).replace(/\/$/, '');
         this._defaultTimeout = config.timeout || DEFAULT_SETTINGS.TIMEOUT;
-        this._defaultRetryAttempts = config.retryAttempts || 3;
+        this._defaultRetryAttempts = attemptsOf(config.retryAttempts, 3);
         this._defaultRetryDelay = config.retryDelay || 1000;
 
         const callerHeaders = config.defaultHeaders ?? {};
@@ -772,25 +821,24 @@ export class HttpClient {
             };
         }
 
-        const retryAttempts = config.retry_attempts || this._defaultRetryAttempts;
+        // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's.
+        const retryAttempts = attemptsOf(config.retry_attempts, this._defaultRetryAttempts);
         const retryDelay = config.retry_delay || this._defaultRetryDelay;
+        // A request whose method is not GET, HEAD, OPTIONS, PUT or DELETE (POST, PATCH) may start work that the server
+        // finishes, and bills, after the client gave up on it: it is sent again only when it provably never reached a
+        // server (see `provablyUnsent`). Idempotent methods are retried as before.
+        const idempotent = IDEMPOTENT_METHODS.has(String(requestConfig.method || 'GET').toUpperCase());
 
         // Execute request with bounded concurrency
         return this._executor.submit(async () => {
             for (let attempt = 0; attempt < retryAttempts; attempt++) {
+                let response: AxiosResponse;
                 try {
-                    const response = await this._axiosInstance.request(requestConfig);
+                    response = await this._axiosInstance.request(requestConfig);
 
-                    if (responseHandler) {
-                        return ResponseHandler.parse<T, any>(response, responseHandler);
+                    if (idempotent) {
+                        return this._settleResponse<T>(response, responseHandler);
                     }
-                    
-                    // Handle errors if no custom handler
-                    if (response.status >= 400) {
-                        ResponseHandler._handleError(response);
-                    }
-
-                    return response;
                 } catch (error) {
                     // Don't retry certain errors
                     const refusal = insecureHttpCause(error); // also when an HTTP library wrapped it
@@ -811,8 +859,9 @@ export class HttpClient {
                         throw error;
                     }
 
-                    // Last attempt, or a streamed body that was read and cannot be sent again - throw the error
-                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data)) {
+                    // Last attempt, a streamed body that was read and cannot be sent again, or a request that is not
+                    // idempotent and may have reached a server - throw the error
+                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data) || (!idempotent && !provablyUnsent(error))) {
                         if (error instanceof AxiosError && error.response) {
                             ResponseHandler._handleError(error.response);
                         }
@@ -822,11 +871,33 @@ export class HttpClient {
 
                     // Wait before retry
                     await this._sleep(retryDelay * Math.pow(2, attempt)); // Exponential backoff
+                    continue;
                 }
+
+                // A request that is not idempotent was answered: the answer is final, whatever its status, and an error
+                // of its handling is thrown at once.
+                return this._settleResponse<T>(response, responseHandler);
             }
 
             throw new Error('Unexpected end of retry loop');
         });
+    }
+
+    /**
+     * The value of a response: parsed by `responseHandler` when one is given, else the response itself, or the error for
+     * a status of 400 or more.
+     */
+    private _settleResponse<T>(response: AxiosResponse, responseHandler?: typeof ResponseHandler): T | AxiosResponse {
+        if (responseHandler) {
+            return ResponseHandler.parse<T, any>(response, responseHandler);
+        }
+
+        // Handle errors if no custom handler
+        if (response.status >= 400) {
+            ResponseHandler._handleError(response);
+        }
+
+        return response;
     }
 
     /**
