@@ -50,7 +50,7 @@ class SimpleJsonResponseHandler extends ResponseHandler<Record<string, any>, Rec
   }
 
   public static _handleError(response: AxiosResponse): never {
-    if (response.status === 403) {
+    if (response.status === 401 || response.status === 403) {
       throw new InvalidAuthError();
     }
     if (response.status === 404) {
@@ -164,7 +164,7 @@ class PromptResponseHandler extends ResponseHandler<
       /* eslint-enable no-console */
     }
 
-    if (response.status === 403) {
+    if (response.status === 401 || response.status === 403) {
       throw new InvalidAuthError();
     }
     if (response.status === 404) {

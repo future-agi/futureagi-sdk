@@ -71,6 +71,7 @@ export {
   type ApiSource,
   type VectorDBSource,
   type ClassifySource,
+  type CodeSource,
   type ConditionalSource,
   type ExtractJsonSource,
   type ExtractEntitiesSource,

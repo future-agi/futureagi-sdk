@@ -43,7 +43,7 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
     
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         elif response.status_code == 429:
             # Too many requests / quota exceeded – backend typically returns JSON with the reason.
@@ -119,7 +119,7 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e):
+                if _refused(e) or isinstance(e, InvalidAuthError):
                     raise
                 raise SDKException(
                     f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
@@ -150,7 +150,7 @@ class KnowledgeBase(APIKeyAuth):
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
                 except Exception as e:
-                    if _refused(e):
+                    if _refused(e) or isinstance(e, InvalidAuthError):
                         raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to update."
@@ -249,7 +249,9 @@ class KnowledgeBase(APIKeyAuth):
             if kb_name is not None:
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
-                except SDKException:
+                except SDKException as e:
+                    if isinstance(e, InvalidAuthError):
+                        raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to delete files."
                     )
@@ -316,7 +318,9 @@ class KnowledgeBase(APIKeyAuth):
                     try:
                         kb_conf = self._get_kb_from_name(name)
                         resolved_ids.append(str(kb_conf.id))
-                    except SDKException:
+                    except SDKException as e:
+                        if isinstance(e, InvalidAuthError):
+                            raise
                         # If a name isn't found we skip & warn later
                         continue
 

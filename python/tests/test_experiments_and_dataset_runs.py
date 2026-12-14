@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import pytest
-
 import fi
+import pytest
 from fi._cli.main import main as cli_main
 from fi.experiments import (
     AgentSource,
     ApiSource,
     ClassifySource,
+    CodeSource,
     ConditionalSource,
     EvalMetric,
     ExperimentRun,
@@ -194,7 +194,13 @@ def test_experiment_run_structured_create_wait_rows_stats_download_cancel(tmp_pa
 
     assert run.rerun_cells(source_ids=["src-1"], cells={"src-1": ["r-1"]})["rerun"] is True
     assert run.rerun(name="nightly-eval-v2")["experiment_id"] == "exp-102"
-    assert run.compare(compare_experiment_ids=["exp-102"])["compared"] == ["exp-101", "exp-102"]
+    assert run.compare(compare_experiment_ids=["exp-102"], eval_template_ids=["tpl-1"])["compared"] == ["exp-101", "exp-102"]
+    rerun_cells_call = next(c for c in transport.calls if c[1].endswith("/rerun-cells/"))
+    assert rerun_cells_call[3]["cells"] == [{"column_id": "src-1", "row_id": "r-1"}]
+    rerun_call = next(c for c in transport.calls if c[1] == "/model-hub/experiments/v2/re-run/")
+    assert rerun_call[3] == {"experiment_ids": ["exp-101"]}
+    compare_call = next(c for c in transport.calls if c[1].endswith("/compare-experiments/"))
+    assert compare_call[3] == {"eval_template_ids": ["tpl-1"]}
     assert run.cancel()["stopped"] is True
     assert run.status == "stopped"
 
@@ -254,17 +260,23 @@ async def test_async_experiment_run_wait_and_fetch():
 
 def test_dataset_all_native_run_options():
     table_statuses = iter(["running", "completed"])
+    q_uuid = "11111111-1111-1111-1111-111111111111"
+    resp_uuid = "22222222-2222-2222-2222-222222222222"
 
     def handler(method, path, query, body, decode):
         if path.endswith("/get-dataset-table/"):
-            return {
-                "status": True,
-                "result": {
-                    "column_config": [
-                        {"id": "col-9", "name": "api_out", "status": next(table_statuses)}
-                    ]
-                },
-            }
+            if (query or {}).get("column_config_only") == "true":
+                status = next(table_statuses, "completed")
+                return {
+                    "status": True,
+                    "result": {
+                        "column_config": [
+                            {"id": q_uuid, "name": "q", "status": "completed"},
+                            {"id": resp_uuid, "name": "resp", "status": "completed"},
+                            {"id": "col-9", "name": "api_out", "status": status, "source": "api_call"},
+                        ]
+                    },
+                }
         return {"status": True, "result": {"method": method, "path": path, "body": body}}
 
     transport = _FakeSyncTransport(handler)
@@ -273,19 +285,60 @@ def test_dataset_all_native_run_options():
     assert ds.run_prompt("ds-1", name="gen", model="gpt-4o-mini", messages=[{"role": "user", "content": "{{q}}"}])["path"] == "/model-hub/develops/add_run_prompt_column/"
     assert ds.run_prompt_for_rows("ds-1", column_id="col-1", row_ids=["r-1", "r-2"])["path"] == "/model-hub/run-prompt-for-rows/"
     assert ds.run_evaluation("ds-1", name="ev", eval_template_id="tpl-1")["path"] == "/model-hub/develops/ds-1/add_user_eval/"
-    assert ds.evaluate_rows("ds-1", eval_id="ev-1", row_ids=["r-1"])["path"] == "/model-hub/evaluate-rows/"
+
+    eval_rows_res = ds.evaluate_rows("ds-1", eval_id="ev-1", row_ids=["r-1"])
+    assert eval_rows_res["path"] == "/model-hub/evaluate-rows/"
+    assert eval_rows_res["body"] == {"user_eval_metric_ids": ["ev-1"], "row_ids": ["r-1"], "selected_all_rows": False}
+
     assert ds.start_evals("ds-1", eval_ids=["ev-1"])["path"] == "/model-hub/develops/ds-1/start_evals_process/"
     assert ds.stop_eval("ds-1", "ev-1")["path"] == "/model-hub/develops/ds-1/stop_user_eval/ev-1/"
     assert ds.eval_stats("ds-1")["path"] == "/model-hub/dataset/ds-1/eval-stats/"
-    assert ds.run_api_column("ds-1", ApiSource(column_name="api_out", url="https://example.invalid/hook"))["path"] == "/model-hub/datasets/ds-1/add-api-column/"
-    assert ds.run_vector_db_column("ds-1", VectorDBSource(column_name="ctx", vector_db_id="vdb-1", query_column="q"))["path"] == "/model-hub/datasets/ds-1/add_vector_db_column/"
-    assert ds.run_classify_column("ds-1", ClassifySource(column_name="cls", input_column="q", labels=["a", "b"], model="gpt-4o-mini"))["path"] == "/model-hub/datasets/ds-1/classify-column/"
-    assert ds.run_conditional_column("ds-1", ConditionalSource(column_name="cond", conditions=[{"if": "x>0", "then": "pos"}]))["path"] == "/model-hub/datasets/ds-1/conditional-column/"
-    assert ds.run_extract_json_column("ds-1", ExtractJsonSource(column_name="field", input_column="resp", json_path="$.answer"))["path"] == "/model-hub/develops/ds-1/extract-json-column/"
-    assert ds.run_extract_entities("ds-1", ExtractEntitiesSource(column_name="ents", input_column="resp", entities=["ORG"]))["path"] == "/model-hub/datasets/ds-1/extract-entities/"
-    assert ds.rerun_column("col-9", row_ids=["r-1"])["path"] == "/model-hub/columns/col-9/rerun-operation/"
-    assert ds.run_optimization("ds-1", prompt_template_id="pt-1", eval_ids=["ev-1"])["path"] == "/model-hub/optimisation/create/"
 
+    api_res = ds.run_api_column("ds-1", ApiSource(column_name="api_out", url="https://example.invalid/hook", headers={"X-Test": "1"}))
+    assert api_res["path"] == "/model-hub/datasets/ds-1/add-api-column/"
+    assert api_res["body"]["column_name"] == "api_out"
+    assert api_res["body"]["config"]["headers"] == {"X-Test": {"type": "PlainText", "value": "1"}}
+
+    vdb_res = ds.run_vector_db_column("ds-1", VectorDBSource(column_name="ctx", vector_db_id="vdb-1", query_column="q"))
+    assert vdb_res["path"] == "/model-hub/datasets/ds-1/add_vector_db_column/"
+    assert vdb_res["body"]["column_id"] == q_uuid
+    assert vdb_res["body"]["sub_type"] == "vdb-1"
+
+    cls_res = ds.run_classify_column("ds-1", ClassifySource(column_name="cls", input_column="q", labels=["a", "b"], model="gpt-4o-mini"))
+    assert cls_res["path"] == "/model-hub/datasets/ds-1/classify-column/"
+    assert cls_res["body"] == {"column_id": q_uuid, "labels": ["a", "b"], "language_model_id": "gpt-4o-mini", "concurrency": 5, "new_column_name": "cls"}
+
+    cond_res = ds.run_conditional_column("ds-1", ConditionalSource(column_name="cond", conditions=[{"if": "x>0", "then": "pos"}]))
+    assert cond_res["path"] == "/model-hub/datasets/ds-1/conditional-column/"
+    assert cond_res["body"] == {"new_column_name": "cond", "config": [{"if": "x>0", "then": "pos"}], "concurrency": 5}
+
+    json_res = ds.run_extract_json_column("ds-1", ExtractJsonSource(column_name="field", input_column="resp", json_path="$.answer"))
+    assert json_res["path"] == "/model-hub/develops/ds-1/extract-json-column/"
+    assert json_res["body"] == {"column_id": resp_uuid, "json_key": "$.answer", "concurrency": 5, "new_column_name": "field"}
+
+    ent_res = ds.run_extract_entities("ds-1", ExtractEntitiesSource(column_name="ents", input_column="resp", entities=["ORG"]))
+    assert ent_res["path"] == "/model-hub/datasets/ds-1/extract-entities/"
+    assert ent_res["body"] == {"column_id": resp_uuid, "instruction": "Extract entities: ORG", "language_model_id": "gpt-4o", "concurrency": 5, "new_column_name": "ents"}
+
+    code_res = ds.run_code_column("ds-1", CodeSource(code="return len(row['resp'])", new_column_name="py_len", concurrency=3, timeout_s=15))
+    assert code_res["path"] == "/model-hub/datasets/ds-1/execute-code/"
+    assert code_res["body"] == {"code": "return len(row['resp'])", "concurrency": 3, "new_column_name": "py_len", "timeout_s": 15}
+
+    rerun_res = ds.rerun_column("col-9", dataset_id="ds-1", row_ids=["r-1"])
+    assert rerun_res["path"] == "/model-hub/columns/col-9/rerun-operation/"
+    assert rerun_res["body"] == {"operation_type": "api_call", "scope": "all"}
+
+    opt_res = ds.run_optimization("ds-1", prompt_template_id="pt-1", eval_ids=["ev-1"])
+    assert opt_res["path"] == "/model-hub/optimisation/create/"
+    assert opt_res["body"]["dataset_id"] == "ds-1"
+    assert opt_res["body"]["user_eval_template_ids"] == ["ev-1"]
+
+    dopt_res = ds.run_optimization("ds-1", column_id=resp_uuid, optimizer_algorithm="gepa", eval_ids=["ev-1"], name="ds-opt")
+    assert dopt_res["path"] == "/model-hub/dataset-optimization/"
+    assert dopt_res["body"]["optimizer_algorithm"] == "gepa"
+
+    # Reset iterator explicitly so wait_for_column observes running -> completed transition.
+    table_statuses = iter(["running", "completed"])
     col = ds.wait_for_column("ds-1", "api_out", timeout=5.0, poll_interval=0.01, sleep_fn=lambda _: None)
     assert col["id"] == "col-9"
     assert col["status"] == "completed"
@@ -379,7 +432,10 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
             polls["exp"] += 1
             # Server detail omits run_id; wait() MUST preserve "run-distinct-777".
             return {"result": {"id": "exp-99", "status": "COMPLETED" if polls["exp"] >= 2 else "RUNNING"}}
+        if method == "GET" and path == "/model-hub/datasets/ds-1/versions/":
+            return {"result": {"versions": [{"id": "dv-1", "version_number": 1}]}}
         if method == "POST" and path == "/model-hub/datasets/ds-1/trace-runs/":
+            assert body["dataset_version_id"] == "dv-1"
             return {"result": {"trace_run_id": "tr-1"}}
         if method == "GET" and path == "/model-hub/develops/ds-1/get-dataset-table/":
             if (query or {}).get("column_config_only") == "true":
@@ -434,10 +490,10 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
             return {"result": {"dag_run_id": "dag-1"}}
         if method == "POST" and path == "/model-hub/eval-templates/t-1/remote/score-run/":
             return {"result": {"job_id": "job-1"}}
-        if method == "GET" and path == "/model-hub/eval-templates/t-1/remote/jobs/job-1/":
+        if method == "GET" and path == "/model-hub/eval-templates/remote/jobs/job-1/":
             polls["job"] += 1
             return {"result": {"status": "completed" if polls["job"] >= 2 else "running"}}
-        if method == "GET" and path == "/simulate/executions/sim-1/":
+        if method == "GET" and path == "/simulate/test-executions/sim-1/":
             polls["sim"] += 1
             return {"result": {"status": "completed" if polls["sim"] >= 2 else "running"}}
         if method == "POST" and path == "/model-hub/version-evaluations/":
@@ -490,8 +546,8 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     qt = exps.quick_test("ds-1", sources=[sources[0]], row_id="r-1")
     assert qt.experiment_id == "exp-qt" and qt.run_id == "run-qt"
     assert exps.carry_over_preview(start_from_experiment_id="exp-prev", dataset_id="ds-1", sources=[sources[0]])["carried_over"] == 4
-    assert exps.add_variant("exp-99", sources=[sources[1]])["appended"] is True
-    waited_variant = exps.add_variant("exp-99", sources=[sources[1]], wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
+    assert exps.add_variant("exp-99", sources=[sources[1]], append_only=True)["appended"] is True
+    waited_variant = exps.add_variant("exp-99", sources=[sources[1]], append_only=True, wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
     assert waited_variant.status == "COMPLETED"
     child = exps.create_run("exp-99", sources=[sources[2]])
     assert child.run_id == "child-run-2"
@@ -509,7 +565,7 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert expr_waited["status"] == "completed"
     assert expr_waited["rows"][0]["output"] == 42
     assert expr_waited["rows"][0]["score"] == 0.95
-    assert ds.compare("ds-1", compare_dataset_ids=["ds-2"])["comparison_id"] == "cmp-1"
+    assert ds.compare("ds-1", compare_dataset_ids=["ds-2"], base_column_name="output")["comparison_id"] == "cmp-1"
     assert ds.compare_add_eval("ds-1", template_id="t-1")["added"] is True
     assert ds.compare_start_eval("ds-1")["started"] is True
     assert ds.stop_optimization("opt-1")["stopped"] is True
@@ -605,3 +661,69 @@ def test_experiments_open_does_not_fabricate_run_id_and_omits_unserved_routes():
     assert callable(getattr(exps, "pairwise_judge", None))
     assert callable(getattr(exps, "start_review", None))
     assert callable(getattr(exps, "list_reviews", None))
+
+
+
+def test_http_and_mcp_source_serializer_and_optimizations_stop_wait():
+    from fi.experiments import HttpSource, McpToolSource
+    from fi.platform.resources.optimizations import AsyncOptimizations, Optimizations
+
+    http_payload = HttpSource(
+        url="https://api.example.com/run",
+        headers={"Authorization": "Bearer tok"},
+        body_template={"input": "{{question}}"},
+        audio={"format": "wav"},
+        timeout_seconds=30,
+    ).to_payload()
+    assert http_payload["http"]["headers"] == [{"name": "Authorization", "value": "Bearer tok"}]
+    assert http_payload["http"]["body_template"] == '{"input": "{{question}}"}'
+    assert http_payload["http"]["audio"] == "text"
+    assert http_payload["http"]["timeout_seconds"] == 30
+
+    mcp_payload = McpToolSource(server="https://mcp.example.com/sse", tool="search").to_payload()
+    assert mcp_payload["mcp_tool"]["server"] == {"transport": "http", "url": "https://mcp.example.com/sse"}
+
+    opt_polls = {"n": 0}
+
+    class _OptTransport:
+        def __init__(self):
+            self.calls = []
+            self.config = type("Cfg", (), {"strict_responses": False})()
+
+        def raw(self, method, path, **kw):
+            self.calls.append((method, path, kw))
+            return {"status": True, "result": {"stopped": True}}
+
+        def call(self, op, *, path=None, query=None, body=None, model=None, options=None):
+            opt_polls["n"] += 1
+            return {"id": path["id"], "status": "completed" if opt_polls["n"] >= 2 else "running"}
+
+    opt_res = Optimizations(_OptTransport())
+    assert opt_res.stop("opt-1")["stopped"] is True
+    settled = opt_res.wait("opt-1", timeout=5.0, poll_interval=0.01, sleep_fn=lambda _: None)
+    assert settled["status"] == "completed"
+
+    opt_polls["n"] = 0
+
+    class _AsyncOptTransport:
+        def __init__(self):
+            self.config = type("Cfg", (), {"strict_responses": False})()
+
+        async def raw(self, method, path, **kw):
+            return {"status": True, "result": {"stopped": True}}
+
+        async def acall(self, op, *, path=None, query=None, body=None, model=None, options=None):
+            opt_polls["n"] += 1
+            return {"id": path["id"], "status": "completed" if opt_polls["n"] >= 2 else "running"}
+
+    import asyncio
+
+    async def _check():
+        aopt = AsyncOptimizations(_AsyncOptTransport())
+        assert (await aopt.stop("opt-1"))["stopped"] is True
+        async def _noop(_):
+            return None
+        asettled = await aopt.wait("opt-1", timeout=5.0, poll_interval=0.01, sleep_fn=_noop)
+        assert asettled["status"] == "completed"
+
+    asyncio.run(_check())

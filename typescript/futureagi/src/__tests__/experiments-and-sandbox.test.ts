@@ -15,8 +15,10 @@ import {
   SandboxHibernatedError,
   SandboxNotFoundError,
   voiceSource,
+  type CodeSource,
 } from "../index";
 import { Datasets } from "../experiments";
+import { Optimizations } from "../platform/resources/optimizations";
 import { APIError, NotFoundError } from "../platform";
 
 type RawCall = { method: string; path: string; args: Record<string, unknown> };
@@ -121,18 +123,26 @@ describe("ExperimentRun and dataset native run options", () => {
     expect(new TextDecoder().decode(await run.download())).toContain("row-1,0.91");
     expect((await run.rerunCells({ sourceIds: ["s1"], cells: { s1: ["row-1"] } })).rerun).toBe(true);
     expect(((await run.rerun({ name: "ts-eval-2" })) as Record<string, any>).experiment_id).toBe("exp-ts-2");
-    expect((await run.compare({ compareExperimentIds: ["exp-ts-2"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
+    expect((await run.compare({ compareExperimentIds: ["exp-ts-2"], evalTemplateIds: ["tpl-1"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
     expect((await run.cancel()).stopped).toBe(true);
     expect(run.status).toBe("stopped");
   });
 
   test("supports all dataset column run options and column polling", async () => {
-    const colStatuses = ["running", "completed"];
+    let colStatuses = ["running", "completed"];
+    const qUuid = "11111111-1111-1111-1111-111111111111";
+    const outUuid = "22222222-2222-2222-2222-222222222222";
     const { fakeTransport } = makeFakeClient((method, path, args) => {
       if (path.endsWith("/get-dataset-table/")) {
         return {
           status: true,
-          result: { column_config: [{ id: "col-7", name: "api_col", status: colStatuses.shift() ?? "completed" }] },
+          result: {
+            column_config: [
+              { id: qUuid, name: "q", status: "completed" },
+              { id: outUuid, name: "out", status: "completed" },
+              { id: "col-7", name: "api_col", status: colStatuses.shift() ?? "completed", source: "api_call" },
+            ],
+          },
         };
       }
       return { status: true, result: { method, path, body: args.body } };
@@ -144,19 +154,55 @@ describe("ExperimentRun and dataset native run options", () => {
     expect((await datasets.runPrompt("ds-1", { name: "p", model: "gpt-4o-mini", messages: [{ role: "user", content: "x" }] })).path).toBe("/model-hub/develops/add_run_prompt_column/");
     expect((await datasets.runPromptForRows("ds-1", { columnId: "col-1", rowIds: ["r-1"] })).path).toBe("/model-hub/run-prompt-for-rows/");
     expect((await datasets.runEvaluation("ds-1", { name: "ev", evalTemplateId: "tpl-1" })).path).toBe("/model-hub/develops/ds-1/add_user_eval/");
-    expect((await datasets.evaluateRows("ds-1", { evalId: "ev-1", rowIds: ["r-1"] })).path).toBe("/model-hub/evaluate-rows/");
+
+    const evalRowsRes = await datasets.evaluateRows("ds-1", { evalId: "ev-1", rowIds: ["r-1"] });
+    expect(evalRowsRes.path).toBe("/model-hub/evaluate-rows/");
+    expect(evalRowsRes.body).toEqual({ user_eval_metric_ids: ["ev-1"], row_ids: ["r-1"], selected_all_rows: false });
+
     expect((await datasets.startEvals("ds-1", { evalIds: ["ev-1"] })).path).toBe("/model-hub/develops/ds-1/start_evals_process/");
     expect((await datasets.stopEval("ds-1", "ev-1")).path).toBe("/model-hub/develops/ds-1/stop_user_eval/ev-1/");
     expect((await datasets.evalStats("ds-1")).path).toBe("/model-hub/dataset/ds-1/eval-stats/");
-    expect((await datasets.runApiColumn("ds-1", { columnName: "api_col", url: "https://example.invalid/hook" })).path).toBe("/model-hub/datasets/ds-1/add-api-column/");
-    expect((await datasets.runVectorDbColumn("ds-1", { columnName: "vdb", vectorDbId: "v-1", queryColumn: "q" })).path).toBe("/model-hub/datasets/ds-1/add_vector_db_column/");
-    expect((await datasets.runClassifyColumn("ds-1", { columnName: "cls", inputColumn: "q", labels: ["yes", "no"], model: "gpt-4o-mini" })).path).toBe("/model-hub/datasets/ds-1/classify-column/");
-    expect((await datasets.runConditionalColumn("ds-1", { columnName: "cond", conditions: [{ if: "a==1", then: "ok" }] })).path).toBe("/model-hub/datasets/ds-1/conditional-column/");
-    expect((await datasets.runExtractJsonColumn("ds-1", { columnName: "j", inputColumn: "out", jsonPath: "$.id" })).path).toBe("/model-hub/develops/ds-1/extract-json-column/");
-    expect((await datasets.runExtractEntities("ds-1", { columnName: "e", inputColumn: "out", entities: ["ORG"] })).path).toBe("/model-hub/datasets/ds-1/extract-entities/");
-    expect((await datasets.rerunColumn("col-7", { rowIds: ["r-1"] })).path).toBe("/model-hub/columns/col-7/rerun-operation/");
-    expect((await datasets.runOptimization("ds-1", { promptTemplateId: "pt-1", evalIds: ["ev-1"] })).path).toBe("/model-hub/optimisation/create/");
 
+    const apiRes = await datasets.runApiColumn("ds-1", { columnName: "api_col", url: "https://example.invalid/hook", headers: { "X-Api": "1" } });
+    expect(apiRes.path).toBe("/model-hub/datasets/ds-1/add-api-column/");
+    expect((apiRes.body as any).column_name).toBe("api_col");
+    expect((apiRes.body as any).config.headers).toEqual({ "X-Api": { type: "PlainText", value: "1" } });
+
+    const vdbRes = await datasets.runVectorDbColumn("ds-1", { columnName: "vdb", vectorDbId: "v-1", queryColumn: "q" });
+    expect(vdbRes.path).toBe("/model-hub/datasets/ds-1/add_vector_db_column/");
+    expect((vdbRes.body as any).column_id).toBe(qUuid);
+
+    const clsRes = await datasets.runClassifyColumn("ds-1", { columnName: "cls", inputColumn: "q", labels: ["yes", "no"], model: "gpt-4o-mini" });
+    expect(clsRes.path).toBe("/model-hub/datasets/ds-1/classify-column/");
+    expect((clsRes.body as any).language_model_id).toBe("gpt-4o-mini");
+
+    const condRes = await datasets.runConditionalColumn("ds-1", { columnName: "cond", conditions: [{ if: "a==1", then: "ok" }] });
+    expect(condRes.path).toBe("/model-hub/datasets/ds-1/conditional-column/");
+    expect((condRes.body as any).new_column_name).toBe("cond");
+
+    const jsonRes = await datasets.runExtractJsonColumn("ds-1", { columnName: "j", inputColumn: "out", jsonPath: "$.id" });
+    expect(jsonRes.path).toBe("/model-hub/develops/ds-1/extract-json-column/");
+    expect((jsonRes.body as any).column_id).toBe(outUuid);
+
+    const entRes = await datasets.runExtractEntities("ds-1", { columnName: "e", inputColumn: "out", entities: ["ORG"] });
+    expect(entRes.path).toBe("/model-hub/datasets/ds-1/extract-entities/");
+    expect((entRes.body as any).column_id).toBe(outUuid);
+
+    const codeSrc: CodeSource = { code: "return len(row['out'])", newColumnName: "py_len", concurrency: 4, timeoutS: 10 };
+    const codeRes = await datasets.runCodeColumn("ds-1", codeSrc);
+    expect(codeRes.path).toBe("/model-hub/datasets/ds-1/execute-code/");
+    expect(codeRes.body).toEqual({ code: "return len(row['out'])", concurrency: 4, new_column_name: "py_len", timeout_s: 10 });
+
+    const rerunRes = await datasets.rerunColumn("col-7", { datasetId: "ds-1", rowIds: ["r-1"] });
+    expect(rerunRes.path).toBe("/model-hub/columns/col-7/rerun-operation/");
+    expect(rerunRes.body).toEqual({ operation_type: "api_call", scope: "all" });
+
+    expect((await datasets.runOptimization("ds-1", { promptTemplateId: "pt-1", evalIds: ["ev-1"] })).path).toBe("/model-hub/optimisation/create/");
+    const doptRes = await datasets.runOptimization("ds-1", { columnId: outUuid, optimizerAlgorithm: "gepa", evalIds: ["ev-1"], name: "opt-gepa" });
+    expect(doptRes.path).toBe("/model-hub/dataset-optimization/");
+    expect((doptRes.body as any).optimizer_algorithm).toBe("gepa");
+
+    colStatuses = ["running", "completed"];
     const settled = await datasets.waitForColumn("ds-1", "api_col", {
       timeoutMs: 5000,
       pollIntervalMs: 1,
@@ -261,6 +307,7 @@ describe("Sandbox TypeScript client exports", () => {
         expPolls += 1;
         return { result: { id: "exp-ts-99", status: expPolls >= 2 ? "COMPLETED" : "RUNNING" } };
       }
+      if (method === "GET" && path === "/model-hub/datasets/ds-1/versions/") return { result: { versions: [{ id: "dv-ts-1", version_number: 1 }] } };
       if (method === "POST" && path === "/model-hub/datasets/ds-1/trace-runs/") return { result: { trace_run_id: "tr-ts-1" } };
       if (method === "GET" && path === "/model-hub/develops/ds-1/get-dataset-table/") {
         if ((args?.query as any)?.column_config_only === "true") {
@@ -300,11 +347,11 @@ describe("Sandbox TypeScript client exports", () => {
       if (method === "POST" && path === "/agent-playground/graphs/g-1/dataset/execute/") return { result: { execution_id: "gx-ts-1" } };
       if (method === "POST" && path === "/model-hub/eval-templates/t-1/dag/runs/") return { result: { dag_run_id: "dag-ts-1" } };
       if (method === "POST" && path === "/model-hub/eval-templates/t-1/remote/score-run/") return { result: { job_id: "job-ts-1" } };
-      if (method === "GET" && path === "/model-hub/eval-templates/t-1/remote/jobs/job-ts-1/") {
+      if (method === "GET" && path === "/model-hub/eval-templates/remote/jobs/job-ts-1/") {
         jobPolls += 1;
         return { result: { status: jobPolls >= 2 ? "completed" : "running" } };
       }
-      if (method === "GET" && path === "/simulate/executions/sim-ts-1/") {
+      if (method === "GET" && path === "/simulate/test-executions/sim-ts-1/") {
         simPolls += 1;
         return { result: { status: simPolls >= 2 ? "completed" : "running" } };
       }
@@ -350,8 +397,8 @@ describe("Sandbox TypeScript client exports", () => {
     const qt = await exps.quickTest("ds-1", { sources: [sources[0]!], rowId: "r-1" });
     expect(qt.runId).toBe("run-qt");
     expect((await exps.carryOverPreview({ startFromExperimentId: "exp-prev", datasetId: "ds-1", sources: [sources[0]!] })).carried_over).toBe(3);
-    expect(((await exps.addVariant("exp-ts-99", { sources: [sources[1]!] })) as Record<string, any>).appended).toBe(true);
-    const waitedVariant = await exps.addVariant("exp-ts-99", { sources: [sources[1]!], wait: true, pollIntervalMs: 1, sleep: async () => {} });
+    expect(((await exps.addVariant("exp-ts-99", { sources: [sources[1]!], appendOnly: true })) as Record<string, any>).appended).toBe(true);
+    const waitedVariant = await exps.addVariant("exp-ts-99", { sources: [sources[1]!], appendOnly: true, wait: true, pollIntervalMs: 1, sleep: async () => {} });
     expect((waitedVariant as any).status).toBe("COMPLETED");
     expect((await exps.createRun("exp-ts-99", { sources: [sources[2]!] })).runId).toBe("child-ts-2");
     expect(((await exps.resume("exp-ts-99")) as Record<string, any>).status).toBe("RUNNING");
@@ -367,7 +414,7 @@ describe("Sandbox TypeScript client exports", () => {
     expect(exprWaited.status).toBe("completed");
     expect((exprWaited.rows as any[])[0].output).toBe(42);
     expect((exprWaited.rows as any[])[0].score).toBe(0.95);
-    expect((await ds.compare("ds-1", { compareDatasetIds: ["ds-2"] })).comparison_id).toBe("cmp-ts-1");
+    expect((await ds.compare("ds-1", { compareDatasetIds: ["ds-2"], baseColumnName: "output" })).comparison_id).toBe("cmp-ts-1");
     expect((await ds.compareAddEval("ds-1", { template_id: "t-1" })).added).toBe(true);
     expect((await ds.compareStartEval("ds-1", {})).started).toBe(true);
     expect((await ds.stopOptimization("opt-ts-1")).stopped).toBe(true);
@@ -458,5 +505,61 @@ describe("release-aligned dataset start payloads, table pagination, and experime
     expect(typeof exps.pairwiseJudge).toBe("function");
     expect(typeof exps.startReview).toBe("function");
     expect(typeof exps.listReviews).toBe("function");
+  });
+});
+
+
+describe("Typed HttpSource/McpToolSource normalization and Optimizations stop/wait", () => {
+  test("serializes strict HttpSource headers/body/audio and McpToolSource server config", async () => {
+    let capturedBody: Record<string, any> | undefined;
+    const { fakeTransport } = makeFakeClient((method, path, args) => {
+      if (method === "POST" && path === "/model-hub/experiments/v2/") {
+        capturedBody = args.body as Record<string, any>;
+        return { result: { experiment_id: "exp-s-1", status: "STARTED" } };
+      }
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const exps = new Experiments(fakeTransport as any);
+    await exps.run({
+      name: "norm-check",
+      datasetId: "ds-1",
+      sources: [
+        httpSource({
+          url: "https://api.example.com/chat",
+          headers: { Authorization: "Bearer tok" },
+          bodyTemplate: { q: "{{question}}" },
+          audio: { format: "wav" },
+          timeoutSeconds: 20,
+        }),
+        mcpToolSource({ server: "https://mcp.example.com/sse", tool: "lookup" }),
+      ],
+      evaluations: [evalMetric({ templateId: "tpl-1", name: "acc", pinnedVersionId: "pv-1", evalType: "llm" })],
+    });
+    expect(capturedBody?.prompt_config[0].http.headers).toEqual([{ name: "Authorization", value: "Bearer tok" }]);
+    expect(capturedBody?.prompt_config[0].http.body_template).toBe('{"q":"{{question}}"}');
+    expect(capturedBody?.prompt_config[0].http.audio).toBe("text");
+    expect(capturedBody?.prompt_config[0].http.timeout_seconds).toBe(20);
+    expect(capturedBody?.prompt_config[1].mcp_tool.server).toEqual({ transport: "http", url: "https://mcp.example.com/sse" });
+    expect(capturedBody?.user_eval_metrics[0].pinned_version_id).toBe("pv-1");
+    expect(capturedBody?.user_eval_metrics[0].eval_type).toBe("llm");
+  });
+
+  test("Optimizations.stop and Optimizations.wait poll optimization status to completion", async () => {
+    let calls = 0;
+    const transport = {
+      raw: async (method: string, path: string) => {
+        expect(method).toBe("POST");
+        expect(path).toBe("/model-hub/dataset-optimization/opt-1/stop/");
+        return { status: true, result: { stopped: true } };
+      },
+      call: async () => {
+        calls += 1;
+        return { id: "opt-1", status: calls >= 2 ? "completed" : "running" };
+      },
+    };
+    const opt = new Optimizations(transport as any);
+    expect((await opt.stop("opt-1")).stopped).toBe(true);
+    const settled = await opt.wait("opt-1", { timeoutMs: 5000, pollIntervalMs: 1, sleep: async () => {} });
+    expect((settled as any).status).toBe("completed");
   });
 });
