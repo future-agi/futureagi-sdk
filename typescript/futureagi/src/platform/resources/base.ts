@@ -2055,6 +2055,8 @@ export interface SimulationEpochsLaunchParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Proposer model */
+  proposer_model?: string | null;
   /** Notify me */
   notify_me?: boolean | null;
 }
@@ -2186,6 +2188,8 @@ export interface SimulationIssueEpochsRunParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Proposer model */
+  proposer_model?: string | null;
   /** Notify me */
   notify_me?: boolean | null;
   /** Diagnosis override */
@@ -4926,7 +4930,7 @@ export class SimulationEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-runs/
    */
   launch(params: SimulationEpochsLaunchParams, options?: RequestOptions): Promise<models.AgentFixRun> {
-    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me } }, options);
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, proposer_model: params.proposer_model, notify_me: params.notify_me } }, options);
   }
 
   /**
@@ -5106,7 +5110,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/{id}/run/
    */
   run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, proposer_model: params.proposer_model, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
