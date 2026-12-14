@@ -15,7 +15,6 @@ from fi.platform._errors import (
 )
 from fi.platform._transport import AsyncTransport, Config, Operation, SyncTransport
 
-
 API_KEY = "synthetic-api-key-9876543210"
 SECRET_KEY = "synthetic-secret-key-abcdef9999"
 BEARER = "synthetic-bearer-token-zzzz"
