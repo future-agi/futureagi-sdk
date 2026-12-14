@@ -601,7 +601,7 @@ def test_experiments_open_does_not_fabricate_run_id_and_omits_unserved_routes():
     handle = exps.open("exp-abc")
     assert handle.experiment_id == "exp-abc"
     assert handle.run_id == ""
-    assert not hasattr(exps, "upload_results")
-    assert not hasattr(exps, "pairwise_judge")
-    assert not hasattr(exps, "start_review")
-    assert not hasattr(exps, "list_reviews")
+    assert callable(getattr(exps, "upload_results", None))
+    assert callable(getattr(exps, "pairwise_judge", None))
+    assert callable(getattr(exps, "start_review", None))
+    assert callable(getattr(exps, "list_reviews", None))

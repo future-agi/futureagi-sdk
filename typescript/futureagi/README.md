@@ -58,8 +58,8 @@ environment:
 
 | Import style       | Runtime requirement | File served                |
 | ------------------ | ------------------- | -------------------------- |
-| `import … from`    | ES modules (Node 14+, browsers) | `dist/esm/**` (ES2020) |
-| `require('…')`     | CommonJS (all Node versions)    | `dist/src/**` (ES2016) |
+| `import … from`    | ES modules (Node 18+, browsers) | `dist/esm/**` (ES2020) |
+| `require('…')`     | CommonJS (Node 18+)    | `dist/src/**` (ES2016) |
 
 ## Authentication
 
@@ -433,5 +433,4 @@ See `CONTRIBUTING.md` at the project root for more details.
 
 ## License
 
-This project is distributed under a BSD-style license – see
-[LICENSE.md](../../LICENSE.md) for the full text.
+This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) for the full text.

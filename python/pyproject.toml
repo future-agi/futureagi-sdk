@@ -4,6 +4,23 @@ version = "0.9.1"
 description = "We help GenAI teams maintain high-accuracy for their Models in production."
 authors = ["Future AGI <no-reply@futureagi.com>"]
 readme = "README.md"
+license = "Apache-2.0"
+homepage = "https://www.futureagi.com"
+repository = "https://github.com/future-agi/futureagi-sdk"
+documentation = "https://docs.futureagi.com/docs/sdk"
+keywords = ["futureagi", "ai", "genai", "llm", "evaluation", "observability", "tracing", "experiments", "datasets", "sandbox", "prompts", "agents", "sdk"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+include = [
+    { path = "LICENSE", format = ["sdist", "wheel"] },
+    { path = "NOTICE", format = ["sdist", "wheel"] },
+]
 packages = [
     { include = "fi" }
 ]
@@ -67,6 +84,12 @@ gateway-tokens = ["tiktoken"]
 gateway-otel = ["opentelemetry-api", "opentelemetry-sdk"]
 otel = ["opentelemetry-api", "opentelemetry-sdk"]
 context-deepagents = ["deepagents"]
+
+[tool.poetry.urls]
+Homepage = "https://www.futureagi.com"
+Documentation = "https://docs.futureagi.com/docs/sdk"
+Repository = "https://github.com/future-agi/futureagi-sdk"
+Issues = "https://github.com/future-agi/futureagi-sdk/issues"
 
 [tool.poetry.scripts]
 futureagi = "fi._cli.main:main"
