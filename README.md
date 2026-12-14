@@ -315,6 +315,24 @@ with client.sandboxes.create(body={"name": "hello"}) as sbx:
     print(res.stdout)
 ```
 
+In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
+
+```python
+import asyncio
+from fi.sandbox import AsyncSandbox
+
+async def main():
+    async with AsyncSandbox.create(template="python") as sbx:
+        res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
+        print(res.stdout)
+
+    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    async with sbx:
+        print((await sbx.exec("echo hello")).stdout)
+
+asyncio.run(main())
+```
+
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
 

@@ -8,9 +8,22 @@ Target service & credentials:
 
 from __future__ import annotations
 
+import inspect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    Generator,
+    Generic,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    TypeVar,
+)
 from urllib.parse import quote
 
 from fi.platform import APIError, AsyncClient, Client, NotFoundError, RequestOptions
@@ -646,6 +659,16 @@ class Sandbox:
             return self._sandboxes.resume(self.id, options=options)
 
 
+async def _aclose_client(client: Any) -> None:
+    """Close an async client: `fi.platform.AsyncClient` exposes `aclose()`; lighter transports expose `close()`."""
+    closer = getattr(client, "aclose", None) or getattr(client, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if inspect.isawaitable(result):
+        await result
+
+
 class AsyncSandboxes:
     """Low-level async resource client for `/workspace/sandboxes` endpoints."""
 
@@ -655,7 +678,7 @@ class AsyncSandboxes:
 
     async def close(self) -> None:
         if self._owns_client:
-            await self._client.close()
+            await _aclose_client(self._client)
 
     async def _raw(
         self,
@@ -871,6 +894,56 @@ class AsyncSandboxes:
         return _extract_templates(await self.settings(options=options))
 
 
+_SandboxT = TypeVar("_SandboxT", bound="AsyncSandbox")
+
+
+class _AsyncSandboxCreation(Awaitable[_SandboxT], Generic[_SandboxT]):
+    """Result of `AsyncSandbox.create(...)` / `AsyncSandbox.connect(...)`.
+
+    Supports both documented forms::
+
+        sbx = await AsyncSandbox.create(...)
+        async with AsyncSandbox.create(...) as sbx:
+            ...
+
+    The underlying request runs only when the object is first awaited or entered, so building one without
+    using it does not leave a never-awaited coroutine behind. Awaiting it yields the `AsyncSandbox`; entering
+    it yields the same sandbox and exiting delegates to `AsyncSandbox.__aexit__` (deletes when `auto_delete`
+    is set, then closes the client the sandbox owns).
+
+    It is an awaitable, not a coroutine: APIs that demand a coroutine object (`asyncio.create_task`,
+    `asyncio.run`) need it wrapped, e.g. `asyncio.create_task(_await(AsyncSandbox.create()))` with
+    `async def _await(x): return await x`. `await`, `asyncio.gather` and `asyncio.ensure_future` take it directly.
+    """
+
+    __slots__ = ("_factory", "_started", "_sandbox")
+
+    def __init__(self, factory: Callable[[], Awaitable[_SandboxT]]) -> None:
+        self._factory = factory
+        self._started = False
+        self._sandbox: Optional[_SandboxT] = None
+
+    def _start(self) -> Awaitable[_SandboxT]:
+        if self._started:
+            raise RuntimeError("AsyncSandbox.create()/connect() result can only be awaited or entered once")
+        self._started = True
+        return self._factory()
+
+    def __await__(self) -> Generator[Any, None, _SandboxT]:
+        return self._start().__await__()
+
+    async def __aenter__(self) -> _SandboxT:
+        sandbox = await self._start()
+        self._sandbox = sandbox
+        return await sandbox.__aenter__()
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Optional[bool]:
+        sandbox, self._sandbox = self._sandbox, None
+        if sandbox is None:
+            return None
+        return await sandbox.__aexit__(exc_type, exc, tb)
+
+
 class AsyncSandbox:
     """High-level async handle for a single sandbox."""
 
@@ -890,7 +963,7 @@ class AsyncSandbox:
         self._delete_on_exit = _delete_on_exit
 
     @classmethod
-    async def create(
+    def create(
         cls,
         *,
         template: Optional[str] = "python",
@@ -905,6 +978,42 @@ class AsyncSandbox:
         client: Optional[AsyncClient] = None,
         auto_delete: bool = True,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Create a sandbox. Use as `sbx = await AsyncSandbox.create(...)` or
+        `async with AsyncSandbox.create(...) as sbx:` (deletes on exit when `auto_delete` is true)."""
+        return _AsyncSandboxCreation(
+            lambda: cls._create(
+                template=template,
+                image=image,
+                size=size,
+                cpu=cpu,
+                memory_mb=memory_mb,
+                memory_gb=memory_gb,
+                name=name,
+                env=env,
+                metadata=metadata,
+                client=client,
+                auto_delete=auto_delete,
+                options=options,
+            )
+        )
+
+    @classmethod
+    async def _create(
+        cls,
+        *,
+        template: Optional[str],
+        image: Optional[str],
+        size: Optional[str],
+        cpu: Optional[int],
+        memory_mb: Optional[int],
+        memory_gb: Optional[float],
+        name: Optional[str],
+        env: Optional[Mapping[str, str]],
+        metadata: Optional[Mapping[str, Any]],
+        client: Optional[AsyncClient],
+        auto_delete: bool,
+        options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
         secrets = _client_secrets(api._client)
@@ -931,12 +1040,24 @@ class AsyncSandbox:
         return cls(sb_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=auto_delete)
 
     @classmethod
-    async def connect(
+    def connect(
         cls,
         sandbox_id: str,
         *,
         client: Optional[AsyncClient] = None,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Attach to an existing sandbox. Use as `sbx = await AsyncSandbox.connect(id)` or
+        `async with AsyncSandbox.connect(id) as sbx:` (never deletes on exit; closes the owned client)."""
+        return _AsyncSandboxCreation(lambda: cls._connect(sandbox_id, client=client, options=options))
+
+    @classmethod
+    async def _connect(
+        cls,
+        sandbox_id: str,
+        *,
+        client: Optional[AsyncClient],
+        options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
         secrets = _client_secrets(api._client)
