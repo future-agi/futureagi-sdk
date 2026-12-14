@@ -235,7 +235,15 @@ class TestGatewayConfigToHeaders:
             cache=CacheConfig(ttl="5m"),
             guardrails=GuardrailConfig(pre=[GuardrailRule(name="pii")]),
         )
-        assert cfg.to_headers() == {"x-agentcc-cache-ttl": "5m"}
+        with pytest.raises(ValueError, match="guardrails"):
+            cfg.to_headers()
+        cfg_no_guardrails = GatewayConfig(
+            routing=cfg.routing,
+            fallback=cfg.fallback,
+            retry=cfg.retry,
+            cache=cfg.cache,
+        )
+        assert cfg_no_guardrails.to_headers() == {"x-agentcc-cache-ttl": "5m"}
         parsed = json.loads(cfg.to_json())
         assert "routing" in parsed
         assert "fallback" in parsed
