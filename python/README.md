@@ -358,15 +358,15 @@ kb = kb_client.create_kb(
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.files)}")
+print(f"  Files uploaded: {len(kb.kb.file_names)}")
 
-# Update with more files (knowledge bases are addressed by name)
+# Update with more files
 updated_kb = kb_client.update_kb(
     kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
-# Delete specific files by file name
+# Delete specific files
 kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
