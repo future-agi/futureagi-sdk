@@ -9,7 +9,7 @@ Thanks for your interest in contributing. `futureagi-sdk` is part of the [Future
 - 🐛 [Report a bug](https://github.com/future-agi/futureagi-sdk/issues/new)
 - ✨ [Request a feature](https://github.com/future-agi/futureagi-sdk/issues/new)
 - 🔖 [Good first issues](https://github.com/future-agi/futureagi-sdk/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-- 💬 [Join Discord](https://discord.gg/UjZ2gRT5p)
+- 💬 [Join Discord](https://discord.gg/n2tCUKBkAw)
 - 📖 [SDK docs](https://docs.futureagi.com/docs/sdk)
 
 ---

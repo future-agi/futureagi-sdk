@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from fi.fleet import AsyncFleetClient as AsyncFleetClient
     from fi.fleet import FleetClient as FleetClient
     from fi.platform import AsyncClient as AsyncClient
+    from fi.futureagi_async_client import AsyncFutureAGIClient as AsyncFutureAGIClient
+    from fi.futureagi_client import FutureAGIClient as FutureAGIClient
     from fi.platform import Client as Client
     from fi.queues import AddItemsResponse as AddItemsResponse
     from fi.queues import AnnotationLabel as AnnotationLabel
@@ -52,6 +54,8 @@ _LAZY_IMPORTS = {
     "ExportToDatasetResponse": ("fi.queues", "ExportToDatasetResponse"),
     "ImportAnnotationsResponse": ("fi.queues", "ImportAnnotationsResponse"),
     "Client": ("fi.platform", "Client"),
+    "FutureAGIClient": ("fi.futureagi_client", "FutureAGIClient"),
+    "AsyncFutureAGIClient": ("fi.futureagi_async_client", "AsyncFutureAGIClient"),
     "AsyncClient": ("fi.platform", "AsyncClient"),
     "fleet": ("fi.fleet", None),
     "FleetClient": ("fi.fleet", "FleetClient"),
@@ -101,6 +105,8 @@ __all__ = [
     "BulkAnnotationResponse",
     "Client",
     "AsyncClient",
+    "FutureAGIClient",
+    "AsyncFutureAGIClient",
     "FleetClient",
     "AsyncFleetClient",
     "fleet",

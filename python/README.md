@@ -8,7 +8,7 @@
 
 [![PyPI version](https://badge.fury.io/py/futureagi.svg)](https://pypi.org/project/futureagi/)
 [![Python Support](https://img.shields.io/pypi/pyversions/futureagi.svg)](https://pypi.org/project/futureagi/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/future-agi/futureagi-sdk/blob/main/LICENSE)
 
 [Documentation](https://docs.futureagi.com) | [Website](https://www.futureagi.com) | [Community](https://www.linkedin.com/company/futureagi)
 
@@ -35,6 +35,22 @@ Future AGI empowers GenAI teams to build near-perfect AI applications through co
 ---
 
 ## 📦 Installation
+
+### Virtual Environments and Co-Installation
+
+Use separate virtual environments when installing `futureagi` alongside legacy `agent-learning-kit<=0.3.8` or `ai-evaluation` releases, because older wheels overlapped on `fi/` modules:
+
+```bash
+python3 -m venv .venv-sdk
+source .venv-sdk/bin/activate
+pip install futureagi
+```
+
+`futureagi` and `agent-learning-kit` use a PEP 420 `fi` namespace package on current development releases. If you are upgrading an existing shared environment from an older release where both packages were installed together, repair the platform SDK files with:
+
+```bash
+pip install --force-reinstall --no-deps futureagi
+```
 
 ### Python
 ```bash
@@ -148,22 +164,14 @@ session IDs, distinct from Observe's `session.id`. Verification/authorization
 errors are never swallowed: failed-load spans contain the name, selector and
 scope, never a skill ID, version ID or digest.
 
-**Integration limits pending the next lane pass:** the current lazy manifest has
-no linked-skill identities. Direct linked-file reads before a verified
-`read_all`, and the linked list on a root-only `AGENTS.md` read, need a verified
-closure supplied by the consumption contract; the bridge deliberately does not
-fetch extra files or invent IDs. CLI registry consumers must opt out at their call sites before this
-change ships; those files are owned outside this lane. Generated low-level
-platform calls remain untraced. Do not treat this draft as cloud-qualified.
-
 ### TypeScript/JavaScript
 ```bash
-npm install @futureagi/sdk
+npm install @future-agi/sdk
 # or
-pnpm add @futureagi/sdk
+pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python >= 3.6 | Node.js >= 14
+**Requirements:** Python > 3.9 (3.10+ recommended) | Node.js >= 18
 
 ---
 
@@ -218,22 +226,15 @@ Create and manage datasets with built-in evaluations:
 from fi.datasets import Dataset
 from fi.datasets.types import (
     Cell, Column, DatasetConfig, DataTypeChoices,
-    ModelTypes, Row, SourceChoices
+    ModelTypes, Row, SourceChoices,
 )
 
-# Create a new dataset
-config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
-dataset = Dataset(dataset_config=config)
-dataset = dataset.create()
-
-# Define columns
 columns = [
     Column(name="user_query", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="ai_response", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="quality_score", data_type=DataTypeChoices.INTEGER, source=SourceChoices.OTHERS),
 ]
 
-# Add data
 rows = [
     Row(order=1, cells=[
         Cell(column_name="user_query", value="What is machine learning?"),
@@ -247,23 +248,28 @@ rows = [
     ]),
 ]
 
-# Push data and run evaluations
-dataset = dataset.add_columns(columns=columns)
-dataset = dataset.add_rows(rows=rows)
+# Create or reuse the dataset so reruns succeed cleanly
+config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
+dataset = Dataset(dataset_config=config)
+if not dataset.dataset_config.id:
+    dataset = dataset.create()
+    dataset = dataset.add_columns(columns=columns)
+    dataset = dataset.add_rows(rows=rows)
+    dataset.add_evaluation(
+        name="factual_accuracy",
+        eval_template="is_factually_consistent",
+        model="gpt-4o-mini",
+        required_keys_to_column_names={
+            "input": "user_query",
+            "output": "ai_response",
+            "context": "user_query",
+        },
+        run=True,
+    )
+else:
+    dataset = dataset.add_rows(rows=rows)
 
-# Add automated evaluation
-dataset.add_evaluation(
-    name="factual_accuracy",
-    eval_template="is_factually_consistent",
-    required_keys_to_column_names={
-        "input": "user_query",
-        "output": "ai_response",
-        "context": "user_query",
-    },
-    run=True
-)
-
-print("✓ Dataset created with automated evaluations")
+print("✓ Dataset ready with automated evaluations")
 ```
 
 ### 🎨 Prompt Workbench
@@ -271,7 +277,7 @@ print("✓ Dataset created with automated evaluations")
 Version control and A/B test your prompts:
 
 ```python
-from fi.prompt import Prompt, PromptTemplate, ModelConfig, MessageBase
+from fi.prompt import Prompt, PromptTemplate, ModelConfig
 
 # Create a versioned prompt template
 template = PromptTemplate(
@@ -281,18 +287,30 @@ template = PromptTemplate(
         {"role": "user", "content": "Help {{customer_name}} with {{issue_type}}."},
     ],
     variable_names={"customer_name": ["Alice"], "issue_type": ["billing"]},
-    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7)
+    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7),
 )
 
 # Create and version the template
 client = Prompt(template)
-client.create()  # Draft v1
+client.create()  # Create v1
 client.commit_current_version("Initial version", set_default=True)
 
-# Assign a deployment label to the committed version
-client.assign_label("Production", version="v1")
+# Create a second committed version for A/B testing
+client.template.messages = [
+    {"role": "system", "content": "You are a concise, empathetic customer support agent."},
+    {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
+]
+client.save_current_draft()
+client.commit_current_version("Concise variant")
 
-# Compile with variables (keyword arguments)
+# Create labels explicitly and assign them to committed versions
+client.create_label("variant-a")
+client.create_label("variant-b")
+client.assign_label("Production", version="v1")
+client.assign_label("variant-a", version="v1")
+client.assign_label("variant-b", version="v2")
+
+# Compile with variables
 compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
@@ -300,22 +318,24 @@ print(compiled)
 **A/B Testing Example:**
 
 ```python
+import os
 import random
-
-from openai import OpenAI  # pip install openai
+from openai import OpenAI
 from fi.prompt import Prompt
 
-# Fetch different variants (each call returns a Prompt)
+# Fetch the labeled variants created above
 variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
 variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
-# Randomly select and use
+# Randomly select and compile
 selected = random.choice([variant_a, variant_b])
 compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
-openai = OpenAI(api_key="your_key")
-response = openai.chat.completions.create(model="gpt-4o", messages=compiled)
+openai = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+response = openai.chat.completions.create(model="gpt-4o-mini", messages=compiled)
+print(f"Using variant: {selected.template.name}")
+print(f"Response: {response.choices[0].message.content}")
 ```
 
 ### 📚 Knowledge Base (RAG)
@@ -338,19 +358,56 @@ kb = kb_client.create_kb(
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.files)}")
+print(f"  Files uploaded: {len(kb.kb.file_names)}")
 
-# Update with more files (knowledge bases are addressed by name)
+# Update with more files
 updated_kb = kb_client.update_kb(
     kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
-# Delete specific files by file name
+# Delete specific files
 kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])
+```
+
+### 🧪 Sandboxes (Python, TypeScript, and CLI)
+
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+
+```python
+import os
+from fi import FutureAGIClient
+from fi.sandbox import Sandbox, AsyncSandbox
+
+client = FutureAGIClient(
+    api_key=os.environ["FI_API_KEY"],
+    secret_key=os.environ["FI_SECRET_KEY"],
+    platform_base_url=os.environ.get("OMEGA_BASE_URL", "https://api.futureagi.com/omega/api"),
+)
+with client.sandboxes.create(body={"name": "hello"}) as sbx:
+    res = sbx.commands.run("python3 -c 'print(6 * 7)'")
+    print(res.stdout)
+```
+
+```typescript
+import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
+
+const client = new FutureAGIClient({
+  apiKey: process.env.FI_API_KEY,
+  secretKey: process.env.FI_SECRET_KEY,
+  platformBaseUrl: process.env.OMEGA_BASE_URL ?? "https://api.futureagi.com/omega/api",
+});
+const sbx = await client.sandboxes.create({ body: { name: "hello" } });
+const res = await sbx.commands.run("node -e 'console.log(6 * 7)'");
+console.log(res.stdout);
+await sbx.delete();
+```
+
+```bash
+futureagi sandbox --help
 ```
 
 ### 🛰️ Gateway (Agent Command Center)
@@ -390,10 +447,10 @@ print(reply.choices[0].message.content)
 
 ## 📚 Documentation
 
-- **[Complete Documentation](https://docs.futureagi.com)**
-- **[Dataset SDK Guide](https://docs.futureagi.com/future-agi/get-started/dataset/adding-dataset/using-sdk)**
-- **[Prompt Workbench Guide](https://docs.futureagi.com/products/prompt/how-to/prompt-workbench-using-sdk)**
-- **[Knowledge Base Guide](https://docs.futureagi.com/future-agi/get-started/knowledge-base/how-to/create-kb-using-sdk)**
+- **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
+- **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
+- **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
+- **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
 
 ---
@@ -403,7 +460,7 @@ print(reply.choices[0].message.content)
 | Language | Package | Status |
 |----------|---------|--------|
 | **Python** | `futureagi` | ✅ Full Support |
-| **TypeScript/JavaScript** | `@futureagi/sdk` | ✅ Full Support |
+| **TypeScript/JavaScript** | `@future-agi/sdk` | ✅ Full Support |
 | **REST API** | cURL/HTTP | ✅ Available |
 
 ---
@@ -446,7 +503,7 @@ Platform dataset experiments, evaluations, and sandboxes always run against the 
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+This project is licensed under the Apache License 2.0 - see the [LICENSE](https://github.com/future-agi/futureagi-sdk/blob/main/LICENSE) file for details.
 
 ---
 
