@@ -240,16 +240,16 @@ describe("Prompt.getTemplateByName() reads the template out of the label lookup'
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`]);
   });
 
-  test("control: when the production label has no version, the flat template of the lookup by name is returned", async () => {
+  test("control: when the production label has no version and allowDefaultFallback is set, the flat template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(fallbackLookup);
-    const template = await Prompt.getTemplateByName(NAME, options as any);
+    const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);
     expect(read(template, options)).toEqual(expected("tpl-by-name", "v4"));
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`, `GET ${BY_NAME_ROUTE}?name=${NAME}`]);
   });
 
-  test("when the production label has no version, the wrapped template of the lookup by name is returned", async () => {
+  test("when the production label has no version and allowDefaultFallback is set, the wrapped template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(wrappedFallbackLookup);
-    const template = await Prompt.getTemplateByName(NAME, options as any);
+    const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);
     expect(read(template, options)).toEqual(expected("tpl-by-name", "v4"));
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`, `GET ${BY_NAME_ROUTE}?name=${NAME}`]);
   });
