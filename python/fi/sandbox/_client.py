@@ -57,8 +57,9 @@ def _build_create_payload(
     name: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
     metadata: Optional[Mapping[str, Any]] = None,
+    raw_body: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    body: Dict[str, Any] = {}
+    body: Dict[str, Any] = dict(raw_body) if raw_body is not None else {}
     if template is not None:
         body["template"] = template
     if image is not None:
@@ -101,6 +102,69 @@ class SandboxNotFoundError(SandboxError):
 
 class SandboxHibernatedError(SandboxError):
     """The sandbox is hibernated and must be resumed first."""
+
+
+class SandboxConnectionError(SandboxError):
+    """Transport or network failure communicating with the sandbox API."""
+
+
+class CommandIncompleteError(SandboxError):
+    """A sandbox command stream ended before reporting an exit status."""
+
+
+class CommandFailedError(SandboxError):
+    """A sandbox command exited with a non-zero exit code."""
+
+
+CommandResult = ExecResult
+
+
+class _SandboxCommands:
+    """Command execution helper attached to `Sandbox.commands`."""
+
+    def __init__(self, sandbox: "Sandbox") -> None:
+        self._sandbox = sandbox
+
+    def run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        return self._sandbox.exec(
+            command,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            options=options,
+        )
+
+
+class _AsyncSandboxCommands:
+    """Async command execution helper attached to `AsyncSandbox.commands`."""
+
+    def __init__(self, sandbox: "AsyncSandbox") -> None:
+        self._sandbox = sandbox
+
+    async def run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        return await self._sandbox.exec(
+            command,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            options=options,
+        )
 
 
 def _scrub_secret_text(text: str, secrets: Sequence[str]) -> str:
@@ -227,10 +291,12 @@ class Sandboxes:
         name: Optional[str] = None,
         env: Optional[Mapping[str, str]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        body = _build_create_payload(
-            template=template,
+        effective_template = template if body is None else body.get("template")
+        payload = _build_create_payload(
+            template=effective_template,
             image=image,
             size=size,
             cpu=cpu,
@@ -239,7 +305,9 @@ class Sandboxes:
             name=name,
             env=env,
             metadata=metadata,
+            raw_body=body,
         )
+        body = payload
         res = self._raw("POST", "/workspace/sandboxes", body=body, options=options)
         return _unwrap_sandbox_record(res)
 
@@ -349,6 +417,41 @@ class Sandboxes:
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
 
+    def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
     def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw("GET", "/workspace/sandboxes/settings", options=options)
         return dict(res) if isinstance(res, Mapping) else {}
@@ -444,6 +547,10 @@ class Sandbox:
         finally:
             if self._owns_sandboxes:
                 self._sandboxes.close()
+
+    @property
+    def commands(self) -> _SandboxCommands:
+        return _SandboxCommands(self)
 
     def exec(
         self,
@@ -594,10 +701,12 @@ class AsyncSandboxes:
         name: Optional[str] = None,
         env: Optional[Mapping[str, str]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        body = _build_create_payload(
-            template=template,
+        effective_template = template if body is None else body.get("template")
+        payload = _build_create_payload(
+            template=effective_template,
             image=image,
             size=size,
             cpu=cpu,
@@ -606,7 +715,9 @@ class AsyncSandboxes:
             name=name,
             env=env,
             metadata=metadata,
+            raw_body=body,
         )
+        body = payload
         res = await self._raw("POST", "/workspace/sandboxes", body=body, options=options)
         return _unwrap_sandbox_record(res)
 
@@ -716,6 +827,41 @@ class AsyncSandboxes:
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
 
+    async def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = await self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    async def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = await self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
     async def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw("GET", "/workspace/sandboxes/settings", options=options)
         return dict(res) if isinstance(res, Mapping) else {}
@@ -811,6 +957,10 @@ class AsyncSandbox:
         finally:
             if self._owns_sandboxes:
                 await self._sandboxes.close()
+
+    @property
+    def commands(self) -> _AsyncSandboxCommands:
+        return _AsyncSandboxCommands(self)
 
     async def exec(
         self,
