@@ -2055,6 +2055,8 @@ export interface SimulationEpochsLaunchParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Proposer model */
+  proposer_model?: string | null;
   /** Notify me */
   notify_me?: boolean | null;
 }
@@ -2071,7 +2073,7 @@ export interface SimulationEpochsListParams {
   /** Only the epochs whose environment's name or agent's name holds it. */
   search?: string | null;
   limit?: number | null;
-  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, stopped, failed, too_few_cases. */
+  /** Comma-separated fix states to list, any of: queued, running, stopping, ready, no_improvement, not_reproduced, out_of_budget, out_of_time, stopped, failed, too_few_cases. */
   state?: string | null;
 }
 
@@ -2186,6 +2188,8 @@ export interface SimulationIssueEpochsRunParams {
   cost_margin_pct?: number | null;
   /** Cost limit usd */
   cost_limit_usd?: number | null;
+  /** Proposer model */
+  proposer_model?: string | null;
   /** Notify me */
   notify_me?: boolean | null;
   /** Diagnosis override */
@@ -2578,8 +2582,18 @@ export interface SimulationRlRunsCreateParams {
   task_specs?: Array<string> | null;
   /** Trials */
   trials?: number | null;
+  /** Lock id */
+  lock_id?: string | null;
+  /** Release digest */
+  release_digest?: string | null;
   /** Parallelism */
   parallelism?: number | null;
+  /** Training run */
+  training_run?: string | null;
+  /** Round */
+  round?: number | null;
+  /** Checkpoint */
+  checkpoint?: string | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -2778,6 +2792,12 @@ export interface SkillsPublishParams {
   tags?: Array<string> | null;
   /** Acknowledge warnings */
   acknowledge_warnings?: boolean | null;
+  /** Expected head version */
+  expected_head_version?: number | null;
+  /** Expected head digest */
+  expected_head_digest?: string | null;
+  /** Dry run */
+  dry_run?: boolean | null;
 }
 
 export interface SkillsReadFileParams {
@@ -3751,7 +3771,7 @@ export class SimulationEnvironmentsVersionsResource extends Resource {
 export class SimulationEpochsCandidatesResource extends Resource {
 
   /**
-   * Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+   * Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
    *
    * POST /simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/
    */
@@ -3870,7 +3890,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, parallelism: params.parallelism } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -4911,12 +4931,12 @@ export class SimulationEpochsResource extends Resource {
   }
 
   /**
-   * Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
+   * Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.
    *
    * POST /simulate/api/agent-fix-runs/
    */
   launch(params: SimulationEpochsLaunchParams, options?: RequestOptions): Promise<models.AgentFixRun> {
-    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me } }, options);
+    return this._t.call<models.AgentFixRun>(ops.OP_SIMULATION_EPOCHS_LAUNCH, { path: {}, query: {}, body: { source_run_id: params.source_run_id, target_scenario_keys: params.target_scenario_keys, surfaces: params.surfaces, budget_credits: params.budget_credits, protected_scenario_keys: params.protected_scenario_keys, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, proposer_model: params.proposer_model, notify_me: params.notify_me } }, options);
   }
 
   /**
@@ -5096,7 +5116,7 @@ export class SimulationIssueEpochsResource extends Resource {
    * POST /simulate/api/agent-fix-issues/{id}/run/
    */
   run(id: string, params: SimulationIssueEpochsRunParams, options?: RequestOptions): Promise<models.AgentFixIssueJobDetail> {
-    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
+    return this._t.call<models.AgentFixIssueJobDetail>(ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, { path: { id: id }, query: {}, body: { surfaces: params.surfaces, budget_credits: params.budget_credits, case_ids: params.case_ids, locked_paths: params.locked_paths, max_minutes: params.max_minutes, allowed_models: params.allowed_models, reply_latency_margin_pct: params.reply_latency_margin_pct, cost_margin_pct: params.cost_margin_pct, cost_limit_usd: params.cost_limit_usd, proposer_model: params.proposer_model, notify_me: params.notify_me, diagnosis_override: params.diagnosis_override } }, options);
   }
 
   /**
@@ -6655,12 +6675,12 @@ Both resource kinds share this read and the caller's workspace scope.
   }
 
   /**
-   *
+   * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
    *
    * POST /model-hub/skills/publish/
    */
-  publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushResult> {
-    return this._t.call<models.SkillsHubPushResult>(ops.OP_SKILLS_PUBLISH, { path: {}, query: {}, body: { files: params.files, expected_digest: params.expected_digest, expected_release_revision: params.expected_release_revision, evidence_run_id: params.evidence_run_id, note: params.note, labels: params.labels, tags: params.tags, acknowledge_warnings: params.acknowledge_warnings } }, options);
+  publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushOutcome> {
+    return this._t.call<models.SkillsHubPushOutcome>(ops.OP_SKILLS_PUBLISH, { path: {}, query: {}, body: { files: params.files, expected_digest: params.expected_digest, expected_release_revision: params.expected_release_revision, evidence_run_id: params.evidence_run_id, note: params.note, labels: params.labels, tags: params.tags, acknowledge_warnings: params.acknowledge_warnings, expected_head_version: params.expected_head_version, expected_head_digest: params.expected_head_digest, dry_run: params.dry_run } }, options);
   }
 
   /**

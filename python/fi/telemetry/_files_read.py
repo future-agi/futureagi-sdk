@@ -1,12 +1,13 @@
 """Per-file read evidence: version ordinals of managed files only, never paths."""
 from __future__ import annotations
 
+import hashlib
 from typing import NamedTuple
 
 FILES_READ_MAX = 32
 # Mirrors fi.context.snapshot.MAX_FILES (a test keeps them equal); telemetry does not
 # import fi.context at module load.
-MAX_FILES = 200
+MAX_FILES = 1000
 FILES_READ_PREFIX = "fi.skill.files_read."
 ORDINAL = FILES_READ_PREFIX + "ordinal"
 DROPPED = FILES_READ_PREFIX + "dropped_count"
@@ -18,7 +19,13 @@ _SAFE_MAX = 2**53 - 1
 class Built(NamedTuple):
     attrs: dict
     kept_bits: int
+    # Digests (unmanaged_key) of the unmanaged paths new in this batch, never paths.
     new_unmanaged: frozenset
+
+
+def unmanaged_key(path):
+    """The stable digest kept in memory for an unmanaged path; the path is not kept."""
+    return hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def version_paths(files, mount=""):
@@ -41,7 +48,10 @@ def _valid_version(version):
 
 
 def files_read_attrs(version, reads, recorded=0, unmanaged_seen=frozenset()):
-    """One read batch -> Built, or None when nothing new or the input is malformed."""
+    """One read batch -> Built, or None when nothing new or the input is malformed.
+
+    ``unmanaged_seen`` holds the unmanaged_key digests already counted.
+    """
     reads = tuple(reads)
     if (not _valid_version(version) or type(recorded) is not int or recorded < 0
             or not all(isinstance(path, str) for path in reads)):
@@ -51,8 +61,9 @@ def files_read_attrs(version, reads, recorded=0, unmanaged_seen=frozenset()):
     for path in reads:
         ordinal = index.get(path)
         if ordinal is None:
-            if path not in unmanaged_seen:
-                unmanaged.add(path)
+            digest = unmanaged_key(path)
+            if digest not in unmanaged_seen:
+                unmanaged.add(digest)
             continue
         bit = 1 << ordinal
         if (recorded | batch) & bit:

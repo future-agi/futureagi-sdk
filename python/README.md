@@ -8,7 +8,7 @@
 
 [![PyPI version](https://badge.fury.io/py/futureagi.svg)](https://pypi.org/project/futureagi/)
 [![Python Support](https://img.shields.io/pypi/pyversions/futureagi.svg)](https://pypi.org/project/futureagi/)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/future-agi/futureagi-sdk/blob/main/LICENSE)
 
 [Documentation](https://docs.futureagi.com) | [Website](https://www.futureagi.com) | [Community](https://www.linkedin.com/company/futureagi)
 
@@ -35,6 +35,22 @@ Future AGI empowers GenAI teams to build near-perfect AI applications through co
 ---
 
 ## 📦 Installation
+
+### Virtual Environments and Co-Installation
+
+Use separate virtual environments when installing `futureagi` alongside legacy `agent-learning-kit<=0.3.8` or `ai-evaluation` releases, because older wheels overlapped on `fi/` modules:
+
+```bash
+python3 -m venv .venv-sdk
+source .venv-sdk/bin/activate
+pip install futureagi
+```
+
+`futureagi` and `agent-learning-kit` use a PEP 420 `fi` namespace package on current development releases. If you are upgrading an existing shared environment from an older release where both packages were installed together, repair the platform SDK files with:
+
+```bash
+pip install --force-reinstall --no-deps futureagi
+```
 
 ### Python
 ```bash
@@ -70,9 +86,28 @@ recording trace. A read of a supporting file alone has
 reaches new files of a version, per evidence level, per scope; a `read_all` is one
 load. Declarations are recorded once per version. Each load lists the newly read
 files as `fi.skill.files_read.ordinal`: positions in the published version's
-path-sorted file list, at most 32 per load, with `fi.skill.files_read.dropped_count`
-for the rest. No file path, name or content hash is sent. This means
-**Loaded**, not that a model followed the instructions. `delivered` means **Given
+path-sorted file list, at most 32 per load. `fi.skill.files_read.dropped_count`
+counts the newly read files beyond those 32 that are not yet reported; a later
+traced read of such a file reports its ordinal. `fi.skill.files_read.unmanaged_count`
+counts the distinct paths in one read batch that are outside the published version,
+each once per version and evidence level, without the paths. An SDK read of such a
+path fails before delivery, so SDK loads do not carry it. A file is marked reported
+only when the load span kept its ordinal: on a provider with a low attribute limit,
+an ordinal the span dropped is reported by a later read. No file path, name or
+content hash is sent; `fi.skill.digest` is the whole version's manifest digest.
+
+`delivered` and `agent_read` loads are recorded only for a verified manifest: one
+whose file list hashes to its identity digest. A read whose manifest fails that
+check still returns the bytes, but records no `skill.load`, does not add the version
+to `fi.skills.*` and does not enrich the current or a later span. Snapshots the SDK
+resolves are verified when built, and that result is cached. A manifest passed
+directly to `ContextSnapshot` with a file list other than a tuple of `FileMetadata`
+is checked on each read, so a
+later change to that list cannot be reported under the old digest. A repeated read
+of an already reported file is different: it records no new load but still counts
+as a verified read for the version lists.
+
+A load means **Loaded**, not that a model followed the instructions. `delivered` means **Given
 to the app**, `agent_read` means **Read by the agent**, and `declared` means
 **Reported by the app**. `declare_skill(snapshot_or_lock_entry)` records the last
 kind explicitly; it never proves a file read. Fetches and connected-app delivery
@@ -128,14 +163,6 @@ listing, search and mounting emit no loads. Session snapshots carry binding and
 session IDs, distinct from Observe's `session.id`. Verification/authorization
 errors are never swallowed: failed-load spans contain the name, selector and
 scope, never a skill ID, version ID or digest.
-
-**Integration limits pending the next lane pass:** the current lazy manifest has
-no linked-skill identities. Direct linked-file reads before a verified
-`read_all`, and the linked list on a root-only `AGENTS.md` read, need a verified
-closure supplied by the consumption contract; the bridge deliberately does not
-fetch extra files or invent IDs. CLI registry consumers must opt out at their call sites before this
-change ships; those files are owned outside this lane. Generated low-level
-platform calls remain untraced. Do not treat this draft as cloud-qualified.
 
 ### TypeScript/JavaScript
 ```bash
@@ -199,22 +226,15 @@ Create and manage datasets with built-in evaluations:
 from fi.datasets import Dataset
 from fi.datasets.types import (
     Cell, Column, DatasetConfig, DataTypeChoices,
-    ModelTypes, Row, SourceChoices
+    ModelTypes, Row, SourceChoices,
 )
 
-# Create a new dataset
-config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
-dataset = Dataset(dataset_config=config)
-dataset = dataset.create()
-
-# Define columns
 columns = [
     Column(name="user_query", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="ai_response", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="quality_score", data_type=DataTypeChoices.INTEGER, source=SourceChoices.OTHERS),
 ]
 
-# Add data
 rows = [
     Row(order=1, cells=[
         Cell(column_name="user_query", value="What is machine learning?"),
@@ -228,24 +248,28 @@ rows = [
     ]),
 ]
 
-# Push data and run evaluations
-dataset = dataset.add_columns(columns=columns)
-dataset = dataset.add_rows(rows=rows)
+# Create or reuse the dataset so reruns succeed cleanly
+config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
+dataset = Dataset(dataset_config=config)
+if not dataset.dataset_config.id:
+    dataset = dataset.create()
+    dataset = dataset.add_columns(columns=columns)
+    dataset = dataset.add_rows(rows=rows)
+    dataset.add_evaluation(
+        name="factual_accuracy",
+        eval_template="is_factually_consistent",
+        model="turing_flash",
+        required_keys_to_column_names={
+            "input": "user_query",
+            "output": "ai_response",
+            "context": "user_query",
+        },
+        run=True,
+    )
+else:
+    dataset = dataset.add_rows(rows=rows)
 
-# Add automated evaluation
-dataset.add_evaluation(
-    name="factual_accuracy",
-    eval_template="is_factually_consistent",
-    model="turing_flash",
-    required_keys_to_column_names={
-        "input": "user_query",
-        "output": "ai_response",
-        "context": "user_query",
-    },
-    run=True
-)
-
-print("✓ Dataset created with automated evaluations")
+print("✓ Dataset ready with automated evaluations")
 ```
 
 `turing_flash` is a Future AGI Turing model. A self-hosted deployment without Turing models refuses it, so pass a model your deployment provides instead.
@@ -255,7 +279,7 @@ print("✓ Dataset created with automated evaluations")
 Version control and A/B test your prompts:
 
 ```python
-from fi.prompt import Prompt, PromptTemplate, ModelConfig, MessageBase
+from fi.prompt import Prompt, PromptTemplate, ModelConfig
 
 # Create a versioned prompt template
 template = PromptTemplate(
@@ -265,42 +289,104 @@ template = PromptTemplate(
         {"role": "user", "content": "Help {{customer_name}} with {{issue_type}}."},
     ],
     variable_names={"customer_name": ["Alice"], "issue_type": ["billing"]},
-    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7)
+    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7),
 )
 
 # Create and version the template
 client = Prompt(template)
-await client.open()  # Draft v1
-await client.commitCurrentVersion("Initial version", set_as_default=True)
+client.create()  # Create v1
+client.commit_current_version("Initial version", set_default=True)
 
-# Assign deployment labels
-await client.labels().assign("Production", "v1")
+# Create a second committed version for A/B testing
+client.template.messages = [
+    {"role": "system", "content": "You are a concise, empathetic customer support agent."},
+    {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
+]
+client.save_current_draft()
+client.commit_current_version("Concise variant")
+
+# Create labels explicitly and assign them to committed versions
+client.create_label("variant-a")
+client.create_label("variant-b")
+client.assign_label("Production", version="v1")
+client.assign_label("variant-a", version="v1")
+client.assign_label("variant-b", version="v2")
 
 # Compile with variables
-compiled = client.compile({"customer_name": "Bob", "issue_type": "refund"})
+compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
 
 **A/B Testing Example:**
 
 ```python
-import OpenAI from "openai"
+import os
+import random
+from openai import OpenAI
 from fi.prompt import Prompt
 
-# Fetch different variants
-variant_a = await Prompt.getTemplateByName("customer_support", label="variant-a")
-variant_b = await Prompt.getTemplateByName("customer_support", label="variant-b")
+# Fetch the labeled variants created above
+variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
+variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
-# Randomly select and use
-import random
+# Randomly select and compile
 selected = random.choice([variant_a, variant_b])
-client = Prompt(selected)
-compiled = client.compile({"customer_name": "Alice", "issue_type": "refund"})
+compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
-openai = OpenAI(api_key="your_key")
-response = openai.chat.completions.create(model="gpt-4o", messages=compiled)
+openai = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+response = openai.chat.completions.create(model="gpt-4o-mini", messages=compiled)
+print(f"Using variant: {selected.template.name}")
+print(f"Response: {response.choices[0].message.content}")
 ```
+
+**Fetching by name, fallbacks and caching (Python SDK):**
+
+This section describes `fi.prompt.Prompt.get_template_by_name` in the Python SDK (the `futureagi` package).
+
+`Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, it raises `TemplateNotFound`; it does not serve another version unless you ask for one:
+
+```python
+from fi.prompt import Prompt, PromptTemplate
+from fi.utils.errors import TemplateNotFound
+
+# Raises TemplateNotFound when no version is labelled "production".
+prompt = Prompt.get_template_by_name("customer_support")
+
+# Use your own template when the server answers that the template, label or version does not exist.
+# A warning is logged, and the fallback is not cached, so the next call asks the server again.
+prompt = Prompt.get_template_by_name(
+    "customer_support",
+    fallback=PromptTemplate(
+        name="customer_support",
+        messages=[{"role": "system", "content": "You are a helpful customer support agent."}],
+    ),
+)
+
+# Earlier releases served the template's default version whenever the "production" lookup failed with
+# a not-found answer or another bad request. allow_default_fallback=True is narrower: the default version
+# is fetched only when the server answers that no version has the "production" label or that the template
+# does not exist (TemplateNotFound or HTTP 404). A warning is logged each time the default version is fetched.
+prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=True)
+```
+
+Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the default version. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
+
+Fetched templates are cached in the process, per name, version or label, and caller (API keys, base URL and plain `http://` opt-in), for 5 minutes by default. `ttl_sec` sets how long the template a call fetches (in the foreground or in the background) stays fresh; it does not change entries other calls stored. It takes a number of seconds from 0 to 86400 (one day); a negative, NaN, infinite or larger value raises `ValueError`:
+
+```python
+prompt = Prompt.get_template_by_name("customer_support", label="production", ttl_sec=60)
+```
+
+- Within the TTL, a call is answered from the cache without a request.
+- During one more TTL after that, a call returns the cached copy at once and fetches the template again in the background; calls after that fetch completes get the result.
+- When that background fetch is refused (401/403), rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A network failure, timeout, 429 or 5xx keeps the cached copy.
+- A call made later than that (the copy expired more than one TTL ago) fetches the template itself, and so does any call after the TTL when no background worker runs in the process (for example in a process forked after `fi.prompt` was imported). Such a call returns the cached copy only when its fetch gets no answer.
+- With `ttl_sec=0`, that call neither uses nor stores a cached copy: it always fetches in the foreground, never returns a copy another call cached (fresh or stale, even when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server refuses the template or answers that it is gone.
+- A background fetch that finishes after another call dropped the cached copy (for example because the server answered that the template is gone), or after another call stored a template it fetched itself, does not store its result.
+- Each call returns a template of its own: a deep copy of the cached template (fresh, served while it is fetched again, or returned when a fetch gets no answer) or of your `fallback`, and a template a call fetches is cached as a deep copy. Changing the returned `prompt.template`, down to its messages and metadata, or through the `Prompt`'s methods, does not change the cached template or what other calls in the process get.
+
+A label moved to another version (a promotion or a rollback) therefore reaches a process within twice the TTL the cached copy was stored with (the TTL plus the one TTL in which an expired copy is still served while it is fetched again): while the server answers, no call returns a copy fetched longer ago than that. With the default TTL, that is 10 minutes. The one exception is a call whose fetch gets no answer (network failure, timeout, 429 or 5xx), which may return an older cached copy.
 
 ### 📚 Knowledge Base (RAG)
 
@@ -318,7 +404,7 @@ kb_client = KnowledgeBase(
 # Create a knowledge base with documents
 kb = kb_client.create_kb(
     name="product_docs",
-    file_paths=["manual.pdf", "faq.txt", "guide.md"]
+    file_paths=["manual.pdf", "faq.txt", "guide.docx"]
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
@@ -326,15 +412,70 @@ print(f"  Files uploaded: {len(kb.kb.file_names)}")
 
 # Update with more files
 updated_kb = kb_client.update_kb(
-    kb_id=kb.kb.id,
+    kb_name=kb.kb.name,
     file_paths=["updates.pdf"]
 )
 
 # Delete specific files
-kb_client.delete_files_from_kb(file_ids=["file_id_here"])
+kb_client.delete_files_from_kb(file_names=["faq.txt"], kb_name=kb.kb.name)
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])
+```
+
+### 🧪 Sandboxes (Python, TypeScript, and CLI)
+
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+
+```python
+import os
+from fi import FutureAGIClient
+from fi.sandbox import Sandbox, AsyncSandbox
+
+client = FutureAGIClient(
+    api_key=os.environ["FI_API_KEY"],
+    secret_key=os.environ["FI_SECRET_KEY"],
+    platform_base_url=os.environ.get("OMEGA_BASE_URL", "https://api.futureagi.com/omega/api"),
+)
+with client.sandboxes.create(body={"name": "hello"}) as sbx:
+    res = sbx.commands.run("python3 -c 'print(6 * 7)'")
+    print(res.stdout)
+```
+
+In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
+
+```python
+import asyncio
+from fi.sandbox import AsyncSandbox
+
+async def main():
+    async with AsyncSandbox.create(template="python") as sbx:
+        res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
+        print(res.stdout)
+
+    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    async with sbx:
+        print((await sbx.exec("echo hello")).stdout)
+
+asyncio.run(main())
+```
+
+```typescript
+import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
+
+const client = new FutureAGIClient({
+  apiKey: process.env.FI_API_KEY,
+  secretKey: process.env.FI_SECRET_KEY,
+  platformBaseUrl: process.env.OMEGA_BASE_URL ?? "https://api.futureagi.com/omega/api",
+});
+const sbx = await client.sandboxes.create({ body: { name: "hello" } });
+const res = await sbx.commands.run("node -e 'console.log(6 * 7)'");
+console.log(res.stdout);
+await sbx.delete();
+```
+
+```bash
+futureagi sandbox --help
 ```
 
 ### 🛰️ Gateway (Agent Command Center)
@@ -374,10 +515,10 @@ print(reply.choices[0].message.content)
 
 ## 📚 Documentation
 
-- **[Complete Documentation](https://docs.futureagi.com)**
-- **[Dataset SDK Guide](https://docs.futureagi.com/future-agi/get-started/dataset/adding-dataset/using-sdk)**
-- **[Prompt Workbench Guide](https://docs.futureagi.com/products/prompt/how-to/prompt-workbench-using-sdk)**
-- **[Knowledge Base Guide](https://docs.futureagi.com/future-agi/get-started/knowledge-base/how-to/create-kb-using-sdk)**
+- **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
+- **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
+- **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
+- **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
 
 ---
@@ -417,9 +558,20 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 
 ---
 
+## Target Service & Credentials
+
+| Surface | Target Service | Credentials |
+|---|---|---|
+| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
+
+---
+
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+This project is licensed under the Apache License 2.0 - see the [LICENSE](https://github.com/future-agi/futureagi-sdk/blob/main/LICENSE) file for details.
 
 ---
 

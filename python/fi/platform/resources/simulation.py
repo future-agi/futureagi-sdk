@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Literal, Optional, TypedDict
 
 from .. import models
 from .._errors import NotFoundError
-from .._transport import NOT_GIVEN, NotGiven, RequestOptions
+from .._transport import NOT_GIVEN, NotGiven, RequestOptions, _path_segment
 from .base import (
     AsyncSimulationResource,
     AsyncSimulationRlEvaluationsResource,
@@ -205,6 +205,9 @@ class _RlRunsResource(SimulationRlRunsResource):
         env_name: str | None | NotGiven = NOT_GIVEN,
         task_specs: list[str] | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
+        lock_id: str | None | NotGiven = NOT_GIVEN,
+        release_digest: str | None | NotGiven = NOT_GIVEN,
+        parallelism: int | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -215,6 +218,9 @@ class _RlRunsResource(SimulationRlRunsResource):
             env_name=NOT_GIVEN if env_name is None else env_name,
             task_specs=NOT_GIVEN if task_specs is None else task_specs,
             trials=NOT_GIVEN if trials is None else trials,
+            lock_id=NOT_GIVEN if lock_id is None else lock_id,
+            release_digest=NOT_GIVEN if release_digest is None else release_digest,
+            parallelism=NOT_GIVEN if parallelism is None else parallelism,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
             extra_body=extra_body,
@@ -284,6 +290,9 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
         env_name: str | None | NotGiven = NOT_GIVEN,
         task_specs: list[str] | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
+        lock_id: str | None | NotGiven = NOT_GIVEN,
+        release_digest: str | None | NotGiven = NOT_GIVEN,
+        parallelism: int | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -294,6 +303,9 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
             env_name=NOT_GIVEN if env_name is None else env_name,
             task_specs=NOT_GIVEN if task_specs is None else task_specs,
             trials=NOT_GIVEN if trials is None else trials,
+            lock_id=NOT_GIVEN if lock_id is None else lock_id,
+            release_digest=NOT_GIVEN if release_digest is None else release_digest,
+            parallelism=NOT_GIVEN if parallelism is None else parallelism,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
             extra_body=extra_body,
@@ -331,8 +343,9 @@ class Simulation(SimulationResource):
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
+            path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
             status = _poll(
-                lambda: _get(self._t.raw("GET", f"/simulate/test-executions/{execution_id}/", query={"limit": 1}), "status"),
+                lambda: _get(self._t.raw("GET", path, query={"limit": 1}), "status"),
                 _execution_settled,
                 f"test execution {execution_id}",
                 max(deadline - time.monotonic(), poll_interval),
@@ -379,9 +392,10 @@ class AsyncSimulation(AsyncSimulationResource):
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
+            path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
 
             async def read() -> Any:
-                return _get(await self._t.raw("GET", f"/simulate/test-executions/{execution_id}/", query={"limit": 1}), "status")
+                return _get(await self._t.raw("GET", path, query={"limit": 1}), "status")
 
             status = await _apoll(read, _execution_settled, f"test execution {execution_id}", max(deadline - time.monotonic(), poll_interval), poll_interval)
         return {"job": job, "execution_status": status or None}

@@ -237,10 +237,7 @@ class AsyncResponses:
         )
 
         if stream:
-            from fi.gateway._streaming import AsyncStream
-
-            response = await self._client._get_base_client()._stream_request(opts, agentcc_params)
-            return AsyncStream(response, ResponseStreamEvent)
+            return await self._client._get_base_client()._open_stream(opts, agentcc_params, ResponseStreamEvent)
 
         return await self._client._get_base_client()._request_with_retry(opts, ResponseObject, agentcc_params)
 

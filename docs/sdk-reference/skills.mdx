@@ -14,7 +14,7 @@ description: "Reference for client.skills in the Future AGI Python and TypeScrip
 | [`skills.latest_load`](#skillslatest_load) | A recorded load is client-reported delivery, never proof of skill use. |
 | [`skills.list`](#skillslist) |  |
 | [`skills.list_versions`](#skillslist_versions) |  |
-| [`skills.publish`](#skillspublish) |  |
+| [`skills.publish`](#skillspublish) | Publish files by SKILL.md name; files are stored exactly as sent. |
 | [`skills.read_file`](#skillsread_file) |  |
 | [`skills.resolve`](#skillsresolve) | Resolve an immutable skill manifest. |
 | [`skills.set_label`](#skillsset_label) |  |
@@ -235,7 +235,7 @@ A pager of `object` items: iterate it, or call `to_list()` (Python) / `toArray()
 
 ### skills.publish
 
-
+Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
 
 <ApiEndpoint method="POST" path="/model-hub/skills/publish/" />
 
@@ -266,14 +266,17 @@ client.skills.publish(
     labels: list[str] | None | NotGiven = NOT_GIVEN,
     tags: list[str] | None | NotGiven = NOT_GIVEN,
     acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN,
+    expected_head_version: int | None | NotGiven = NOT_GIVEN,
+    expected_head_digest: str | None | NotGiven = NOT_GIVEN,
+    dry_run: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.SkillsHubPushResult
+) -> models.SkillsHubPushOutcome
 ```
 
 ```typescript TypeScript
-client.skills.publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushResult>
+client.skills.publish(params: SkillsPublishParams, options?: RequestOptions): Promise<models.SkillsHubPushOutcome>
 
 export interface SkillsPublishParams {
   files: Array<Record<string, unknown>>;
@@ -284,6 +287,9 @@ export interface SkillsPublishParams {
   labels?: Array<string> | null;
   tags?: Array<string> | null;
   acknowledge_warnings?: boolean | null;
+  expected_head_version?: number | null;
+  expected_head_digest?: string | null;
+  dry_run?: boolean | null;
 }
 ```
 
@@ -299,10 +305,13 @@ export interface SkillsPublishParams {
 <ParamField body="labels" type="string[]" optional />
 <ParamField body="tags" type="string[]" optional />
 <ParamField body="acknowledge_warnings" type="boolean" optional />
+<ParamField body="expected_head_version" type="integer" optional />
+<ParamField body="expected_head_digest" type="string" optional />
+<ParamField body="dry_run" type="boolean" optional />
 
 #### Returns
 
-[`SkillsHubPushResult`](/docs/sdk/reference/skills-models#skillshubpushresult).
+[`SkillsHubPushOutcome`](/docs/sdk/reference/skills-models#skillshubpushoutcome).
 
 ### skills.read_file
 

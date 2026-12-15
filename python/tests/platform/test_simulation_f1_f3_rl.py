@@ -35,6 +35,10 @@ RUNNING_EVAL_PAYLOAD = {
     "running": 4,
     "waiting": 2,
     "ungraded_by": {},
+    "per_task": [
+        {"task_id": "task-1", "trials": 2, "passed": 2, "failed": 0, "ungraded": 0},
+        {"task_id": "task-2", "trials": 2, "passed": 1, "failed": 1, "ungraded": 0},
+    ],
     "pass_rate": None,
     "pass_rate_wilson_95": None,
     "coverage_too_low": False,
@@ -55,6 +59,10 @@ COMPLETED_EVAL_PAYLOAD = {
     "failed": 2,
     "running": 0,
     "waiting": 0,
+    "per_task": [
+        {"task_id": f"task-{index}", "trials": 2, "passed": passed, "failed": 2 - passed, "ungraded": 0}
+        for index, passed in enumerate((2, 2, 2, 1, 1), start=1)
+    ],
     "pass_rate": 0.8,
     "pass_rate_wilson_95": [0.49, 0.94],
     "ended_at": "2026-12-07T00:05:00Z",
@@ -150,6 +158,24 @@ CASES = [
         201,
     ),
     (
+        lambda c: c.simulation.rl.runs.create(
+            policy=POLICY, lock_id="lock-1", release_digest="sha256:abc", parallelism=4
+        ),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY, "lock_id": "lock-1", "release_digest": "sha256:abc", "parallelism": 4},
+        {},
+        201,
+    ),
+    (
+        lambda c: c.simulation.rl.runs.create(policy=POLICY, lock_id=None, release_digest=None, parallelism=None),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY},
+        {},
+        201,
+    ),
+    (
         lambda c: c.simulation.rl.runs.episodes(RUN_ID),
         "GET",
         RL + f"runs/{RUN_ID}/episodes/",
@@ -177,8 +203,10 @@ def test_async_client_matches_sync_for_every_operation():
     async def run_all():
         sent: list[httpx.Request] = []
         client = _async_client(sent)
-        for call, *_ in CASES:
+        for call, _, _, body, *_ in CASES:
             await call(client)
+            if body is not None:
+                assert json.loads(sent[-1].content or b"{}") == body
         return sent
 
     sent = asyncio.run(run_all())
@@ -201,6 +229,9 @@ def test_rl_responses_parse_strictly():
     assert isinstance(completed, models.RlEvaluation)
     assert completed.passed == 8
     assert completed.pass_rate == 0.8
+    assert all(isinstance(task, models.RlEvaluationPerTask) for task in completed.per_task)
+    assert sum(task.passed for task in completed.per_task) == completed.passed
+    assert sum(task.failed for task in completed.per_task) == completed.failed
 
     run = _client(sent, 201, RUN_CREATE_PAYLOAD, strict=True).simulation.rl.runs.create(policy=POLICY)
     assert isinstance(run, models.RlRun)
@@ -324,7 +355,7 @@ def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_
         return httpx.Response(404, text="<h1>Not Found</h1>")
 
     unrouted_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(unrouted_handler)))
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=r"<h1>Not Found</h1>"):
         live.test_rl_v1_operations(unrouted_client)
 
     def coded_handler(request: httpx.Request) -> httpx.Response:
@@ -336,3 +367,39 @@ def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_
 
     coded_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(coded_handler)))
     live.test_rl_v1_operations(coded_client)
+
+
+def test_live_rl_v1_strict_without_contract_and_lenient_only_when_contract_omits_evaluations(tmp_path, monkeypatch):
+    from tests.platform import test_all_operations_live as live
+
+    def unrouted_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/runs/"):
+            return httpx.Response(404, json={"error": "environment_not_found"})
+        if request.url.path.endswith("/episodes/"):
+            return httpx.Response(404, json={"error": "run_not_found"})
+        return httpx.Response(404, text="<h1>Not Found</h1>")
+
+    unrouted_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(unrouted_handler)))
+
+    # Strict by default when FI_PAIRED_PRODUCT_CONTRACT is unset.
+    monkeypatch.delenv("FI_PAIRED_PRODUCT_CONTRACT", raising=False)
+    with pytest.raises(AssertionError, match=r"<h1>Not Found</h1>"):
+        live.test_rl_v1_operations(unrouted_client)
+
+    # Lenient only when FI_PAIRED_PRODUCT_CONTRACT explicitly omits evaluations.
+    older_contract = tmp_path / "older-swagger.json"
+    older_contract.write_text(json.dumps({"paths": {"/simulate/api/rl/v1/runs/": {}}}))
+    monkeypatch.setenv("FI_PAIRED_PRODUCT_CONTRACT", str(older_contract))
+    live.test_rl_v1_operations(unrouted_client)
+
+
+def test_sdk_reference_documents_rl_episodes_mcp_limit_cap():
+    from pathlib import Path
+
+    doc_path = Path(__file__).resolve().parents[3] / "docs" / "sdk-reference" / "simulation.mdx"
+    text = doc_path.read_text()
+    start = text.index("### simulation.rl.runs.episodes")
+    end = text.index("## client.simulation.scenarios", start)
+    section = text[start:end]
+    assert "list_rl_run_episodes" in section
+    assert "caps `limit` at 100" in section

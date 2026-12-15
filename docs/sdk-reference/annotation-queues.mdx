@@ -193,13 +193,22 @@ Create an annotation queue with its labels and annotators.
 <CodeGroup>
 
 ```python Python
-result = client.annotation_queues.create(name="your-name", label_ids=[])
+label = client.annotations.labels.create(
+    name="Quality", type="star", settings={"no_of_stars": 5}
+)
+result = client.annotation_queues.create(name="Review", label_ids=[label.id])
 ```
 
 ```typescript TypeScript
+const label = await client.annotations.labels.create({
+  name: "Quality",
+  type: "star",
+  settings: { no_of_stars: 5 },
+});
+if (!label.id) throw new Error("label create returned no id");
 const result = await client.annotationQueues.create({
-  name: "your-name",
-  label_ids: [],
+  name: "Review",
+  label_ids: [label.id],
 });
 ```
 
@@ -792,11 +801,16 @@ Add items (spans, traces, dataset rows) to a queue, by id or by a selection filt
 <CodeGroup>
 
 ```python Python
-result = client.annotation_queues.items.add("your-queue-id")
+result = client.annotation_queues.items.add(
+    "your-queue-id",
+    items=[{"source_type": "trace", "source_id": "your-trace-id"}],
+)
 ```
 
 ```typescript TypeScript
-const result = await client.annotationQueues.items.add("your-queue-id");
+const result = await client.annotationQueues.items.add("your-queue-id", {
+  items: [{ source_type: "trace", source_id: "your-trace-id" }],
+});
 ```
 
 </CodeGroup>
@@ -925,11 +939,11 @@ Assign or unassign queue items to annotators.
 <CodeGroup>
 
 ```python Python
-result = client.annotation_queues.items.assign("your-queue-id", item_ids=[])
+result = client.annotation_queues.items.assign("your-queue-id", item_ids=["your-item-id"])
 ```
 
 ```typescript TypeScript
-const result = await client.annotationQueues.items.assign("your-queue-id", { item_ids: [] });
+const result = await client.annotationQueues.items.assign("your-queue-id", { item_ids: ["your-item-id"] });
 ```
 
 </CodeGroup>
@@ -1049,13 +1063,15 @@ Import existing annotations onto a queue item, optionally on behalf of an annota
 ```python Python
 result = client.annotation_queues.items.import_annotations(
     "your-queue-id",
-    "your-id",
-    annotations=[],
+    "your-item-id",
+    annotations=[{"label_id": "your-label-id", "value": {"rating": 5}}],
 )
 ```
 
 ```typescript TypeScript
-const result = await client.annotationQueues.items.importAnnotations("your-queue-id", "your-id", { annotations: [] });
+const result = await client.annotationQueues.items.importAnnotations("your-queue-id", "your-item-id", {
+  annotations: [{ label_id: "your-label-id", value: { rating: 5 } }],
+});
 ```
 
 </CodeGroup>
@@ -1235,11 +1251,11 @@ Remove items from a queue.
 <CodeGroup>
 
 ```python Python
-result = client.annotation_queues.items.remove("your-queue-id", item_ids=[])
+result = client.annotation_queues.items.remove("your-queue-id", item_ids=["your-item-id"])
 ```
 
 ```typescript TypeScript
-const result = await client.annotationQueues.items.remove("your-queue-id", { item_ids: [] });
+const result = await client.annotationQueues.items.remove("your-queue-id", { item_ids: ["your-item-id"] });
 ```
 
 </CodeGroup>
@@ -1353,13 +1369,15 @@ Submit annotation values for an item in an annotation queue. The value shape mus
 ```python Python
 result = client.annotation_queues.items.submit(
     "your-queue-id",
-    "your-id",
-    annotations=[],
+    "your-item-id",
+    annotations=[{"label_id": "your-label-id", "value": {"rating": 5}}],
 )
 ```
 
 ```typescript TypeScript
-const result = await client.annotationQueues.items.submit("your-queue-id", "your-id", { annotations: [] });
+const result = await client.annotationQueues.items.submit("your-queue-id", "your-item-id", {
+  annotations: [{ label_id: "your-label-id", value: { rating: 5 } }],
+});
 ```
 
 </CodeGroup>

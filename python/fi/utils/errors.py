@@ -244,6 +244,28 @@ class InvalidAuthError(SDKException):
         return "INVALID_FI_CLIENT_AUTHENTICATION"
 
 
+class EndpointRemovedError(SDKException):
+    """An SDK method's backend endpoint does not exist (HTTP 404); the HTTP error is kept as ``__cause__``."""
+
+    def __init__(self, method: str, replacement: str, cause: Optional[Exception] = None) -> None:
+        self.method = method
+        self.replacement = replacement
+        message = (
+            f"{method} is no longer supported: the Future AGI backend has no endpoint for it (HTTP 404). "
+            f"{replacement}"
+        )
+        super().__init__(message=message, cause=cause)
+
+    def get_message(self) -> str:
+        return self.custom_message
+
+    def get_error_code(self) -> str:
+        return "ENDPOINT_REMOVED"
+
+    def __reduce__(self):
+        return type(self), (self.method, self.replacement)
+
+
 class InvalidAdditionalHeaders(SDKException):
     """Exception raised when additional headers are invalid."""
 
@@ -408,3 +430,111 @@ class TemplateNotFound(SDKException):
 
     def get_error_code(self) -> str:
         return "TEMPLATE_NOT_FOUND"
+
+
+class EvaluationRefused(SDKException):
+    """The server refused an evaluation request (e.g., billing or policy denial)."""
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 403,
+        code: Optional[str] = None,
+        cause: Optional[Exception] = None,
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        super().__init__(message=message, cause=cause)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_REFUSED"
+
+
+class EvaluationBatchDenied(SDKException):
+    """The server stopped an evaluation batch partway through.
+
+    Items before ``failed_index`` already ran; their results are in
+    ``completed_results``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int,
+        code: Optional[str],
+        completed_results: list,
+        failed_index: Optional[int],
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.completed_results = completed_results
+        self.failed_index = failed_index
+        super().__init__(message=message)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_BATCH_DENIED"
+
+
+class EvaluationBadRequestError(EvaluationRefused):
+    """The server rejected an evaluation request with HTTP 400."""
+
+    def __init__(self, message: str, status_code: int = 400) -> None:
+        super().__init__(message=message, status_code=status_code)
+
+    def get_error_code(self) -> str:
+        return "EVALUATION_BAD_REQUEST"
+
+
+class PromptLabelNotFound(SDKException):
+    """Raised when a template, version or label named in a prompt label operation does not exist.
+
+    ``kind`` is ``"template"``, ``"version"`` or ``"label"``; ``name`` is the name that was looked up.
+    No label change has been sent when this is raised.
+    """
+
+    def __init__(self, kind: str, name: str, message: Optional[str] = None, cause: Optional[Exception] = None) -> None:
+        self.kind = kind
+        self.name = name
+        super().__init__(message=message or f"No {kind} found with name: {name}", cause=cause)
+
+    def get_error_code(self) -> str:
+        return "PROMPT_LABEL_NOT_FOUND"
+
+
+class PromptLabelAssignmentFailed(SDKException):
+    """Raised when a version was committed but its label could not be applied.
+
+    The commit itself went through (``committed`` is True); only the label is missing.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        version: Optional[str],
+        cause: Optional[Exception] = None,
+        new_draft_open: bool = False,
+        draft_error: Optional[BaseException] = None,
+    ) -> None:
+        self.label = label
+        self.version = version
+        self.committed = True
+        self.new_draft_open = new_draft_open
+        # Why the label could not be applied. Kept as an attribute because a raise ``from`` another error (the
+        # draft error) replaces ``__cause__``.
+        self.label_error = cause
+        # Set when opening the next draft failed too (new_draft_open is then False).
+        self.draft_error = draft_error
+        message = f"Version '{version}' was committed, but label '{label}' could not be assigned to it: {cause}."
+        if new_draft_open:
+            message += (
+                f" A new draft is open. To apply the label, call assign_label('{label}', version='{version}')."
+            )
+        if draft_error is not None:
+            message += (
+                f" Opening a new draft also failed: {draft_error}."
+                f" To apply the label, call assign_label('{label}', version='{version}')."
+            )
+        super().__init__(message=message, cause=cause)
+
+    def get_error_code(self) -> str:
+        return "PROMPT_LABEL_ASSIGNMENT_FAILED"

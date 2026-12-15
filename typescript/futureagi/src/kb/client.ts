@@ -1,4 +1,5 @@
 import { APIKeyAuth, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { RequestConfig, HttpMethod } from '../api/types';
 import { Routes } from '../utils/routes';
 import {
@@ -73,7 +74,7 @@ class KBResponseHandler extends ResponseHandler<
      * Handle knowledge base operation errors
      */
     public static _handleError(response: AxiosResponse): never {
-        if (response.status === 403) {
+        if (response.status === 401 || response.status === 403) {
             throw new InvalidAuthError();
         }
 
@@ -109,6 +110,7 @@ class KBResponseHandler extends ResponseHandler<
 export class KnowledgeBase extends APIKeyAuth {
     public kb?: KnowledgeBaseConfig;
     private _validFilePaths: string[] = [];
+    private _initError?: SDKException;
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
         super({
@@ -117,12 +119,14 @@ export class KnowledgeBase extends APIKeyAuth {
             fiBaseUrl: options.fiBaseUrl,
             timeout: options.timeout,
             allowInsecureHttp: options.allowInsecureHttp,
+            defaultHeaders: options.defaultHeaders,
+            userAgent: options.userAgent ?? handwrittenUserAgent(),
         });
 
         this.kb = undefined;
 
         if (kbName) {
-            // Resolve name → id at construction time
+            // Resolve name → id at construction time without producing an unhandled rejection
             this._getKbFromName(kbName)
                 .then(foundKb => {
                     this.kb = foundKb;
@@ -133,9 +137,12 @@ export class KnowledgeBase extends APIKeyAuth {
                         // settles here; `kb` stays unset and the next call on this client meets the same refusal.
                         return;
                     }
-                    throw new SDKException(
-                        `Knowledge Base with name '${kbName}' not found. Please create it first.`
-                    );
+                    this._initError =
+                        error instanceof InvalidAuthError
+                            ? error
+                            : new SDKException(
+                                `Knowledge Base with name '${kbName}' not found. Please create it first.`
+                            );
                 });
         }
     }
@@ -309,6 +316,9 @@ export class KnowledgeBase extends APIKeyAuth {
                     } catch (error) {
                         // a refused request is not a name that was not found
                         rethrowRefusal(error);
+                        if (error instanceof InvalidAuthError) {
+                            throw error;
+                        }
                         // ignore names that weren't found
                     }
                 }

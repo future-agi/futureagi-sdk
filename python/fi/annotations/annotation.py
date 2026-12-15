@@ -6,6 +6,7 @@ import pandas as pd
 from requests import Response
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel, BulkAnnotationResponse, Project
 from fi.utils.errors import InvalidAuthError, SDKException
@@ -32,14 +33,16 @@ class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationR
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
-        else:
-            try:
-                detail = response.json()
-                raise SDKException(detail.get("message", response.text))
-            except Exception:
-                response.raise_for_status()
+        try:
+            detail = response.json()
+        except Exception:
+            response.raise_for_status()
+            return
+        if isinstance(detail, dict):
+            raise SDKException(detail.get("message", response.text))
+        response.raise_for_status()
 
 
 class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[AnnotationLabel]]):
@@ -58,7 +61,7 @@ class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], Lis
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         else:
             response.raise_for_status()
@@ -89,7 +92,7 @@ class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Projec
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         else:
             response.raise_for_status()
@@ -110,6 +113,7 @@ class Annotation(APIKeyAuth):
     def __init__(self, fi_api_key: Optional[str] = None, 
                  fi_secret_key: Optional[str] = None, 
                  fi_base_url: Optional[str] = None, **kwargs):
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
 
     def log_annotations(
