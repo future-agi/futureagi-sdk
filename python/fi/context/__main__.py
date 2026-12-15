@@ -7,6 +7,7 @@ Credentials are environment-only; private plans never contain credential secrets
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import re
@@ -14,9 +15,9 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from fi.platform import Client, ContextAuth, RequestOptions
 from fi.platform._errors import APIConnectionError, APIError
 
 from .doctor import doctor
@@ -43,7 +44,36 @@ from .snapshot import (
     ResolutionLease,
     SnapshotIdentity,
 )
-from .source import ConsumptionSource
+
+if TYPE_CHECKING:
+    from fi.platform import Client as Client
+    from fi.platform import ContextAuth as ContextAuth
+    from fi.platform import RequestOptions as RequestOptions
+
+    from .source import ConsumptionSource as ConsumptionSource
+
+_LAZY_GLOBALS: dict[str, tuple[str, str]] = {
+    "Client": ("fi.platform", "Client"),
+    "ContextAuth": ("fi.platform", "ContextAuth"),
+    "RequestOptions": ("fi.platform", "RequestOptions"),
+    "ConsumptionSource": ("fi.context.source", "ConsumptionSource"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_GLOBALS.get(name)
+    if target is not None:
+        module_name, attr_name = target
+        value = getattr(importlib.import_module(module_name), attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _get_lazy(name: str) -> Any:
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
 
 
 class Registry:
@@ -54,8 +84,10 @@ class Registry:
         self.organization_id = self._scope_uuid("FI_CONTEXT_ORGANIZATION_ID")
         self.workspace_id = self._scope_uuid("FI_CONTEXT_WORKSPACE_ID")
         credential = self._required("FI_CONTEXT_CREDENTIAL")
-        self.client = Client(
-            auth=ContextAuth(credential),
+        client_cls = _get_lazy("Client")
+        context_auth = _get_lazy("ContextAuth")
+        self.client = client_cls(
+            auth=context_auth(credential),
             base_url=self.origin,
             workspace_id=self.workspace_id,
             default_headers={"X-Organization-Id": self.organization_id},
@@ -147,9 +179,11 @@ class Registry:
             version_id=identity.version_id,
             digest=identity.digest,
         )
-        source = ConsumptionSource(self.client, kind=authorization.kind)
+        source_cls = _get_lazy("ConsumptionSource")
+        request_options = _get_lazy("RequestOptions")
+        source = source_cls(self.client, kind=authorization.kind)
         authorization.lease.require_live()
-        options = RequestOptions(resolution_id=authorization.lease.resolution_id)
+        options = request_options(resolution_id=authorization.lease.resolution_id)
         first = source.manifest(snapshot_identity, offset=0, options=options)
         # Continuations may omit lease fields; retain the original plan's lease.
         if not isinstance(first, dict):

@@ -186,6 +186,25 @@ function discard(response: Response): void {
   response.body?.cancel().catch(() => undefined);
 }
 
+/**
+ * The body of a 429 that says part of a batch already ran (`completed_results` is a non-empty array), else
+ * undefined. Resending the request would run those items again, so the caller gets the error with its body.
+ * `failed_index` is optional; when it is an integer the caller resumes from it, and it is in the body.
+ */
+async function completedBatchBody(response: Response): Promise<string | undefined> {
+  let text: string;
+  try {
+    text = await response.text();
+    const body: unknown = JSON.parse(text);
+    if (isRecord(body) && Array.isArray(body.completed_results) && body.completed_results.length > 0) {
+      return text;
+    }
+  } catch {
+    // unreadable or not JSON: an ordinary 429
+  }
+  return undefined;
+}
+
 function canRetry(op: Operation, status: number | null, attempt: number, maxRetries: number): boolean {
   if (attempt >= maxRetries) {
     return false;
@@ -196,12 +215,28 @@ function canRetry(op: Operation, status: number | null, attempt: number, maxRetr
   return RETRY_ANY_METHOD.has(status) || (RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method));
 }
 
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+function parseRetryAfterSeconds(retryAfter: string | null): number | null {
+  if (!retryAfter) {
+    return null;
+  }
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds;
+  }
+  return null;
+}
+
+function retryAfterExceedsBudget(retryAfter: string | null): boolean {
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
+}
+
 function backoffMs(attempt: number, retryAfter: string | null): number {
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (!Number.isNaN(seconds)) {
-      return Math.min(seconds, 30) * 1000;
-    }
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  if (seconds !== null) {
+    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
@@ -217,12 +252,25 @@ export function rawOperation(method: string, path: string, unwrap: string | null
   return { id: `raw:${method.toUpperCase()} ${path}`, method: method.toUpperCase(), path, unwrap, pagination: null, multipart, decode, autoUnwrap: unwrap !== null };
 }
 
+/**
+ * One path parameter as it goes into the URL: encoded, and refused when it would not stay a segment of its own.
+ * `where` names the call in the error (an operation id).
+ */
+export function pathSegment(where: string, name: string, value: unknown): string {
+  // An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+  if (!String(value ?? "").trim()) throw new TypeError(`${where}: ${name} is empty`);
+  const segment = encodeURIComponent(String(value));
+  // encodeURIComponent leaves "." as it is, and URL parsing removes a "." segment and resolves a ".." segment
+  // (also when written %2E) against the one before it, so the request would reach the parent route instead
+  // (a child's DELETE would go to its parent's DELETE).
+  if (/^(?:\.|%2e){1,2}$/i.test(segment)) throw new TypeError(`${where}: ${name} must not be "." or ".."`);
+  return segment;
+}
+
 function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, options?: RequestOptions): string {
   let path = op.path;
   for (const [name, value] of Object.entries(args.path ?? {})) {
-    // An empty value drops a path segment, which reaches another route (often a list) instead of failing.
-    if (!String(value ?? "").trim()) throw new TypeError(`${op.id}: ${name} is empty`);
-    path = path.replace(`{${name}}`, encodeURIComponent(String(value)));
+    path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
@@ -514,16 +562,30 @@ export class Transport {
           ({ url, method } = followRedirect(this.config.baseUrl, url, response.status, location, method));
           continue;
         }
-        if (canRetry(op, response.status, attempt, maxRetries)) {
-          discard(response); // release the connection before waiting, not after
-          await sleep(backoffMs(attempt, response.headers.get("retry-after")));
-          attempt++;
-          continue;
+        // A 429 that reports finished batch items is returned to the caller, not resent.
+        let batchText: string | undefined;
+        if (
+          canRetry(op, response.status, attempt, maxRetries) &&
+          !retryAfterExceedsBudget(response.headers.get("retry-after"))
+        ) {
+          if (response.status === 429) {
+            batchText = await completedBatchBody(response);
+          }
+          if (batchText === undefined) {
+            discard(response); // release the connection before waiting, not after
+            await sleep(backoffMs(attempt, response.headers.get("retry-after")));
+            attempt++;
+            continue;
+          }
         }
-        if (op.decode === "bytes" && response.status < 300 && response.status !== 204) {
-          return new Uint8Array(await response.arrayBuffer());
+        if (batchText !== undefined) {
+          text = batchText;
+        } else {
+          if (op.decode === "bytes" && response.status < 300 && response.status !== 204) {
+            return new Uint8Array(await response.arrayBuffer());
+          }
+          text = await response.text(); // the connection can still drop or time out mid-body: a transport error like any other
         }
-        text = await response.text(); // the connection can still drop or time out mid-body: a transport error like any other
       } catch (error) {
         if (error instanceof APIConnectionError || (error as { code?: unknown } | null)?.code === INSECURE_HTTP_CODE) {
           throw error; // a refused redirect or address: a decision, not a transport failure

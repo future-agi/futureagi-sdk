@@ -4,17 +4,42 @@ import {
   APIKeyAuthConfig,
   ResponseHandler,
 } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
-import { PromptLabels, setDefaultVersion as labelsSetDefaultVersion, getTemplateLabels as labelsGetTemplateLabels, assignLabelToTemplateVersion as labelsAssign, removeLabelFromTemplateVersion as labelsRemove } from './labels';
+import { PromptLabels, findVersionEntry, setDefaultVersion as labelsSetDefaultVersion, getTemplateLabels as labelsGetTemplateLabels, assignLabelToTemplateVersion as labelsAssign, removeLabelFromTemplateVersion as labelsRemove } from './labels';
 import {
   InvalidAuthError,
+  PromptLabelAssignmentFailed,
   SDKException,
   TemplateAlreadyExists,
   TemplateNotFound,
 } from '../utils/errors';
 import { insecureHttpCause } from '../utils/plain-http';
+
+/** The error code of the server's refusal to create a template under a name it already has. */
+const TEMPLATE_EXISTS_CODE = 'TEMPLATE_ALREADY_EXIST';
+
+/** The server's message for the same refusal when it sends no code. */
+const TEMPLATE_EXISTS_TEXT = 'A template with this name already exists.';
+
+/** The server's answer for a template name it does not have. */
+const TEMPLATE_NOT_FOUND_TEXT = 'No PromptTemplate matches the given query';
+
+/** The by-name route's answer when more than one template has the name ("... get() returned more than one
+ * PromptTemplate -- it returned 2!"). */
+const DUPLICATE_NAMES_TEXT = 'returned more than one PromptTemplate';
+
+/** The label route's answer for a label that no version of the template has ("No version found for label ..."). */
+const LABEL_NOT_FOUND_TEXT = 'No version found for label';
+
+/** The label route's answer for a version the template does not have ("No version 'v2' found for this template", and
+ * "... for template 'x'"). */
+const VERSION_NOT_FOUND = /No version '[^']*' found for (?:this template|template ')/;
+
+/** The label a lookup by name asks for when it is given neither a version nor a label. */
+const PRODUCTION_LABEL = 'production';
 
 /**
  * Simple JSON handler – returns parsed JSON on success, handles common auth/not-found errors.
@@ -25,7 +50,7 @@ class SimpleJsonResponseHandler extends ResponseHandler<Record<string, any>, Rec
   }
 
   public static _handleError(response: AxiosResponse): never {
-    if (response.status === 403) {
+    if (response.status === 401 || response.status === 403) {
       throw new InvalidAuthError();
     }
     if (response.status === 404) {
@@ -103,15 +128,23 @@ class PromptResponseHandler extends ResponseHandler<
       throw new SDKException(`No template found with the given name: ${name}`);
     }
 
-    // GET template by ID endpoint 
+    // A GET returns the template, which the backend may wrap as { status, result: {...} }; a flat payload is used as
+    // is (as in the Python SDK). This also holds after a redirect, where the URL carries the query.
+    const wrapped = data?.result && typeof data.result === 'object' && !Array.isArray(data.result);
+    const body = wrapped ? data.result : data;
+
+    // GET template by ID endpoint
     if (method === HttpMethod.GET && !url.endsWith('/')) {
       // Heuristic: treat as single-template retrieval by ID
-      return this._toPromptTemplate(data);
+      return this._toPromptTemplate(body);
     }
 
-    // GET template by name endpoint – keep parity with Python SDK behaviour
-    if (method === HttpMethod.GET && url.includes(Routes.get_template_by_name)) {
-      return this._toPromptTemplate(data);
+    // GET template by name, or by name and version/label – keep parity with Python SDK behaviour.
+    if (
+      method === HttpMethod.GET &&
+      (url.includes(Routes.get_template_by_name) || url.includes(Routes.prompt_label_get_by_name))
+    ) {
+      return this._toPromptTemplate(body);
     }
 
     // POST create template endpoint returns { result: {...} }
@@ -131,7 +164,7 @@ class PromptResponseHandler extends ResponseHandler<
       /* eslint-enable no-console */
     }
 
-    if (response.status === 403) {
+    if (response.status === 401 || response.status === 403) {
       throw new InvalidAuthError();
     }
     if (response.status === 404) {
@@ -143,17 +176,23 @@ class PromptResponseHandler extends ResponseHandler<
     }
     if (response.status === 400) {
       const detail = response.data ?? {};
-      const errorCode = detail.error_code;
-      // Map "template not found" phrasing used by backend to our TemplateNotFound exception
-      if (detail?.result && typeof detail.result === 'string') {
-        const lowercase = detail.result.toLowerCase();
-        if (lowercase.includes('no prompttemplate matches') || lowercase.includes('failed to retrieve template')) {
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        // The server's error envelope puts the code at the top level ("code"), and keeps a dict "result" with
+        // "error_code" and "name" when the view gives one; older servers send "error_code" at the top.
+        const result =
+          detail.result && typeof detail.result === 'object' && !Array.isArray(detail.result) ? detail.result : {};
+        if ([detail.code, detail.error_code, result.error_code].includes(TEMPLATE_EXISTS_CODE)) {
+          throw new TemplateAlreadyExists(detail.name || result.name || '<unknown>');
+        }
+
+        // The server reports a name it does not have as HTTP 400 with these words rather than 404. The
+        // "Failed to retrieve template" prefix alone is not a not-found: that route puts it on every error it catches.
+        const text = [detail.result, detail.message, detail.detail]
+          .filter((value): value is string => typeof value === 'string')
+          .join(' ');
+        if (text.includes(TEMPLATE_NOT_FOUND_TEXT)) {
           throw new TemplateNotFound('unknown');
         }
-      }
-
-      if (errorCode === 'TEMPLATE_ALREADY_EXIST') {
-        throw new TemplateAlreadyExists(detail.name ?? '<unknown>');
       }
 
       const msg =
@@ -176,55 +215,86 @@ class PromptResponseHandler extends ResponseHandler<
 }
 
 /**
- * The lookup of `getTemplateByName`, sent with `client` (its keys, base URL and options).
+ * The server answered that the template, or the version or label asked for, does not exist: a `TemplateNotFound`, or
+ * a bad request (a plain `SDKException`) with the label route's words for a missing label or version.
+ */
+function templateMissing(err: unknown): boolean {
+  if (err instanceof TemplateNotFound) {
+    return true;
+  }
+  if (!(err instanceof SDKException) || err.constructor !== SDKException) {
+    return false;
+  }
+  return err.message.includes(LABEL_NOT_FOUND_TEXT) || VERSION_NOT_FOUND.test(err.message);
+}
+
+/** The options of a lookup by name. */
+interface TemplateLookupOptions {
+  /** The label of the version to fetch. */
+  label?: string;
+  /** The version to fetch. */
+  version?: string;
+  /** With neither a version nor a label: fetch the server's default version when no version has the 'production'
+   * label (or the label route answers that the template does not exist), with a warning, instead of raising
+   * `TemplateNotFound`. */
+  allowDefaultFallback?: boolean;
+}
+
+/**
+ * The lookup of `getTemplateByName` and `Prompt.open`, sent with `client` (its keys, base URL and options).
+ *
+ * With a version or a label, that version is fetched. With neither, the version labelled 'production' is fetched.
+ * When the server answers that no version has that label, or that the template does not exist, `TemplateNotFound` is
+ * raised; with `allowDefaultFallback` the server's default version is fetched instead and a warning is written. Any
+ * other failure (a denial, another bad request, a server error, no answer) is raised as it is.
  */
 async function lookupTemplateByName(
   client: APIKeyAuth,
   name: string,
-  label?: string,
-  version?: string,
+  { label, version, allowDefaultFallback = false }: TemplateLookupOptions = {},
 ): Promise<PromptTemplate> {
+  const get = async (route: string, params: Record<string, any>): Promise<PromptTemplate> =>
+    (await client.request(
+      {
+        method: HttpMethod.GET,
+        url: `${client.baseUrl}/${route}`,
+        params,
+      } as RequestConfig,
+      PromptResponseHandler,
+    )) as PromptTemplate;
+
   // If a specific version or label is provided, use the direct endpoint. No fallback.
   if (version || label) {
     const params: Record<string, any> = { name };
     if (version) params.version = version;
     if (label) params.label = label;
-
-    return (await client.request(
-      {
-        method: HttpMethod.GET,
-        url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
-        params,
-      } as RequestConfig,
-      PromptResponseHandler,
-    )) as PromptTemplate;
+    return get(Routes.prompt_label_get_by_name, params);
   }
 
-  // No version or label, so try 'production' with fallback.
   try {
-    return (await client.request(
-      {
-        method: HttpMethod.GET,
-        url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
-        params: { name, label: 'production' },
-      } as RequestConfig,
-      PromptResponseHandler,
-    )) as PromptTemplate;
+    return await get(Routes.prompt_label_get_by_name, { name, label: PRODUCTION_LABEL });
   } catch (err) {
-    if (err instanceof TemplateNotFound || (err instanceof SDKException && err.message.includes('No version found'))) {
-      // Fallback to the default template resolution endpoint
-      return (await client.request(
-        {
-          method: HttpMethod.GET,
-          url: `${client.baseUrl}/${Routes.get_template_by_name}`,
-          params: { name },
-        } as RequestConfig,
-        PromptResponseHandler,
-      )) as PromptTemplate;
+    // Only an answer that the label or the template does not exist is a "not found"; anything else is raised as it is.
+    if (!templateMissing(err)) {
+      throw err;
     }
-    // Re-throw other errors
-    throw err;
+    if (!allowDefaultFallback) {
+      throw new TemplateNotFound(
+        name,
+        `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
+          `version or a label, a fallback template, or allowDefaultFallback: true to use its default version.`,
+        err instanceof Error ? err : undefined,
+      );
+    }
   }
+
+  // The caller allowed the server's default version in place of the missing label.
+  const template = await get(Routes.get_template_by_name, { name });
+  // eslint-disable-next-line no-console
+  console.warn(
+    `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
+  );
+  return template;
 }
 
 /**
@@ -240,7 +310,7 @@ export class Prompt extends APIKeyAuth {
    * List all prompt templates (raw JSON payload).
    */
   public static async listTemplates(options: APIKeyAuthConfig = {}): Promise<Record<string, any>> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
       const res = (await client.request({
         method: HttpMethod.GET,
@@ -253,15 +323,45 @@ export class Prompt extends APIKeyAuth {
   }
 
   /**
-   * Convenience: fetch template by exact name.
+   * Fetch a template by its exact name.
+   *
+   * With a version or a label, that version is fetched. With neither, the version with the 'production' label is
+   * fetched. When no version has that label, `TemplateNotFound` is raised, unless `allowDefaultFallback: true` is
+   * passed: then the server's default version is fetched instead and a warning is written.
+   *
+   * `fallback` is a template to use when the server answers that the template, or the version or label asked for, does
+   * not exist (with `allowDefaultFallback`, when the default version is not found either). It is then returned as given,
+   * with a warning, and nothing is fetched for it. Any other failure (a denial, another bad request, a server error, no
+   * answer) is raised as it is, with or without these options.
    */
   public static async getTemplateByName(
     name: string,
-    { label, version, ...options }: APIKeyAuthConfig & { label?: string; version?: string } = {},
+    {
+      label,
+      version,
+      fallback,
+      allowDefaultFallback,
+      ...options
+    }: APIKeyAuthConfig & {
+      label?: string;
+      version?: string;
+      fallback?: PromptTemplate;
+      allowDefaultFallback?: boolean;
+    } = {},
   ): Promise<PromptTemplate> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
-      return await lookupTemplateByName(client, name, label, version);
+      return await lookupTemplateByName(client, name, { label, version, allowDefaultFallback });
+    } catch (err) {
+      if (fallback && templateMissing(err)) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[futureagi] Prompt template '${name}' was not found (${err instanceof Error ? err.message : String(err)}); ` +
+            'using the fallback template passed by the caller.',
+        );
+        return fallback;
+      }
+      throw err;
     } finally {
       await client.close();
     }
@@ -272,16 +372,20 @@ export class Prompt extends APIKeyAuth {
    * Delete template by name (helper).
    */
   public static async deleteTemplateByName(name: string, options: APIKeyAuthConfig = {}): Promise<boolean> {
-    const client = new APIKeyAuth(options);
+    const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
+      // The lookup by name alone: the label route answers a name without a label or version with HTTP 400.
       const tmpl = (await client.request(
         {
           method: HttpMethod.GET,
-          url: `${client.baseUrl}/${Routes.prompt_label_get_by_name}`,
+          url: `${client.baseUrl}/${Routes.get_template_by_name}`,
           params: { name },
         } as RequestConfig,
         PromptResponseHandler,
       )) as PromptTemplate;
+      if (!tmpl?.id) {
+        throw new SDKException(`The server returned no id for template '${name}'; nothing was deleted.`);
+      }
 
       await client.request(
         {
@@ -337,7 +441,7 @@ export class Prompt extends APIKeyAuth {
     template?: PromptTemplate,
     options: APIKeyAuthConfig = {},
   ) {
-    super(options);
+    super({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
 
     if (template) {
       this.template = template;
@@ -357,11 +461,16 @@ export class Prompt extends APIKeyAuth {
       return this;
     }
 
-    // Attempt to fetch existing template by name; propagate any errors.
-    if (this.template.name) {
+    // Look the name up first. Only a definite "not found" lets the create go ahead. A name the server holds more than
+    // once is reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request, a
+    // transport failure, a server error) is raised as it is and nothing is created.
+    const name = this.template.name;
+    if (name) {
       try {
-        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup.
-        const remote = await lookupTemplateByName(this, this.template.name);
+        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. A template
+        // that exists without a 'production' version is adopted at its default version (with a warning) rather than
+        // read as "not found": creating it would only be refused as a duplicate name.
+        const remote = await lookupTemplateByName(this, name, { allowDefaultFallback: true });
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
@@ -372,9 +481,13 @@ export class Prompt extends APIKeyAuth {
         if (refusal) {
           throw refusal;
         }
-        // In production, treat any error during lookup as "not found" and proceed to create
-        // This handles cases where the lookup endpoint is unstable but create works
-        // Template truly does not exist – proceed to create below
+        if (!(err instanceof TemplateNotFound)) {
+          if (err instanceof SDKException && err.constructor === SDKException && err.message.includes(DUPLICATE_NAMES_TEXT)) {
+            throw new TemplateAlreadyExists(name, undefined, err);
+          }
+          throw err;
+        }
+        // The server does not have the name: create it below.
       }
     }
 
@@ -414,6 +527,21 @@ export class Prompt extends APIKeyAuth {
         PromptResponseHandler,
       );
     } catch (error) {
+      if (error instanceof TemplateAlreadyExists) {
+        if (error.templateName === '<unknown>' && this.template.name) {
+          throw new TemplateAlreadyExists(this.template.name, undefined, error);
+        }
+        throw error;
+      }
+      // A server that refuses a duplicate name with only the message text (no code) means the same thing.
+      if (
+        error instanceof SDKException &&
+        error.constructor === SDKException &&
+        error.message === TEMPLATE_EXISTS_TEXT &&
+        this.template.name
+      ) {
+        throw new TemplateAlreadyExists(this.template.name, undefined, error);
+      }
       throw error;
     }
 
@@ -488,16 +616,22 @@ export class Prompt extends APIKeyAuth {
     if (!this.template || !this.template.id) {
       throw new SDKException('Template must be created before fetching history.');
     }
-    const res = (await this.request(
-      {
-        method: HttpMethod.GET,
-        url: `${this.baseUrl}/${Routes.get_template_version_history}`,
-        params: { template_id: this.template.id },
-        timeout: 60000, // 60 second timeout for history operations
-      } as RequestConfig,
-    )) as AxiosResponse;
-
-    return (res.data ?? res).results ?? [];
+    // The history is paginated; read every page so no version is missed.
+    const all: any[] = [];
+    for (let page = 1; page <= 1000; page += 1) {
+      const res = (await this.request(
+        {
+          method: HttpMethod.GET,
+          url: `${this.baseUrl}/${Routes.get_template_version_history}`,
+          params: { template_id: this.template.id, page },
+          timeout: 60000, // 60 second timeout for history operations
+        } as RequestConfig,
+      )) as AxiosResponse;
+      const data = (res.data ?? res) as any;
+      all.push(...(data.results ?? []));
+      if (!data.next) break;
+    }
+    return all;
   }
 
   /** Public: list full version history */
@@ -507,8 +641,18 @@ export class Prompt extends APIKeyAuth {
 
   /** Internal draft-status helper */
   private async _currentVersionIsDraft(): Promise<boolean> {
-    const history = await this._fetchTemplateVersionHistory();
-    return history.some((e) => e.template_version === this.template?.version && e.is_draft === true);
+    if (!this.template?.id || !this.template.version) {
+      throw new SDKException('Template must be created before fetching history.');
+    }
+    // One filtered lookup (server-side `template_version`), not a walk of the whole history.
+    const entry = await findVersionEntry(
+      (config) => this.request(config) as Promise<any>,
+      this.baseUrl,
+      String(this.template.id),
+      String(this.template.version),
+      60000, // same 60 second timeout the history read always had; the client default is far shorter
+    );
+    return entry?.is_draft === true;
   }
 
   /** Apply selected fields from another PromptTemplate to current */
@@ -601,17 +745,21 @@ export class Prompt extends APIKeyAuth {
 
     // If a label was queued during draft, assign it now post-commit
     const labelToAssign = label || this._pendingLabel;
+    let labelFailure: PromptLabelAssignmentFailed | undefined;
     if (labelToAssign && this.template?.id && this.template.version) {
       try {
         await this.labels().assign(labelToAssign);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(`Failed to assign label '${labelToAssign}' after commit: ${err.message}`);
+        labelFailure = new PromptLabelAssignmentFailed(labelToAssign, this.template.version, err);
       } finally {
         this._pendingLabel = undefined;
       }
     }
 
+    // The commit went through; do not report plain success while the label is missing.
+    if (labelFailure) throw labelFailure;
     return true;
   }
 
@@ -629,11 +777,33 @@ export class Prompt extends APIKeyAuth {
 
     if (template) this._applyTemplateUpdates(template);
 
+    let labelFailure: PromptLabelAssignmentFailed | undefined;
     if (await this._currentVersionIsDraft()) {
-      await this.commitCurrentVersion(commit_message, set_default);
+      try {
+        await this.commitCurrentVersion(commit_message, set_default);
+      } catch (err) {
+        // The commit went through; keep going so the next draft is still opened.
+        if (!(err instanceof PromptLabelAssignmentFailed)) throw err;
+        labelFailure = err;
+      }
     }
 
-    await this._createNewDraft();
+    try {
+      await this._createNewDraft();
+    } catch (draftError) {
+      if (!labelFailure) throw draftError;
+      // Keep the label failure visible: raise it with the draft error attached.
+      throw new PromptLabelAssignmentFailed(
+        labelFailure.label,
+        labelFailure.version,
+        labelFailure.cause,
+        false,
+        draftError as Error,
+      );
+    }
+    if (labelFailure) {
+      throw new PromptLabelAssignmentFailed(labelFailure.label, labelFailure.version, labelFailure.cause, true);
+    }
     return this;
   }
 
@@ -760,6 +930,48 @@ export class Prompt extends APIKeyAuth {
         Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : `{{${name}}}`,
       );
 
+    const isPlainTextBlock = (part: any): boolean => {
+      if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
+      if (part.type !== 'text' || typeof part.text !== 'string') return false;
+      return Object.keys(part).every((k) => k === 'type' || k === 'text');
+    };
+
+    const normalizeContent = (content: any): string | any[] => {
+      if (content === null || content === undefined) {
+        return '';
+      }
+      if (typeof content === 'string') {
+        return substitute(content);
+      }
+      if (Array.isArray(content)) {
+        if (content.length === 0) {
+          return '';
+        }
+        if (content.every(isPlainTextBlock)) {
+          return content.map((part: any) => substitute(part.text)).join('');
+        }
+        return content.map((part: any) => {
+          if (part && typeof part === 'object' && !Array.isArray(part) && typeof part.text === 'string') {
+            return { ...part, text: substitute(part.text) };
+          }
+          if (typeof part === 'string') {
+            return substitute(part);
+          }
+          return part;
+        });
+      }
+      return substitute(String(content));
+    };
+
+    const isEmptySystemMessage = (role: string, content: string | any[]): boolean => {
+      if (role !== 'system') return false;
+      if (typeof content === 'string') return content.trim() === '';
+      if (Array.isArray(content)) {
+        return content.length === 0 || (content.every(isPlainTextBlock) && content.every((part: any) => part.text.trim() === ''));
+      }
+      return false;
+    };
+
     const compiled: Array<{ role: string; content: string | any[] }> = [];
     for (const msg of this.template.messages) {
       // Placeholder message support: { type: 'placeholder', name: 'messagesVar' }
@@ -769,15 +981,9 @@ export class Prompt extends APIKeyAuth {
         if (Array.isArray(arr)) {
           for (const it of arr) {
             const r = it.role;
-            const c = it.content;
-            if (Array.isArray(c)) {
-              const parts = c.map((part: any) =>
-                typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-              );
-              compiled.push({ role: r, content: parts });
-            } else {
-              compiled.push({ role: r, content: substitute(String(c)) });
-            }
+            const normalized = normalizeContent(it.content);
+            if (isEmptySystemMessage(r, normalized)) continue;
+            compiled.push({ role: r, content: normalized });
           }
           continue;
         }
@@ -787,16 +993,11 @@ export class Prompt extends APIKeyAuth {
       }
 
       const role: string = (msg as any).role;
-      const content: any = (msg as any).content;
-      if (Array.isArray(content)) {
-        // structured content – substitute only text fields
-        const newParts = content.map((part) =>
-          typeof part?.text === 'string' ? { ...part, text: substitute(part.text) } : part,
-        );
-        compiled.push({ role, content: newParts });
-      } else {
-        compiled.push({ role, content: substitute(String(content)) });
+      const normalized = normalizeContent((msg as any).content);
+      if (isEmptySystemMessage(role, normalized)) {
+        continue;
       }
+      compiled.push({ role, content: normalized });
     }
     return compiled;
   }

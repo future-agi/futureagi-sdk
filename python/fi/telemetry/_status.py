@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 
 from . import _otel
 
-RULE = "A load is recorded on the first read of any file of a skill version inside a trace"
+RULE = ("A load is recorded on the first read of each file of a skill version "
+        "per evidence inside a trace; a declaration is recorded once per version")
 _logged = set()
 _last_load = None
 

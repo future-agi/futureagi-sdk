@@ -1,0 +1,748 @@
+// TypeScript Sandbox client built on the shared `@future-agi/sdk` platform transport.
+
+import { APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
+import type { FetchLike } from "../platform/transport";
+
+export class SandboxError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SandboxError";
+  }
+}
+
+export class SandboxNotFoundError extends SandboxError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SandboxNotFoundError";
+  }
+}
+
+export class SandboxHibernatedError extends SandboxError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SandboxHibernatedError";
+  }
+}
+
+export class SandboxConnectionError extends SandboxError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SandboxConnectionError";
+  }
+}
+
+export class CommandIncompleteError extends SandboxError {
+  constructor(message: string) {
+    super(message);
+    this.name = "CommandIncompleteError";
+  }
+}
+
+export class CommandFailedError extends SandboxError {
+  constructor(message: string) {
+    super(message);
+    this.name = "CommandFailedError";
+  }
+}
+
+export interface ExecResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+  readonly raw: Record<string, unknown>;
+}
+
+export type CommandResult = ExecResult;
+export type SandboxInfo = Record<string, unknown>;
+export type SandboxList = Record<string, unknown>;
+export type CommandOptions = SandboxExecOptions;
+export type RunOptions = SandboxExecOptions;
+
+export interface SandboxCreateOptions {
+  readonly body?: Record<string, unknown>;
+  readonly template?: string;
+  readonly image?: string;
+  readonly size?: string;
+  readonly cpu?: number;
+  readonly memoryMb?: number;
+  readonly memoryGb?: number;
+  readonly name?: string;
+  readonly env?: Record<string, string>;
+  readonly metadata?: Record<string, unknown>;
+  readonly client?: Client;
+  readonly options?: RequestOptions;
+}
+
+export type CreateSandboxOptions = SandboxCreateOptions;
+
+export interface SandboxExecOptions {
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+  readonly timeoutSeconds?: number;
+  readonly options?: RequestOptions;
+}
+
+export interface SandboxActivityPage {
+  readonly activity: Record<string, unknown>[];
+  readonly cursor: string | null;
+}
+
+export interface SandboxTemplatesCatalog {
+  readonly templates: unknown[];
+  readonly sizes: unknown[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function unwrapSandboxRecord(payload: unknown, fallbackId = ""): Record<string, unknown> {
+  if (isRecord(payload) && isRecord(payload.sandbox)) {
+    return { ...payload.sandbox };
+  }
+  if (isRecord(payload)) {
+    return { ...payload };
+  }
+  return fallbackId ? { id: fallbackId } : {};
+}
+
+function parseExecResult(payload: unknown): ExecResult {
+  if (!isRecord(payload)) {
+    return { stdout: payload == null ? "" : String(payload), stderr: "", exitCode: 0, raw: {} };
+  }
+  const rawExit = payload.exit_code ?? payload.exitCode ?? payload.code ?? 0;
+  const parsedExit = Number(rawExit);
+  return {
+    stdout: String(payload.stdout ?? ""),
+    stderr: String(payload.stderr ?? ""),
+    exitCode: Number.isFinite(parsedExit) ? parsedExit : 0,
+    raw: { ...payload },
+  };
+}
+
+function normalizeActivityPage(payload: unknown): SandboxActivityPage {
+  if (!isRecord(payload)) {
+    return { activity: [], cursor: null };
+  }
+  const rawEntries = payload.activity ?? payload.items ?? payload.entries ?? [];
+  const entries: Record<string, unknown>[] = Array.isArray(rawEntries)
+    ? rawEntries.map((e) => (isRecord(e) ? { ...e } : { message: String(e) }))
+    : [];
+  const cursorRaw = payload.cursor ?? payload.next_cursor ?? null;
+  return {
+    activity: entries,
+    cursor: cursorRaw == null ? null : String(cursorRaw),
+  };
+}
+
+function mapApiError(err: unknown, target: string): SandboxError {
+  if (err instanceof SandboxError) return err;
+  if (err instanceof NotFoundError || (err instanceof APIError && err.status === 404)) {
+    return new SandboxNotFoundError(`${target}: ${err.message}`);
+  }
+  if (err instanceof APIError && err.status === 409 && err.message.toLowerCase().includes("hibernat")) {
+    return new SandboxHibernatedError(`${target}: ${err.message}`);
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return new SandboxError(`${target}: ${msg}`);
+}
+
+function validateCount(count: number): number {
+  if (!Number.isInteger(count) || count < 1 || count > 10) {
+    throw new RangeError("count must be an integer between 1 and 10");
+  }
+  return count;
+}
+
+export interface SandboxTransportLike {
+  request(
+    method: string,
+    path: string,
+    args?: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null },
+    options?: RequestOptions,
+  ): Promise<unknown>;
+}
+
+export class Sandboxes {
+  private readonly _client: SandboxTransportLike;
+
+  constructor(client?: SandboxTransportLike) {
+    this._client = client ?? new Client();
+  }
+
+  private _raw(
+    method: string,
+    path: string,
+    args: { query?: Record<string, unknown>; body?: unknown } = {},
+    options?: RequestOptions,
+  ): Promise<unknown> {
+    return this._client.request(method, path, { ...args, unwrap: null }, options);
+  }
+
+  async list(params: { limit?: number; cursor?: string } = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const query: Record<string, unknown> = {};
+    if (params.limit !== undefined) query.limit = params.limit;
+    if (params.cursor !== undefined) query.cursor = params.cursor;
+    const res = await this._raw("GET", "/workspace/sandboxes", { query }, options);
+    return isRecord(res) ? { ...res } : { sandboxes: [] };
+  }
+
+  async get(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw("GET", `/workspace/sandboxes/${encodeURIComponent(sandboxId)}`, {}, options);
+    return unwrapSandboxRecord(res, sandboxId);
+  }
+
+  async create(params: Omit<SandboxCreateOptions, "client" | "options"> = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = params.body ? { ...params.body } : {};
+    if (params.template !== undefined) {
+      body.template = params.template;
+    } else if (!params.body) {
+      body.template = "python";
+    }
+    if (params.image !== undefined) body.image = params.image;
+    if (params.size !== undefined) body.size = params.size;
+    if (params.name !== undefined) body.name = params.name;
+    if (params.env !== undefined) body.env = { ...params.env };
+    if (params.metadata !== undefined) body.metadata = { ...params.metadata };
+    const limits: Record<string, unknown> = {};
+    if (params.cpu !== undefined) limits.cpus = params.cpu;
+    if (params.memoryMb !== undefined) limits.memoryMb = Math.trunc(params.memoryMb);
+    else if (params.memoryGb !== undefined) limits.memoryMb = Math.round(params.memoryGb * 1024);
+    if (Object.keys(limits).length > 0) body.limits = limits;
+    const res = await this._raw("POST", "/workspace/sandboxes", { body }, options);
+    return unwrapSandboxRecord(res);
+  }
+
+  async exec(sandboxId: string, command: string, params: SandboxExecOptions = {}): Promise<ExecResult> {
+    const body: Record<string, unknown> = { command };
+    if (params.cwd !== undefined) body.cwd = params.cwd;
+    if (params.env !== undefined) body.env = { ...params.env };
+    if (params.timeoutSeconds !== undefined) body.timeoutSeconds = params.timeoutSeconds;
+    const res = await this._raw(
+      "POST",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/exec`,
+      { body },
+      params.options,
+    );
+    return parseExecResult(res);
+  }
+
+  async delete(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw("DELETE", `/workspace/sandboxes/${encodeURIComponent(sandboxId)}`, {}, options);
+    return isRecord(res) ? { ...res } : { id: sandboxId, deleted: true };
+  }
+
+  async activity(
+    sandboxId: string,
+    params: { cursor?: string; limit?: number } = {},
+    options?: RequestOptions,
+  ): Promise<SandboxActivityPage> {
+    const query: Record<string, unknown> = {};
+    if (params.cursor !== undefined) query.cursor = params.cursor;
+    if (params.limit !== undefined) query.limit = params.limit;
+    const res = await this._raw(
+      "GET",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/activity`,
+      { query },
+      options,
+    );
+    return normalizeActivityPage(res);
+  }
+
+  async snapshotsCreate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/snapshots`,
+      { body: {} },
+      options,
+    );
+    if (isRecord(res) && isRecord(res.snapshot)) return { ...res.snapshot };
+    return isRecord(res) ? { ...res } : {};
+  }
+
+  async snapshotsList(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>[]> {
+    const res = await this._raw(
+      "GET",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/snapshots`,
+      {},
+      options,
+    );
+    if (isRecord(res) && Array.isArray(res.snapshots)) {
+      return res.snapshots.filter(isRecord).map((s) => ({ ...s }));
+    }
+    return [];
+  }
+
+  async snapshotsRestore(
+    sandboxId: string,
+    snapshotId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+      { body: {} },
+      options,
+    );
+    return unwrapSandboxRecord(res);
+  }
+
+  async hibernate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/hibernate`,
+      { body: {} },
+      options,
+    );
+    return isRecord(res) ? { ...res } : { id: sandboxId, status: "hibernated" };
+  }
+
+  pause(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this.hibernate(sandboxId, options);
+  }
+
+  async resume(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/resume`,
+      { body: {} },
+      options,
+    );
+    return isRecord(res) ? { ...res } : { id: sandboxId, status: "running" };
+  }
+
+  async settings(options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw("GET", "/workspace/sandboxes/settings", {}, options);
+    return isRecord(res) ? { ...res } : {};
+  }
+
+  async templates(options?: RequestOptions): Promise<SandboxTemplatesCatalog> {
+    const payload = await this.settings(options);
+    const source = isRecord(payload.capabilities) ? payload.capabilities : payload;
+    return {
+      templates: Array.isArray(source.templates) ? [...source.templates] : [],
+      sizes: Array.isArray(source.sizes) ? [...source.sizes] : [],
+    };
+  }
+}
+
+export class Sandbox {
+  public readonly id: string;
+  public readonly info: Record<string, unknown>;
+  private readonly _sandboxes: Sandboxes;
+
+  constructor(sandboxId: string, sandboxes: Sandboxes, info?: Record<string, unknown>) {
+    this.id = sandboxId;
+    this._sandboxes = sandboxes;
+    this.info = info ? { ...info } : { id: sandboxId };
+  }
+
+  static async create(params: SandboxCreateOptions = {}): Promise<Sandbox> {
+    const api = new Sandboxes(params.client);
+    try {
+      const record = await api.create(params, params.options);
+      const id = String(record.id ?? record.sandbox_id ?? "");
+      if (!id) throw new SandboxError("sandbox create returned no id");
+      return new Sandbox(id, api, record);
+    } catch (err) {
+      throw mapApiError(err, "sandbox create");
+    }
+  }
+
+  static async connect(
+    sandboxId: string,
+    params: { client?: Client; options?: RequestOptions } = {},
+  ): Promise<Sandbox> {
+    const api = new Sandboxes(params.client);
+    try {
+      const record = await api.get(sandboxId, params.options);
+      return new Sandbox(sandboxId, api, record);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${sandboxId}`);
+    }
+  }
+
+  static templates(params: { client?: Client; options?: RequestOptions } = {}): Promise<SandboxTemplatesCatalog> {
+    return new Sandboxes(params.client).templates(params.options);
+  }
+
+  async exec(command: string, params: SandboxExecOptions = {}): Promise<ExecResult> {
+    try {
+      return await this._sandboxes.exec(this.id, command, params);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}`);
+    }
+  }
+
+  async logs(params: { cursor?: string; limit?: number } = {}, options?: RequestOptions): Promise<SandboxActivityPage> {
+    try {
+      return await this._sandboxes.activity(this.id, params, options);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}`);
+    }
+  }
+
+  async fork(
+    snapshotId?: string,
+    params: { count?: number; options?: RequestOptions } = {},
+  ): Promise<Sandbox[]> {
+    const n = validateCount(params.count ?? 1);
+    let snapId = snapshotId;
+    if (!snapId) {
+      try {
+        const snap = await this._sandboxes.snapshotsCreate(this.id, params.options);
+        snapId = String(snap.id ?? snap.snapshot_id ?? "");
+        if (!snapId) throw new SandboxError(`sandbox ${this.id}: snapshot creation returned no id`);
+      } catch (err) {
+        throw mapApiError(err, `sandbox ${this.id}`);
+      }
+    }
+    const copies: Sandbox[] = [];
+    try {
+      for (let i = 0; i < n; i++) {
+        const restored = await this._sandboxes.snapshotsRestore(this.id, snapId, params.options);
+        const newId = String(restored.id ?? restored.sandbox_id ?? "");
+        copies.push(new Sandbox(newId, this._sandboxes, restored));
+      }
+      return copies;
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}, snapshot ${snapId}`);
+    }
+  }
+
+  async hibernate(options?: RequestOptions): Promise<Record<string, unknown>> {
+    try {
+      return await this._sandboxes.hibernate(this.id, options);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}`);
+    }
+  }
+
+  pause(options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this.hibernate(options);
+  }
+
+  async resume(options?: RequestOptions): Promise<Record<string, unknown>> {
+    try {
+      return await this._sandboxes.resume(this.id, options);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}`);
+    }
+  }
+
+  async delete(options?: RequestOptions): Promise<Record<string, unknown>> {
+    try {
+      return await this._sandboxes.delete(this.id, options);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${this.id}`);
+    }
+  }
+
+  get commands(): { run: (command: string, params?: SandboxExecOptions) => Promise<ExecResult> } {
+    return {
+      run: (command: string, params: SandboxExecOptions = {}) => this.exec(command, params),
+    };
+  }
+
+  terminate(options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this.delete(options);
+  }
+
+  async close(): Promise<void> {
+    await this.delete();
+  }
+}
+
+const _asyncDisposeSymbol = (Symbol as { readonly asyncDispose?: symbol }).asyncDispose;
+if (typeof _asyncDisposeSymbol === "symbol") {
+  Object.defineProperty(Sandbox.prototype, _asyncDisposeSymbol, {
+    value: async function (this: Sandbox): Promise<void> {
+      await this.delete();
+    },
+    configurable: true,
+  });
+}
+
+export interface FutureAGIClientConfig {
+  readonly apiKey?: string;
+  readonly secretKey?: string;
+  readonly auth?: Auth;
+  readonly baseUrl?: string;
+  readonly platformBaseUrl?: string;
+  readonly platformToken?: string;
+  readonly workspaceId?: string;
+  readonly organizationId?: string;
+  readonly allowCustomBaseUrl?: boolean;
+  readonly allowInsecureHttp?: boolean;
+  readonly extraHeaders?: Record<string, string>;
+  readonly defaultHeaders?: Record<string, string>;
+  readonly timeout?: number;
+  readonly maxRetries?: number;
+  readonly fetch?: FetchLike;
+}
+
+function isLoopbackOrigin(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+function resolveSandboxBaseUrl(config: FutureAGIClientConfig): string | undefined {
+  const env = typeof process !== "undefined" ? process.env : {};
+  if (config.platformBaseUrl) return config.platformBaseUrl.replace(/\/+$/, "");
+  const envPlatform = (env.FI_PLATFORM_BASE_URL ?? "").trim();
+  if (envPlatform) return envPlatform.replace(/\/+$/, "");
+  const envOmega = (env.OMEGA_BASE_URL ?? "").trim();
+  if (envOmega) return envOmega.replace(/\/+$/, "");
+  const rawBase = (config.baseUrl ?? env.FI_BASE_URL ?? "").trim();
+  if (rawBase) {
+    const cleaned = rawBase.replace(/\/+$/, "");
+    return cleaned.endsWith("/omega/api") ? cleaned : `${cleaned}/omega/api`;
+  }
+  return undefined;
+}
+
+class BearerSandboxTransport implements SandboxTransportLike {
+  private readonly _baseUrl: string;
+  private readonly _token: string;
+  private readonly _workspaceId?: string;
+  private readonly _organizationId?: string;
+  private readonly _extraHeaders: Record<string, string>;
+  private readonly _fetch: FetchLike;
+
+  constructor(opts: {
+    baseUrl: string;
+    token: string;
+    workspaceId?: string;
+    organizationId?: string;
+    extraHeaders?: Record<string, string>;
+    fetch?: FetchLike;
+  }) {
+    this._baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this._token = opts.token;
+    this._workspaceId = opts.workspaceId;
+    this._organizationId = opts.organizationId;
+    this._extraHeaders = { ...(opts.extraHeaders ?? {}) };
+    const fetchImpl = opts.fetch ?? (typeof fetch === "function" ? fetch : undefined);
+    if (!fetchImpl) {
+      throw new Error("no global fetch: pass `fetch` in FutureAGIClientConfig");
+    }
+    this._fetch = fetchImpl;
+  }
+
+  async request(
+    method: string,
+    path: string,
+    args: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null } = {},
+    options?: RequestOptions,
+  ): Promise<unknown> {
+    const url = new URL(`${this._baseUrl}/${path.replace(/^\/+/, "")}`);
+    if (args.query) {
+      for (const [key, value] of Object.entries(args.query)) {
+        if (value !== undefined && value !== null) {
+          url.searchParams.set(key, String(value));
+        }
+      }
+    }
+    const headers: Record<string, string> = {
+      ...this._extraHeaders,
+      Authorization: `Bearer ${this._token}`,
+      ...(options?.headers ?? {}),
+    };
+    if (this._workspaceId) headers["x-omega-workspace"] = this._workspaceId;
+    if (this._organizationId) headers["x-omega-org"] = this._organizationId;
+
+    let body: string | undefined;
+    if (args.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(args.body);
+    }
+
+    const res = await this._fetch(url.toString(), { method, headers, body });
+    const text = await res.text();
+    let parsed: unknown = {};
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = { detail: text };
+      }
+    }
+    if (!res.ok) {
+      const msg = isRecord(parsed) && typeof parsed.detail === "string"
+        ? parsed.detail
+        : isRecord(parsed) && typeof parsed.message === "string"
+          ? parsed.message
+          : text || `HTTP ${res.status}`;
+      if (res.status === 404) {
+        throw new SandboxNotFoundError(msg);
+      }
+      if (res.status === 409 && msg.toLowerCase().includes("hibernat")) {
+        throw new SandboxHibernatedError(msg);
+      }
+      throw new SandboxError(msg);
+    }
+    return parsed;
+  }
+}
+
+export class FutureAGISandboxes {
+  private readonly _api: Sandboxes;
+
+  constructor(api: Sandboxes) {
+    this._api = api;
+  }
+
+  async create(params: Omit<SandboxCreateOptions, "client"> = {}): Promise<Sandbox> {
+    try {
+      const record = await this._api.create(params, params.options);
+      const id = String(record.id ?? record.sandbox_id ?? "");
+      if (!id) throw new SandboxError("sandbox create returned no id");
+      return new Sandbox(id, this._api, record);
+    } catch (err) {
+      throw mapApiError(err, "sandbox create");
+    }
+  }
+
+  async connect(sandboxId: string, options?: RequestOptions): Promise<Sandbox> {
+    try {
+      const record = await this._api.get(sandboxId, options);
+      return new Sandbox(sandboxId, this._api, record);
+    } catch (err) {
+      throw mapApiError(err, `sandbox ${sandboxId}`);
+    }
+  }
+
+  list(params: { limit?: number; cursor?: string } = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.list(params, options);
+  }
+
+  get(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.get(sandboxId, options);
+  }
+
+  exec(sandboxId: string, command: string, params: SandboxExecOptions = {}): Promise<ExecResult> {
+    return this._api.exec(sandboxId, command, params);
+  }
+
+  delete(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.delete(sandboxId, options);
+  }
+
+  activity(
+    sandboxId: string,
+    params: { cursor?: string; limit?: number } = {},
+    options?: RequestOptions,
+  ): Promise<SandboxActivityPage> {
+    return this._api.activity(sandboxId, params, options);
+  }
+
+  snapshotsCreate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.snapshotsCreate(sandboxId, options);
+  }
+
+  snapshotsList(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>[]> {
+    return this._api.snapshotsList(sandboxId, options);
+  }
+
+  snapshotsRestore(sandboxId: string, snapshotId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.snapshotsRestore(sandboxId, snapshotId, options);
+  }
+
+  hibernate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.hibernate(sandboxId, options);
+  }
+
+  pause(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.pause(sandboxId, options);
+  }
+
+  resume(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.resume(sandboxId, options);
+  }
+
+  settings(options?: RequestOptions): Promise<Record<string, unknown>> {
+    return this._api.settings(options);
+  }
+
+  templates(options?: RequestOptions): Promise<SandboxTemplatesCatalog> {
+    return this._api.templates(options);
+  }
+}
+
+export class FutureAGIClient {
+  public readonly sandboxes: FutureAGISandboxes;
+  public readonly platform?: Client;
+
+  constructor(config: FutureAGIClientConfig = {}) {
+    const env = typeof process !== "undefined" ? process.env : {};
+    const hasExplicitKeys = Boolean(config.apiKey || config.secretKey || config.auth);
+    const hasEnvKeys = Boolean(env.FI_API_KEY && env.FI_SECRET_KEY);
+    const resolvedToken =
+      config.platformToken ?? (!hasExplicitKeys && !hasEnvKeys ? (env.FUTUREAGI_OMEGA_API_KEY ?? "").trim() || undefined : undefined);
+
+    const workspaceId = config.workspaceId ?? ((env.FI_WORKSPACE_ID ?? "").trim() || undefined);
+    const organizationId = config.organizationId ?? ((env.FI_ORGANIZATION_ID ?? "").trim() || undefined);
+    const sandboxBaseUrl = resolveSandboxBaseUrl(config);
+
+    if (resolvedToken) {
+      if (!sandboxBaseUrl) {
+        throw new SandboxError(
+          "missing_base_url: set platformBaseUrl or OMEGA_BASE_URL / FI_PLATFORM_BASE_URL",
+        );
+      }
+      if (!config.allowCustomBaseUrl && !isLoopbackOrigin(sandboxBaseUrl)) {
+        throw new SandboxError(
+          "allowCustomBaseUrl: true is required to send platformToken to a non-loopback origin",
+        );
+      }
+      const transport = new BearerSandboxTransport({
+        baseUrl: sandboxBaseUrl,
+        token: resolvedToken,
+        workspaceId,
+        organizationId,
+        extraHeaders: { ...(config.defaultHeaders ?? {}), ...(config.extraHeaders ?? {}) },
+        fetch: config.fetch,
+      });
+      this.sandboxes = new FutureAGISandboxes(new Sandboxes(transport));
+      return;
+    }
+
+    const defaultHeaders: Record<string, string> = {
+      ...(config.defaultHeaders ?? {}),
+      ...(config.extraHeaders ?? {}),
+    };
+    if (organizationId && !defaultHeaders["X-Organization-Id"]) {
+      defaultHeaders["X-Organization-Id"] = organizationId;
+    }
+
+    const sharedOpts = {
+      workspaceId,
+      timeout: config.timeout,
+      maxRetries: config.maxRetries,
+      allowInsecureHttp: config.allowInsecureHttp,
+      fetch: config.fetch,
+      defaultHeaders: Object.keys(defaultHeaders).length > 0 ? defaultHeaders : undefined,
+    };
+
+    const clientConfig: ClientConfig = config.auth
+      ? { auth: config.auth, baseUrl: config.baseUrl, ...sharedOpts }
+      : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl: config.baseUrl, ...sharedOpts };
+
+    this.platform = new Client(clientConfig);
+
+    const sandboxTransport =
+      sandboxBaseUrl && sandboxBaseUrl !== (config.baseUrl ? config.baseUrl.replace(/\/+$/, "") : undefined)
+        ? new Client(
+            config.auth
+              ? { auth: config.auth, baseUrl: sandboxBaseUrl, ...sharedOpts }
+              : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl: sandboxBaseUrl, ...sharedOpts },
+          )
+        : this.platform;
+
+    this.sandboxes = new FutureAGISandboxes(new Sandboxes(sandboxTransport));
+  }
+}

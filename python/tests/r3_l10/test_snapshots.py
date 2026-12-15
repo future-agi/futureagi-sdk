@@ -250,7 +250,7 @@ async def test_complete_inventory_utf8_and_moved_label(monkeypatch, asynchronous
     [
         ("next_file_offset", None),
         ("next_file_offset", 0),
-        ("file_count", 201),
+        ("file_count", 1001),
         ("file_offset", 1),
         ("files", []),
         ("file_count", True),
@@ -588,17 +588,31 @@ def test_manifest_inventory_boundaries(case):
         ContextClient(platform).resolve("fixture")
 
 
-def test_exact_maximum_file_inventory_is_not_truncated():
+def wide_skill(count):
     fixture = Fixture(kind="skill")
     fixture.files = {
         "SKILL.md": "root",
-        **{f"references/{i}.txt": "" for i in range(199)},
+        **{f"references/{i}.txt": "" for i in range(count - 1)},
     }
     fixture.rehash()
+    return fixture
+
+
+@pytest.mark.parametrize("count", [200, 201, 1000])
+def test_file_inventory_up_to_maximum_is_not_truncated(count):
+    fixture = wide_skill(count)
     collector = ManifestCollector(fixture.page(), kind="skill")
     while collector.next_offset is not None:
         collector.add(fixture.page(collector.next_offset))
-    assert len(collector.finish().files) == 200
+    manifest = collector.finish()
+    assert len(manifest.files) == count
+    assert len(VerifiedSnapshot(manifest, fixture.files).files) == count
+
+
+def test_file_inventory_over_maximum_is_refused():
+    fixture = wide_skill(1001)
+    with pytest.raises(SnapshotIntegrityError, match="Invalid file count"):
+        ManifestCollector(fixture.page(), kind="skill")
 
 
 def test_surrogate_paths_and_forged_verified_manifest_fail():

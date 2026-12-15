@@ -8,6 +8,12 @@ from typing import Dict, Generic, Optional, TypeVar, Union
 import requests as _requests
 from requests import Response
 from requests_futures.sessions import FuturesSession
+from urllib3.exceptions import (
+    ConnectTimeoutError as _ConnectTimeoutError,
+    MaxRetryError as _MaxRetryError,
+    NameResolutionError as _NameResolutionError,
+    NewConnectionError as _NewConnectionError,
+)
 
 from fi.api.types import HttpMethod, RequestConfig
 from fi.utils.constants import (
@@ -21,7 +27,10 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
+
+_redirect_origin = _guard.redirect_origin_or_unreadable
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -50,6 +59,80 @@ class ResponseHandler(Generic[T, U], ABC):
         pass
 
 
+# Methods the server may receive twice without a second effect. Any other method (POST, PATCH) is sent again only
+# when the failed attempt provably never reached the server, because the server finishes (and bills) a request even
+# when the client has gone.
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+
+# urllib3 causes, carried by a ``requests`` ``ConnectionError``, that are raised before any byte of the request is
+# written: the name did not resolve, the connection was refused, or connecting timed out.
+_NEVER_SENT_CAUSES = (_NameResolutionError, _NewConnectionError, _ConnectTimeoutError)
+
+# Set to True on an exception raised by an attempt in which a response was received (see ``HttpClient._send``): a
+# server already answered, so the request may have run even if a later redirect hop failed to connect.
+_ANSWERED_ATTR = "_fi_response_received"
+
+
+def _first_hop_url(url: str, params: Optional[Dict] = None) -> str:
+    """The URL ``requests`` prepares from ``url`` and ``params`` for the first hop of a request."""
+    probe = _requests.models.PreparedRequest()
+    probe.prepare_url(url, params)
+    return probe.url
+
+
+def _is_first_hop(failed: object, method: str, url: str, params: Optional[Dict] = None) -> bool:
+    """Whether ``failed`` (the ``PreparedRequest`` that ``requests`` attaches to the exception as ``.request``) is
+    the first hop of the request sent with ``method`` to ``url`` with ``params``: it is missing, or its method and
+    URL are those of the original request. A redirect hop (a 303 that turns the request into a GET, or a 307 or 308
+    to another URL) is not, and neither is anything that cannot be compared."""
+    if failed is None:
+        return True
+    try:
+        failed_method = getattr(failed, "method", None)
+        failed_url = getattr(failed, "url", None)
+        if not isinstance(failed_method, str) or not isinstance(failed_url, str):
+            return False
+        if failed_method.upper() != method.upper():
+            return False
+        return failed_url == _first_hop_url(url, params)
+    except Exception:
+        return False
+
+
+def _never_sent(exc: BaseException, method: str, url: str, params: Optional[Dict] = None) -> bool:
+    """Whether ``exc`` proves the request sent with ``method`` to ``url`` with ``params`` reached no server in this
+    attempt: a ``requests`` ``ConnectTimeout``, or a ``requests`` ``ConnectionError`` caused by a name that did not
+    resolve, a refused connection or a connect timeout, raised on the first hop (no redirect was followed, see
+    :func:`_is_first_hop`) of an attempt in which no response was received. A connect failure on a redirect hop, a
+    read timeout, a connection reset or closed after the request went out, a chunked-encoding or protocol error, and
+    any other exception (an error raised by session authentication or by a response hook included) are not."""
+    if getattr(exc, _ANSWERED_ATTR, False) is True or getattr(exc, "response", None) is not None:
+        return False
+    if not isinstance(exc, _requests.exceptions.ConnectTimeout):
+        if not isinstance(exc, _requests.exceptions.ConnectionError):
+            return False
+        cause = exc.args[0] if exc.args else None
+        if isinstance(cause, _MaxRetryError):
+            cause = cause.reason
+        if not isinstance(cause, _NEVER_SENT_CAUSES):
+            return False
+    return _is_first_hop(getattr(exc, "request", None), method, url, params)
+
+
+def _may_resend(method: str, exc: BaseException, url: str, params: Optional[Dict] = None) -> bool:
+    """Whether a request sent with ``method`` to ``url`` with ``params`` that failed with ``exc`` may be sent again
+    automatically: always for an idempotent method, otherwise only when :func:`_never_sent` holds for ``exc``."""
+    return method.upper() in _IDEMPOTENT_METHODS or _never_sent(exc, method, url, params)
+
+
+def _mark_answered(exc: BaseException) -> None:
+    """Record on ``exc`` that a response was received in the attempt that raised it (see :func:`_never_sent`)."""
+    try:
+        setattr(exc, _ANSWERED_ATTR, True)
+    except Exception:
+        pass
+
+
 class HttpClient:
     """Base HTTP client with improved request handling"""
 
@@ -59,6 +142,7 @@ class HttpClient:
         session: Optional[FuturesSession] = None,
         default_headers: Optional[Dict[str, str]] = None,
         allow_insecure_http: Optional[bool] = None,
+        user_agent: Optional[str] = None,
         **kwargs,
     ):
         self._allow_insecure_http = allow_insecure_http
@@ -69,9 +153,20 @@ class HttpClient:
                 max_workers=kwargs.get("max_workers", DEFAULT_MAX_WORKERS),
             ),
         )
-        self._default_headers = default_headers or {}
+        self._default_headers = dict(default_headers) if default_headers else {}
+        self._user_agent = user_agent
         self._default_timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
         _judge_session_chain(self._session)
+
+    def _request_headers(
+        self,
+        extra: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        """Build outbound headers: user_agent default < _default_headers < per-request extra."""
+        headers = dict(self._default_headers)
+        if self._user_agent and not any(k.lower() == "user-agent" for k in headers):
+            headers["User-Agent"] = self._user_agent
+        return _merge_headers(headers, extra)
 
     def _session_for_headers(self) -> Optional[_requests.Session]:
         """The ``requests`` session whose headers, cookies and authentication apply to a request."""
@@ -85,10 +180,13 @@ class HttpClient:
 
     def _send(self, method: str, url: str, headers: Dict[str, str], params: Dict, json, data, files, timeout) -> Response:
         """Send one attempt. With a ``requests`` session, the session's authentication runs once, while the session
-        prepares the request, and the prepared request is judged right after it, on the object that is sent."""
+        prepares the request, and the prepared request is judged right after it, on the object that is sent. An
+        exception raised after a response was received in this attempt (a redirect hop that failed, for example) is
+        marked so that the request is not sent again (see :func:`_never_sent`)."""
         session = self._session_for_headers()
         _judge_session_chain(self._session)
         kwargs: Dict
+        judging: Optional[_Judging] = None
         if session is None:
             kwargs = _unprepared_kwargs(url, headers, self._allow_insecure_http)
         else:
@@ -104,20 +202,26 @@ class HttpClient:
                 direct = _guard.requires_direct(url, maybe_keyed, self._allow_insecure_http, ValueError) is not None
             except ValueError:
                 direct = False
-            kwargs = {"auth": _Judging(session, url, self._allow_insecure_http, direct)}
+            judging = _Judging(session, url, self._allow_insecure_http, direct)
+            kwargs = {"auth": judging}
             if direct:
                 kwargs["proxies"] = _guard.requests_direct_proxies(url)
-        return self._session.request(
-            method=method,
-            url=url,
-            headers=headers,
-            params=params,
-            json=json,
-            data=data,
-            files=files,
-            timeout=timeout,
-            **kwargs,
-        ).result()
+        try:
+            return self._session.request(
+                method=method,
+                url=url,
+                headers=headers,
+                params=params,
+                json=json,
+                data=data,
+                files=files,
+                timeout=timeout,
+                **kwargs,
+            ).result()
+        except Exception as exc:
+            if judging is not None and judging.answered:
+                _mark_answered(exc)
+            raise
 
     def request(
         self,
@@ -126,19 +230,32 @@ class HttpClient:
     ) -> Union[Response, T]:
         """Make an HTTP request, retrying only transport-level failures.
 
-        The network round-trip is the only thing retried. Response parsing runs
-        once, after the loop, so a parse/deserialization error (or an HTTP error
+        The network round-trip is the only thing retried, up to
+        ``config.retry_attempts`` sends in all. Response parsing runs once,
+        after the loop, so a parse/deserialization error (or an HTTP error
         status) never re-sends the request — retrying a non-idempotent POST on a
         parse failure silently duplicates server-side writes. A request refused
         for plain http (``.code`` ``insecure_http_origin``) is raised at once.
+
+        An idempotent method (GET, HEAD, OPTIONS, PUT, DELETE) is sent again
+        after any other failed attempt. Any other method (POST, PATCH) is sent
+        again only when the failure proves the request reached no server in
+        that attempt: a connect timeout, or a connection that could not be
+        opened (refused, or a name that did not resolve), on the first hop,
+        before any response was received. A connect failure on a redirect hop
+        means a server already answered, so it is raised at once, as is any
+        other failure (a read timeout, a connection reset or closed after
+        sending, a chunked-encoding or protocol error, an error raised by
+        session authentication or by a response hook), because the server may
+        already be running the request and would run it twice.
         """
 
         url = config.url
-        headers = {**self._default_headers, **(config.headers or {})}
+        headers = self._request_headers(config.headers)
         params = config.params or {}
         # Don't turn an empty GET configuration into a JSON request body.
         # Keep explicit nonempty payloads and the existing default for writes.
-        json = config.json or (None if config.method == HttpMethod.GET else {})
+        json = config.json_body or (None if config.method == HttpMethod.GET else {})
         timeout = config.timeout or self._default_timeout
         files = config.files or {}
         data = config.data or {}
@@ -148,7 +265,11 @@ class HttpClient:
                 response = self._send(config.method.value, url, headers, params, json, data, files, timeout)
                 break
             except Exception as exc:
-                if getattr(exc, "code", None) == _guard.ERROR_CODE or attempt == config.retry_attempts - 1:
+                if (
+                    getattr(exc, "code", None) == _guard.ERROR_CODE
+                    or attempt == config.retry_attempts - 1
+                    or not _may_resend(config.method.value, exc, url, params)
+                ):
                     raise
                 time.sleep(config.retry_delay)
 
@@ -174,6 +295,7 @@ class APIKeyAuth(HttpClient):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        default_headers: Optional[Dict[str, str]] = None,
         **kwargs,
     ):
         api_key = fi_api_key or os.environ.get(API_KEY_ENVVAR_NAME)
@@ -183,12 +305,16 @@ class APIKeyAuth(HttpClient):
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 
-        super().__init__(
-            base_url=fi_base_url,
-            default_headers={
+        headers = _merge_headers(
+            dict(default_headers) if default_headers else {},
+            {
                 "X-Api-Key": api_key,
                 "X-Secret-Key": secret_key,
             },
+        )
+        super().__init__(
+            base_url=fi_base_url,
+            default_headers=headers,
             **kwargs,
         )
 
@@ -284,13 +410,18 @@ class _Judging(_requests.auth.AuthBase):
     :class:`_InFlightHook`). ``direct`` says whether the send goes through no proxy;
     when it does not, a keyed plain-http request that a proxy setting would carry is refused. Response hooks added
     to the request after it (the session's, and those given to ``Session.request``, which a session subclass may
-    add there) are judged as they are added (see :class:`_JudgedHooks`)."""
+    add there) are judged as they are added (see :class:`_JudgedHooks`). ``answered`` becomes True when a response
+    to the request (or to one of its redirect hops) is received."""
 
     def __init__(self, session: _requests.Session, url: str, allow_insecure_http: Optional[bool], direct: bool) -> None:
         self._session = session
         self._url = url
         self._allow = allow_insecure_http
         self._direct = direct
+        self.answered = False
+
+    def _on_response(self) -> None:
+        self.answered = True
 
     def __call__(self, request: _requests.PreparedRequest) -> _requests.PreparedRequest:
         _judge_session_sends(self._session)
@@ -307,7 +438,7 @@ class _Judging(_requests.auth.AuthBase):
         if mode is not None and not self._direct:
             _guard.refuse_requests_proxy(request.url, dict(self._session.proxies or {}), self._session)
         request.register_hook("response", _guard.requests_redirect_check(keyed, self._allow, self._session))
-        request.hooks["response"].insert(0, _judged_connection_hook(self._allow))
+        request.hooks["response"].insert(0, _judged_connection_hook(self._allow, self._on_response))
         request.hooks["response"] = _JudgedHooks(request.hooks["response"], lambda: self._judge_hooked(request, True), self._allow)
         return request
 
@@ -572,10 +703,13 @@ def _judge_session_chain(session: object) -> None:
         session = inner
 
 
-def _judged_connection_hook(allow_insecure_http: Optional[bool]):
-    """A response hook, registered first, that puts a :class:`_JudgedConnection` on ``response.connection``."""
+def _judged_connection_hook(allow_insecure_http: Optional[bool], on_response=None):
+    """A response hook, registered first, that puts a :class:`_JudgedConnection` on ``response.connection``. It calls
+    ``on_response`` (when given) first, for each response it sees."""
 
     def hook(response, *args, **kwargs):
+        if on_response is not None:
+            on_response()
         connection = getattr(response, "connection", None)
         if connection is not None and not isinstance(connection, _JudgedConnection):
             try:

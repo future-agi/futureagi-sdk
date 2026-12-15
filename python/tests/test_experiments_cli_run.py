@@ -1,0 +1,124 @@
+"""Unit tests for `python -m fi.experiments run` aligned with futureagi-cli#119."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+from fi.experiments.__main__ import main as experiments_cli_main
+
+
+def test_experiments_cli_run_sync_async_zero_arg_and_env_file(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TEST_EXP_CLI_KEY", raising=False)
+
+    env_file = tmp_path / "custom.env"
+    env_file.write_text('TEST_EXP_CLI_KEY="loaded-from-env"\n', encoding="utf-8")
+
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(
+        json.dumps([{"id": "row-1", "question": "2+2"}, {"id": "row-2", "question": "3+3"}]),
+        encoding="utf-8",
+    )
+
+    eval_sync = tmp_path / "eval_sync.py"
+    eval_sync.write_text(
+        "import os\n"
+        "def run(row):\n"
+        "    return {'output': f\"{row['question']}:{os.environ.get('TEST_EXP_CLI_KEY', '')}\", 'score': 1.0}\n",
+        encoding="utf-8",
+    )
+
+    eval_async = tmp_path / "async_eval.py"
+    eval_async.write_text(
+        "async def eval_target():\n"
+        "    return {'response': 'zero-arg-async', 'score': 0.8}\n",
+        encoding="utf-8",
+    )
+
+    code = experiments_cli_main(
+        [
+            "run",
+            str(tmp_path),
+            "--dataset",
+            str(dataset_file),
+            "--dataset-name",
+            "ds-local",
+            "--env-file",
+            str(env_file),
+            "--fail-under",
+            "0.7",
+            "--json",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["exit_code"] == 0
+    assert len(report["runs"]) == 2
+    by_label = {r["label"]: r for r in report["runs"]}
+
+    sync_run = by_label["eval_sync.py:run"]
+    assert sync_run["url"] is None
+    assert sync_run["dataset_name"] == "ds-local"
+    assert len(sync_run["rows"]) == 2
+    assert sync_run["rows"][0]["row_id"] == "row-1"
+    assert sync_run["rows"][0]["output"] == "2+2:loaded-from-env"
+    assert sync_run["rows"][0]["status"] == "completed"
+    assert isinstance(sync_run["rows"][0]["latency_ms"], float)
+
+    async_run = by_label["async_eval.py:eval_target"]
+    assert len(async_run["rows"]) == 2
+    assert async_run["rows"][0]["output"] == "zero-arg-async"
+    assert async_run["rows"][0]["score"] == 0.8
+    assert os.environ.get("TEST_EXP_CLI_KEY") == "loaded-from-env"
+
+
+def test_experiments_cli_missing_env_file_exits_2(tmp_path: Path):
+    target = tmp_path / "eval_ok.py"
+    target.write_text("def check(row):\n    return 1.0\n", encoding="utf-8")
+    code = experiments_cli_main(["run", f"{target}:score_fn", "--env-file", str(tmp_path / "missing.env"), "--json"])
+    assert code == 2
+
+
+def test_experiments_cli_upload_flag_calls_experiments_upload_results(tmp_path: Path, capsys, monkeypatch):
+    target = tmp_path / "eval_u.py"
+    target.write_text("def score_fn(row):\n    return {'output': 'ok', 'score': 0.9}\n", encoding="utf-8")
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(json.dumps([{"id": "ex-1", "q": "hi"}]), encoding="utf-8")
+
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+    monkeypatch.setenv("FI_BASE_URL", "https://api.futureagi.com")
+
+    uploaded_calls = []
+
+    class _FakeExp:
+        def upload_results(self, rows, *, dataset_id, name):
+            uploaded_calls.append((rows, dataset_id, name))
+            return {"run_id": "run-uploaded-1"}
+
+    class _FakeClient:
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset",
+            str(dataset_file),
+            "--dataset-name",
+            "ds-123",
+            "--upload",
+            "--json",
+        ]
+    )
+    assert code == 0
+    assert len(uploaded_calls) == 1
+    assert uploaded_calls[0][1] == "ds-123"
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["run_id"] == "run-uploaded-1"
+    assert report["runs"][0]["url"] == "https://api.futureagi.com/dashboard/datasets/ds-123/experiments/run-uploaded-1"
