@@ -74,7 +74,7 @@ class KBResponseHandler extends ResponseHandler<
      * Handle knowledge base operation errors
      */
     public static _handleError(response: AxiosResponse): never {
-        if (response.status === 403) {
+        if (response.status === 401 || response.status === 403) {
             throw new InvalidAuthError();
         }
 
@@ -137,9 +137,12 @@ export class KnowledgeBase extends APIKeyAuth {
                         // settles here; `kb` stays unset and the next call on this client meets the same refusal.
                         return;
                     }
-                    this._initError = new SDKException(
-                        `Knowledge Base with name '${kbName}' not found. Please create it first.`
-                    );
+                    this._initError =
+                        error instanceof InvalidAuthError
+                            ? error
+                            : new SDKException(
+                                `Knowledge Base with name '${kbName}' not found. Please create it first.`
+                            );
                 });
         }
     }
@@ -313,6 +316,9 @@ export class KnowledgeBase extends APIKeyAuth {
                     } catch (error) {
                         // a refused request is not a name that was not found
                         rethrowRefusal(error);
+                        if (error instanceof InvalidAuthError) {
+                            throw error;
+                        }
                         // ignore names that weren't found
                     }
                 }

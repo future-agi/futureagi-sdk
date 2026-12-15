@@ -94,16 +94,7 @@ export class Annotation extends APIKeyAuth {
       const response = await this.request(config);
       return this._parseBulkAnnotationResponse(response.data);
     } catch (error: any) {
-      const refusal = insecureHttpCause(error); // keeps its code
-      if (refusal) {
-        throw refusal;
-      }
-      if (error.response?.status === 403) {
-        throw new InvalidAuthError();
-      }
-      throw new SDKException(
-        error.response?.data?.message || 'Bulk annotation request failed'
-      );
+      this._handleRequestError(error, 'Bulk annotation request failed', true);
     }
   }
 
@@ -140,14 +131,7 @@ export class Annotation extends APIKeyAuth {
         settings: item.settings,
       }));
     } catch (error: any) {
-      const refusal = insecureHttpCause(error); // keeps its code
-      if (refusal) {
-        throw refusal;
-      }
-      if (error.response?.status === 403) {
-        throw new InvalidAuthError();
-      }
-      throw new SDKException('Failed to fetch annotation labels');
+      this._handleRequestError(error, 'Failed to fetch annotation labels');
     }
   }
 
@@ -197,14 +181,7 @@ export class Annotation extends APIKeyAuth {
         created_at: item.created_at,
       }));
     } catch (error: any) {
-      const refusal = insecureHttpCause(error); // keeps its code
-      if (refusal) {
-        throw refusal;
-      }
-      if (error.response?.status === 403) {
-        throw new InvalidAuthError();
-      }
-      throw new SDKException('Failed to list projects');
+      this._handleRequestError(error, 'Failed to list projects');
     }
   }
 
@@ -356,6 +333,27 @@ export class Annotation extends APIKeyAuth {
     );
 
     return matchingLabel?.id || null;
+  }
+
+  private _handleRequestError(
+    error: any,
+    fallbackMessage: string,
+    useResponseMessage = false
+  ): never {
+    const refusal = insecureHttpCause(error); // keeps its code
+    if (refusal) {
+      throw refusal;
+    }
+    if (error instanceof InvalidAuthError) {
+      throw new InvalidAuthError();
+    }
+    const status = error?.response?.status;
+    if (status === 401 || status === 403) {
+      throw new InvalidAuthError();
+    }
+    throw new SDKException(
+      (useResponseMessage ? error?.response?.data?.message : undefined) || fallbackMessage
+    );
   }
 
   private _parseBulkAnnotationResponse(data: any): BulkAnnotationResponse {
