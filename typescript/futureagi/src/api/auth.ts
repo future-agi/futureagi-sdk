@@ -821,8 +821,15 @@ export class HttpClient {
             };
         }
 
-        // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's.
-        const retryAttempts = attemptsOf(config.retry_attempts, this._defaultRetryAttempts);
+        const method = config.method.toUpperCase();
+        const nonIdempotent = method === HttpMethod.POST || method === HttpMethod.PATCH;
+        const explicitRetryOptIn = config.retry_attempts !== undefined && config.retry_attempts > 1;
+        // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's
+        // (1 by default for POST/PATCH so non-idempotent requests are not silently retried unless opted in).
+        const retryAttempts = attemptsOf(
+            config.retry_attempts,
+            nonIdempotent ? 1 : this._defaultRetryAttempts
+        );
         const retryDelay = config.retry_delay || this._defaultRetryDelay;
         // A request whose method is not GET, HEAD, OPTIONS, PUT or DELETE (POST, PATCH) may start work that the server
         // finishes, and bills, after the client gave up on it: it is sent again only when it provably never reached a
@@ -836,7 +843,7 @@ export class HttpClient {
                 try {
                     response = await this._axiosInstance.request(requestConfig);
 
-                    if (idempotent) {
+                    if (idempotent || explicitRetryOptIn) {
                         return this._settleResponse<T>(response, responseHandler);
                     }
                 } catch (error) {
@@ -861,7 +868,7 @@ export class HttpClient {
 
                     // Last attempt, a streamed body that was read and cannot be sent again, or a request that is not
                     // idempotent and may have reached a server - throw the error
-                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data) || (!idempotent && !provablyUnsent(error))) {
+                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data) || (!idempotent && !explicitRetryOptIn && !provablyUnsent(error))) {
                         if (error instanceof AxiosError && error.response) {
                             ResponseHandler._handleError(error.response);
                         }

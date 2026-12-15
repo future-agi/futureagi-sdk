@@ -6,6 +6,10 @@ import { Routes } from '../utils/routes';
 import { AxiosResponse } from 'axios';
 import { insecureHttpCause } from '../utils/plain-http';
 
+function canonicalProvider(provider?: ModelProvider): ModelProvider | undefined {
+    return provider === ModelProvider.GOOGLE ? ModelProvider.GEMINI : provider;
+}
+
 /**
  * Interface for API key configuration
  */
@@ -132,7 +136,7 @@ class ProviderAPIKeyClient extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url: `${this.baseUrl}/${Routes.model_hub_api_keys}`,
                 json: {
-                    provider: apiKey.provider,
+                    provider: canonicalProvider(apiKey.provider),
                     key: apiKey.key
                 }
             } as RequestConfig,
@@ -154,7 +158,8 @@ class ProviderAPIKeyClient extends APIKeyAuth {
         ) as ApiKey[];
 
         if (Array.isArray(response)) {
-            return response.find(apiKey => apiKey.provider === provider);
+            const canonical = canonicalProvider(provider);
+            return response.find(apiKey => canonicalProvider(apiKey.provider) === canonical);
         }
         return undefined;
     }
