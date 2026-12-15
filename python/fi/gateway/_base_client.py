@@ -23,6 +23,7 @@ from fi.gateway._constants import (
     DEFAULT_MAX_RETRIES,
     HEADER_API_KEY,
     HEADER_CONTENT_TYPE,
+    HEADER_INCLUDE_METADATA,
     HEADER_USER_AGENT,
     NOT_GIVEN,
     RETRYABLE_STATUS_CODES,
@@ -247,7 +248,9 @@ class BaseClient(ABC):
         self._custom_http_client = http_client
         self._retry_policy = retry_policy
 
-    def _build_headers(self, options: RequestOptions, agentcc_params: dict[str, Any] | None = None) -> dict[str, str]:
+    def _build_headers(
+        self, options: RequestOptions, agentcc_params: dict[str, Any] | None = None, *, stream: bool = False
+    ) -> dict[str, str]:
         """Build the full header dict using the 7-level priority merge.
 
         A later level replaces an earlier one whatever the case of the header name
@@ -258,6 +261,8 @@ class BaseClient(ABC):
         # 1. SDK auto-headers
         # (no x-agentcc-sdk-version: the gateway does not read it; the version is in User-Agent)
         headers[HEADER_USER_AGENT] = f"agentcc-python/{__version__}"
+        if stream:
+            headers[HEADER_INCLUDE_METADATA] = "true"
         if not options.files:  # httpx sets the multipart boundary itself
             headers[HEADER_CONTENT_TYPE] = "application/json"
 
@@ -728,7 +733,7 @@ class SyncBaseClient(BaseClient):
     ) -> httpx.Response:
         """Execute a streaming request and return the raw response."""
         url = self._build_url(options.url)
-        headers = self._build_headers(options, agentcc_params)
+        headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
@@ -1077,7 +1082,7 @@ class AsyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         url = self._build_url(options.url)
-        headers = self._build_headers(options, agentcc_params)
+        headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)

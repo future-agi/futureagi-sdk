@@ -20,6 +20,8 @@ export interface KnowledgeBaseConfig {
     status?: string;
     /** Last error message if any */
     last_error?: string;
+    /** File count when a listing does not include individual files */
+    files_uploaded?: number;
     /** List of file IDs or names in the knowledge base */
     files?: string[];
 }
@@ -41,6 +43,7 @@ export interface KnowledgeBaseUpdateResponse {
     id: string;
     name: string;
     files?: string[];
+    file_ids?: string[];
     not_uploaded?: string[];
 }
 
@@ -53,6 +56,7 @@ export interface KnowledgeBaseListResponse {
             id: string;
             name: string;
             status?: string;
+            files_uploaded?: number;
             files?: string[];
         }>;
     };
