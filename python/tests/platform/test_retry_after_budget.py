@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-
 from fi.platform import AsyncClient, Client, RateLimitError
 
 BASE = "https://api.futureagi.test"
