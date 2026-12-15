@@ -10,7 +10,7 @@ import { DatasetTable } from '../datasets/types';
 import { KnowledgeBase } from '../kb/client';
 import { Prompt } from '../prompt/client';
 import { PromptTemplate, UserMessage } from '../prompt/types';
-import { DatasetNotFoundError, SDKException, ServerError } from '../utils/errors';
+import { DatasetError, DatasetNotFoundError, SDKException, ServerError } from '../utils/errors';
 import { Routes } from '../utils/routes';
 
 const credentials = { fiApiKey: 'test-key', fiSecretKey: 'test-secret' };
@@ -108,6 +108,115 @@ describe('Dataset.download', () => {
             } finally {
                 await ds.close();
                 rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+
+    const largeMarkers = Array.from({ length: 2500 }, (_, i) => `large-row-${i}`);
+
+    test.each([
+        { mode: 'memory' as const, metaStyle: 'has_more' as const },
+        { mode: 'csv' as const, metaStyle: 'has_more' as const },
+        { mode: 'memory' as const, metaStyle: 'total_pages' as const },
+        { mode: 'csv' as const, metaStyle: 'has_more_only' as const },
+    ])('downloads 2,500 rows (>1,000) across 5 pages ($mode, $metaStyle)', async ({ mode, metaStyle }) => {
+        const requests: number[] = [];
+        await withApi(req => {
+            const params = new URL(req.url!, 'http://localhost').searchParams;
+            const page = Number(params.get('current_page_index'));
+            const pageSize = Number(params.get('page_size'));
+            expect(pageSize).toBe(500);
+            requests.push(page);
+            const start = page * pageSize;
+            const values = largeMarkers.slice(start, start + pageSize);
+            const totalPages = Math.ceil(largeMarkers.length / pageSize);
+            const hasMore = page + 1 < totalPages;
+            const metadata = metaStyle === 'total_pages'
+                ? { total_pages: totalPages }
+                : metaStyle === 'has_more_only'
+                    ? { has_more: hasMore }
+                    : { has_more: hasMore, next_page_index: hasMore ? page + 1 : null, total_pages: totalPages };
+            return {
+                result: {
+                    column_config: [{ id: 'text', name: 'marker', data_type: 'text' }],
+                    table: values.map(value => ({ row_id: value, text: { cell_value: value } })),
+                    metadata,
+                },
+            };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 1 });
+            const dir = mkdtempSync(join(tmpdir(), 'dataset-download-large-'));
+            const file = join(dir, 'rows.csv');
+            try {
+                if (mode === 'memory') {
+                    const table = await ds.download(undefined, true) as DatasetTable;
+                    expect(table.rows).toHaveLength(2500);
+                    expect(table.rows.map(row => row.cells[0].value)).toEqual(largeMarkers);
+                } else {
+                    await ds.download(file);
+                    const lines = readFileSync(file, 'utf8').split('\n');
+                    expect(lines).toHaveLength(2501);
+                    expect(lines).toEqual(['marker', ...largeMarkers]);
+                }
+                expect(requests).toEqual([0, 1, 2, 3, 4]);
+            } finally {
+                await ds.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+
+    test('retries transient page failure during >1,000-row download and recovers all 2,500 rows', async () => {
+        const attempts = new Map<number, number>();
+        await withApi((req, _body, res) => {
+            const params = new URL(req.url!, 'http://localhost').searchParams;
+            const page = Number(params.get('current_page_index'));
+            const pageSize = Number(params.get('page_size'));
+            const count = (attempts.get(page) ?? 0) + 1;
+            attempts.set(page, count);
+            if (page === 2 && count === 1) {
+                res.statusCode = 503;
+                return { message: 'temporary unavailable' };
+            }
+            const values = largeMarkers.slice(page * pageSize, (page + 1) * pageSize);
+            const hasMore = (page + 1) * pageSize < largeMarkers.length;
+            return {
+                result: {
+                    column_config: [{ id: 'text', name: 'marker', data_type: 'text' }],
+                    table: values.map(value => ({ row_id: value, text: { cell_value: value } })),
+                    metadata: { has_more: hasMore, next_page_index: hasMore ? page + 1 : null },
+                },
+            };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 2, retryDelay: 1 });
+            try {
+                const table = await ds.download(undefined, true) as DatasetTable;
+                expect(table.rows).toHaveLength(2500);
+                expect(table.rows.map(row => row.cells[0].value)).toEqual(largeMarkers);
+                expect(attempts.get(2)).toBe(2);
+            } finally {
+                await ds.close();
+            }
+        });
+    });
+
+    test('fails cleanly when a subsequent empty page still reports has_more', async () => {
+        await withApi(req => {
+            const page = Number(new URL(req.url!, 'http://localhost').searchParams.get('current_page_index'));
+            const values = page === 0 ? ['row-0'] : [];
+            return {
+                result: {
+                    column_config: [{ id: 'text', name: 'marker', data_type: 'text' }],
+                    table: values.map(value => ({ row_id: value, text: { cell_value: value } })),
+                    metadata: { has_more: true, next_page_index: page + 1 },
+                },
+            };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 1 });
+            try {
+                await expect(ds.download(undefined, true)).rejects.toBeInstanceOf(DatasetError);
+            } finally {
+                await ds.close();
             }
         });
     });
