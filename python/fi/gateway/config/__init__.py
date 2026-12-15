@@ -168,12 +168,14 @@ class GatewayConfig(BaseModel):
             HEADER_CACHE_NAMESPACE,
             HEADER_CACHE_TTL,
             cache_ttl_value,
+            reject_per_request_guardrails,
             warn_ignored_config,
         )
 
+        reject_per_request_guardrails("config.GatewayConfig", self.guardrails)
         headers: dict[str, str] = {}
         ignored: list[str] = [
-            name for name in ("routing", "fallback", "retry", "guardrails") if getattr(self, name) is not None
+            name for name in ("routing", "fallback", "retry") if getattr(self, name) is not None
         ]
         if self.conditional_routes:
             ignored.append("conditional_routes")

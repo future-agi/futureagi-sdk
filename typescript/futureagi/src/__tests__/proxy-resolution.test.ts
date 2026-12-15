@@ -284,13 +284,13 @@ describe("proxy given by environment or by the axios proxy option", () => {
     expect(target.count([key])).toBeGreaterThan(0);
   });
 
-  test("an unkeyed https request through HTTPS_PROXY reaches the proxy in absolute form, as axios sends it", async () => {
+  test("an unkeyed https request through HTTPS_PROXY reaches the proxy through a CONNECT tunnel, as axios sends it", async () => {
     const target: TlsTarget = await track(fx.tlsTarget());
     const proxy: ProxySink = await track(fx.proxySink());
     await withEnv({ HTTPS_PROXY: shimProxy(proxy) }, () => get(client(shimHttps(target))));
-    expect(proxy.connects).toHaveLength(0);
-    expect(proxy.absolute.map((head) => head.split("\r\n")[0])).toEqual([`GET ${shimHttps(target)}/v1/probe HTTP/1.1`]);
-    expect(target.connections).toBe(0);
+    expect(proxy.connects.map((head) => head.split("\r\n")[0])).toEqual([`CONNECT ${SHIM_HOST}:${target.port} HTTP/1.1`]);
+    expect(proxy.absolute).toHaveLength(0);
+    expect(target.connections).toBe(1);
   });
 
   test("a keyed https request through a socks5 proxy is refused with insecure_http_origin", async () => {

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
 from dataclasses import dataclass, field
 
 _WINDOW_PATTERN = re.compile(r"^(\d+)([mhdwM])$")
+
+
+def _exceeds_cap(spend: float, cap: float) -> bool:
+    """Return True when *spend* exceeds *cap* beyond floating-point rounding noise."""
+    return spend > cap and not math.isclose(spend, cap, rel_tol=1e-9, abs_tol=1e-12)
 
 _WINDOW_UNIT_SECONDS: dict[str, float] = {
     "m": 60.0,
@@ -76,7 +82,7 @@ class BudgetManager:
         """Raise ``AgentCCError`` if adding *estimated_cost* would exceed budget."""
         with self._lock:
             self._maybe_reset_window()
-            if self.max_budget is not None and self._current_spend + estimated_cost > self.max_budget:
+            if self.max_budget is not None and _exceeds_cap(self._current_spend + estimated_cost, self.max_budget):
                 from fi.gateway._exceptions import AgentCCError
 
                 raise AgentCCError(
@@ -85,7 +91,7 @@ class BudgetManager:
                 )
             if user and user in self._user_budgets:
                 user_spend = self._user_spend.get(user, 0.0)
-                if user_spend + estimated_cost > self._user_budgets[user]:
+                if _exceeds_cap(user_spend + estimated_cost, self._user_budgets[user]):
                     from fi.gateway._exceptions import AgentCCError
 
                     raise AgentCCError(
@@ -167,4 +173,4 @@ class BudgetManager:
             if user not in self._user_budgets:
                 return False
             user_spend = self._user_spend.get(user, 0.0)
-            return user_spend <= self._user_budgets[user]
+            return not _exceeds_cap(user_spend, self._user_budgets[user])

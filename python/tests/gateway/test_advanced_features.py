@@ -461,31 +461,24 @@ class TestModifyParamsActive:
         assert "functions" not in body
         assert "function_call" not in body
 
-    def test_modify_params_converts_tool_choice_for_claude(self) -> None:
-        """modify_params converts tool_choice from string to dict for Claude."""
+    @pytest.mark.parametrize(
+        "tool_choice",
+        ["required", "auto", "none", {"type": "function", "function": {"name": "f"}}],
+    )
+    def test_modify_params_keeps_tool_choice_and_tools_for_claude(self, tool_choice) -> None:
+        """The gateway translates tool_choice; the SDK sends the OpenAI form and the tools unchanged."""
         from fi.gateway._param_modifier import modify_params_for_provider
 
-        body = {"model": "claude-3-5-sonnet-20241022", "messages": [], "tool_choice": "required"}
-        modify_params_for_provider("claude-3-5-sonnet-20241022", body)
-        assert body["tool_choice"] == {"type": "any"}
-
-        body2 = {"model": "claude-3-5-sonnet-20241022", "messages": [], "tool_choice": "auto"}
-        modify_params_for_provider("claude-3-5-sonnet-20241022", body2)
-        assert body2["tool_choice"] == {"type": "auto"}
-
-    def test_modify_params_converts_tool_choice_none_for_claude(self) -> None:
-        """tool_choice=none removes tools entirely for Claude."""
-        from fi.gateway._param_modifier import modify_params_for_provider
-
+        tools = [{"type": "function", "function": {"name": "f"}}]
         body = {
             "model": "claude-3-5-sonnet-20241022",
             "messages": [],
-            "tools": [{"type": "function", "function": {"name": "f"}}],
-            "tool_choice": "none",
+            "tools": list(tools),
+            "tool_choice": tool_choice,
         }
         modify_params_for_provider("claude-3-5-sonnet-20241022", body)
-        assert "tool_choice" not in body
-        assert "tools" not in body
+        assert body["tool_choice"] == tool_choice
+        assert body["tools"] == tools
 
     def test_modify_params_max_tokens_fallback_for_claude(self) -> None:
         """Claude requires max_tokens — copy from max_completion_tokens if needed."""

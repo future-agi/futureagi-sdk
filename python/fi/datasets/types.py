@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from fi.utils.types import ModelTypes
 
@@ -109,8 +109,7 @@ class Column(BaseModel):
             "metadata": self.metadata,
         }
 
-    class Config:
-        frozen = True
+    model_config = ConfigDict(frozen=True)
 
 
 class Cell(BaseModel):
@@ -154,8 +153,7 @@ class Cell(BaseModel):
             "failure_reason": self.failure_reason,
         }
 
-    class Config:
-        frozen = True
+    model_config = ConfigDict(frozen=True)
 
 
 class Row(BaseModel):
@@ -187,8 +185,7 @@ class Row(BaseModel):
             "cells": [cell.to_dict() for cell in self.cells],
         }
 
-    class Config:
-        frozen = True
+    model_config = ConfigDict(frozen=True)
 
 
 class DatasetConfig(BaseModel):
