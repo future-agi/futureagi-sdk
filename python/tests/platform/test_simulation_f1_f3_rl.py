@@ -355,7 +355,7 @@ def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_
         return httpx.Response(404, text="<h1>Not Found</h1>")
 
     unrouted_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(unrouted_handler)))
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match=r"<h1>Not Found</h1>"):
         live.test_rl_v1_operations(unrouted_client)
 
     def coded_handler(request: httpx.Request) -> httpx.Response:
@@ -367,3 +367,39 @@ def test_live_rl_v1_requires_coded_404_when_paired_contract_has_evaluations(tmp_
 
     coded_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(coded_handler)))
     live.test_rl_v1_operations(coded_client)
+
+
+def test_live_rl_v1_strict_without_contract_and_lenient_only_when_contract_omits_evaluations(tmp_path, monkeypatch):
+    from tests.platform import test_all_operations_live as live
+
+    def unrouted_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/runs/"):
+            return httpx.Response(404, json={"error": "environment_not_found"})
+        if request.url.path.endswith("/episodes/"):
+            return httpx.Response(404, json={"error": "run_not_found"})
+        return httpx.Response(404, text="<h1>Not Found</h1>")
+
+    unrouted_client = fp.Client(api_key="k", secret_key="s", base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(unrouted_handler)))
+
+    # Strict by default when FI_PAIRED_PRODUCT_CONTRACT is unset.
+    monkeypatch.delenv("FI_PAIRED_PRODUCT_CONTRACT", raising=False)
+    with pytest.raises(AssertionError, match=r"<h1>Not Found</h1>"):
+        live.test_rl_v1_operations(unrouted_client)
+
+    # Lenient only when FI_PAIRED_PRODUCT_CONTRACT explicitly omits evaluations.
+    older_contract = tmp_path / "older-swagger.json"
+    older_contract.write_text(json.dumps({"paths": {"/simulate/api/rl/v1/runs/": {}}}))
+    monkeypatch.setenv("FI_PAIRED_PRODUCT_CONTRACT", str(older_contract))
+    live.test_rl_v1_operations(unrouted_client)
+
+
+def test_sdk_reference_documents_rl_episodes_mcp_limit_cap():
+    from pathlib import Path
+
+    doc_path = Path(__file__).resolve().parents[3] / "docs" / "sdk-reference" / "simulation.mdx"
+    text = doc_path.read_text()
+    start = text.index("### simulation.rl.runs.episodes")
+    end = text.index("## client.simulation.scenarios", start)
+    section = text[start:end]
+    assert "list_rl_run_episodes" in section
+    assert "caps `limit` at 100" in section

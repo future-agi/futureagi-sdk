@@ -1210,11 +1210,11 @@ def test_issue_epochs(client):
 def _paired_has_rl_evaluations() -> bool:
     contract_path = os.environ.get("FI_PAIRED_PRODUCT_CONTRACT", "")
     if not contract_path:
-        return False
+        return True
     try:
         paths = json.loads(Path(contract_path).read_text()).get("paths", {})
     except (OSError, json.JSONDecodeError):
-        return False
+        return True
     return "/simulate/api/rl/v1/evaluations/" in paths
 
 
@@ -1222,8 +1222,10 @@ def test_rl_v1_operations(client):
     """RL v1 runs and evaluations endpoints.
 
     Runs return 404 (environment_not_found / run_not_found) on a standalone stack without a
-    seeded RL environment. When the paired product contract has the evaluations route, require
-    the coded 404; otherwise allow unrouted 404 (code None) until the backend has it.
+    seeded RL environment. Evaluations require coded 404s by default (including when
+    FI_PAIRED_PRODUCT_CONTRACT is unset); an unrouted 404 (code None) is allowed only when
+    FI_PAIRED_PRODUCT_CONTRACT explicitly points to a contract that omits
+    /simulate/api/rl/v1/evaluations/.
     """
     rl = client.simulation.rl
     run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
