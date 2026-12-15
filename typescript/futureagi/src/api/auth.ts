@@ -671,7 +671,7 @@ export abstract class ResponseHandler<T = any, U = any> {
         switch (status) {
             case 401:
             case 403:
-                throw new InvalidAuthError(message);
+                throw new InvalidAuthError();
             case 404:
                 throw new DatasetNotFoundError(message);
             case 429:
