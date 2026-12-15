@@ -23,14 +23,12 @@
 - [What is Future AGI?](#-what-is-future-agi)
 - [Installation](#-installation)
 - [Authentication](#-authentication)
-- [30-Second Examples](#-30-second-examples)
 - [Quick Start](#-quick-start)
   - [Dataset Management](#-dataset-management)
   - [Prompt Workbench](#-prompt-workbench)
   - [Knowledge Base (RAG)](#-knowledge-base-rag)
-- [How It Works](#️-how-it-works)
+  - [Sandboxes (Python, TypeScript, and CLI)](#-sandboxes-python-typescript-and-cli)
 - [Core Use Cases](#-core-use-cases)
-- [Real-World Use Cases](#-real-world-use-cases)
 - [Why Choose Future AGI?](#-why-choose-future-agi)
 - [Supported Integrations](#-supported-integrations)
 - [Documentation](#-documentation)
@@ -54,7 +52,7 @@ export FI_API_KEY="your_key"
 export FI_SECRET_KEY="your_secret"
 ```
 
-**👉 [Get Free API Keys](https://app.futureagi.com/signup) • [View Live Demo](https://docs.futureagi.com) • [Read Quick Start Guide](https://docs.futureagi.com/get-started/quickstart)**
+**👉 [Get Free API Keys](https://app.futureagi.com/signup) • [View Live Demo](https://docs.futureagi.com) • [Read Quick Start Guide](https://docs.futureagi.com/docs/sdk)**
 
 ### ✨ Key Features
 
@@ -64,13 +62,49 @@ export FI_SECRET_KEY="your_secret"
 - **🎨 Prompt Workbench** — Version control, A/B testing, and deployment labels for prompts
 - **📚 Knowledge Base** — Document management and retrieval for RAG applications
 - **📈 Analytics** — Model performance, token costs, and behavior insights
-- **🤖 Simulate** — Test your AI system against realistic scenarios before users hit it
 - **🔍 Observability** — OpenTelemetry-native tracing across 50+ frameworks
+
+### Package Status and Migrations
+
+Active packages for Future AGI SDK workflows:
+
+- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi` CLI (`futureagi sandbox`, `futureagi evals`).
+- **TypeScript SDK (`@future-agi/sdk`):** unified package for platform APIs, datasets (`ModelTypes`, `Dataset`), prompts, experiments, sandboxes, and telemetry.
+- **Agent Learning Kit (`agent-learning-kit` / `@future-agi/agent-learning-kit`):** local agent evaluations (`fi.evals`), optimization, and environment evaluation workflows.
+
+Legacy packages superseded by the packages above:
+
+| Legacy Package | Ecosystem | Status | Replacement |
+| --- | --- | --- | --- |
+| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi evals run`) |
+| `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
+| `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
+| `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
+| `simulate-sdk` | GitHub / Python | Retired | `pip install agent-learning-kit` |
+
+Users running `futureagi` `0.5.x` releases should upgrade to `futureagi>=0.8.1` to receive current dependency constraints and evaluation APIs.
 
 
 ---
 
 ## 📦 Installation
+
+### Virtual Environments and Co-Installation
+
+Use separate virtual environments when installing `futureagi` alongside legacy `agent-learning-kit<=0.3.8` or `ai-evaluation` releases, because older wheels overlapped on `fi/` modules:
+
+```bash
+python3 -m venv .venv-sdk
+source .venv-sdk/bin/activate
+pip install futureagi
+```
+
+`futureagi` and `agent-learning-kit` use a PEP 420 `fi` namespace package on current development releases. If you are upgrading an existing shared environment from an older release where both packages were installed together, repair the platform SDK files with:
+
+```bash
+pip install --force-reinstall --no-deps futureagi
+```
 
 ### Python
 ```bash
@@ -84,7 +118,7 @@ npm install @future-agi/sdk
 pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python >= 3.10 | Node.js >= 14
+**Requirements:** Python > 3.9 (3.10+ recommended) | Node.js >= 18
 
 ---
 
@@ -115,53 +149,50 @@ Create and manage datasets with built-in evaluations:
 from fi.datasets import Dataset
 from fi.datasets.types import (
     Cell, Column, DatasetConfig, DataTypeChoices,
-    ModelTypes, Row, SourceChoices
+    ModelTypes, Row, SourceChoices,
 )
 
-# Create a new dataset
-config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
-dataset = Dataset(dataset_config=config)
-dataset = dataset.create()
-
-# Define columns
 columns = [
     Column(name="user_query", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="ai_response", data_type=DataTypeChoices.TEXT, source=SourceChoices.OTHERS),
     Column(name="quality_score", data_type=DataTypeChoices.INTEGER, source=SourceChoices.OTHERS),
 ]
 
-# Add data
 rows = [
     Row(order=1, cells=[
-            Cell(column_name="user_query", value="What is machine learning?"),
+        Cell(column_name="user_query", value="What is machine learning?"),
         Cell(column_name="ai_response", value="Machine learning is a subset of AI..."),
         Cell(column_name="quality_score", value=9),
     ]),
     Row(order=2, cells=[
-            Cell(column_name="user_query", value="Explain quantum computing"),
+        Cell(column_name="user_query", value="Explain quantum computing"),
         Cell(column_name="ai_response", value="Quantum computing uses quantum bits..."),
         Cell(column_name="quality_score", value=8),
     ]),
 ]
 
-# Push data and run evaluations
+# Create or reuse the dataset so reruns succeed cleanly
+config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
+dataset = Dataset(dataset_config=config)
+if not dataset.dataset_config.id:
+    dataset = dataset.create()
     dataset = dataset.add_columns(columns=columns)
     dataset = dataset.add_rows(rows=rows)
+    dataset.add_evaluation(
+        name="factual_accuracy",
+        eval_template="is_factually_consistent",
+        model="gpt-4o-mini",
+        required_keys_to_column_names={
+            "input": "user_query",
+            "output": "ai_response",
+            "context": "user_query",
+        },
+        run=True,
+    )
+else:
+    dataset = dataset.add_rows(rows=rows)
 
-# Add automated evaluation
-dataset.add_evaluation(
-    name="factual_accuracy",
-    eval_template="is_factually_consistent",
-    model="gpt-4o-mini",
-    required_keys_to_column_names={
-        "input": "user_query",
-        "output": "ai_response",
-        "context": "user_query",
-    },
-    run=True
-)
-
-print("✓ Dataset created with automated evaluations")
+print("✓ Dataset ready with automated evaluations")
 ```
 
 ### 🎨 Prompt Workbench
@@ -179,7 +210,7 @@ template = PromptTemplate(
         {"role": "user", "content": "Help {{customer_name}} with {{issue_type}}."},
     ],
     variable_names={"customer_name": ["Alice"], "issue_type": ["billing"]},
-    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7)
+    model_configuration=ModelConfig(model_name="gpt-4o-mini", temperature=0.7),
 )
 
 # Create and version the template
@@ -187,36 +218,45 @@ client = Prompt(template)
 client.create()  # Create v1
 client.commit_current_version("Initial version", set_default=True)
 
-# Assign deployment labels
+# Create a second committed version for A/B testing
+client.template.messages = [
+    {"role": "system", "content": "You are a concise, empathetic customer support agent."},
+    {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
+]
+client.save_current_draft()
+client.commit_current_version("Concise variant")
+
+# Create labels explicitly and assign them to committed versions
+client.create_label("variant-a")
+client.create_label("variant-b")
 client.assign_label("Production", version="v1")
+client.assign_label("variant-a", version="v1")
+client.assign_label("variant-b", version="v2")
 
 # Compile with variables
 compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
-# Output: [
-#   {"role": "system", "content": "You are a helpful customer support agent."},
-#   {"role": "user", "content": "Help Bob with refund."}
-# ]
 ```
 
 **A/B Testing Example:**
 
 ```python
+import os
 import random
 from openai import OpenAI
 from fi.prompt import Prompt
 
-# Fetch different variants (returns Prompt instances)
+# Fetch the labeled variants created above
 variant_a = Prompt.get_template_by_name("customer_support", label="variant-a")
 variant_b = Prompt.get_template_by_name("customer_support", label="variant-b")
 
-# Randomly select and use
+# Randomly select and compile
 selected = random.choice([variant_a, variant_b])
 compiled = selected.compile(customer_name="Alice", issue_type="refund")
 
 # Send to your LLM provider
-openai = OpenAI(api_key="your_openai_key")
-response = openai.chat.completions.create(model="gpt-4o", messages=compiled)
+openai = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+response = openai.chat.completions.create(model="gpt-4o-mini", messages=compiled)
 print(f"Using variant: {selected.template.name}")
 print(f"Response: {response.choices[0].message.content}")
 ```
@@ -254,6 +294,61 @@ kb_client.delete_files_from_kb(file_names=["updates.pdf"])
 
 # Clean up
 kb_client.delete_kb(kb_ids=[kb.kb.id])
+```
+
+### 🧪 Sandboxes (Python, TypeScript, and CLI)
+
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+
+```python
+import os
+from fi import FutureAGIClient
+from fi.sandbox import Sandbox, AsyncSandbox
+
+client = FutureAGIClient(
+    api_key=os.environ["FI_API_KEY"],
+    secret_key=os.environ["FI_SECRET_KEY"],
+    platform_base_url=os.environ.get("OMEGA_BASE_URL", "https://api.futureagi.com/omega/api"),
+)
+with client.sandboxes.create(body={"name": "hello"}) as sbx:
+    res = sbx.commands.run("python3 -c 'print(6 * 7)'")
+    print(res.stdout)
+```
+
+In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
+
+```python
+import asyncio
+from fi.sandbox import AsyncSandbox
+
+async def main():
+    async with AsyncSandbox.create(template="python") as sbx:
+        res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
+        print(res.stdout)
+
+    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    async with sbx:
+        print((await sbx.exec("echo hello")).stdout)
+
+asyncio.run(main())
+```
+
+```typescript
+import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
+
+const client = new FutureAGIClient({
+  apiKey: process.env.FI_API_KEY,
+  secretKey: process.env.FI_SECRET_KEY,
+  platformBaseUrl: process.env.OMEGA_BASE_URL ?? "https://api.futureagi.com/omega/api",
+});
+const sbx = await client.sandboxes.create({ body: { name: "hello" } });
+const res = await sbx.commands.run("node -e 'console.log(6 * 7)'");
+console.log(res.stdout);
+await sbx.delete();
+```
+
+```bash
+futureagi sandbox --help
 ```
 
 ## 🎯 Core Use Cases
@@ -304,10 +399,10 @@ Future AGI works seamlessly with your existing AI stack:
 
 ## 📚 Documentation
 
-- **[Complete Documentation](https://docs.futureagi.com)**
-- **[Dataset SDK Guide](https://docs.futureagi.com/future-agi/get-started/dataset/adding-dataset/using-sdk)**
-- **[Prompt Workbench Guide](https://docs.futureagi.com/products/prompt/how-to/prompt-workbench-using-sdk)**
-- **[Knowledge Base Guide](https://docs.futureagi.com/future-agi/get-started/knowledge-base/how-to/create-kb-using-sdk)**
+- **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
+- **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
+- **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
+- **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
 
 ---
@@ -336,7 +431,7 @@ Future AGI works seamlessly with your existing AI stack:
 We welcome contributions! Here's how to get involved:
 
 - **🐛 Report bugs**: [Open an issue](https://github.com/future-agi/futureagi-sdk/issues)
-- **💡 Request features**: [Start a discussion](https://github.com/future-agi/futureagi-sdk/discussions)
+- **💡 Request features**: [Start a discussion](https://github.com/orgs/future-agi/discussions)
 - **🔧 Submit PRs**: Fork, create a feature branch, and submit a pull request
 - **📖 Improve docs**: Help us make our documentation better
 
@@ -386,8 +481,8 @@ pip install futureagi --upgrade
 1. Check your API keys at [Dashboard](https://app.futureagi.com/settings/api-keys)
 2. Ensure environment variables are set correctly:
 ```bash
-echo $FI_API_KEY
-echo $FI_SECRET_KEY
+[ -n "$FI_API_KEY" ] && echo "FI_API_KEY is set" || echo "FI_API_KEY is not set"
+[ -n "$FI_SECRET_KEY" ] && echo "FI_SECRET_KEY is set" || echo "FI_SECRET_KEY is not set"
 ```
 3. Try setting them programmatically in your code
 </details>

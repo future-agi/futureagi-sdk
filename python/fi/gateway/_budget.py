@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 
 _WINDOW_PATTERN = re.compile(r"^(\d+)([mhdwM])$")
 
+
+def _exceeds_cap(spend: float, cap: float) -> bool:
+    """Return True when *spend* exceeds *cap* beyond floating-point rounding noise."""
+    return spend > cap and not math.isclose(spend, cap, rel_tol=1e-9, abs_tol=1e-12)
+
 _WINDOW_UNIT_SECONDS: dict[str, float] = {
     "m": 60.0,
     "h": 3600.0,

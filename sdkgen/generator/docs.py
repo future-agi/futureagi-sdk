@@ -180,6 +180,147 @@ def _model_link(name: str, homes: dict[str, str], here: str | None) -> str:
 # --------------------------------------------------------------------------- #
 
 
+# Hand-written examples for methods whose generated example would not work as written: the
+# contract types these fields as a bare list of objects (or leaves an id list empty), so the
+# schema-driven example is `label_ids=[]` or `prompt_config=[]`, which the server rejects.
+# Each entry replaces both fences of that method's example and may add a `note` paragraph
+# above it. The Python fence is bound to the real client by python/consumer/docs_examples.py
+# and the TypeScript fence is compiled against the packed package by check-consumer.sh, so an
+# entry that drifts from the SDK fails CI. emit_pages refuses an entry whose op id is unknown.
+CURATED_EXAMPLES: dict[str, dict[str, str]] = {
+    "annotation_queues.create": {
+        "python": (
+            "label = client.annotations.labels.create(\n"
+            '    name="Quality", type="star", settings={"no_of_stars": 5}\n'
+            ")\n"
+            'result = client.annotation_queues.create(name="Review", label_ids=[label.id])'
+        ),
+        "typescript": (
+            "const label = await client.annotations.labels.create({\n"
+            '  name: "Quality",\n'
+            '  type: "star",\n'
+            "  settings: { no_of_stars: 5 },\n"
+            "});\n"
+            'if (!label.id) throw new Error("label create returned no id");\n'
+            "const result = await client.annotationQueues.create({\n"
+            '  name: "Review",\n'
+            "  label_ids: [label.id],\n"
+            "});"
+        ),
+    },
+    "annotation_queues.items.add": {
+        "python": (
+            "result = client.annotation_queues.items.add(\n"
+            '    "your-queue-id",\n'
+            '    items=[{"source_type": "trace", "source_id": "your-trace-id"}],\n'
+            ")"
+        ),
+        "typescript": (
+            'const result = await client.annotationQueues.items.add("your-queue-id", {\n'
+            '  items: [{ source_type: "trace", source_id: "your-trace-id" }],\n'
+            "});"
+        ),
+    },
+    "annotation_queues.items.assign": {
+        "python": 'result = client.annotation_queues.items.assign("your-queue-id", item_ids=["your-item-id"])',
+        "typescript": 'const result = await client.annotationQueues.items.assign("your-queue-id", { item_ids: ["your-item-id"] });',
+    },
+    "annotation_queues.items.remove": {
+        "python": 'result = client.annotation_queues.items.remove("your-queue-id", item_ids=["your-item-id"])',
+        "typescript": 'const result = await client.annotationQueues.items.remove("your-queue-id", { item_ids: ["your-item-id"] });',
+    },
+    "annotation_queues.items.import_annotations": {
+        "python": (
+            "result = client.annotation_queues.items.import_annotations(\n"
+            '    "your-queue-id",\n'
+            '    "your-item-id",\n'
+            '    annotations=[{"label_id": "your-label-id", "value": {"rating": 5}}],\n'
+            ")"
+        ),
+        "typescript": (
+            'const result = await client.annotationQueues.items.importAnnotations("your-queue-id", "your-item-id", {\n'
+            '  annotations: [{ label_id: "your-label-id", value: { rating: 5 } }],\n'
+            "});"
+        ),
+    },
+    "annotation_queues.items.submit": {
+        "python": (
+            "result = client.annotation_queues.items.submit(\n"
+            '    "your-queue-id",\n'
+            '    "your-item-id",\n'
+            '    annotations=[{"label_id": "your-label-id", "value": {"rating": 5}}],\n'
+            ")"
+        ),
+        "typescript": (
+            'const result = await client.annotationQueues.items.submit("your-queue-id", "your-item-id", {\n'
+            '  annotations: [{ label_id: "your-label-id", value: { rating: 5 } }],\n'
+            "});"
+        ),
+    },
+    "simulation.rl.runs.episodes": {
+        "note": "The MCP tool (`list_rl_run_episodes`) caps `limit` at 100.",
+        "python": 'result = client.simulation.rl.runs.episodes("your-run-id")',
+        "typescript": 'const result = await client.simulation.rl.runs.episodes("your-run-id");',
+    },
+    "experiments.create": {
+        "note": (
+            "Both `prompt_config` and `user_eval_metrics` must be non-empty. Each prompt entry needs "
+            "`prompt_id`, a saved `prompt_version` and a `model`; each eval entry needs `template_id`, "
+            "`name` and a `config` whose `mapping` binds the template's required inputs (here the "
+            "template needs only `output`). Look up existing IDs with `client.datasets.list()`, "
+            "`client.prompts.list()`, and `client.evals.list()` (or follow the end-to-end "
+            "[Experiments guide](/docs/sdk/experiments))."
+        ),
+        "python": (
+            "result = client.experiments.create(\n"
+            '    name="support-prompt-comparison",\n'
+            '    dataset_id="your-dataset-id",\n'
+            '    experiment_type="llm",\n'
+            "    prompt_config=[\n"
+            "        {\n"
+            '            "name": "baseline",\n'
+            '            "prompt_id": "your-prompt-id",\n'
+            '            "prompt_version": "your-prompt-version-id",\n'
+            '            "model": "gpt-4o-mini",\n'
+            "        }\n"
+            "    ],\n"
+            "    user_eval_metrics=[\n"
+            "        {\n"
+            '            "template_id": "your-eval-template-id",\n'
+            '            "name": "output_quality",\n'
+            '            "model": "turing_flash",\n'
+            '            "config": {"mapping": {"output": "output"}},\n'
+            "        }\n"
+            "    ],\n"
+            ")"
+        ),
+        "typescript": (
+            "const result = await client.experiments.create({\n"
+            '  name: "support-prompt-comparison",\n'
+            '  dataset_id: "your-dataset-id",\n'
+            '  experiment_type: "llm",\n'
+            "  prompt_config: [\n"
+            "    {\n"
+            '      name: "baseline",\n'
+            '      prompt_id: "your-prompt-id",\n'
+            '      prompt_version: "your-prompt-version-id",\n'
+            '      model: "gpt-4o-mini",\n'
+            "    },\n"
+            "  ],\n"
+            "  user_eval_metrics: [\n"
+            "    {\n"
+            '      template_id: "your-eval-template-id",\n'
+            '      name: "output_quality",\n'
+            '      model: "turing_flash",\n'
+            '      config: { mapping: { output: "output" } },\n'
+            "    },\n"
+            "  ],\n"
+            "});"
+        ),
+    },
+}
+
+
 def _example_value(p: Param, lang: str, definitions: dict) -> str:
     return _example_for(p.name, p.schema or {}, lang, definitions, depth=0)
 
@@ -394,11 +535,14 @@ def _method_section(op: Op, homes: dict[str, str], definitions: dict) -> str:
         out.append(
             "<Warning>\n  **Deprecated.** This method will be removed in a future release.\n</Warning>\n\n"
         )
+    curated = CURATED_EXAMPLES.get(op.id, {})
+    if curated.get("note"):
+        out.append(curated["note"] + "\n\n")
     out.append(
         "<CodeGroup>\n\n```python Python\n"
-        + python_example(op, definitions)
+        + curated.get("python", python_example(op, definitions))
         + "\n```\n\n```typescript TypeScript\n"
-        + typescript_example(op, definitions)
+        + curated.get("typescript", typescript_example(op, definitions))
         + "\n```\n\n</CodeGroup>\n\n"
     )
     out.append(
@@ -663,6 +807,12 @@ def navigation(areas: list[tuple[str, list[tuple[str, ...]]]]) -> str:
 
 def emit_pages(spec: dict, ops: list[Op]) -> dict[str, str]:
     """{file name: text} for every reference page plus the navigation fragment."""
+    sdk_ids = {op.id for op in ops if "sdk" in op.surfaces}
+    for op_id, curated in CURATED_EXAMPLES.items():
+        if op_id not in sdk_ids:
+            raise ValueError(f"CURATED_EXAMPLES names {op_id!r}, which is not an SDK operation")
+        if not {"python", "typescript"} <= curated.keys():
+            raise ValueError(f"CURATED_EXAMPLES[{op_id!r}] needs both a python and a typescript example")
     tree = namespace_tree(
         ops
     )  # parents without methods of their own are present, with an empty list

@@ -18,6 +18,7 @@ import { Evals } from "./evals";
 import { Experiments } from "./experiments";
 import { FileKnowledgeBases } from "./file_knowledge_bases";
 import { Gateway } from "./gateway";
+import { Integrations } from "./integrations";
 import { KnowledgeBases } from "./knowledge_bases";
 import { Models } from "./models";
 import { Optimizations } from "./optimizations";
@@ -53,6 +54,7 @@ export interface Resources {
   experiments: Experiments;
   fileKnowledgeBases: FileKnowledgeBases;
   gateway: Gateway;
+  integrations: Integrations;
   knowledgeBases: KnowledgeBases;
   models: Models;
   optimizations: Optimizations;
@@ -88,6 +90,7 @@ export const DEFAULT_RESOURCES: ResourceClasses = {
   experiments: Experiments,
   fileKnowledgeBases: FileKnowledgeBases,
   gateway: Gateway,
+  integrations: Integrations,
   knowledgeBases: KnowledgeBases,
   models: Models,
   optimizations: Optimizations,
@@ -130,6 +133,7 @@ export {
   Experiments,
   FileKnowledgeBases,
   Gateway,
+  Integrations,
   KnowledgeBases,
   Models,
   Optimizations,

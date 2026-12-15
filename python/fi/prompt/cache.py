@@ -19,6 +19,7 @@ if TYPE_CHECKING:  # pragma: no cover
 # ---------------------------------------------------------------------------
 
 DEFAULT_TTL_SEC = 60 * 5  # 5 minutes
+MAX_TTL_SEC = 60 * 60 * 24  # one day: the largest ttl_sec Prompt.get_template_by_name accepts
 DEFAULT_REFRESH_WORKERS = 2
 
 logger = logging.getLogger("fi.prompt.cache")
@@ -30,16 +31,24 @@ logger = logging.getLogger("fi.prompt.cache")
 
 
 class _CacheItem:
-    """A wrapper around the cached PromptTemplate with expiry metadata."""
+    """A wrapper around the cached PromptTemplate with expiry metadata.
 
-    __slots__ = ("value", "expiry")
+    ``generation`` orders the stores of one cache: an item stored later has a larger one."""
 
-    def __init__(self, value: "PromptTemplate", ttl_sec: int):
+    __slots__ = ("value", "expiry", "ttl_sec", "generation")
+
+    def __init__(self, value: "PromptTemplate", ttl_sec: int, generation: int = 0):
         self.value: "PromptTemplate" = value
         self.expiry: float = time.time() + ttl_sec
+        self.ttl_sec: float = max(ttl_sec, 0)
+        self.generation: int = generation
 
     def is_stale(self) -> bool:
         return time.time() >= self.expiry
+
+    def within_stale_window(self) -> bool:
+        """Whether the value has been expired for less than its own TTL (or has not expired)."""
+        return time.time() < self.expiry + self.ttl_sec
 
 
 # ---------------------------------------------------------------------------
@@ -113,13 +122,23 @@ class _TaskManager:
 
 
 class PromptCache:
-    """Thread-safe, stale-while-revalidate cache for `PromptTemplate` objects."""
+    """Thread-safe, stale-while-revalidate cache for `PromptTemplate` objects.
+
+    The cache stores the objects it is given and returns those same objects; it makes no copies. A caller that
+    hands a cached template out, or stores one it also hands out, copies it first (``Prompt.get_template_by_name``
+    returns deep copies of cached templates and stores a deep copy of each template it fetches), so that a change
+    to a template one caller holds does not reach the cache or another caller."""
 
     def __init__(self, ttl_sec: int = DEFAULT_TTL_SEC, max_workers: int = DEFAULT_REFRESH_WORKERS):
         self._ttl_sec = ttl_sec
         self._store: Dict[str, _CacheItem] = {}
         self._lock = threading.Lock()  # protects _store mutations
         self._refreshing_keys: set[str] = set()
+        # For each key with a refresh in flight, how many times it was discarded or invalidated since that refresh
+        # started; the refresh stores its result only when there were none. Entries are dropped when it ends.
+        self._discards: Dict[str, int] = {}
+        # The generation of the latest store; each store, by a caller or a refresh, takes the next one.
+        self._generation = 0
         self._tm = _TaskManager(max_workers)
 
     # ------------------------------- helpers ----------------------------
@@ -153,37 +172,90 @@ class PromptCache:
         if ttl_sec is None:
             ttl_sec = self._ttl_sec
         with self._lock:
-            self._store[key] = _CacheItem(template, ttl_sec)
+            self._put(key, template, ttl_sec)
+
+    def _put(self, key: str, template: "PromptTemplate", ttl_sec: int) -> None:
+        # Called with self._lock held.
+        self._generation += 1
+        self._store[key] = _CacheItem(template, ttl_sec, self._generation)
 
     def discard(self, key: str) -> None:
-        """Remove exactly ``key``, if cached."""
+        """Remove exactly ``key``, if cached. A refresh of ``key`` already in flight then stores nothing."""
         with self._lock:
             self._store.pop(key, None)
+            self._count_discard(key)
 
     def invalidate(self, key_prefix: str):
         with self._lock:
             to_delete = [k for k in self._store if k.startswith(key_prefix)]
             for k in to_delete:
                 del self._store[k]
+            for k in self._refreshing_keys:
+                if k.startswith(key_prefix):
+                    self._count_discard(k)
+
+    def _count_discard(self, key: str) -> None:
+        # Called with self._lock held.
+        if key in self._refreshing_keys:
+            self._discards[key] = self._discards.get(key, 0) + 1
 
     # -------------------------- refresh management ---------------------
 
-    def refresh_async(self, key: str, fetch_fn: Callable[[], "PromptTemplate"]):
-        """Schedule a refresh if one is not already in-flight."""
+    def get_stale_in_window(self, key: str) -> Tuple[Optional["PromptTemplate"], bool]:
+        """Return the cached value even if stale (``None`` when ``key`` is not cached), and whether it has been
+        expired for less than its own TTL, so that it may still be served while it is fetched again."""
+        with self._lock:
+            item = self._store.get(key)
+            if item is None:
+                return None, False
+            return item.value, item.within_stale_window()
+
+    def refresh_async(
+        self,
+        key: str,
+        fetch_fn: Callable[[], Optional["PromptTemplate"]],
+        *,
+        ttl_sec: Optional[int] = None,
+    ) -> bool:
+        """Schedule a refresh if one is not already in-flight.
+
+        A worker calls ``fetch_fn`` and stores what it returns under ``key`` for ``ttl_sec`` seconds (the cache's
+        TTL when ``None``). When ``fetch_fn`` returns ``None`` nothing is stored; when it raises, the worker logs
+        the error and the cache keeps whatever ``fetch_fn`` left under ``key``. When ``key`` is discarded or
+        invalidated after the refresh was scheduled (for example because another call learnt that the template is
+        gone), what ``fetch_fn`` returns is not stored either. Nor is it when another value was stored under ``key``
+        after the refresh was scheduled: the refresh then leaves that value in place.
+
+        Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
+        no workers, or this process was forked from the one that started them); else ``True``.
+        """
+        if not any(worker.is_alive() for worker in self._tm._workers):
+            return False
         with self._lock:
             if key in self._refreshing_keys:
-                return
+                return True
             self._refreshing_keys.add(key)
+            self._discards.pop(key, None)
+            # Taken with the key marked as refreshing, so any store after this point has a larger generation.
+            started = self._generation
 
         def _task():
             try:
                 tpl = fetch_fn()
-                self.set(key, tpl)
+                item_ttl = self._ttl_sec if ttl_sec is None else ttl_sec
+                # Checked and stored under one lock, so a discard or a store cannot land between the two.
+                with self._lock:
+                    current = self._store.get(key)
+                    stored_since = current is not None and current.generation > started
+                    if tpl is not None and not self._discards.get(key) and not stored_since:
+                        self._put(key, tpl, item_ttl)
             finally:
                 with self._lock:
                     self._refreshing_keys.discard(key)
+                    self._discards.pop(key, None)
 
         self._tm.submit(_task)
+        return True
 
 
 # Global singleton --------------------------------------------------------
