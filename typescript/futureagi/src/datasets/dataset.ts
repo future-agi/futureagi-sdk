@@ -721,6 +721,9 @@ export class Dataset extends APIKeyAuth {
         promptColumnName: string;
         optimizeType?: string;
         modelConfig?: Record<string, any>;
+        messages?: Array<Record<string, any>>;
+        userEvalTemplateIds?: string[];
+        userEvalTemplateMapping?: Record<string, string>;
     }): Promise<Dataset> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset must be configured with an ID to add optimization.");
@@ -731,6 +734,9 @@ export class Dataset extends APIKeyAuth {
             promptColumnName,
             optimizeType = "PROMPT_TEMPLATE",
             modelConfig,
+            messages,
+            userEvalTemplateIds,
+            userEvalTemplateMapping,
         } = options;
 
         if (!optimizationName) {
@@ -740,17 +746,87 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Prompt column name cannot be empty.");
         }
 
+        const validOptimizeTypes = ["PROMPT_TEMPLATE", "MODEL_PARAMETERS", "HYBRID"];
+        if (!validOptimizeTypes.includes(optimizeType)) {
+            throw new DatasetValidationError(
+                `Invalid optimize_type: '${optimizeType}'. Must be one of: ${validOptimizeTypes.join(", ")}`
+            );
+        }
+
+        const columnId = await this.getColumnId(promptColumnName);
+        if (!columnId) {
+            throw new DatasetError(
+                `Prompt Column '${promptColumnName}' not found in dataset '${this._datasetConfig.name}'`
+            );
+        }
+
+        let evalTemplateIds: string[] = Array.isArray(userEvalTemplateIds)
+            ? userEvalTemplateIds.filter((id): id is string => Boolean(id)).map(String)
+            : [];
+
+        if (evalTemplateIds.length === 0) {
+            const metricsUrl = `${this._baseUrl}/model-hub/metrics/by-column/`;
+            try {
+                const metricsResponse = await this.request<any>(
+                    {
+                        method: HttpMethod.GET,
+                        url: metricsUrl,
+                        params: { column_id: columnId },
+                        timeout: DEFAULT_API_TIMEOUT,
+                    },
+                    DatasetResponseHandler
+                );
+                const result = Array.isArray(metricsResponse?.result) ? metricsResponse.result : [];
+                evalTemplateIds = result
+                    .filter((metric: any) => metric && typeof metric === "object" && metric.id)
+                    .map((metric: any) => String(metric.id));
+            } catch {
+                evalTemplateIds = [];
+            }
+        }
+
+        if (evalTemplateIds.length === 0) {
+            try {
+                const evalStats = await this.getEvalStats();
+                const list = Array.isArray(evalStats)
+                    ? evalStats
+                    : Array.isArray(evalStats?.result)
+                      ? evalStats.result
+                      : [];
+                evalTemplateIds = list
+                    .filter((metric: any) => metric && typeof metric === "object" && metric.id)
+                    .map((metric: any) => String(metric.id));
+            } catch {
+                evalTemplateIds = [];
+            }
+        }
+
+        if (evalTemplateIds.length === 0) {
+            throw new DatasetError(
+                `No evaluation templates found for optimization in dataset '${this._datasetConfig.name}'. ` +
+                    `Please ensure you have added evaluations to the dataset before setting up optimization. ` +
+                    `The column '${promptColumnName}' needs to be referenced by at least one evaluation.`
+            );
+        }
+
+        const mapping: Record<string, string> =
+            userEvalTemplateMapping ??
+            Object.fromEntries(evalTemplateIds.map((evalId) => [String(evalId), String(evalId)]));
+
         const url = `${this._baseUrl}/${Routes.dataset_optimization_create}`;
         await this.request(
             {
                 method: HttpMethod.POST,
                 url,
                 json: {
-                    dataset_id: this._datasetConfig.id,
-                    optimization_name: optimizationName,
-                    prompt_column_name: promptColumnName,
+                    name: optimizationName,
+                    column_id: columnId,
                     optimize_type: optimizeType,
-                    model_config: modelConfig,
+                    user_eval_template_ids: evalTemplateIds,
+                    dataset_id: String(this._datasetConfig.id),
+                    model_config: modelConfig || {},
+                    messages: messages || [],
+                    user_eval_template_mapping: mapping,
                 },
                 timeout: DEFAULT_API_TIMEOUT,
             },
