@@ -821,15 +821,9 @@ export class HttpClient {
             };
         }
 
-        const method = config.method.toUpperCase();
-        const nonIdempotent = method === HttpMethod.POST || method === HttpMethod.PATCH;
         const explicitRetryOptIn = config.retry_attempts !== undefined && config.retry_attempts > 1;
-        // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's
-        // (1 by default for POST/PATCH so non-idempotent requests are not silently retried unless opted in).
-        const retryAttempts = attemptsOf(
-            config.retry_attempts,
-            nonIdempotent ? 1 : this._defaultRetryAttempts
-        );
+        // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's.
+        const retryAttempts = attemptsOf(config.retry_attempts, this._defaultRetryAttempts);
         const retryDelay = config.retry_delay || this._defaultRetryDelay;
         // A request whose method is not GET, HEAD, OPTIONS, PUT or DELETE (POST, PATCH) may start work that the server
         // finishes, and bills, after the client gave up on it: it is sent again only when it provably never reached a
