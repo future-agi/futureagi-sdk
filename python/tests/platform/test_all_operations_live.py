@@ -1383,7 +1383,14 @@ def test_epochs_live(client):
 
     # A finished run with 12 failing cases (AGENT_FIX_MIN_FAILING_CASES) and one passing.
     seed = _epoch_seed("launch")
-    options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    try:
+        options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    except fi.PaymentRequiredError as exc:
+        # Unlicensed OSS installs lock fix_my_agent behind 402 LICENSE_MISSING; verify the
+        # refusal contract across every Epoch and evidence-import operation instead.
+        _assert_epoch_license_missing(exc)
+        _epoch_refusals(client)
+        return
     assert options.source_run.id == seed["sourceRunId"] and options.environment.id == seed["environmentId"]
     assert options.blocked is None, options.blocked
     # An API key is not shown the held-back third of the failing cases (run_held_back), so the
