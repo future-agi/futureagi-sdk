@@ -1561,11 +1561,10 @@ class Datasets(DatasetsResource):
             )
         if scope not in _VALID_RERUN_SCOPES:
             raise ValueError(f"scope must be one of {sorted(_VALID_RERUN_SCOPES)}")
-        body: Dict[str, Any] = {
-            "operation_type": resolved_op,
-            "scope": scope,
-            **extra,
-        }
+        body: Dict[str, Any] = {"operation_type": resolved_op, **extra}
+        if scope != "all":
+            # "all" is the server default; servers without `scope` refuse the field.
+            body["scope"] = scope
         if config is not None:
             body["config"] = dict(config)
         started = _unwrap_result(
@@ -2665,11 +2664,10 @@ class AsyncDatasets(AsyncDatasetsResource):
             )
         if scope not in _VALID_RERUN_SCOPES:
             raise ValueError(f"scope must be one of {sorted(_VALID_RERUN_SCOPES)}")
-        body: Dict[str, Any] = {
-            "operation_type": resolved_op,
-            "scope": scope,
-            **extra,
-        }
+        body: Dict[str, Any] = {"operation_type": resolved_op, **extra}
+        if scope != "all":
+            # "all" is the server default; servers without `scope` refuse the field.
+            body["scope"] = scope
         if config is not None:
             body["config"] = dict(config)
         started = _unwrap_result(

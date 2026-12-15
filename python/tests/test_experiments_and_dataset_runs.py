@@ -328,7 +328,9 @@ def test_dataset_all_native_run_options():
         ds.rerun_column("col-9", dataset_id="ds-1", row_ids=["r-1"])
     rerun_res = ds.rerun_column("col-9", dataset_id="ds-1")
     assert rerun_res["path"] == "/model-hub/columns/col-9/rerun-operation/"
-    assert rerun_res["body"] == {"operation_type": "api_call", "scope": "all"}
+    assert rerun_res["body"] == {"operation_type": "api_call"}
+    failed_res = ds.rerun_column("col-9", operation_type="api_call", scope="failed")
+    assert failed_res["body"] == {"operation_type": "api_call", "scope": "failed"}
 
     opt_res = ds.run_optimization("ds-1", prompt_template_id="pt-1", eval_ids=["ev-1"])
     assert opt_res["path"] == "/model-hub/optimisation/create/"

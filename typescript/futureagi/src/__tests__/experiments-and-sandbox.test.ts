@@ -196,7 +196,9 @@ describe("ExperimentRun and dataset native run options", () => {
     await expect(datasets.rerunColumn("col-7", { datasetId: "ds-1", rowIds: ["r-1"] })).rejects.toThrow(/rowIds/);
     const rerunRes = await datasets.rerunColumn("col-7", { datasetId: "ds-1" });
     expect(rerunRes.path).toBe("/model-hub/columns/col-7/rerun-operation/");
-    expect(rerunRes.body).toEqual({ operation_type: "api_call", scope: "all" });
+    expect(rerunRes.body).toEqual({ operation_type: "api_call" });
+    const failedRes = await datasets.rerunColumn("col-7", { operationType: "api_call", scope: "failed" });
+    expect(failedRes.body).toEqual({ operation_type: "api_call", scope: "failed" });
 
     expect((await datasets.runOptimization("ds-1", { promptTemplateId: "pt-1", evalIds: ["ev-1"] })).path).toBe("/model-hub/optimisation/create/");
     const doptRes = await datasets.runOptimization("ds-1", { columnId: outUuid, optimizerAlgorithm: "gepa", evalIds: ["ev-1"], name: "opt-gepa" });

@@ -1002,9 +1002,10 @@ export class Datasets extends DatasetsResource {
     }
     const body: Record<string, unknown> = {
       operation_type: resolvedOp,
-      scope,
       ...(params.extra ?? {}),
     };
+    // "all" is the server default; servers without `scope` refuse the field.
+    if (scope !== "all") body.scope = scope;
     if (params.config !== undefined) body.config = { ...params.config };
     const started = unwrapResult(
       await this._t.raw(
