@@ -737,8 +737,8 @@ def test_observability(client, project, code_template):
     sessions = client.sessions.list(project_id=project_id)
     assert traces.metadata is not None and spans_page.metadata is not None and sessions.metadata is not None
     trace_id = str(uuid.UUID(spans[0]["trace_id"]))
-    allow(lambda: client.traces.get(trace_id, project_id=project_id), 400)
-    allow(lambda: client.spans.get(span_ids[0], project_id=project_id), 400)
+    allow(lambda: client.traces.get(trace_id, project_id=project_id), 400, 404)
+    allow(lambda: client.spans.get(span_ids[0], project_id=project_id), 400, 404)
     allow(lambda: client.sessions.get(str(uuid.uuid4())), 400, 404)
     assert client.traces.error_analysis(trace_id).analysis_exists is False
 
@@ -842,9 +842,16 @@ def test_experiments_and_optimizations(client, dataset, code_template, prompt):
         prompt_config=[{"name": "p1", "prompt_id": prompt.id, "prompt_version": version, "model": "gpt-4o-mini", "messages": [{"role": "user", "content": "{{question}}"}]}],
         user_eval_metrics=[{"template_id": code_template.id, "name": "code_check", "config": {"mapping": {"input": "question"}}}],
     )
-    assert "experiment_id=" in message
+    if isinstance(message, dict):
+        created_id = message.get("experiment_id") or message.get("id")
+        assert created_id, message
+    else:
+        assert "experiment_id=" in message
+        created_id = None
     experiments = client.experiments.list(dataset_id=ds.dataset_id).to_list()
     assert len(experiments) == 1
+    if created_id is not None:
+        assert experiments[0].id == created_id
     assert client.experiments.get(experiments[0].id).dataset_id == ds.dataset_id
 
     run = client.optimizations.create(name=_name("opt"), column_id=question.id, optimizer_algorithm="random_search")
@@ -879,6 +886,25 @@ def test_agents_and_simulation(client, request):
     allow(lambda: client.agents.scans.get(unknown), *refused)
     allow(lambda: client.agents.scans.create(kind="archive", archive_artifact_id=unknown), *refused)
     allow(lambda: client.agents.connect(kind="archive", name=_name("connect"), archive_artifact_id=unknown), *refused)
+    # Connect lookups and a version's code and compatibility reads. A settings-made agent has no
+    # stored code, so the code reads end in a typed refusal; they write nothing.
+    for call in (
+        lambda: client.agents.connect_availability(),
+        lambda: client.agents.find_connected(connector="vapi", assistant_id="sdk-live"),
+        lambda: client.agents.versions.compatibility(agent_id, version_id, environment_id=unknown),
+        lambda: client.agents.versions.code.tree(agent_id, version_id),
+        lambda: client.agents.versions.code.file(agent_id, version_id, path="main.py"),
+        lambda: client.agents.versions.code.changes(agent_id, version_id),
+        lambda: client.agents.versions.code.compare(agent_id, version_id),
+        lambda: client.agents.versions.code.patches(agent_id, version_id, path=["main.py"]),
+        # Archiving an unknown agent and reading sources through an unknown connection are
+        # refused; listing the workspace's connections only reads.
+        lambda: client.agents.archive(unknown),
+        lambda: client.integrations.connections.list(platform="github"),
+        lambda: client.integrations.connections.repositories.list(unknown),
+        lambda: client.integrations.connections.repositories.branches(unknown, unknown),
+    ):
+        allow(call, *refused)
 
     ds = client.datasets.create(new_dataset_name=_name("scenario-src"))
     request.addfinalizer(lambda: allow(lambda: client.datasets.delete(dataset_ids=[ds.dataset_id]), 400, 404))
@@ -961,6 +987,7 @@ def test_simulation_environments_and_jobs(client):
     for call in (
         lambda: environments.get(env),
         lambda: environments.rename(env, name="renamed"),
+        lambda: environments.secrets.compare(env, values={}),
         lambda: environments.run_plan(env),
         lambda: environments.run(env, scenario_ids=["1"]),
         lambda: environments.versions.list(env),
@@ -985,6 +1012,9 @@ def test_simulation_environments_and_jobs(client):
             call()
 
     jobs = client.simulation.jobs
+    # Bytes that are not an archive are refused before storage or job creation.
+    refused_with(lambda: jobs.upload_bundle(file=("invalid.tgz", b"not-an-archive")),
+                 422, error="bundle_archive_invalid")
     for call in (
         lambda: jobs.get(env),
         lambda: jobs.send_message(env, content="Docker", client_request_id="sdk-live"),
@@ -1041,6 +1071,23 @@ def test_simulation_environments_and_jobs(client):
         lambda: environments.versions.unlock(env, locked_version_id=other),
         lambda: environments.scenarios.starting_records(env, "refund-flow"),
         lambda: environments.scenarios.rework_starting_record(env, "refund-flow", path=["customer"], table="customers", key="c-1"),
+        lambda: environments.scenario_tags.list(env),
+        lambda: environments.scenario_tags.change(env, scenario_keys=["refund-flow"], add=["smoke"]),
+        lambda: environments.scenario_tags.set(env, "refund-flow", tags=["smoke"]),
+        lambda: environments.design_review.get(env),
+        lambda: environments.design_review.edit(env, op="remove", kind="tool", item_id="t-1"),
+        lambda: environments.design_review.undo_edit(env, other),
+        lambda: environments.design_review.impact(env, kind="tool", item_id="t-1"),
+        lambda: environments.design_review.approve(env, revision="0" * 64),
+        lambda: environments.design_review.retry_sources(env),
+        lambda: environments.design_review.remove_source(env, key="file-1"),
+        lambda: environments.design_review.discard(env),
+        lambda: environments.scratch_design.get(env),
+        lambda: environments.scratch_design.edit(env, op="remove", section="tools", index=0),
+        lambda: environments.scratch_design.undo_edit(env, other),
+        lambda: environments.scratch_design.impact(env, section="tools", index=0),
+        lambda: environments.scratch_design.approve(env, revision="0" * 64),
+        lambda: environments.retry_build(env),
         lambda: jobs.scenarios.coverage(env),
         lambda: client.simulation.executions.run_analytics(other),
         lambda: client.simulation.executions.reliability(other),
@@ -1050,10 +1097,32 @@ def test_simulation_environments_and_jobs(client):
     allow(lambda: client.simulation.executions.call_traces(other, call_execution_id=env), 404, 503)
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
-    # Only a GOOGLE_APPLICATION_CREDENTIALS service-account JSON is accepted today.
+    # Any credential file is accepted under an agent's own name; SIMULATOR_ names stay reserved
+    # for platform-managed credentials (product TH-11282).
     with pytest.raises(fi.APIError) as refused:
-        jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="NOT_A_SUPPORTED_NAME")
+        jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="SIMULATOR_RESERVED")
     assert refused.value.status_code in (400, 422)
+
+
+def _assert_epoch_license_missing(error: fi.APIError) -> None:
+    assert error.status_code == 402, (error.status_code, error.body)
+    assert isinstance(error.body, dict), error.body
+    assert error.body.get("code") == "LICENSE_MISSING", error.body
+    assert error.body.get("type") == "entitlement_error", error.body
+
+
+def _refused_epoch(fn, http_status: int, **body) -> fi.APIError:
+    """Assert the Epoch view's refusal, or 402 LICENSE_MISSING when fix_my_agent is oss_locked on unlicensed OSS."""
+    with pytest.raises(fi.APIError) as caught:
+        fn()
+    error = caught.value
+    if error.status_code == 402 and isinstance(error.body, dict) and error.body.get("code") == "LICENSE_MISSING":
+        _assert_epoch_license_missing(error)
+        return error
+    assert error.status_code == http_status, (error.status_code, error.body)
+    assert isinstance(error.body, dict), error.body
+    assert {key: error.body.get(key) for key in body} == body, error.body
+    return error
 
 
 def test_evidence_imports_and_epochs(client):
@@ -1075,11 +1144,8 @@ def test_evidence_imports_and_epochs(client):
       simulate/services/hosted_harness.py:115-121; list 154, launch_options 183, launch 202,
       get 226, retry 239, stop 254, make_default 283, open_pull_request 306, patch 332). These
       views first check the fix_my_agent entitlement (AgentFixRunViewSet.initial, 112-116; a
-      denial is a 402 entitlement_error from accounts/authentication.py custom_exception_handler),
-      so this body also shows the entitlement allowed. It is on a self-hosted stack:
-      fix_my_agent requires a licence but is not oss_locked (tfc/capabilities/registry.py:195-201),
-      and self-hosted allows every such feature (tfc/capabilities/service.py:156-161), unlike
-      instant_eval and insights, which are oss_locked;
+      denial is a 402 entitlement_error with code LICENSE_MISSING on unlicensed OSS installs
+      once fix_my_agent is oss_locked);
     The operations that succeed on seeded state (launch_options, launch, get, stop, retry, the
     candidate's patch and make_default, a coding agent's brief and attempt verdict, and the
     evidence draft and add) are called in test_epochs_live instead, which asserts these same
@@ -1088,7 +1154,7 @@ def test_evidence_imports_and_epochs(client):
     Request bodies are valid, so the serializer passes and the view itself refuses."""
     run, candidate = (str(uuid.uuid4()) for _ in range(2))
     epochs = client.simulation.epochs
-    refused_with(lambda: epochs.candidates.open_pull_request(run, candidate), 404, error="not_found", message="Not found")
+    _refused_epoch(lambda: epochs.candidates.open_pull_request(run, candidate), 404, error="not_found", message="Not found")
     # Shipping a candidate its checks refused is a person's decision, made in Future AGI: an
     # override_reason sent with an API key is refused before the candidate is looked up
     # (AgentFixRunViewSet._override_reason, simulate/views/agent_fix.py:403-414 at 2aa9ca3).
@@ -1096,7 +1162,7 @@ def test_evidence_imports_and_epochs(client):
         lambda: epochs.candidates.make_default(run, candidate, override_reason="sdk live test"),
         lambda: epochs.candidates.open_pull_request(run, candidate, override_reason="sdk live test"),
     ):
-        refused_with(call, 403, error="fix_override_needs_person")
+        _refused_epoch(call, 403, error="fix_override_needs_person")
     # A coding agent's attempt as its changes (submit_changes, POST coding-agent-attempts/changes/,
     # new in product 9e6e5a02), refusal-only in every mode (epoch-live-coverage.yaml, bucket b).
     # Its multipart sibling submit_attempt (simulate/views/agent_fix.py:282-319, read at product dev
@@ -1104,7 +1170,7 @@ def test_evidence_imports_and_epochs(client):
     # one with _not_found; if submit_changes is gated like its siblings, with the outside attempts
     # off AgentFixRunViewSet.initial (145-153) raises the same 404 not_found before that. One
     # changed text file is sent, so no empty-change check can answer before the lookup.
-    refused_with(
+    _refused_epoch(
         lambda: epochs.submit_attempt(source_run_id=run, summary="sdk live test",
                                       files=[{"path": "agent.py", "content": "PROMPT = 'refund first'\n"}]),
         404, error="not_found", message="Not found")
@@ -1116,17 +1182,21 @@ def test_issue_epochs(client):
     list_issue_epochs, start_issue_epoch, get_issue_epoch, run_issue_epoch and stop_issue_epoch
     call). A fresh standalone stack has no Error Feed issue: the product groups traces into one
     only in its error analysis worker, which no public call reaches. So the list is the one call
-    that succeeds, empty, for an issue ID no project holds; every other call names ids that do not
-    exist and asserts the view's own refusal, agent_fix._not_found's 404 {"error": "not_found",
-    "message": "Not found"} (simulate/views/agent_fix.py). The view checks the fix_my_agent
-    entitlement first (AgentFixIssueJobViewSet.initial), so this body also shows it allowed, as
-    for the Epoch views above. Request bodies and queries are valid, so the serializer passes and
-    the view itself refuses."""
+    that succeeds, empty, for an issue ID no project holds (or returns 402 LICENSE_MISSING on
+    unlicensed OSS installs once fix_my_agent is oss_locked); every other call names ids that do
+    not exist and asserts either 402 LICENSE_MISSING or agent_fix._not_found's 404
+    {"error": "not_found", "message": "Not found"} (simulate/views/agent_fix.py)."""
     issue_epochs = client.simulation.issue_epochs
     project, environment, job, case = (str(uuid.uuid4()) for _ in range(4))
     cluster = _name("issue")
-    assert issue_epochs.list(cluster_ids=cluster).results == []
-    assert issue_epochs.list(cluster_ids=cluster, project_id=project).results == []
+    for list_call in (
+        lambda: issue_epochs.list(cluster_ids=cluster),
+        lambda: issue_epochs.list(cluster_ids=cluster, project_id=project),
+    ):
+        try:
+            assert list_call().results == []
+        except fi.PaymentRequiredError as exc:
+            _assert_epoch_license_missing(exc)
     for call in (
         lambda: issue_epochs.plan(cluster_id=cluster, project_id=project),
         lambda: issue_epochs.start(cluster_id=cluster, project_id=project, environment_id=environment, member_ids=["trace-1"]),
@@ -1134,7 +1204,47 @@ def test_issue_epochs(client):
         lambda: issue_epochs.run(job, case_ids=[case], surfaces=["prompt"], budget_credits=1),
         lambda: issue_epochs.stop(job),
     ):
-        refused_with(call, 404, error="not_found", message="Not found")
+        _refused_epoch(call, 404, error="not_found", message="Not found")
+
+
+def _paired_has_rl_evaluations() -> bool:
+    contract_path = os.environ.get("FI_PAIRED_PRODUCT_CONTRACT", "")
+    if not contract_path:
+        return True
+    try:
+        paths = json.loads(Path(contract_path).read_text()).get("paths", {})
+    except (OSError, json.JSONDecodeError):
+        return True
+    return "/simulate/api/rl/v1/evaluations/" in paths
+
+
+def test_rl_v1_operations(client):
+    """RL v1 runs and evaluations endpoints.
+
+    Runs return 404 (environment_not_found / run_not_found) on a standalone stack without a
+    seeded RL environment. Evaluations require coded 404s by default (including when
+    FI_PAIRED_PRODUCT_CONTRACT is unset); an unrouted 404 (code None) is allowed only when
+    FI_PAIRED_PRODUCT_CONTRACT explicitly points to a contract that omits
+    /simulate/api/rl/v1/evaluations/.
+    """
+    rl = client.simulation.rl
+    run_id, eval_id = str(uuid.uuid4()), str(uuid.uuid4())
+    run_policy = {"base_url": "https://trainer.invalid/v1", "api_key": "tok-live-test"}
+    eval_policy = {**run_policy, "model": "live-test"}
+    # runs are on every backend this suite pairs with: the exact coded 404s
+    refused_with(lambda: rl.runs.create(env_name=_name("rl-env"), policy=run_policy, trials=1), 404, error="environment_not_found")
+    refused_with(lambda: rl.runs.episodes(run_id), 404, error="run_not_found")
+    require_coded = _paired_has_rl_evaluations()
+    for call, code in (
+        (lambda: rl.evaluations.create(checkpoint_id="ckpt-live", mode="policy_only", policy=eval_policy, env_name=_name("rl-env"), trials=1), "environment_not_found"),
+        (lambda: rl.evaluations.get(eval_id), "evaluation_not_found"),
+    ):
+        if require_coded:
+            refused_with(call, 404, error=code)
+        else:
+            with pytest.raises(fi.NotFoundError) as caught:
+                call()
+            assert caught.value.code in (None, code), (caught.value.code, caught.value.body)
 
 
 # The product checks the job's callback host against private hosts before it writes a job
@@ -1205,10 +1315,14 @@ def test_evidence_imports_live(client):
         assert imports.list(env) == []
         refused_with(lambda: imports.get(env, created.id), 404, message="Evidence import not found")
 
-        # A real environment with no Epoch: an empty first page, not the unknown-environment 404.
-        page = client.simulation.epochs.list(environment_id=env, limit=1).first_page()
-        assert page.items == [] and page.number == 1
-        assert (page.raw["count"], page.raw["results"]) == (0, [])
+        # A real environment with no Epoch: an empty first page, or 402 LICENSE_MISSING on unlicensed OSS.
+        try:
+            page = client.simulation.epochs.list(environment_id=env, limit=1).first_page()
+        except fi.PaymentRequiredError as exc:
+            _assert_epoch_license_missing(exc)
+        else:
+            assert page.items == [] and page.number == 1
+            assert (page.raw["count"], page.raw["results"]) == (0, [])
     finally:
         jobs.cancel(env, reason="user_canceled")  # the queued job's gateway workflow; no worker ever picked it up
 
@@ -1237,7 +1351,7 @@ def _epoch_refusals(client):
         lambda: epochs.candidates.patch(run, candidate),
         lambda: epochs.candidates.make_default(run, candidate),
     ):
-        refused_with(call, 404, error="not_found", message="Not found")
+        _refused_epoch(call, 404, error="not_found", message="Not found")
     # insights.start is refused or accepted on a real run in test_simulation (no seed needed).
 
 
@@ -1271,7 +1385,14 @@ def test_epochs_live(client):
 
     # A finished run with 12 failing cases (AGENT_FIX_MIN_FAILING_CASES) and one passing.
     seed = _epoch_seed("launch")
-    options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    try:
+        options = epochs.launch_options(source_run_id=seed["sourceRunId"])
+    except fi.PaymentRequiredError as exc:
+        # Unlicensed OSS installs lock fix_my_agent behind 402 LICENSE_MISSING; verify the
+        # refusal contract across every Epoch and evidence-import operation instead.
+        _assert_epoch_license_missing(exc)
+        _epoch_refusals(client)
+        return
     assert options.source_run.id == seed["sourceRunId"] and options.environment.id == seed["environmentId"]
     assert options.blocked is None, options.blocked
     # An API key is not shown the held-back third of the failing cases (run_held_back), so the

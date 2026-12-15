@@ -27,23 +27,55 @@ Create and start an experiment. The new experiment's id is returned inside the `
 
 **MCP tool**: `create_experiment`
 
+Both `prompt_config` and `user_eval_metrics` must be non-empty. Each prompt entry needs `prompt_id`, a saved `prompt_version` and a `model`; each eval entry needs `template_id`, `name` and a `config` whose `mapping` binds the template's required inputs (here the template needs only `output`). Look up existing IDs with `client.datasets.list()`, `client.prompts.list()`, and `client.evals.list()` (or follow the end-to-end [Experiments guide](/docs/sdk/experiments)).
+
 <CodeGroup>
 
 ```python Python
 result = client.experiments.create(
-    name="your-name",
+    name="support-prompt-comparison",
     dataset_id="your-dataset-id",
-    prompt_config=[],
-    user_eval_metrics=[],
+    experiment_type="llm",
+    prompt_config=[
+        {
+            "name": "baseline",
+            "prompt_id": "your-prompt-id",
+            "prompt_version": "your-prompt-version-id",
+            "model": "gpt-4o-mini",
+        }
+    ],
+    user_eval_metrics=[
+        {
+            "template_id": "your-eval-template-id",
+            "name": "output_quality",
+            "model": "turing_flash",
+            "config": {"mapping": {"output": "output"}},
+        }
+    ],
 )
 ```
 
 ```typescript TypeScript
 const result = await client.experiments.create({
-  name: "your-name",
+  name: "support-prompt-comparison",
   dataset_id: "your-dataset-id",
-  prompt_config: [],
-  user_eval_metrics: [],
+  experiment_type: "llm",
+  prompt_config: [
+    {
+      name: "baseline",
+      prompt_id: "your-prompt-id",
+      prompt_version: "your-prompt-version-id",
+      model: "gpt-4o-mini",
+    },
+  ],
+  user_eval_metrics: [
+    {
+      template_id: "your-eval-template-id",
+      name: "output_quality",
+      model: "turing_flash",
+      config: { mapping: { output: "output" } },
+    },
+  ],
 });
 ```
 

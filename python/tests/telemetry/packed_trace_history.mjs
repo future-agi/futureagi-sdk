@@ -68,18 +68,26 @@ for (const scoped of [false, true]) for (const env of [false, true]) {
       assert.deepEqual(events('skill.load').map(s => s.attributes['error.type']), ['integrity']);
       source.corrupt = false; set(first);
       assert.equal(await snapshot.readFile('reference/help.md'), 'help');
+      const read_ordinals = () => events('skill.load').slice(1).map(s => [...s.attributes['fi.skill.files_read.ordinal']]);
+      assert.deepEqual(read_ordinals(), [[1]]);
+      // After each switch the modes share one file history: the reported file adds no load.
+      set(other); assert.equal(await snapshot.readFile('reference/help.md'), 'help'); assert.equal(events('skill.load').length, 2); set(first);
       // Hold the second real, verified read until the mode has changed.
       const {entered, resume} = source.pause = {entered:Promise.withResolvers(), resume:Promise.withResolvers()};
       const read = snapshot.readFile('SKILL.md'); await entered.promise; set(other); resume.resolve(); assert.equal(await read, 'root');
+      // The other file adds exactly one load with its own ordinal.
+      assert.deepEqual(read_ordinals(), [[1], [0]]);
+      set(first); await snapshot.readFile('SKILL.md'); await snapshot.readFile('reference/help.md');
+      assert.equal(events('skill.load').length, 3);
       set('on'); assert.deepEqual(observer('fi.skills.version_ids'), [version]); set(other);
       declareSkill(snapshot); set(first); declareSkill(snapshot); set('on');
       assert.deepEqual(observer('fi.skills.version_ids'), [version]);
-      assert.deepEqual(events('skill.load').map(s => s.attributes['fi.skill.load.evidence']), [undefined, 'delivered', 'declared']);
+      assert.deepEqual(events('skill.load').map(s => s.attributes['fi.skill.load.evidence']), [undefined, 'delivered', 'delivered', 'declared']);
       assert.equal(events('skill.load')[1].attributes['fi.skill.load.root_file'], false);
     });
     await request('independent', scoped, async () => { assert.equal(observer('fi.skills.count'), undefined); await snapshot.readFile('SKILL.md'); });
-    assert.equal(events('skill.load').length, 4);
-    assert.notEqual(events('skill.load')[1].spanContext().traceId, events('skill.load')[3].spanContext().traceId);
+    assert.equal(events('skill.load').length, 5);
+    assert.notEqual(events('skill.load')[1].spanContext().traceId, events('skill.load')[4].spanContext().traceId);
   });
   for (const middle of ['on','load_only']) test(`context A/B/A ${middle} scope=${scoped} env=${env}`, async () => {
     memory.reset(); mode(env, 'on'); const a = fixture('agent_context', 'alpha'), b = fixture('agent_context', 'beta');
@@ -93,7 +101,7 @@ for (const scoped of [false, true]) for (const env of [false, true]) {
           mode(env, 'on');
           assert.deepEqual(observer('fi.skills.version_ids'), middle === 'on' ? [skill.version] : undefined);
           await skill.snapshot.readFile('SKILL.md');
-          assert.equal(events('skill.load').length, 1);
+          assert.equal(events('skill.load').length, 2);
           assert.deepEqual(observer('fi.skills.version_ids'), [skill.version]);
         }
         mode(env, 'on');

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import math
 import os
 import random
 import time
 import uuid
 import warnings
 from dataclasses import dataclass, field, replace
+from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any, Dict, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
@@ -69,6 +71,24 @@ def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: i
     if status is None:  # transport error: the request may have reached the server
         return op.method in IDEMPOTENT_METHODS
     return status in RETRY_ANY_METHOD or (status in RETRY_IDEMPOTENT and op.method in IDEMPOTENT_METHODS)
+
+
+def _reports_completed_batch(response: httpx.Response) -> bool:
+    """Whether a 429 says part of a batch already ran: `completed_results` is a non-empty list.
+
+    Resending the same request would run those items again, so the caller gets the 429 with its body.
+    `failed_index` is optional; when it is an integer the caller resumes from it, and it is in the body.
+    """
+    if response.status_code != 429:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    completed = body.get("completed_results")
+    return isinstance(completed, list) and len(completed) > 0
 
 
 @dataclass(frozen=True)
@@ -224,17 +244,30 @@ def _merge_headers(*layers: Mapping[str, str] | None) -> dict[str, str]:
 
 def _origin(url: str) -> str:
     u = httpx.URL(url)
+    if not u.scheme or not u.host:
+        raise ValueError("URL has no scheme or host")
     return f"{u.scheme}://{u.host}:{u.port or (443 if u.scheme == 'https' else 80)}".lower()
+
+
+def _is_context_or_lease(config: Config, headers: Mapping[str, str]) -> bool:
+    return isinstance(config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers)
 
 
 def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tuple[str, str]:
     """(url, method) to follow a redirect with. Only a target on the client's own origin is
     followed: the credentials travel in custom headers (`X-Api-Key`, `X-Secret-Key`) that
     neither httpx nor browsers strip on a cross-origin redirect, so one is refused instead."""
-    target = str(response.request.url.join(response.headers["location"]))
-    if _origin(target) != _origin(base_url):
+    raw_location = response.headers.get("location") or ""
+    try:
+        target = str(response.request.url.join(raw_location))
+        target_origin = _origin(target)
+    except (httpx.InvalidURL, ValueError) as exc:
         raise APIConnectionError(
-            f"{response.status_code} redirect to {target} was not followed: it leaves {base_url} and the API keys would go with it"
+            f"{response.status_code} redirect to (unreadable) was not followed: it leaves {base_url} and the API keys would go with it"
+        ) from exc
+    if target_origin != _origin(base_url):
+        raise APIConnectionError(
+            f"{response.status_code} redirect to {target_origin} was not followed: it leaves {base_url} and the API keys would go with it"
         )
     if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
         method = "GET"  # the way browsers and httpx re-issue these
@@ -286,8 +319,11 @@ class Config:
     def headers(self, options: RequestOptions | None = None) -> dict[str, str]:
         self.validate_headers(self.default_headers)
         self.validate_headers(options.headers if options else None)
-        from fi import __version__
-        headers = {"User-Agent": f"futureagi-python/{__version__}"}
+        try:
+            sdk_version = version("futureagi")
+        except PackageNotFoundError:
+            sdk_version = "0.0.0"
+        headers = {"User-Agent": f"futureagi-python/{sdk_version}"}
         if isinstance(self.auth, ContextAuth):
             headers["Authorization"] = f"Context {self.auth.credential}"
         else:
@@ -330,13 +366,28 @@ def raw_operation(method: str, path: str, *, unwrap: str | None = "result", mult
     )
 
 
+_DOT_SEGMENTS = frozenset({".", "..", "%2e", "%2e%2e", ".%2e", "%2e."})
+
+
+def _path_segment(where: str, name: str, value: Any) -> str:
+    """One path parameter as it goes into the URL: quoted, and refused when it would not stay a segment of its own.
+    `where` names the call in the error (an operation id)."""
+    # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+    if not str(value if value is not None else "").strip():
+        raise ValueError(f"{where}: {name} is empty")
+    segment = quote(str(value), safe="")
+    # quote() leaves "." as it is, and URL normalisation removes a "." segment and resolves a ".." segment
+    # (also when written %2E) against the one before it, so the request could reach the parent route instead
+    # (a child's DELETE would go to its parent's DELETE).
+    if segment.lower() in _DOT_SEGMENTS:
+        raise ValueError(f'{where}: {name} cannot be "." or ".."')
+    return segment
+
+
 def _url(op: Operation, path: dict | None) -> str:
     url = op.path
     for name, value in (path or {}).items():
-        # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
-        if not str(value if value is not None else "").strip():
-            raise ValueError(f"{op.id}: {name} is empty")
-        url = url.replace("{" + name + "}", quote(str(value), safe=""))
+        url = url.replace("{" + name + "}", _path_segment(op.id, name, value))
     return url
 
 
@@ -434,13 +485,31 @@ def _check_send(config: Config, url: str, headers: Mapping[str, str], client: An
         _guard.refuse_proxied_client(client, url, ValueError)
 
 
-def _backoff(attempt: int, response: httpx.Response | None) -> float:
+_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _parse_retry_after(response: httpx.Response | None) -> float | None:
     retry_after = response.headers.get("retry-after") if response is not None else None
-    if retry_after:
-        try:
-            return min(float(retry_after), 30.0)
-        except ValueError:
-            pass
+    if not retry_after:
+        return None
+    try:
+        parsed = float(retry_after)
+    except ValueError:
+        return None
+    if math.isfinite(parsed) and parsed >= 0:
+        return parsed
+    return None
+
+
+def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
+    parsed = _parse_retry_after(response)
+    return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
+
+
+def _backoff(attempt: int, response: httpx.Response | None) -> float:
+    parsed = _parse_retry_after(response)
+    if parsed is not None:
+        return min(parsed, _MAX_RETRY_AFTER_SECONDS)
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
 
 
@@ -469,14 +538,20 @@ class SyncTransport:
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
+                    if _is_context_or_lease(self.config, headers):
+                        raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
+                    raise APIConnectionError(
+                        f"redirect to (unreadable) was not followed: it leaves {self.config.base_url} and the API keys would go with it"
+                    ) from exc
                 if _can_retry(op, None, attempt, retries):
                     time.sleep(_backoff(attempt, None))
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
+                raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
-                if isinstance(self.config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers):
-                    raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
@@ -485,7 +560,11 @@ class SyncTransport:
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
                 continue
-            if _can_retry(op, response.status_code, attempt, retries):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
@@ -535,14 +614,20 @@ class AsyncTransport:
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
+                    if _is_context_or_lease(self.config, headers):
+                        raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
+                    raise APIConnectionError(
+                        f"redirect to (unreadable) was not followed: it leaves {self.config.base_url} and the API keys would go with it"
+                    ) from exc
                 if _can_retry(op, None, attempt, retries):
                     await asyncio.sleep(_backoff(attempt, None))
                     attempt += 1
                     continue
                 raise APIConnectionError(str(exc)) from exc
+            if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
+                raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
             if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
-                if isinstance(self.config.auth, ContextAuth) or any(k.lower() == "x-context-resolution" for k in headers):
-                    raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
@@ -551,7 +636,11 @@ class AsyncTransport:
                 if method != op.method:
                     payload = {}
                 continue
-            if _can_retry(op, response.status_code, attempt, retries):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
