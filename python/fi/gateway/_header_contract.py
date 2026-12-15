@@ -130,17 +130,35 @@ def request_timeout_value(value: Any) -> str:
     return str(value)
 
 
-def guardrail_policy_headers(value: Any, param: str) -> Dict[str, str]:
-    """``X-Guardrail-Policy`` for one of the gateway's modes; anything else is not sent, with a warning.
+def reject_per_request_guardrails(owner: str, guardrails: Any) -> None:
+    """Fail closed when per-request guardrail policies/rules are passed to ``to_headers()``.
 
-    The gateway answers any other value with a 400, and policy ids cannot be chosen per request
-    (they are set on the key or organisation). A mode is honoured only when the key allows policy
-    overrides; otherwise the gateway answers 403."""
+    The AgentCC gateway does not accept guardrail policy IDs or inline rules via request
+    headers (they are configured on the key or organisation). Silently dropping them would
+    dispatch the request under default rules instead of the requested guardrails.
+    """
+    if guardrails is not None:
+        raise ValueError(
+            f"fi.gateway: {owner}.guardrails cannot be sent per request: the AgentCC gateway "
+            "configures guardrail policies on the key or organisation, not via request headers. "
+            "Use guardrail_policy with one of 'disabled', 'log-only', or 'strict' for a supported "
+            "mode override."
+        )
+
+
+def guardrail_policy_headers(value: Any, param: str) -> Dict[str, str]:
+    """``X-Guardrail-Policy`` for one of the gateway's modes; reject unsupported values.
+
+    The gateway accepts only ``log-only``, ``disabled``, or ``strict`` in ``X-Guardrail-Policy``
+    (honoured only when the key allows policy overrides; otherwise the gateway answers 403).
+    Policy IDs cannot be selected per request, so any other value raises ``ValueError`` before
+    provider dispatch instead of silently falling back to default rules.
+    """
     if isinstance(value, str) and value in GUARDRAIL_MODES:
         return {HEADER_GUARDRAIL_POLICY: value}
-    warn_once(
-        f"{param}:not-a-mode",
-        f"fi.gateway: {param} is not sent: the AgentCC gateway accepts only a guardrail mode per request "
-        "(X-Guardrail-Policy: log-only, disabled or strict); guardrail policies are set on the key or organisation.",
+    modes = ", ".join(sorted(GUARDRAIL_MODES))
+    raise ValueError(
+        f"fi.gateway: unsupported {param}={value!r}: the AgentCC gateway accepts only a guardrail "
+        f"mode per request ({modes}); per-request guardrail policy IDs are not supported and must "
+        "be configured on the key or organisation."
     )
-    return {}

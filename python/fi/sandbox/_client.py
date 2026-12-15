@@ -8,9 +8,22 @@ Target service & credentials:
 
 from __future__ import annotations
 
+import inspect
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    Awaitable,
+    Callable,
+    Dict,
+    Generator,
+    Generic,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    TypeVar,
+)
 from urllib.parse import quote
 
 from fi.platform import APIError, AsyncClient, Client, NotFoundError, RequestOptions
@@ -57,8 +70,9 @@ def _build_create_payload(
     name: Optional[str] = None,
     env: Optional[Mapping[str, str]] = None,
     metadata: Optional[Mapping[str, Any]] = None,
+    raw_body: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    body: Dict[str, Any] = {}
+    body: Dict[str, Any] = dict(raw_body) if raw_body is not None else {}
     if template is not None:
         body["template"] = template
     if image is not None:
@@ -101,6 +115,69 @@ class SandboxNotFoundError(SandboxError):
 
 class SandboxHibernatedError(SandboxError):
     """The sandbox is hibernated and must be resumed first."""
+
+
+class SandboxConnectionError(SandboxError):
+    """Transport or network failure communicating with the sandbox API."""
+
+
+class CommandIncompleteError(SandboxError):
+    """A sandbox command stream ended before reporting an exit status."""
+
+
+class CommandFailedError(SandboxError):
+    """A sandbox command exited with a non-zero exit code."""
+
+
+CommandResult = ExecResult
+
+
+class _SandboxCommands:
+    """Command execution helper attached to `Sandbox.commands`."""
+
+    def __init__(self, sandbox: "Sandbox") -> None:
+        self._sandbox = sandbox
+
+    def run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        return self._sandbox.exec(
+            command,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            options=options,
+        )
+
+
+class _AsyncSandboxCommands:
+    """Async command execution helper attached to `AsyncSandbox.commands`."""
+
+    def __init__(self, sandbox: "AsyncSandbox") -> None:
+        self._sandbox = sandbox
+
+    async def run(
+        self,
+        command: str,
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[Mapping[str, str]] = None,
+        timeout_seconds: Optional[float] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> ExecResult:
+        return await self._sandbox.exec(
+            command,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            options=options,
+        )
 
 
 def _scrub_secret_text(text: str, secrets: Sequence[str]) -> str:
@@ -227,10 +304,12 @@ class Sandboxes:
         name: Optional[str] = None,
         env: Optional[Mapping[str, str]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        body = _build_create_payload(
-            template=template,
+        effective_template = template if body is None else body.get("template")
+        payload = _build_create_payload(
+            template=effective_template,
             image=image,
             size=size,
             cpu=cpu,
@@ -239,7 +318,9 @@ class Sandboxes:
             name=name,
             env=env,
             metadata=metadata,
+            raw_body=body,
         )
+        body = payload
         res = self._raw("POST", "/workspace/sandboxes", body=body, options=options)
         return _unwrap_sandbox_record(res)
 
@@ -349,6 +430,41 @@ class Sandboxes:
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
 
+    def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
     def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw("GET", "/workspace/sandboxes/settings", options=options)
         return dict(res) if isinstance(res, Mapping) else {}
@@ -445,6 +561,10 @@ class Sandbox:
             if self._owns_sandboxes:
                 self._sandboxes.close()
 
+    @property
+    def commands(self) -> _SandboxCommands:
+        return _SandboxCommands(self)
+
     def exec(
         self,
         command: str,
@@ -539,6 +659,16 @@ class Sandbox:
             return self._sandboxes.resume(self.id, options=options)
 
 
+async def _aclose_client(client: Any) -> None:
+    """Close an async client: `fi.platform.AsyncClient` exposes `aclose()`; lighter transports expose `close()`."""
+    closer = getattr(client, "aclose", None) or getattr(client, "close", None)
+    if closer is None:
+        return
+    result = closer()
+    if inspect.isawaitable(result):
+        await result
+
+
 class AsyncSandboxes:
     """Low-level async resource client for `/workspace/sandboxes` endpoints."""
 
@@ -548,7 +678,7 @@ class AsyncSandboxes:
 
     async def close(self) -> None:
         if self._owns_client:
-            await self._client.close()
+            await _aclose_client(self._client)
 
     async def _raw(
         self,
@@ -594,10 +724,12 @@ class AsyncSandboxes:
         name: Optional[str] = None,
         env: Optional[Mapping[str, str]] = None,
         metadata: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        body = _build_create_payload(
-            template=template,
+        effective_template = template if body is None else body.get("template")
+        payload = _build_create_payload(
+            template=effective_template,
             image=image,
             size=size,
             cpu=cpu,
@@ -606,7 +738,9 @@ class AsyncSandboxes:
             name=name,
             env=env,
             metadata=metadata,
+            raw_body=body,
         )
+        body = payload
         res = await self._raw("POST", "/workspace/sandboxes", body=body, options=options)
         return _unwrap_sandbox_record(res)
 
@@ -716,6 +850,41 @@ class AsyncSandboxes:
         )
         return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
 
+    async def network_policy_get(
+        self, sandbox_id: str, *, options: Optional[RequestOptions] = None
+    ) -> Dict[str, Any]:
+        res = await self._raw(
+            "GET",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
+    async def network_policy_set(
+        self,
+        sandbox_id: str,
+        *,
+        mode: Optional[str] = None,
+        allow_domains: Optional[Sequence[str]] = None,
+        deny_domains: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+        **extra: Any,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(extra)
+        if mode is not None:
+            body["mode"] = mode
+        if allow_domains is not None:
+            body["allow_domains"] = list(allow_domains)
+        if deny_domains is not None:
+            body["deny_domains"] = list(deny_domains)
+        res = await self._raw(
+            "PUT",
+            f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
+            body=body,
+            options=options,
+        )
+        return dict(res) if isinstance(res, Mapping) else {"result": res}
+
     async def settings(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw("GET", "/workspace/sandboxes/settings", options=options)
         return dict(res) if isinstance(res, Mapping) else {}
@@ -723,6 +892,56 @@ class AsyncSandboxes:
     async def templates(self, *, options: Optional[RequestOptions] = None) -> Dict[str, List[Any]]:
         """List the workspace's templates and sizes."""
         return _extract_templates(await self.settings(options=options))
+
+
+_SandboxT = TypeVar("_SandboxT", bound="AsyncSandbox")
+
+
+class _AsyncSandboxCreation(Awaitable[_SandboxT], Generic[_SandboxT]):
+    """Result of `AsyncSandbox.create(...)` / `AsyncSandbox.connect(...)`.
+
+    Supports both documented forms::
+
+        sbx = await AsyncSandbox.create(...)
+        async with AsyncSandbox.create(...) as sbx:
+            ...
+
+    The underlying request runs only when the object is first awaited or entered, so building one without
+    using it does not leave a never-awaited coroutine behind. Awaiting it yields the `AsyncSandbox`; entering
+    it yields the same sandbox and exiting delegates to `AsyncSandbox.__aexit__` (deletes when `auto_delete`
+    is set, then closes the client the sandbox owns).
+
+    It is an awaitable, not a coroutine: APIs that demand a coroutine object (`asyncio.create_task`,
+    `asyncio.run`) need it wrapped, e.g. `asyncio.create_task(_await(AsyncSandbox.create()))` with
+    `async def _await(x): return await x`. `await`, `asyncio.gather` and `asyncio.ensure_future` take it directly.
+    """
+
+    __slots__ = ("_factory", "_started", "_sandbox")
+
+    def __init__(self, factory: Callable[[], Awaitable[_SandboxT]]) -> None:
+        self._factory = factory
+        self._started = False
+        self._sandbox: Optional[_SandboxT] = None
+
+    def _start(self) -> Awaitable[_SandboxT]:
+        if self._started:
+            raise RuntimeError("AsyncSandbox.create()/connect() result can only be awaited or entered once")
+        self._started = True
+        return self._factory()
+
+    def __await__(self) -> Generator[Any, None, _SandboxT]:
+        return self._start().__await__()
+
+    async def __aenter__(self) -> _SandboxT:
+        sandbox = await self._start()
+        self._sandbox = sandbox
+        return await sandbox.__aenter__()
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Optional[bool]:
+        sandbox, self._sandbox = self._sandbox, None
+        if sandbox is None:
+            return None
+        return await sandbox.__aexit__(exc_type, exc, tb)
 
 
 class AsyncSandbox:
@@ -744,7 +963,7 @@ class AsyncSandbox:
         self._delete_on_exit = _delete_on_exit
 
     @classmethod
-    async def create(
+    def create(
         cls,
         *,
         template: Optional[str] = "python",
@@ -759,6 +978,42 @@ class AsyncSandbox:
         client: Optional[AsyncClient] = None,
         auto_delete: bool = True,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Create a sandbox. Use as `sbx = await AsyncSandbox.create(...)` or
+        `async with AsyncSandbox.create(...) as sbx:` (deletes on exit when `auto_delete` is true)."""
+        return _AsyncSandboxCreation(
+            lambda: cls._create(
+                template=template,
+                image=image,
+                size=size,
+                cpu=cpu,
+                memory_mb=memory_mb,
+                memory_gb=memory_gb,
+                name=name,
+                env=env,
+                metadata=metadata,
+                client=client,
+                auto_delete=auto_delete,
+                options=options,
+            )
+        )
+
+    @classmethod
+    async def _create(
+        cls,
+        *,
+        template: Optional[str],
+        image: Optional[str],
+        size: Optional[str],
+        cpu: Optional[int],
+        memory_mb: Optional[int],
+        memory_gb: Optional[float],
+        name: Optional[str],
+        env: Optional[Mapping[str, str]],
+        metadata: Optional[Mapping[str, Any]],
+        client: Optional[AsyncClient],
+        auto_delete: bool,
+        options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
         secrets = _client_secrets(api._client)
@@ -785,12 +1040,24 @@ class AsyncSandbox:
         return cls(sb_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=auto_delete)
 
     @classmethod
-    async def connect(
+    def connect(
         cls,
         sandbox_id: str,
         *,
         client: Optional[AsyncClient] = None,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Attach to an existing sandbox. Use as `sbx = await AsyncSandbox.connect(id)` or
+        `async with AsyncSandbox.connect(id) as sbx:` (never deletes on exit; closes the owned client)."""
+        return _AsyncSandboxCreation(lambda: cls._connect(sandbox_id, client=client, options=options))
+
+    @classmethod
+    async def _connect(
+        cls,
+        sandbox_id: str,
+        *,
+        client: Optional[AsyncClient],
+        options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
         secrets = _client_secrets(api._client)
@@ -811,6 +1078,10 @@ class AsyncSandbox:
         finally:
             if self._owns_sandboxes:
                 await self._sandboxes.close()
+
+    @property
+    def commands(self) -> _AsyncSandboxCommands:
+        return _AsyncSandboxCommands(self)
 
     async def exec(
         self,

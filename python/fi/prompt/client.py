@@ -1,8 +1,9 @@
 import hashlib as _hashlib
+import json as _json
 import re
 import time
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
@@ -11,10 +12,10 @@ from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
-from fi.utils.errors import TemplateNotFound
+from fi.utils.errors import PromptLabelAssignmentFailed, TemplateNotFound
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
-from fi.prompt.cache import prompt_cache
+from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
 
@@ -28,7 +29,8 @@ class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
 
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         if response.status_code == 404:
             raise TemplateNotFound("Could not find template during polling.")
@@ -207,13 +209,128 @@ def _template_fetch_transient(exc: BaseException) -> bool:
     return status is not None and (status == 429 or status >= 500)
 
 
-def _template_cache_scope(client: APIKeyAuth) -> str:
-    """The part of a template cache key that ties it to one client: its base URL, its effective plain http opt-in
+def _template_cache_scope(client: APIKeyAuth) -> List[str]:
+    """The parts of a template cache key that tie it to one client: its base URL, its effective plain http opt-in
     and a digest of its keys (the raw keys are not kept in the cache)."""
     headers = client._default_headers
     keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
     opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
-    return f"{client._base_url}|{opted_in}|{_hashlib.sha256(keys.encode('utf-8')).hexdigest()}"
+    return [client._base_url, opted_in, _hashlib.sha256(keys.encode("utf-8")).hexdigest()]
+
+
+def _template_missing(exc: BaseException) -> bool:
+    """The server answered that the template, or the version or label asked for, does not exist."""
+    return isinstance(exc, TemplateNotFound) or _status_of(exc) == 404
+
+
+def _template_cache_key(
+    client: APIKeyAuth,
+    name: str,
+    version: Optional[str],
+    label: Optional[str],
+    allow_default_fallback: bool,
+) -> str:
+    """The cache key of one ``Prompt.get_template_by_name`` lookup. A lookup that may be answered with the default
+    version has a key of its own, so a lookup that may not is never served that version from the cache.
+
+    The key is a JSON list of its parts, so no character in a name, version, label or base URL (such as ``|``)
+    can make two different lookups share a key."""
+    may_use_default = bool(allow_default_fallback and not (version or label))
+    # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
+    return _json.dumps(
+        ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+    )
+
+
+def _fetch_template(
+    client: APIKeyAuth,
+    name: str,
+    version: Optional[str],
+    label: Optional[str],
+    allow_default_fallback: bool,
+) -> PromptTemplate:
+    """Fetch, with ``client``, the template a ``Prompt.get_template_by_name`` lookup asks for.
+
+    With a version or a label, that version is fetched. With neither, the version labelled 'production' is
+    fetched. When the server answers that no version has that label, the error is raised; with
+    ``allow_default_fallback`` the server's default version is fetched instead and a warning is logged. Any
+    other failure (a denial, a bad request, a server error, no answer) is raised as it is.
+    """
+
+    def get(route: Routes, params: Dict[str, str]) -> PromptTemplate:
+        return client.request(
+            config=RequestConfig(
+                method=HttpMethod.GET,
+                url=client._base_url + "/" + route.value,
+                params=params,
+            ),
+            response_handler=PromptResponseHandler,
+        )
+
+    if version or label:
+        params = {"name": name}
+        if version:
+            params["version"] = version
+        if label:
+            params["label"] = label
+        return get(Routes.prompt_label_get_by_name, params)
+
+    try:
+        return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
+    except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
+        if not (allow_default_fallback and _template_missing(exc)):
+            raise
+    logger.warning(
+        "No version of prompt template '%s' has the 'production' label; using its default version "
+        "because allow_default_fallback is set.",
+        name,
+    )
+    return get(Routes.get_template_by_name, {"name": name})
+
+
+def _template_refresh(
+    cache: PromptCache,
+    cache_key: str,
+    client: APIKeyAuth,
+    name: str,
+    version: Optional[str],
+    label: Optional[str],
+    allow_insecure_http: Optional[bool],
+    allow_default_fallback: bool,
+) -> Callable[[], Optional[PromptTemplate]]:
+    """A function for the cache's refresh workers that fetches the template cached under ``cache_key`` again.
+
+    It reads ``client``'s keys and base URL now, and when called sends with a client of its own built from them
+    and ``allow_insecure_http``, which it closes before returning. When that client's cache scope is not the one
+    in ``cache_key`` (the plain http opt-in read from the environment changed), it sends nothing and returns
+    ``None``, so nothing is stored. A failure that is an answer (a denial, a missing template, a bad request)
+    removes the cached copy, so the next call fetches in the foreground and raises it; a connection error,
+    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy, or
+    stored a template it fetched itself, is not stored (see ``PromptCache.refresh_async``).
+    """
+    api_key = client._fi_api_key
+    secret_key = client._fi_secret_key
+    base_url = client._base_url
+
+    def refresh() -> Optional[PromptTemplate]:
+        own = APIKeyAuth(
+            fi_api_key=api_key,
+            fi_secret_key=secret_key,
+            fi_base_url=base_url,
+            allow_insecure_http=allow_insecure_http,
+        )
+        try:
+            if _template_cache_key(own, name, version, label, allow_default_fallback) != cache_key:
+                return None
+            return _fetch_template(own, name, version, label, allow_default_fallback)
+        except Exception as exc:  # noqa: BLE001 - any answer drops the cached copy; the error is re-raised
+            if not _template_fetch_transient(exc):
+                cache.discard(cache_key)
+            raise
+        finally:
+            own.close()
+
+    return refresh
 
 
 class Prompt(APIKeyAuth, LabelManagementMixin):
@@ -613,15 +730,21 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         """Fetch template version history"""
         logger.info(f"Fetching template version history for {self.template.name}")
 
-        response = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.get_template_version_history.value,
-                params={"template_id": self.template.id},
+        # The history is paginated; read every page so no version is missed.
+        results = []
+        for page in range(1, 1001):
+            # The handler checks the status, so an error page raises instead of ending the walk.
+            data = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=self._base_url + "/" + Routes.get_template_version_history.value,
+                    params={"template_id": self.template.id, "page": page},
+                ),
+                response_handler=SimpleJsonResponseHandler,
             )
-        )
-
-        results = response.json().get("results", [])
+            results.extend(data.get("results", []))
+            if not data.get("next"):
+                break
         if not results:
             raise ValueError(f"No template found with name: {self.template.name}")
 
@@ -646,10 +769,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     def _current_version_is_draft(self) -> bool:
         """Check backend state to know if the current version is still draft."""
-        history = self._fetch_template_version_history()
-        for entry in history:
-            if entry.get("template_version") == self.template.version:
-                return bool(entry.get("is_draft"))
+        # One filtered lookup (server-side ``template_version``), not a walk of the whole history.
+        entry = self._find_version_entry(str(self.template.id), str(self.template.version))
+        if entry is not None:
+            return bool(entry.get("is_draft"))
         # If not found assume draft (conservative)
         return True
 
@@ -683,15 +806,51 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         *,
         allow_insecure_http: Optional[bool] = None,
+        fallback: Optional[PromptTemplate] = None,
+        allow_default_fallback: bool = False,
+        ttl_sec: Optional[int] = None,
     ) -> "Prompt":
         """
         Retrieve a prompt template by its exact name.
 
-        If a version or label is specified, it will be fetched directly.
-        If neither is provided, it will first attempt to fetch the version with the
-        'production' label, and if that fails, it will fall back to the server's
-        default version resolution (e.g., the latest committed version).
+        If a version or label is specified, that version is fetched. If neither is provided, the version with the
+        'production' label is fetched. When no version has that label, ``TemplateNotFound`` is raised, unless
+        ``allow_default_fallback=True`` is passed: then the server's default version is fetched instead and a
+        warning is logged.
+
+        ``fallback`` is a ``PromptTemplate`` to use when the server answers that the template, or the version or
+        label asked for, does not exist. A deep copy of it is then returned (nothing is fetched for it) with a
+        warning, and it is not cached, so the next call asks the server again.
+
+        The returned ``Prompt`` holds a template of its own: a deep copy of the cached template, or of the
+        ``fallback``. When this call fetches the template, it returns what it fetched and caches a deep copy. So
+        changing the returned template (its messages, metadata or any other field, including through the
+        ``Prompt``'s methods) changes neither the cached template nor what other calls return, and a later store
+        in the cache does not change a template already returned.
+
+        Templates are cached per name, version or label, and caller (keys, base URL and plain http opt-in) for
+        ``ttl_sec`` seconds, 5 minutes by default. Within that time a call is answered from the cache. During one
+        more TTL after it, a call returns the cached copy at once and a background worker fetches the template
+        again and caches the result. When the server refuses that fetch, or answers that the template is gone,
+        the cached copy is dropped and the next call fetches and raises the error; a connection error, timeout,
+        429 or 5xx keeps the copy. A call made later than that, or when no cache worker runs in this process (for
+        example in a process forked after the cache was created), fetches itself and returns the cached copy only
+        when that fetch gets no answer. So while the server answers, no call returns a copy fetched more than
+        twice its TTL ago. ``ttl_sec`` sets how long the template this call (or its background fetch) stores
+        stays fresh, and so how long it may then be served while it is fetched again. It does not change entries
+        other calls stored. It must be a number of seconds from 0 to one day (86400); a negative, NaN, infinite
+        or larger value raises ``ValueError``. With ``ttl_sec=0`` the call neither uses nor stores a cached copy:
+        it always fetches in the foreground, does not return a copy another call cached (fresh or stale, even
+        when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server
+        refuses the template or answers that it is gone.
         """
+        if fallback is not None and not isinstance(fallback, PromptTemplate):
+            raise TypeError("fallback must be a PromptTemplate")
+        # The chained comparison is also False for NaN.
+        if ttl_sec is not None and not (0 <= ttl_sec <= MAX_TTL_SEC):
+            raise ValueError(f"ttl_sec must be a number of seconds from 0 to {MAX_TTL_SEC} (one day)")
+        use_cache = ttl_sec != 0
+
         client = APIKeyAuth(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -699,79 +858,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             allow_insecure_http=allow_insecure_http,
             user_agent=handwritten_user_agent(),
         )
-        # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
-        cache_key = f"{prompt_cache.make_key(name, version=version, label=label)}|scope:{_template_cache_scope(client)}"
+        cache = prompt_cache
+        cache_key = _template_cache_key(client, name, version, label, allow_default_fallback)
 
-        fresh = prompt_cache.get(cache_key)
-        if fresh is not None:
-            client.close()
-            return cls(
-                template=fresh,
-                fi_api_key=fi_api_key,
-                fi_secret_key=fi_secret_key,
-                fi_base_url=fi_base_url,
-                allow_insecure_http=allow_insecure_http,
-            )
-
-        stale = prompt_cache.get_stale(cache_key)
-        # Note: Async refresh logic is not applied here to simplify the fallback flow.
-        # If stale data is present, it will be used only if the live fetch fails.
-
-        try:
-            template = None
-            # If a specific version or label is provided, use the direct endpoint. No fallback.
-            if version or label:
-                params = {"name": name}
-                if version:
-                    params["version"] = version
-                if label:
-                    params["label"] = label
-
-                template = client.request(
-                    config=RequestConfig(
-                        method=HttpMethod.GET,
-                        url=client._base_url
-                        + "/"
-                        + Routes.prompt_label_get_by_name.value,
-                        params=params,
-                    ),
-                    response_handler=PromptResponseHandler,
-                )
-            else:
-                # No version or label, so try 'production' with fallback.
-                try:
-                    params = {"name": name, "label": "production"}
-                    template = client.request(
-                        config=RequestConfig(
-                            method=HttpMethod.GET,
-                            url=client._base_url
-                            + "/"
-                            + Routes.prompt_label_get_by_name.value,
-                            params=params,
-                        ),
-                        response_handler=PromptResponseHandler,
-                    )
-                except InvalidAuthError:
-                    # A denial is not a missing label: never fall back past it.
-                    raise
-                except (TemplateNotFound, SDKException):
-                    logger.info(
-                        "Template with label 'production' not found for '%s'. Falling back to default.",
-                        name,
-                    )
-                    fallback_params = {"name": name}
-                    template = client.request(
-                        config=RequestConfig(
-                            method=HttpMethod.GET,
-                            url=client._base_url
-                            + "/"
-                            + Routes.get_template_by_name.value,
-                            params=fallback_params,
-                        ),
-                        response_handler=PromptResponseHandler,
-                    )
-
-            prompt_cache.set(cache_key, template)
+        def prompt_for(template: PromptTemplate) -> "Prompt":
             return cls(
                 template=template,
                 fi_api_key=fi_api_key,
@@ -780,11 +870,54 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 allow_insecure_http=allow_insecure_http,
             )
 
+        # The cache keeps the templates it is given and returns them as they are. A Prompt changes its template in
+        # place, so each call is handed a deep copy of a cached template, and a template this call fetched is
+        # cached as a deep copy: no caller's change reaches the cache or another caller.
+        fresh = cache.get(cache_key) if use_cache else None
+        if fresh is not None:
+            client.close()
+            return prompt_for(fresh.model_copy(deep=True))
+
+        # With ttl_sec=0 no cached copy is used, not even when the fetch below gets no answer.
+        stale, servable = cache.get_stale_in_window(cache_key) if use_cache else (None, False)
+        if stale is not None and servable:
+            # Expired less than one TTL ago: answer with the cached copy now and fetch the template again on a cache
+            # worker. With no worker running in this process, or a copy expired for longer, fetch here instead; the
+            # copy then only covers a fetch that gets no answer.
+            refresh = _template_refresh(
+                cache, cache_key, client, name, version, label, allow_insecure_http, allow_default_fallback
+            )
+            if cache.refresh_async(cache_key, refresh, ttl_sec=ttl_sec):
+                client.close()
+                return prompt_for(stale.model_copy(deep=True))
+
+        try:
+            template = _fetch_template(client, name, version, label, allow_default_fallback)
+            if use_cache:
+                cache.set(cache_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
+            return prompt_for(template)
+
         except Exception as exc:
             if _template_access_denied(exc):
                 # 401/403: this caller lost access; 404: the template is gone.
                 # Drop the cached copy so no later call serves it either.
-                prompt_cache.discard(cache_key)
+                cache.discard(cache_key)
+                if fallback is not None and _template_missing(exc):
+                    logger.warning(
+                        "Prompt template '%s' was not found (%s); using the fallback template passed by the caller.",
+                        name,
+                        exc,
+                    )
+                    # Built without a template, then given the fallback, so that nothing is fetched by name for it.
+                    prompt = cls(
+                        template=None,
+                        fi_api_key=fi_api_key,
+                        fi_secret_key=fi_secret_key,
+                        fi_base_url=fi_base_url,
+                        allow_insecure_http=allow_insecure_http,
+                    )
+                    prompt.template = fallback.model_copy(deep=True)
+                    return prompt
                 raise
             # A stale copy covers only a fetch that got no usable answer
             # (connection error, timeout, 429, 5xx), never a refusal.
@@ -794,13 +927,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     name,
                     exc,
                 )
-                return cls(
-                    template=stale,
-                    fi_api_key=fi_api_key,
-                    fi_secret_key=fi_secret_key,
-                    fi_base_url=fi_base_url,
-                    allow_insecure_http=allow_insecure_http,
-                )
+                return prompt_for(stale.model_copy(deep=True))
             raise
         finally:
             client.close()
@@ -841,11 +968,13 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Perform label assignment after successful commit if requested
         label_to_assign = label or self._pending_label
+        label_failure: Optional[PromptLabelAssignmentFailed] = None
         if label_to_assign is not None and self.template and self.template.id and self.template.version:
             try:
                 self._assign_label_by_name(label_to_assign)
             except Exception as exc:
                 logger.error("Failed to assign label '%s' to version %s after commit: %s", label_to_assign, self.template.version, exc)
+                label_failure = PromptLabelAssignmentFailed(label_to_assign, self.template.version, cause=exc)
             finally:
                 # Clear pending label regardless of success
                 self._pending_label = None
@@ -853,6 +982,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         # After successful commit we refresh status info using history
         if not self._current_version_is_draft():
             self.template.status = "committed"
+        if label_failure is not None:
+            # The commit went through; do not report plain success while the label is missing.
+            raise label_failure
         return True
 
     def create_new_version(
@@ -876,11 +1008,34 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             self._apply_template_updates(template)
 
         # If the current version is still in draft (backend-checked), commit it first.
+        label_failure: Optional[PromptLabelAssignmentFailed] = None
         if self._current_version_is_draft():
-            self.commit_current_version(message=commit_message, set_default=set_default, label=label)
+            try:
+                self.commit_current_version(message=commit_message, set_default=set_default, label=label)
+            except PromptLabelAssignmentFailed as exc:
+                # The commit went through; keep going so the next draft is still opened.
+                label_failure = exc
 
         # Now create a fresh draft version
-        self._create_new_draft()
+        try:
+            self._create_new_draft()
+        except Exception as draft_exc:
+            if label_failure is None:
+                raise
+            # Keep the label failure visible: raise it, chained from the draft error.
+            raise PromptLabelAssignmentFailed(
+                label_failure.label,
+                label_failure.version,
+                cause=label_failure.__cause__,
+                draft_error=draft_exc,
+            ) from draft_exc
+        if label_failure is not None:
+            raise PromptLabelAssignmentFailed(
+                label_failure.label,
+                label_failure.version,
+                cause=label_failure.__cause__,
+                new_draft_open=True,
+            )
         return self
 
     # ------------------------------------------------------------------

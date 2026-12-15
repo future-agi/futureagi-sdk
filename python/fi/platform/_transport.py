@@ -366,13 +366,28 @@ def raw_operation(method: str, path: str, *, unwrap: str | None = "result", mult
     )
 
 
+_DOT_SEGMENTS = frozenset({".", "..", "%2e", "%2e%2e", ".%2e", "%2e."})
+
+
+def _path_segment(where: str, name: str, value: Any) -> str:
+    """One path parameter as it goes into the URL: quoted, and refused when it would not stay a segment of its own.
+    `where` names the call in the error (an operation id)."""
+    # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+    if not str(value if value is not None else "").strip():
+        raise ValueError(f"{where}: {name} is empty")
+    segment = quote(str(value), safe="")
+    # quote() leaves "." as it is, and URL normalisation removes a "." segment and resolves a ".." segment
+    # (also when written %2E) against the one before it, so the request could reach the parent route instead
+    # (a child's DELETE would go to its parent's DELETE).
+    if segment.lower() in _DOT_SEGMENTS:
+        raise ValueError(f'{where}: {name} cannot be "." or ".."')
+    return segment
+
+
 def _url(op: Operation, path: dict | None) -> str:
     url = op.path
     for name, value in (path or {}).items():
-        # An empty value drops a path segment, which reaches another route (often a list) instead of failing.
-        if not str(value if value is not None else "").strip():
-            raise ValueError(f"{op.id}: {name} is empty")
-        url = url.replace("{" + name + "}", quote(str(value), safe=""))
+        url = url.replace("{" + name + "}", _path_segment(op.id, name, value))
     return url
 
 
@@ -470,15 +485,31 @@ def _check_send(config: Config, url: str, headers: Mapping[str, str], client: An
         _guard.refuse_proxied_client(client, url, ValueError)
 
 
-def _backoff(attempt: int, response: httpx.Response | None) -> float:
+_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _parse_retry_after(response: httpx.Response | None) -> float | None:
     retry_after = response.headers.get("retry-after") if response is not None else None
-    if retry_after:
-        try:
-            parsed = float(retry_after)
-            if math.isfinite(parsed) and parsed >= 0:
-                return min(parsed, 30.0)
-        except ValueError:
-            pass
+    if not retry_after:
+        return None
+    try:
+        parsed = float(retry_after)
+    except ValueError:
+        return None
+    if math.isfinite(parsed) and parsed >= 0:
+        return parsed
+    return None
+
+
+def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
+    parsed = _parse_retry_after(response)
+    return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
+
+
+def _backoff(attempt: int, response: httpx.Response | None) -> float:
+    parsed = _parse_retry_after(response)
+    if parsed is not None:
+        return min(parsed, _MAX_RETRY_AFTER_SECONDS)
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
 
 
@@ -529,7 +560,11 @@ class SyncTransport:
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
                 continue
-            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
@@ -601,7 +636,11 @@ class AsyncTransport:
                 if method != op.method:
                     payload = {}
                 continue
-            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue

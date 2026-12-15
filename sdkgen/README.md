@@ -493,7 +493,7 @@ The monorepo's E2E CI (`future-agi/.github/workflows/e2e-ci.yml`, PRs and pushes
 **Main is the release boundary.** Backend syncs still open SDK updates on `dev`, but a dev push never authorizes publication.
 
 1. `promote.yml` prepares the `dev → main` PR for human review and never auto-merges it. Preserve Conventional Commit history with a merge commit.
-2. After both main-push CI and E2E succeed, `release-please.yml` prepares the version/changelog PR. A fail-closed guard approves only the release app's validated version-only diff, and normal required checks control its auto-merge.
+2. After both main-push CI and E2E succeed, `release-please.yml` prepares the version PR. A fail-closed guard approves only the release app's validated version-only diff, and normal required checks control its auto-merge.
 3. After that version commit passes main-push CI/E2E, release-please creates package tags and dispatches `publish.yml` on main.
 4. Publication requires a real tag on main and passing checks for its exact commit. PyPI and npm use OIDC trusted publishing, not persistent registry tokens. Published packages are reinstalled and smoke-tested.
 

@@ -662,6 +662,7 @@ class AgentFixLaunchLimits(_Model):
     scenarios_min: Optional[int] = Field(default=None)
     cases_min: Optional[int] = Field(default=None)
     variations_per_case: Optional[int] = Field(default=None)
+    variations_per_case_max: Optional[int] = Field(default=None)
     verified_cases_min: Optional[int] = Field(default=None)
     scenarios_max: Optional[int] = Field(default=None)
 
@@ -676,6 +677,7 @@ class AgentFixLaunchOptions(_Model):
     surfaces: Optional[List[Optional[AgentFixLaunchSurface]]] = Field(default=None)
     defaults: Optional[AgentFixLaunchDefaults] = Field(default=None)
     limits: Optional[AgentFixLaunchLimits] = Field(default=None)
+    engine_models: Optional[List[Any]] = Field(default=None)
     blocked: Optional[AgentFixLaunchBlocked] = Field(default=None)
     variations_blocked: Optional[AgentFixFailure] = Field(default=None)
     held_back_scenario_keys: Optional[List[Optional[str]]] = Field(default=None)
@@ -835,6 +837,7 @@ class AgentFixRequest(_Model):
     variations_pending: Optional[bool] = Field(default=None)
     variation_parents: Optional[Any] = Field(default=None)
     allowed_models: Optional[List[Optional[str]]] = Field(default=None)
+    proposer_model: Optional[str] = Field(default=None)
     reply_latency_margin_pct: Optional[int] = Field(default=None)
     cost_margin_pct: Optional[int] = Field(default=None)
     cost_limit_usd: Optional[float] = Field(default=None)
@@ -6560,6 +6563,9 @@ class RlRun(_Model):
     episodes: Optional[int] = Field(default=None)
     policy: Optional[RlPolicyView] = Field(default=None)
     state: Optional[str] = Field(default=None)
+    training_run: Optional[str] = Field(default=None)
+    round: Optional[int] = Field(default=None)
+    checkpoint: Optional[str] = Field(default=None)
     cancel_reason: Optional[str] = Field(default=None)
     error: Optional[RlRunError] = Field(default=None)
 
@@ -6575,6 +6581,9 @@ class RlRunEpisodes(_Model):
     episodes: Optional[List[Optional[RlEpisode]]] = Field(default=None)
     policy: Optional[RlPolicyView] = Field(default=None)
     state: Optional[str] = Field(default=None)
+    training_run: Optional[str] = Field(default=None)
+    round: Optional[int] = Field(default=None)
+    checkpoint: Optional[str] = Field(default=None)
     cancel_reason: Optional[str] = Field(default=None)
     error: Optional[RlRunError] = Field(default=None)
     total: Optional[int] = Field(default=None)
@@ -7167,6 +7176,8 @@ class SQLCatalog(_Model):
     max_rows: Optional[int] = Field(default=None)
     max_window_days: Optional[int] = Field(default=None)
     can_save: Optional[bool] = Field(default=None)
+    query_execution_available: Optional[bool] = Field(default=None)
+    query_unavailable_reason: Optional[str] = Field(default=None)
 
 
 class SQLColumn(_Model):

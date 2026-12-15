@@ -3,10 +3,24 @@
 from __future__ import annotations
 
 import logging
+import re
 import statistics
 import threading
+from typing import Any
 
 from fi.gateway.callbacks.base import CallbackHandler, CallbackRequest, CallbackResponse
+
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_ESCAPES = {"\r": "\\r", "\n": "\\n", "\t": "\\t"}
+
+
+def _sanitize_log_value(value: Any) -> str:
+    """Escape CR/LF and control characters so untrusted values cannot forge log lines."""
+    text = str(value)
+    return _CONTROL_CHAR_RE.sub(
+        lambda match: _CONTROL_ESCAPES.get(match.group(0), f"\\x{ord(match.group(0)):02x}"),
+        text,
+    )
 
 
 class LoggingCallback(CallbackHandler):
@@ -17,7 +31,12 @@ class LoggingCallback(CallbackHandler):
         self._logger = logging.getLogger(logger_name)
 
     def on_request_start(self, request: CallbackRequest) -> None:
-        self._logger.log(self._level, "Request: %s %s", request.method, request.url)
+        self._logger.log(
+            self._level,
+            "Request: %s %s",
+            _sanitize_log_value(request.method),
+            _sanitize_log_value(request.url),
+        )
 
     def on_request_end(self, request: CallbackRequest, response: CallbackResponse) -> None:
         meta = response.agentcc
@@ -26,9 +45,9 @@ class LoggingCallback(CallbackHandler):
                 self._level,
                 "Response: status=%d provider=%s latency=%dms cost=%s",
                 response.status_code,
-                getattr(meta, "provider", "unknown"),
+                _sanitize_log_value(getattr(meta, "provider", "unknown")),
                 getattr(meta, "latency_ms", 0),
-                getattr(meta, "cost", None),
+                _sanitize_log_value(getattr(meta, "cost", None)),
             )
         else:
             self._logger.log(self._level, "Response: status=%d", response.status_code)
@@ -37,9 +56,9 @@ class LoggingCallback(CallbackHandler):
         self._logger.log(
             logging.ERROR,
             "Error: %s %s - %s",
-            request.method,
-            request.url,
-            error,
+            _sanitize_log_value(request.method),
+            _sanitize_log_value(request.url),
+            _sanitize_log_value(error),
         )
 
     def on_retry(self, request: CallbackRequest, error: Exception, attempt: int, delay: float) -> None:
@@ -48,13 +67,19 @@ class LoggingCallback(CallbackHandler):
             "Retry %d after %.2fs: %s %s - %s",
             attempt,
             delay,
-            request.method,
-            request.url,
-            error,
+            _sanitize_log_value(request.method),
+            _sanitize_log_value(request.url),
+            _sanitize_log_value(error),
         )
 
     def on_cache_hit(self, request: CallbackRequest, response: CallbackResponse, cache_type: str) -> None:
-        self._logger.log(self._level, "Cache hit (%s): %s %s", cache_type, request.method, request.url)
+        self._logger.log(
+            self._level,
+            "Cache hit (%s): %s %s",
+            _sanitize_log_value(cache_type),
+            _sanitize_log_value(request.method),
+            _sanitize_log_value(request.url),
+        )
 
 
 class MetricsCallback(CallbackHandler):

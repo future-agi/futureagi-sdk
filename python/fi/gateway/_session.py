@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import math
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -86,10 +87,11 @@ class Session:
         """Update internal counters after a completed request.
 
         Args:
-            cost: Cost of the request in dollars.
+            cost: Cost of the request in dollars. Non-finite or negative values are ignored.
             tokens: Number of tokens consumed.
         """
-        self._total_cost += cost
+        if not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0:
+            self._total_cost += cost
         self._total_tokens += tokens
         self._request_count += 1
 

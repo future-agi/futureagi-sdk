@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 CONTEXT_LOCK = ".futureagi-context.lock.json"
 SKILLS_LOCK = ".futureagi-skills.lock.json"
+MAX_FILES = 1000
+MAX_MATERIALIZED_FILES = 2 * MAX_FILES + 5
 MAX_FILE_BYTES = 512 * 1024
 MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
@@ -245,7 +247,7 @@ class Materialization(FrozenModel):
     profile: Literal["codex", "claude-code"]
     profile_version: Literal["1"]
     materialization_digest: str
-    files: list[MaterializedFile] = Field(max_length=405)
+    files: list[MaterializedFile] = Field(max_length=MAX_MATERIALIZED_FILES)
     managed_entrypoint_base_sha256: str
     local_segment_sha256: str
 
@@ -258,7 +260,7 @@ class Materialization(FrozenModel):
 class ContextLock(Identity):
     schema_version: Literal[1] = Field(default=1, alias="schema")
     descriptor_sha256: str
-    files: list[FileMeta] = Field(min_length=2, max_length=200)
+    files: list[FileMeta] = Field(min_length=2, max_length=MAX_FILES)
     materialization: Materialization
 
     _descriptor = field_validator("descriptor_sha256")(hash_value)
@@ -351,7 +353,7 @@ class SourceBundle(FrozenModel):
     def verified(self) -> SourceBundle:
         validate_paths(list(self.files), source=True)
         if (
-            not 2 <= len(self.files) <= 200
+            not 2 <= len(self.files) <= MAX_FILES
             or sum(map(len, self.files.values())) > MAX_BUNDLE_BYTES
         ):
             raise ValueError("Invalid complete context size")

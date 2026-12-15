@@ -5,6 +5,9 @@ export * from './prompt';
 export * from './annotations';
 export * from './queues';
 export * from './utils';
+// Namespaced forms the README's API overview documents (`import { constants, errors } from '@future-agi/sdk'`).
+export * as constants from './utils/constants';
+export * as errors from './utils/errors';
 // The generated platform client (`new Client()`), with its errors and models under `platform`.
 export { Auth, Client, ClientConfig, RequestOptions } from './platform';
 export * as platform from './platform';
@@ -15,16 +18,29 @@ export * as telemetry from './telemetry';
 export { withAgentScope, declareSkill, FutureAGISkillsSpanProcessor } from './telemetry';
 export * as sandbox from './sandbox';
 export {
+  FutureAGIClient,
+  FutureAGISandboxes,
   Sandbox,
   Sandboxes,
   SandboxError,
   SandboxHibernatedError,
   SandboxNotFoundError,
+  SandboxConnectionError,
+  CommandIncompleteError,
+  CommandFailedError,
+  type FutureAGIClientConfig,
   type ExecResult,
+  type CommandResult,
+  type SandboxInfo,
+  type SandboxList,
+  type CreateSandboxOptions,
+  type CommandOptions,
+  type RunOptions,
   type SandboxActivityPage,
   type SandboxCreateOptions,
   type SandboxExecOptions,
   type SandboxTemplatesCatalog,
+  type SandboxTransportLike,
 } from './sandbox';
 export * as experiments from './experiments';
 export {
@@ -59,6 +75,7 @@ export {
   type ApiSource,
   type VectorDBSource,
   type ClassifySource,
+  type CodeSource,
   type ConditionalSource,
   type ExtractJsonSource,
   type ExtractEntitiesSource,

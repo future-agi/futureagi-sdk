@@ -35,6 +35,7 @@ from fi.context.journal import (
 from fi.context.lock import (
     MAX_BUNDLE_BYTES,
     MAX_FILE_BYTES,
+    MAX_FILES,
     SKILLS_LOCK,
     FileMeta,
     FrozenModel,
@@ -58,7 +59,7 @@ class SkillBundle(FrozenModel):
     def complete(self) -> SkillBundle:
         validate_paths(list(self.files), source=True)
         if (
-            not 1 <= len(self.files) <= 200
+            not 1 <= len(self.files) <= MAX_FILES
             or sum(map(len, self.files.values())) > MAX_BUNDLE_BYTES
         ):
             raise ValueError("Skill exceeds complete-tree limits")
@@ -87,7 +88,7 @@ class SkillBundle(FrozenModel):
 
 class OwnedSkill(FrozenModel):
     identity: SkillIdentity
-    files: list[FileMeta] = Field(min_length=1, max_length=200)
+    files: list[FileMeta] = Field(min_length=1, max_length=MAX_FILES)
 
 
 class SkillOwnership(FrozenModel):

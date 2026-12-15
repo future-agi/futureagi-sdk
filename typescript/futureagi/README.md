@@ -58,8 +58,10 @@ environment:
 
 | Import style       | Runtime requirement | File served                |
 | ------------------ | ------------------- | -------------------------- |
-| `import … from`    | ES modules (Node 14+, browsers) | `dist/esm/**` (ES2020) |
-| `require('…')`     | CommonJS (all Node versions)    | `dist/src/**` (ES2016) |
+| `import … from`    | ES modules (Node 18+) | `dist/esm/**` (ES2020) |
+| `require('…')`     | CommonJS (Node 18+)    | `dist/src/**` (ES2016) |
+
+> **Note:** `@future-agi/sdk` targets Node.js 18+ (server-side) and is not supported in browser bundles.
 
 ## Authentication
 
@@ -419,7 +421,7 @@ qualification. No local execution is a substitute for that gate.
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`client.sandboxes`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new Sandboxes(client)` from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
 Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
 
@@ -433,5 +435,4 @@ See `CONTRIBUTING.md` at the project root for more details.
 
 ## License
 
-This project is distributed under a BSD-style license – see
-[LICENSE.md](../../LICENSE.md) for the full text.
+This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) for the full text.

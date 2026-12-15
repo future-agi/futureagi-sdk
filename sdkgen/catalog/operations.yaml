@@ -2311,7 +2311,7 @@ operations:
     mcp: {name: get_epoch, group: epoch, access: read}
 
 - id: simulation.epochs.launch
-  description: Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
+  description: Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.
   operation: {method: POST, path: /simulate/api/agent-fix-runs/}
   surfaces:
     sdk: {}
@@ -2339,11 +2339,11 @@ operations:
     mcp: {name: get_epoch_candidate_patch, group: epoch, access: read}
 
 - id: simulation.epochs.candidates.make_default
-  description: "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI."
+  description: "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI."
   operation: {method: POST, path: '/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/'}
   surfaces:
     sdk: {}
-    mcp: {name: make_epoch_candidate_default, group: epoch, access: write}
+    mcp: {name: make_epoch_candidate_default, group: epoch, access: write, open_world: true}
 
 - id: simulation.epochs.candidates.open_pull_request
   description: "Open a pull request with an Epoch's winning candidate on a GitHub agent's repository. It is opened once. A candidate its checks refused is shipped only by a person, in Future AGI."

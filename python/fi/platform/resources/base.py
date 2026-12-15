@@ -904,7 +904,7 @@ class SimulationEpochsCandidatesResource(Resource):
     _t: SyncTransport
 
     def make_default(self, id: str, candidate_id: str, *, override_reason: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixMakeDefault:
-        """Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+        """Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
 
         POST /simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/
         """
@@ -1028,14 +1028,14 @@ class SimulationRlRunsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -2130,14 +2130,14 @@ class SimulationEpochsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixRunDetail, options=options)
 
-    def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
-        """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
+    def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, proposer_model: str | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+        """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.
 
         POST /simulate/api/agent-fix-runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, **(extra_body or {})}
+        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'proposer_model': proposer_model, 'notify_me': notify_me, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_EPOCHS_LAUNCH, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
     def launch_options(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixLaunchOptions:
@@ -2320,14 +2320,14 @@ class SimulationIssueEpochsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
 
-    def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+    def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, proposer_model: str | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
         """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
 
         POST /simulate/api/agent-fix-issues/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'proposer_model': proposer_model, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
 
     def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
@@ -5029,7 +5029,7 @@ class AsyncSimulationEpochsCandidatesResource(Resource):
     _t: AsyncTransport
 
     async def make_default(self, id: str, candidate_id: str, *, override_reason: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixMakeDefault:
-        """Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+        """Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
 
         POST /simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/
         """
@@ -5153,14 +5153,14 @@ class AsyncSimulationRlRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -6255,14 +6255,14 @@ class AsyncSimulationEpochsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_GET, path=path, query=query, body=body, model=models.AgentFixRunDetail, options=options)
 
-    async def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
-        """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. Poll get_epoch.
+    async def launch(self, *, source_run_id: str, target_scenario_keys: List[str], surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, protected_scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, proposer_model: str | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixRun:
+        """Start an Epoch on a finished run. It spends credits up to budget_credits and calls models, so it may incur usage charges. Take the scenarios, surfaces, budget and time cap from get_epoch_launch_options; allowed_models, reply_latency_margin_pct, cost_margin_pct and cost_limit_usd are its model lock and limits. proposer_model, one of get_epoch_launch_options engine_models, makes every engine model call use that model; left out, the engine picks. Poll get_epoch.
 
         POST /simulate/api/agent-fix-runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, **(extra_body or {})}
+        body = {'source_run_id': source_run_id, 'target_scenario_keys': target_scenario_keys, 'surfaces': surfaces, 'budget_credits': budget_credits, 'protected_scenario_keys': protected_scenario_keys, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'proposer_model': proposer_model, 'notify_me': notify_me, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_EPOCHS_LAUNCH, path=path, query=query, body=body, model=models.AgentFixRun, options=options)
 
     async def launch_options(self, *, source_run_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixLaunchOptions:
@@ -6445,14 +6445,14 @@ class AsyncSimulationIssueEpochsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_PLAN, path=path, query=query, body=body, model=models.AgentFixIssuePlan, options=options)
 
-    async def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
+    async def run(self, id: str, *, surfaces: List[Literal['prompt', 'tools', 'settings', 'code']], budget_credits: int, case_ids: List[str], locked_paths: List[str] | None | NotGiven = NOT_GIVEN, max_minutes: int | None | NotGiven = NOT_GIVEN, allowed_models: List[str] | None | NotGiven = NOT_GIVEN, reply_latency_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_margin_pct: int | None | NotGiven = NOT_GIVEN, cost_limit_usd: float | None | NotGiven = NOT_GIVEN, proposer_model: str | None | NotGiven = NOT_GIVEN, notify_me: bool | None | NotGiven = NOT_GIVEN, diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:
         """Run an Epoch from an issue after the review. The kept drafts, case_ids, join the environment's suite, the current agent version runs on the kept scenarios, and the Epoch starts from that run once it finishes. The run and the Epoch call models, so it may incur usage charges; the Epoch spends credits up to budget_credits. Take the limits from get_issue_epoch's defaults. Poll get_issue_epoch, then get_epoch.
 
         POST /simulate/api/agent-fix-issues/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
+        body = {'surfaces': surfaces, 'budget_credits': budget_credits, 'case_ids': case_ids, 'locked_paths': locked_paths, 'max_minutes': max_minutes, 'allowed_models': allowed_models, 'reply_latency_margin_pct': reply_latency_margin_pct, 'cost_margin_pct': cost_margin_pct, 'cost_limit_usd': cost_limit_usd, 'proposer_model': proposer_model, 'notify_me': notify_me, 'diagnosis_override': diagnosis_override, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ISSUE_EPOCHS_RUN, path=path, query=query, body=body, model=models.AgentFixIssueJobDetail, options=options)
 
     async def start(self, *, cluster_id: str, project_id: str, environment_id: str, member_ids: List[str], diagnosis_override: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentFixIssueJobDetail:

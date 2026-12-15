@@ -22,76 +22,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build and install Python wheel
-        working-directory: python
         run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel
-          python -m pip install dist/*.whl
+          python -m pip install --quiet --upgrade pip build
+          python -m build --wheel python
+          python -m pip install --quiet python/dist/*.whl
       - name: Run authenticated dataset push, run, wait, results, and delete gate
         env:
           FI_BASE_URL: ${{ secrets.FI_STAGING_BASE_URL }}
           FI_API_KEY: ${{ secrets.FI_STAGING_API_KEY }}
           FI_SECRET_KEY: ${{ secrets.FI_STAGING_SECRET_KEY }}
           FI_STAGING_EVAL_TEMPLATE_ID: ${{ secrets.FI_STAGING_EVAL_TEMPLATE_ID }}
-        run: |
-          python -I -W error - << "PY"
-          import os
-          import sys
-          import uuid
-          from fi.platform import Client
-
-          base_url = os.environ.get("FI_BASE_URL", "").strip()
-          api_key = os.environ.get("FI_API_KEY", "").strip()
-          secret_key = os.environ.get("FI_SECRET_KEY", "").strip()
-          eval_template_id = os.environ.get("FI_STAGING_EVAL_TEMPLATE_ID", "").strip()
-          if not (base_url and api_key and secret_key and eval_template_id):
-              print(
-                  "ERROR: FI_BASE_URL, FI_API_KEY, FI_SECRET_KEY, and FI_STAGING_EVAL_TEMPLATE_ID are required.",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-
-          dataset_name = f"sdk-staging-gate-{uuid.uuid4().hex[:10]}"
-          client = Client(api_key=api_key, secret_key=secret_key, base_url=base_url)
-          dataset_id = None
-          gate_error = None
-          try:
-              created = client.datasets.create(
-                  name=dataset_name,
-                  model_type="GenerativeLLM",
-                  columns=[{"name": "input", "data_type": "text"}, {"name": "output", "data_type": "text"}],
-              )
-              dataset_id = created.get("dataset_id") or created.get("id") or (created.get("result") or {}).get("dataset_id")
-              assert dataset_id, f"missing dataset_id in create response: {created}"
-              client.datasets.add_rows(
-                  dataset_id,
-                  rows=[{"cells": [{"column_name": "input", "value": "ping"}, {"column_name": "output", "value": "pong"}]}],
-              )
-              run_handle = client.datasets.evals.add(
-                  dataset_id,
-                  name="staging-gate-eval",
-                  template_id=eval_template_id,
-                  run=True,
-                  wait=True,
-                  timeout=300,
-              )
-              assert run_handle is not None, "eval run returned empty result"
-              rows = client.datasets.get(dataset_id)
-              assert rows, "failed to fetch dataset results after run"
-              print(f"staging-dataset-gate ok: pushed, ran, waited, and fetched results for dataset {dataset_id}")
-          except Exception as exc:
-              gate_error = exc
-              raise
-          finally:
-              cleanup_error = None
-              if dataset_id:
-                  try:
-                      client.datasets.delete(dataset_id)
-                      print(f"staging-dataset-gate cleanup ok: deleted dataset {dataset_id}")
-                  except Exception as exc:
-                      cleanup_error = exc
-                      print(f"ERROR: failed to clean up dataset {dataset_id}: {exc}", file=sys.stderr)
-              client.close()
-              if cleanup_error is not None and gate_error is None:
-                  raise cleanup_error
-          PY
+        run: python -I -W error .github/scripts/staging_dataset_gate.py

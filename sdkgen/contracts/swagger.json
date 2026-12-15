@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
+      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
+      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
+      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
+      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
+      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
+      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
+      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
+      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
+      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -108,18 +108,18 @@
       ]
     },
     "rl": {
-      "backend_commit": "9014831cc82ff5e0b2e86f7563c536c9d845904f",
-      "openapi_sha256": "b3679d113d1aebe17e83b0cbfc3a31844860bd65645a06d93bca5fe446b5a2a4",
-      "mcp_sha256": "4adf7b81674e7a37f5cb81bca1d33f24543c24678359a239a8e61faa2ef2b3ec",
-      "tools_yaml_sha256": "50e6234ff2ad3083b1c0e0dd3d9dfe790dab3a5c2ab22e2d056b84cbc8eb20dc",
+      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
+      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
+      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
+      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "3c3a353a0e1230f40bf826ad0dc4a9aa8376ebbb",
-      "slice_sha256": "bcc89d9e7af78242b4ae5fe0c9f09580ba4f526c7d1dc2e34ff858bf06fc499a",
+      "sdk_commit": "cbc2355bac2e25f277ef932b1c82e8fa510bd62f",
+      "slice_sha256": "0ff06c7c062ace9b41e2936324295b695176be96d14d50f24d6a6a5c104d0153",
       "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9"
     }
   },
@@ -27402,6 +27402,13 @@
           "type": "number",
           "x-nullable": true
         },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "notify_me": {
           "title": "Notify me",
           "type": "boolean",
@@ -27652,6 +27659,13 @@
           "type": "number",
           "x-nullable": true
         },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "notify_me": {
           "title": "Notify me",
           "type": "boolean",
@@ -27817,6 +27831,10 @@
           "title": "Variations per case",
           "type": "integer"
         },
+        "variations_per_case_max": {
+          "title": "Variations per case max",
+          "type": "integer"
+        },
         "verified_cases_min": {
           "title": "Verified cases min",
           "type": "integer"
@@ -27875,6 +27893,13 @@
         },
         "limits": {
           "$ref": "#/definitions/AgentFixLaunchLimits"
+        },
+        "engine_models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "readOnly": true
         },
         "blocked": {
           "$ref": "#/definitions/AgentFixLaunchBlocked"
@@ -28093,7 +28118,8 @@
           "title": "Agent type",
           "description": "``voice`` or ``chat``.",
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -28590,6 +28616,12 @@
             "minLength": 1
           },
           "default": []
+        },
+        "proposer_model": {
+          "title": "Proposer model",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "reply_latency_margin_pct": {
           "title": "Reply latency margin pct",
@@ -69219,6 +69251,23 @@
           "type": "string",
           "minLength": 1
         },
+        "training_run": {
+          "title": "Training run",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "round": {
+          "title": "Round",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "checkpoint": {
+          "title": "Checkpoint",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "cancel_reason": {
           "title": "Cancel reason",
           "type": "string",
@@ -69292,6 +69341,23 @@
           "title": "State",
           "type": "string",
           "minLength": 1
+        },
+        "training_run": {
+          "title": "Training run",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "round": {
+          "title": "Round",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "checkpoint": {
+          "title": "Checkpoint",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "cancel_reason": {
           "title": "Cancel reason",
@@ -69382,6 +69448,21 @@
         },
         "policy": {
           "$ref": "#/definitions/RlPolicy"
+        },
+        "training_run": {
+          "title": "Training run",
+          "type": "string",
+          "x-nullable": true
+        },
+        "round": {
+          "title": "Round",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "checkpoint": {
+          "title": "Checkpoint",
+          "type": "string",
+          "x-nullable": true
         }
       }
     },
@@ -73110,6 +73191,17 @@
         "can_save": {
           "title": "Can save",
           "type": "boolean"
+        },
+        "query_execution_available": {
+          "title": "Query execution available",
+          "type": "boolean",
+          "default": true
+        },
+        "query_unavailable_reason": {
+          "title": "Query unavailable reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },

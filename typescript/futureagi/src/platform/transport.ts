@@ -215,12 +215,28 @@ function canRetry(op: Operation, status: number | null, attempt: number, maxRetr
   return RETRY_ANY_METHOD.has(status) || (RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method));
 }
 
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+function parseRetryAfterSeconds(retryAfter: string | null): number | null {
+  if (!retryAfter) {
+    return null;
+  }
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds;
+  }
+  return null;
+}
+
+function retryAfterExceedsBudget(retryAfter: string | null): boolean {
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
+}
+
 function backoffMs(attempt: number, retryAfter: string | null): number {
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (!Number.isNaN(seconds)) {
-      return Math.min(seconds, 30) * 1000;
-    }
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  if (seconds !== null) {
+    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
@@ -236,14 +252,25 @@ export function rawOperation(method: string, path: string, unwrap: string | null
   return { id: `raw:${method.toUpperCase()} ${path}`, method: method.toUpperCase(), path, unwrap, pagination: null, multipart, decode, autoUnwrap: unwrap !== null };
 }
 
+/**
+ * One path parameter as it goes into the URL: encoded, and refused when it would not stay a segment of its own.
+ * `where` names the call in the error (an operation id).
+ */
+export function pathSegment(where: string, name: string, value: unknown): string {
+  // An empty value drops a path segment, which reaches another route (often a list) instead of failing.
+  if (!String(value ?? "").trim()) throw new TypeError(`${where}: ${name} is empty`);
+  const segment = encodeURIComponent(String(value));
+  // encodeURIComponent leaves "." as it is, and URL parsing removes a "." segment and resolves a ".." segment
+  // (also when written %2E) against the one before it, so the request would reach the parent route instead
+  // (a child's DELETE would go to its parent's DELETE).
+  if (/^(?:\.|%2e){1,2}$/i.test(segment)) throw new TypeError(`${where}: ${name} must not be "." or ".."`);
+  return segment;
+}
+
 function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, options?: RequestOptions): string {
   let path = op.path;
   for (const [name, value] of Object.entries(args.path ?? {})) {
-    const raw = String(value ?? "");
-    // An empty or dot-segment value drops or traverses a path segment, reaching another route instead of failing.
-    if (!raw.trim()) throw new TypeError(`${op.id}: ${name} is empty`);
-    if (raw === "." || raw === "..") throw new TypeError(`${op.id}: ${name} must not be '.' or '..'`);
-    path = path.replace(`{${name}}`, encodeURIComponent(raw));
+    path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
@@ -537,7 +564,10 @@ export class Transport {
         }
         // A 429 that reports finished batch items is returned to the caller, not resent.
         let batchText: string | undefined;
-        if (canRetry(op, response.status, attempt, maxRetries)) {
+        if (
+          canRetry(op, response.status, attempt, maxRetries) &&
+          !retryAfterExceedsBudget(response.headers.get("retry-after"))
+        ) {
           if (response.status === 429) {
             batchText = await completedBatchBody(response);
           }
