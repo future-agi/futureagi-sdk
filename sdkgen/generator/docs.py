@@ -257,6 +257,11 @@ CURATED_EXAMPLES: dict[str, dict[str, str]] = {
             "});"
         ),
     },
+    "simulation.rl.runs.episodes": {
+        "note": "The MCP tool (`list_rl_run_episodes`) caps `limit` at 100.",
+        "python": 'result = client.simulation.rl.runs.episodes("your-run-id")',
+        "typescript": 'const result = await client.simulation.rl.runs.episodes("your-run-id");',
+    },
     "experiments.create": {
         "note": (
             "Both `prompt_config` and `user_eval_metrics` must be non-empty. Each prompt entry needs "
