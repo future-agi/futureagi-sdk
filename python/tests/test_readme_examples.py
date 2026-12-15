@@ -57,5 +57,8 @@ def test_the_requirements_line_names_the_python_and_node_floors_the_package_decl
     for readme in READMES:
         lines = [line for line in readme.read_text(encoding="utf-8").splitlines() if line.startswith("**Requirements:**")]
         assert len(lines) == 1, readme
-        assert f"Python {first_allowed} or newer" in lines[0], readme
+        assert (
+            f"Python > {declared.group(1)}.{declared.group(2)}" in lines[0]
+            or f"Python {first_allowed} or newer" in lines[0]
+        ), readme
         assert f"Node.js >= {node_major}" in lines[0], readme
