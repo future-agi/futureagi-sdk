@@ -1,6 +1,7 @@
 from typing import Dict, Optional, List, Union
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig
 
@@ -42,7 +43,7 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
     
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         elif response.status_code == 429:
             # Too many requests / quota exceeded – backend typically returns JSON with the reason.
@@ -103,6 +104,7 @@ class KnowledgeBase(APIKeyAuth):
                 If provided, the SDK will look it up server-side and cache its id for subsequent calls.
         """
 
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -117,7 +119,7 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e):
+                if _refused(e) or isinstance(e, InvalidAuthError):
                     raise
                 raise SDKException(
                     f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
@@ -148,12 +150,13 @@ class KnowledgeBase(APIKeyAuth):
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
                 except Exception as e:
-                    if _refused(e):
+                    if _refused(e) or isinstance(e, InvalidAuthError):
                         raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to update."
                     )
 
+            self._valid_file_paths = []
             if file_paths:
                 try:
                     self._check_file_paths(file_paths)
@@ -246,7 +249,9 @@ class KnowledgeBase(APIKeyAuth):
             if kb_name is not None:
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
-                except SDKException:
+                except SDKException as e:
+                    if isinstance(e, InvalidAuthError):
+                        raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to delete files."
                     )
@@ -313,7 +318,9 @@ class KnowledgeBase(APIKeyAuth):
                     try:
                         kb_conf = self._get_kb_from_name(name)
                         resolved_ids.append(str(kb_conf.id))
-                    except SDKException:
+                    except SDKException as e:
+                        if isinstance(e, InvalidAuthError):
+                            raise
                         # If a name isn't found we skip & warn later
                         continue
 
@@ -388,6 +395,7 @@ class KnowledgeBase(APIKeyAuth):
             
             files = []
             
+            self._valid_file_paths = []
             try:
                 if file_paths:
                     self._check_file_paths(file_paths)
@@ -452,8 +460,14 @@ class KnowledgeBase(APIKeyAuth):
 
         from fi.api.auth import _prepare, _send_prepared
 
+        build_headers = getattr(self, "_request_headers", None)
+        merged_headers = (
+            build_headers(headers)
+            if callable(build_headers)
+            else merge_headers(self._default_headers, headers)
+        )
         with requests.Session() as session:
-            prepared = _prepare(session, requests.Request(method=method, url=url, headers=headers, data=data, files=files, json=json), self._allow_insecure_http)
+            prepared = _prepare(session, requests.Request(method=method, url=url, headers=merged_headers, data=data, files=files, json=json), self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
     def _check_file_paths(self, file_paths: Union[str, List[str]]) -> bool:

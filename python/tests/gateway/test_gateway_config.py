@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 # ============================================================================
 # Config construction tests
 # ============================================================================
@@ -196,8 +198,14 @@ class TestGatewayConfigSerialization:
         assert "fallback" in config_data
         assert "cache" in config_data
         assert "guardrails" in config_data
-        # only the per-request part is sent: fallback and guardrail policy ids have no header
-        assert cfg.to_headers() == {"x-agentcc-cache-ttl": "600s"}
+        # per-request guardrails fail closed instead of silently dropping
+        with pytest.raises(ValueError, match="guardrails"):
+            cfg.to_headers()
+        cfg_no_guardrails = GatewayConfig(
+            fallback=FallbackConfig(targets=[FallbackTarget(model="gpt-4o-mini")]),
+            cache=CacheConfig(ttl=600),
+        )
+        assert cfg_no_guardrails.to_headers() == {"x-agentcc-cache-ttl": "600s"}
 
     def test_gateway_config_to_dict(self) -> None:
         from fi.gateway._gateway_config import CacheConfig, GatewayConfig
@@ -316,8 +324,7 @@ class TestCreateHeaders:
             properties={"org": "acme"},
         )
         # Only headers the gateway reads are sent. Config headers override individual params for
-        # cache; "strict" is a guardrail mode, sent as X-Guardrail-Policy (a policy id such as
-        # "pg-1" raises ValueError, see test_header_contract).
+        # cache; supported guardrail mode is forwarded in X-Guardrail-Policy.
         assert headers == {
             "Authorization": "Bearer sk-all",
             "x-agentcc-trace-id": "t-1",
@@ -732,7 +739,8 @@ class TestGuardrailCheck:
                 pipeline_mode="sequential",
             )
         )
-        assert cfg.to_headers() == {}  # guardrail checks are key/org configuration
+        with pytest.raises(ValueError, match="guardrails"):
+            cfg.to_headers()
         guardrails = cfg.to_dict()["guardrails"]
         assert guardrails["pipeline_mode"] == "sequential"
         assert len(guardrails["checks"]) == 1
@@ -824,8 +832,18 @@ class TestGatewayConfigFull:
         assert "timeout" in config_data
         assert "mirror" in config_data
 
-        # Only the headers the gateway reads are sent
-        assert cfg.to_headers() == {
+        # Per-request guardrails fail closed; configs without guardrails send supported headers
+        with pytest.raises(ValueError, match="guardrails"):
+            cfg.to_headers()
+        cfg_no_guardrails = GatewayConfig(
+            fallback=cfg.fallback,
+            load_balance=cfg.load_balance,
+            cache=cfg.cache,
+            retry=cfg.retry,
+            timeout=cfg.timeout,
+            mirror=cfg.mirror,
+        )
+        assert cfg_no_guardrails.to_headers() == {
             "x-agentcc-cache-ttl": "300s",
             "x-agentcc-cache-namespace": "prod",
             "x-agentcc-request-timeout": "60000",

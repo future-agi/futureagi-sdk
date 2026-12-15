@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from typing import Any
-
-import httpx
+from typing import TYPE_CHECKING, Any
 
 from fi.utils.errors import SDKException
+
+if TYPE_CHECKING:
+    import httpx
 
 
 class FutureAGIError(SDKException):
@@ -38,6 +39,29 @@ class ResponseShapeWarning(UserWarning):
     """The response did not match the contract; the raw JSON was returned instead of a model."""
 
 
+def _detach_response(response: Any) -> Any:
+    """Return a copy of an httpx.Response without its live request or redirect history.
+
+    `httpx.Response.request` retains authentication headers and the serialized
+    request body. Detaching it preserves status, response headers, and response
+    body on `APIError` without exposing credentials or request payloads through
+    error inspection, logging, or pickling.
+    """
+    import httpx
+
+    if not isinstance(response, httpx.Response):
+        return response
+    try:
+        content = response.content
+    except Exception:
+        content = b""
+    return httpx.Response(
+        status_code=response.status_code,
+        headers=response.headers,
+        content=content,
+    )
+
+
 class APIError(FutureAGIError):
     """The API answered with an error status.
 
@@ -50,7 +74,7 @@ class APIError(FutureAGIError):
 
     def __init__(self, message: str, *, response: httpx.Response, body: Any) -> None:
         super().__init__(message)
-        self.response = response
+        self.response = _detach_response(response)
         self.status_code = response.status_code
         self.body = body
         envelope = body if isinstance(body, dict) else {}

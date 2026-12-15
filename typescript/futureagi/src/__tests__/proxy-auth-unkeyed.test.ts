@@ -252,7 +252,7 @@ function record(label: string, data: Record<string, unknown>): void {
 // --- requests without a key -----------------------------------------------------------------------------------
 
 describe.each(WAYS.map((way) => [way.name, way] as const))("a proxy named by %s", (_name, way) => {
-  test("an unkeyed GET to https through the proxy with its own user name and password succeeds with 200 in absolute form", async () => {
+  test("an unkeyed GET to https through the proxy with its own user name and password succeeds with 200 through a CONNECT tunnel", async () => {
     const creds = proxyCredentials();
     const target = await tlsTarget();
     const proxy = await proxySink();
@@ -263,19 +263,21 @@ describe.each(WAYS.map((way) => [way.name, way] as const))("a proxy named by %s"
     const seen = {
       result,
       connects: proxy.connects.length,
+      connectLines: proxy.connects.map(firstLine),
       absolute: proxy.absolute.map(firstLine),
-      proxyAuthorization: proxy.absolute.map((head) => headerValues(head, "proxy-authorization")),
+      proxyAuthorization: proxy.connects.map((head) => headerValues(head, "proxy-authorization")),
       proxyPasswordBytesAtTarget: target.count([creds.password, creds.basic]),
       targetConnections: target.connections,
     };
     record(`unkeyed https, ${way.name}`, seen);
     expect(seen).toEqual({
       result: "status 200",
-      connects: 0,
-      absolute: [`GET ${base}/v1/probe HTTP/1.1`],
+      connects: 1,
+      connectLines: [`CONNECT ${SHIM}:${target.port} HTTP/1.1`],
+      absolute: [],
       proxyAuthorization: [[creds.basic]],
       proxyPasswordBytesAtTarget: 0,
-      targetConnections: 0,
+      targetConnections: 1,
     });
   });
 

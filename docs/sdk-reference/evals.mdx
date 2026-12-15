@@ -461,12 +461,11 @@ client.evals.tasks.create(
     run_type: Literal['continuous', 'historical'],
     evals: list[str],
     filters: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    sampling_policy: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     last_run: str | None | NotGiven = NOT_GIVEN,
     spans_limit: int | None | NotGiven = NOT_GIVEN,
     row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN,
     status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN,
-    start_time: str | None | NotGiven = NOT_GIVEN,
-    end_time: str | None | NotGiven = NOT_GIVEN,
     evals_details: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     failed_spans: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -485,12 +484,11 @@ export interface EvalsTasksCreateParams {
   run_type: "continuous" | "historical";
   evals: Array<string>;
   filters?: Record<string, unknown> | null;
+  sampling_policy?: Record<string, unknown> | null;
   last_run?: string | null;
   spans_limit?: number | null;
   row_type?: "spans" | "traces" | "sessions" | "voiceCalls" | null;
   status?: "pending" | "running" | "completed" | "failed" | "paused" | "deleted" | null;
-  start_time?: string | null;
-  end_time?: string | null;
   evals_details?: Record<string, unknown> | null;
   failed_spans?: Record<string, unknown> | null;
 }
@@ -506,12 +504,11 @@ export interface EvalsTasksCreateParams {
 <ParamField body="run_type" type="string" required enum={["continuous", "historical"]} />
 <ParamField body="evals" type="string[]" required />
 <ParamField body="filters" type="object" optional />
+<ParamField body="sampling_policy" type="object" optional />
 <ParamField body="last_run" type="string" optional />
 <ParamField body="spans_limit" type="integer" optional />
 <ParamField body="row_type" type="string" optional enum={["spans", "traces", "sessions", "voiceCalls"]} />
 <ParamField body="status" type="string" optional enum={["pending", "running", "completed", "failed", "paused", "deleted"]} />
-<ParamField body="start_time" type="string" optional />
-<ParamField body="end_time" type="string" optional />
 <ParamField body="evals_details" type="object" optional />
 <ParamField body="failed_spans" type="object" optional />
 
@@ -760,6 +757,7 @@ client.evals.tasks.update(
     *,
     edit_type: Literal['edit_rerun', 'fresh_run'],
     eval_task_id: str,
+    sampling_policy: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     filters: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     sampling_rate: float | None | NotGiven = NOT_GIVEN,
@@ -780,6 +778,7 @@ client.evals.tasks.update(params: EvalsTasksUpdateParams, options?: RequestOptio
 export interface EvalsTasksUpdateParams {
   edit_type: "edit_rerun" | "fresh_run";
   eval_task_id: string;
+  sampling_policy?: Record<string, unknown> | null;
   name?: string | null;
   filters?: Record<string, unknown> | null;
   sampling_rate?: number | null;
@@ -797,6 +796,7 @@ export interface EvalsTasksUpdateParams {
 
 <ParamField body="edit_type" type="string" required enum={["edit_rerun", "fresh_run"]} />
 <ParamField body="eval_task_id" type="string" required />
+<ParamField body="sampling_policy" type="object" optional />
 <ParamField body="name" type="string" optional />
 <ParamField body="filters" type="object" optional />
 <ParamField body="sampling_rate" type="number" optional />
@@ -839,6 +839,9 @@ const result = await client.evals.templates.create();
 ```python Python
 client.evals.templates.create(
     *,
+    jev_mapping: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    multi_choice: bool | None | NotGiven = NOT_GIVEN,
+    input_data_types: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     is_draft: bool | None | NotGiven = NOT_GIVEN,
     eval_type: Literal['llm', 'code', 'agent'] | None | NotGiven = NOT_GIVEN,
@@ -871,6 +874,9 @@ client.evals.templates.create(
 client.evals.templates.create(params: EvalsTemplatesCreateParams = {}, options?: RequestOptions): Promise<models.EvalTemplateCreateResponseResult>
 
 export interface EvalsTemplatesCreateParams {
+  jev_mapping?: Record<string, unknown> | null;
+  multi_choice?: boolean | null;
+  input_data_types?: Record<string, unknown> | null;
   name?: string | null;
   is_draft?: boolean | null;
   eval_type?: "llm" | "code" | "agent" | null;
@@ -900,6 +906,9 @@ export interface EvalsTemplatesCreateParams {
 
 #### Parameters
 
+<ParamField body="jev_mapping" type="object" optional />
+<ParamField body="multi_choice" type="boolean" optional />
+<ParamField body="input_data_types" type="object" optional />
 <ParamField body="name" type="string" optional />
 <ParamField body="is_draft" type="boolean" optional />
 <ParamField body="eval_type" type="string" optional enum={["llm", "code", "agent"]} />
@@ -1068,6 +1077,8 @@ const result = await client.evals.templates.update("your-template-id");
 client.evals.templates.update(
     template_id: str,
     *,
+    jev_mapping: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    input_data_types: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     eval_type: Literal['llm', 'code', 'agent'] | None | NotGiven = NOT_GIVEN,
     instructions: str | None | NotGiven = NOT_GIVEN,
@@ -1090,6 +1101,7 @@ client.evals.templates.update(
     summary: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     error_localizer_enabled: bool | None | NotGiven = NOT_GIVEN,
     publish: bool | None | NotGiven = NOT_GIVEN,
+    is_draft: bool | None | NotGiven = NOT_GIVEN,
     template_format: Literal['mustache', 'jinja'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -1101,6 +1113,8 @@ client.evals.templates.update(
 client.evals.templates.update(templateId: string, params: EvalsTemplatesUpdateParams = {}, options?: RequestOptions): Promise<models.EvalTemplateUpdateResponseResult>
 
 export interface EvalsTemplatesUpdateParams {
+  jev_mapping?: Record<string, unknown> | null;
+  input_data_types?: Record<string, unknown> | null;
   name?: string | null;
   eval_type?: "llm" | "code" | "agent" | null;
   instructions?: string | null;
@@ -1123,6 +1137,7 @@ export interface EvalsTemplatesUpdateParams {
   summary?: Record<string, unknown> | null;
   error_localizer_enabled?: boolean | null;
   publish?: boolean | null;
+  is_draft?: boolean | null;
   template_format?: "mustache" | "jinja" | null;
 }
 ```
@@ -1134,6 +1149,8 @@ export interface EvalsTemplatesUpdateParams {
 <ParamField path="template_id" type="string" required>
   Positional argument `template_id`.
 </ParamField>
+<ParamField body="jev_mapping" type="object" optional />
+<ParamField body="input_data_types" type="object" optional />
 <ParamField body="name" type="string" optional />
 <ParamField body="eval_type" type="string" optional enum={["llm", "code", "agent"]} />
 <ParamField body="instructions" type="string" optional />
@@ -1156,6 +1173,7 @@ export interface EvalsTemplatesUpdateParams {
 <ParamField body="summary" type="object" optional />
 <ParamField body="error_localizer_enabled" type="boolean" optional />
 <ParamField body="publish" type="boolean" optional />
+<ParamField body="is_draft" type="boolean" optional />
 <ParamField body="template_format" type="string" optional enum={["mustache", "jinja"]} />
 
 #### Returns

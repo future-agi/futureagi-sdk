@@ -67,8 +67,20 @@ Changes from upstream:
     counted in the session nor reported to the callbacks; `_open_stream` wraps it with the same
     `on_request_start` / `on_request_end` / `on_error` as a plain call plus the stream callbacks,
     and credits the session captured when the request started once the stream closes (tokens
-    from the last usage event, cost from the response headers; a stream closed early counts the
-    request with no tokens; a failed one is an error, not a request);
+    from the last usage event, cost from the response headers; a failed stream, or one closed
+    before its end (closed early, a loop that stopped, cancellation), is an error, not a request;
+    a Responses stream is finished once its `response.completed` event has been handed out: the
+    stream counts as finished, and an error later in the body is still raised to the caller but
+    is not reported through `on_error`; a chat or legacy completions stream has no such event
+    and is finished only at `[DONE]` or the end of its body, so stopping after the chunk that
+    carries `finish_reason` is an early close, because a usage chunk may still follow);
+  - async `responses.create(stream=True)` and `completions.create(stream=True)` built an
+    `AsyncStream` directly, so they had no callbacks and no session accounting; they go through
+    `_open_stream` now, like chat. A JSON stream body that cannot be read, decoded or validated is
+    reported through `on_error` (sync and async). A stream closed before its end is not counted in
+    the session and is reported through `on_error` with a `StreamError`; a `KeyboardInterrupt`
+    while the body is read takes the same path and still propagates (regression tests in
+    `tests/gateway/test_async_stream_lifecycle.py`);
   - `strict_schema()` removed every dictionary key named `default`, so a user model with a field
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
@@ -91,22 +103,14 @@ Changes from upstream:
     configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
-    longer sent. `create_headers(guardrail_policy=)` sends `X-Guardrail-Policy` when the value is
-    `log-only`, `disabled` or `strict` (the only values the gateway accepts); (review, 2026-12-06)
-    any other value raises the same `ValueError` as the per-request parameter below (it used to
-    warn and return the headers without it). The per-request `guardrail_policy=` parameter already sent `X-Guardrail-Policy`; (review,
-    2026-12-03) it sent any value as given. A mode is still sent, and replaces an
-    `X-Guardrail-Policy` from `default_headers` whatever the case of its name (one header goes
-    out). (review, 2026-12-06) Any other value raises `ValueError`, on every call, before anything
-    is sent; the message names the three modes and not the value. Leaving the header out instead
-    let a `default_headers` policy such as `disabled` go out in its place, so a request asking for
-    `"STRICT"` ran with guardrails off where the base code got a 400 from the gateway;
+    longer sent. `create_headers(guardrail_policy=)` and per-request `guardrail_policy=` send
+    `X-Guardrail-Policy` when the value is `log-only`, `disabled` or `strict` (the only values
+    the gateway accepts) and raise `ValueError` for unsupported values (including policy IDs)
+    before provider dispatch; `GatewayConfig(guardrails=...).to_headers()` (dataclass and Pydantic)
+    similarly raises `ValueError` so requested guardrail policies are never silently ignored;
   - the cache TTL was sent as a bare number (`"300"`), which the gateway's duration parser
     ignores; a number is now sent as seconds with a unit (`"300s"`), strings such as `"10m"` as
     given. A float `request_timeout` is sent as whole milliseconds (the gateway ignores `"30.5"`);
-    (review, 2026-12-03) a `request_timeout` the gateway ignores (a string with a unit such as
-    `"30s"`, a bool, a value below 1) is not sent, and the `agentcc` logger warns once; a timeout
-    header from `default_headers` or the `GatewayConfig` still applies to that request;
   - `x-agentcc-sdk-version` is no longer sent (no reader; the version is in `User-Agent`);
   - `health_check`, `check_valid_key` and `return_raw_request` remove a trailing `/v1` like the
     clients (they called `/v1/v1/...`); `health_check` reads `FI_GATEWAY_*` before `AGENTCC_*` and
@@ -129,12 +133,6 @@ Changes from upstream:
     `CacheConfig(ttl="1h")` was dropped, and the gateway then used the key's or organisation's TTL or
     its configured default (5 minutes when none is set). (An unsent namespace is `default` on the gateway, so the namespace change
     has no effect there.)
-  - (review, 2026-12-03) `with_options(extra_headers=)` merges into the parent's `default_headers`
-    case-insensitively, like the request path, so a later name replaces an earlier one whatever its
-    case; `extra_headers` given as an iterator of (name, value) pairs is read once into a dict when
-    the request is built, so a retry sends it too; `clean_base_url` also removes surrounding
-    whitespace and a query string or fragment; a session's warning for `name` / `path` says that the
-    value stays local, on the `Session`.
 
 Tests are in `tests/gateway/` (upstream `sdk/python/tests`, same rewrite). `test_gateway_live.py` runs
 against a real gateway when `FI_GATEWAY_URL` / `FI_GATEWAY_API_KEY` are set (see its docstring).
