@@ -1,4 +1,4 @@
-"""Tests for OME-96 HTTP 401/403 -> InvalidAuthError parity and 16-case 0-key-byte checks."""
+"""Tests for HTTP 401/403 -> InvalidAuthError parity and credential redaction checks."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ FORBIDDEN_KEY_SUBSTRINGS = (
 )
 
 
-def _hostile_auth_body() -> bytes:
+def _echoed_auth_body() -> bytes:
     """Simulated auth failure body attempting to reflect caller credentials."""
     return json.dumps(
         {
@@ -48,7 +48,7 @@ def _hostile_auth_body() -> bytes:
 def _make_response(status_code: int, body: bytes | None = None) -> requests.Response:
     resp = requests.Response()
     resp.status_code = status_code
-    resp._content = _hostile_auth_body() if body is None else body
+    resp._content = _echoed_auth_body() if body is None else body
     resp.encoding = "utf-8"
     resp.url = "https://api.futureagi.com/test/"
     resp.request = requests.Request("POST", resp.url).prepare()
@@ -60,7 +60,7 @@ def _assert_zero_key_bytes(exc: InvalidAuthError) -> None:
     rendered = [str(exc), repr(exc), exc.get_message(), str(getattr(exc, "custom_message", "") or "")]
     for surface in rendered:
         for secret in FORBIDDEN_KEY_SUBSTRINGS:
-            assert secret not in surface, f"leaked secret fragment {secret!r} in {surface!r}"
+            assert secret not in surface, f"unexpected credential fragment {secret!r} in {surface!r}"
 
 
 def _make_prompt(monkeypatch: pytest.MonkeyPatch, status_code: int) -> Prompt:

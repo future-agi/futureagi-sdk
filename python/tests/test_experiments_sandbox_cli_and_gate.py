@@ -202,21 +202,41 @@ def test_staging_dataset_gate_executes_against_real_platform_client_under_strict
 
 
 def test_experiments_upload_results_batches_and_returns_run_id():
+    polls = {"run": 0}
+
     def responder(method, path, query, body):
+        if method == "GET" and path == "/model-hub/datasets/ds-1/versions/":
+            return {"status": True, "result": {"versions": [{"id": "dv-55", "version_number": 1}]}}
         if method == "POST" and path == "/model-hub/experiment-runs/":
-            return {"status": True, "result": {"run_id": "run-55", "experiment_id": "exp-55"}}
+            assert body["dataset_version_id"] == "dv-55"
+            assert body["metadata"]["name"] == "code-run"
+            assert len(body["expected_items"]) == 230
+            assert body["expected_items"][0] == {"example_id": "r-0", "trial_number": 1}
+            return {"status": True, "result": {"run_id": "run-55"}}
         if method == "POST" and path == "/model-hub/experiment-runs/run-55/results/":
+            first = body["items"][0]
+            assert first["example_id"] == first["receipt_key"].split(":")[1]
+            assert first["status"] == "completed"
             return {"status": True, "result": {"accepted": len(body["items"])}}
+        if method == "GET" and path == "/model-hub/experiment-runs/run-55/":
+            polls["run"] += 1
+            return {"status": True, "result": {"run_id": "run-55", "status": "completed" if polls["run"] >= 2 else "running"}}
+        if method == "POST" and path == "/model-hub/experiment-runs/run-55/evaluate/":
+            assert body["evaluator_metric_id"] == "metric-1"
+            assert "run_id" in body
+            return {"status": True, "result": {"eval_run_id": body["run_id"], "status": "started"}}
         raise AssertionError(f"Unexpected call: {method} {path}")
 
     t = _FakeSyncTransport(responder)
     exps = Experiments(t)
     items = [{"row_id": f"r-{i}", "output": f"val-{i}"} for i in range(230)]
-    res = exps.upload_results(items, dataset_id="ds-1", name="code-run")
+    res = exps.upload_results(items, dataset_id="ds-1", name="code-run", wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
     assert res["run_id"] == "run-55"
-    assert res["experiment_id"] == "exp-55"
+    assert res["status"] == "completed"
     assert res["uploaded_count"] == 230
     assert res["batch_count"] == 3
+    assert exps.get_external_run("run-55")["run_id"] == "run-55"
+    assert exps.evaluate_external_run("run-55", evaluator_metric_id="metric-1")["status"] == "started"
     batch_lens = [len(c[3]["items"]) for c in t.calls if c[1].endswith("/results/")]
     assert batch_lens == [100, 100, 30]
 
@@ -229,7 +249,14 @@ def test_experiments_pairwise_judge_and_reviews_sync_and_async():
 
     def responder(method, path, query, body):
         if method == "POST" and path == "/model-hub/experiments/v2/exp-1/pairwise/judges/":
+            assert body == {"run_a": "v1", "run_b": "v2"}
             return {"status": True, "result": {"job_id": "pj-1", "status": "running"}}
+        if method == "GET" and path == "/model-hub/experiments/v2/exp-1/pairwise/judges/":
+            assert query == {"run_a": "v1", "run_b": "v2", "offset": 0, "limit": 50}
+            return {"status": True, "result": {"results": [{"job_id": "pj-1"}]}}
+        if method == "POST" and path == "/model-hub/experiments/v2/exp-1/pairwise/":
+            assert body == {"run_a": "v1", "run_b": "v2", "row_id": "r1", "winner": "a", "note": "clearer"}
+            return {"status": True, "result": {"saved": True}}
         if method == "GET" and path == "/model-hub/experiments/v2/exp-1/pairwise/judges/pj-1/":
             poll_state["count"] += 1
             return {"status": True, "result": {"job_id": "pj-1", "status": "completed", "winner": "candidate_a"}}
@@ -238,8 +265,11 @@ def test_experiments_pairwise_judge_and_reviews_sync_and_async():
         if method == "GET" and path == "/model-hub/experiments/v2/exp-1/pairwise/summary/":
             return {"status": True, "result": {"wins_a": 7, "wins_b": 3}}
         if method == "POST" and path == "/model-hub/datasets/ds-1/result-reviews/":
+            assert body["mode"] == "rubric"
+            assert "experiment_id" not in body and "row_ids" not in body
             return {"status": True, "result": {"id": "rev-1", "name": body["name"]}}
         if method == "GET" and path == "/model-hub/datasets/ds-1/result-reviews/":
+            assert query is None
             return {"status": True, "result": [{"id": "rev-1", "name": "qa-review"}]}
         raise AssertionError(f"Unexpected call: {method} {path}")
 
@@ -255,6 +285,8 @@ def test_experiments_pairwise_judge_and_reviews_sync_and_async():
     )
     assert pj["status"] == "completed"
     assert pj["winner"] == "candidate_a"
+    assert exps.list_pairwise_judges("exp-1", run_a="v1", run_b="v2")["results"] == [{"job_id": "pj-1"}]
+    assert exps.pairwise_preference("exp-1", run_a="v1", run_b="v2", row_id="r1", winner="a", note="clearer")["saved"] is True
     assert exps.pairwise_summary("exp-1")["wins_a"] == 7
     assert exps.cancel_pairwise_judge("exp-1", "pj-1")["status"] == "canceled"
 

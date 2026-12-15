@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import math
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -285,10 +286,13 @@ class AgentCC:
         """Cumulative cost across all API calls."""
         return self._current_cost
 
-    def _track_cost(self, cost: float) -> None:
-        """Add cost from a completed request."""
+    def _track_cost(self, cost: float) -> float | None:
+        """Add cost from a completed request when finite and non-negative."""
+        if isinstance(cost, bool) or not math.isfinite(cost) or cost < 0:
+            return None
         with self._cost_lock:
             self._current_cost += cost
+            return self._current_cost
 
     def reset_cost(self) -> None:
         """Reset the cumulative cost tracker to zero."""
@@ -636,10 +640,13 @@ class AsyncAgentCC:
         """Cumulative cost across all API calls."""
         return self._current_cost
 
-    def _track_cost(self, cost: float) -> None:
-        """Add cost from a completed request."""
+    def _track_cost(self, cost: float) -> float | None:
+        """Add cost from a completed request when finite and non-negative."""
+        if isinstance(cost, bool) or not math.isfinite(cost) or cost < 0:
+            return None
         with self._cost_lock:
             self._current_cost += cost
+            return self._current_cost
 
     def reset_cost(self) -> None:
         """Reset the cumulative cost tracker to zero."""

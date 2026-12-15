@@ -67,11 +67,13 @@ export {
   COLUMN_TERMINAL,
   type ApiSource,
   type ClassifySource,
+  type CodeSource,
   type ConditionalSource,
   type ExtractEntitiesSource,
   type ExtractJsonSource,
   type VectorDBSource,
 } from "./resources/datasets";
+export { OPTIMIZATION_TERMINAL } from "./resources/optimizations";
 export {
   GatewayAccountPools,
   GatewayAPIKeys,

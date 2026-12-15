@@ -58,8 +58,10 @@ environment:
 
 | Import style       | Runtime requirement | File served                |
 | ------------------ | ------------------- | -------------------------- |
-| `import … from`    | ES modules (Node 18+, browsers) | `dist/esm/**` (ES2020) |
+| `import … from`    | ES modules (Node 18+) | `dist/esm/**` (ES2020) |
 | `require('…')`     | CommonJS (Node 18+)    | `dist/src/**` (ES2016) |
+
+> **Note:** `@future-agi/sdk` targets Node.js 18+ (server-side) and is not supported in browser bundles.
 
 ## Authentication
 

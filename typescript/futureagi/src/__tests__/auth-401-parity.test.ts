@@ -122,7 +122,7 @@ const SIXTEEN_AUTH_CASES: Array<[string, number, (baseUrl: string) => Promise<un
   ["16-prompt-commit-403", 403, (url) => makePrompt(url).commitCurrentVersion("msg")],
 ];
 
-describe("OME-96 HTTP 401/403 -> InvalidAuthError parity & 16-case 0-key-byte check", () => {
+describe("HTTP 401/403 -> InvalidAuthError parity & credential redaction checks", () => {
   test.each(SIXTEEN_AUTH_CASES)(
     "%s throws InvalidAuthError with 0 key bytes",
     async (_name, status, invoke) => {

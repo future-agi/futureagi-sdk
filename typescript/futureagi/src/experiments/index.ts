@@ -35,6 +35,7 @@ export {
   Datasets,
   type ApiSource,
   type ClassifySource,
+  type CodeSource,
   type ConditionalSource,
   type ExtractEntitiesSource,
   type ExtractJsonSource,
