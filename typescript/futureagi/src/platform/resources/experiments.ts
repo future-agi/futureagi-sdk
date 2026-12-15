@@ -1336,7 +1336,8 @@ export class Experiments extends ExperimentsResource {
       prompt_config: params.sources.map(serializeSource),
       ...(params.extra ?? {}),
     };
-    if (params.appendOnly !== undefined) body.append_only = Boolean(params.appendOnly);
+    // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
+    body.append_only = params.appendOnly ?? true;
     if (params.evaluations?.length) body.user_eval_metrics = params.evaluations.map(serializeEval);
     const res = await this._raw(
       "PUT",

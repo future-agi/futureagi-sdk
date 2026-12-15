@@ -193,7 +193,8 @@ describe("ExperimentRun and dataset native run options", () => {
     expect(codeRes.path).toBe("/model-hub/datasets/ds-1/execute-code/");
     expect(codeRes.body).toEqual({ code: "return len(row['out'])", concurrency: 4, new_column_name: "py_len", timeout_s: 10 });
 
-    const rerunRes = await datasets.rerunColumn("col-7", { datasetId: "ds-1", rowIds: ["r-1"] });
+    await expect(datasets.rerunColumn("col-7", { datasetId: "ds-1", rowIds: ["r-1"] })).rejects.toThrow(/rowIds/);
+    const rerunRes = await datasets.rerunColumn("col-7", { datasetId: "ds-1" });
     expect(rerunRes.path).toBe("/model-hub/columns/col-7/rerun-operation/");
     expect(rerunRes.body).toEqual({ operation_type: "api_call", scope: "all" });
 
@@ -397,7 +398,7 @@ describe("Sandbox TypeScript client exports", () => {
     const qt = await exps.quickTest("ds-1", { sources: [sources[0]!], rowId: "r-1" });
     expect(qt.runId).toBe("run-qt");
     expect((await exps.carryOverPreview({ startFromExperimentId: "exp-prev", datasetId: "ds-1", sources: [sources[0]!] })).carried_over).toBe(3);
-    expect(((await exps.addVariant("exp-ts-99", { sources: [sources[1]!], appendOnly: true })) as Record<string, any>).appended).toBe(true);
+    expect(((await exps.addVariant("exp-ts-99", { sources: [sources[1]!] })) as Record<string, any>).appended).toBe(true);
     const waitedVariant = await exps.addVariant("exp-ts-99", { sources: [sources[1]!], appendOnly: true, wait: true, pollIntervalMs: 1, sleep: async () => {} });
     expect((waitedVariant as any).status).toBe("COMPLETED");
     expect((await exps.createRun("exp-ts-99", { sources: [sources[2]!] })).runId).toBe("child-ts-2");

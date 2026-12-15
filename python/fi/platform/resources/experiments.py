@@ -1334,6 +1334,7 @@ class Experiments(ExperimentsResource):
         content = _encode_download_bytes(res)
         if file_path is not None:
             target = Path(file_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
             return target
         return content
@@ -1651,7 +1652,7 @@ class Experiments(ExperimentsResource):
         *,
         sources: Sequence[ExperimentSource],
         evaluations: Sequence[ExperimentEvalInput] = (),
-        append_only: Optional[bool] = None,
+        append_only: bool = True,
         wait: bool = False,
         timeout: float = 600.0,
         poll_interval: float = 2.0,
@@ -1660,13 +1661,16 @@ class Experiments(ExperimentsResource):
         sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Any:
-        """Append or update variants on an existing experiment (E3)."""
+        """Append variants to an existing experiment (E3).
+
+        ``append_only=False`` sends a full update instead: the server replaces the
+        experiment's sources with ``sources`` and removes any source not listed.
+        """
         body: Dict[str, Any] = {
             "prompt_config": [_serialize_source(s) for s in sources],
             **extra,
         }
-        if append_only is not None:
-            body["append_only"] = bool(append_only)
+        body["append_only"] = bool(append_only)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in evaluations]
         res = self._t.raw(
@@ -2439,6 +2443,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         content = _encode_download_bytes(res)
         if file_path is not None:
             target = Path(file_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
             return target
         return content
@@ -2750,7 +2755,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         *,
         sources: Sequence[ExperimentSource],
         evaluations: Sequence[ExperimentEvalInput] = (),
-        append_only: Optional[bool] = None,
+        append_only: bool = True,
         wait: bool = False,
         timeout: float = 600.0,
         poll_interval: float = 2.0,
@@ -2763,8 +2768,7 @@ class AsyncExperiments(AsyncExperimentsResource):
             "prompt_config": [_serialize_source(s) for s in sources],
             **extra,
         }
-        if append_only is not None:
-            body["append_only"] = bool(append_only)
+        body["append_only"] = bool(append_only)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in evaluations]
         res = await self._t.raw(

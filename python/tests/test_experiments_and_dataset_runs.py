@@ -187,7 +187,7 @@ def test_experiment_run_structured_create_wait_rows_stats_download_cancel(tmp_pa
     assert run.stats()["table_data"] == [{"score": 0.92}]
     assert run.eval_stats("ev-1")["success_rate"] == 0.95
 
-    out_file = tmp_path / "exp.csv"
+    out_file = tmp_path / "exports" / "exp.csv"
     saved = run.download(file_path=out_file)
     assert saved == out_file
     assert out_file.read_text(encoding="utf-8") == "row_id,score\nr-1,0.92\n"
@@ -324,7 +324,9 @@ def test_dataset_all_native_run_options():
     assert code_res["path"] == "/model-hub/datasets/ds-1/execute-code/"
     assert code_res["body"] == {"code": "return len(row['resp'])", "concurrency": 3, "new_column_name": "py_len", "timeout_s": 15}
 
-    rerun_res = ds.rerun_column("col-9", dataset_id="ds-1", row_ids=["r-1"])
+    with pytest.raises(ValueError, match="row_ids"):
+        ds.rerun_column("col-9", dataset_id="ds-1", row_ids=["r-1"])
+    rerun_res = ds.rerun_column("col-9", dataset_id="ds-1")
     assert rerun_res["path"] == "/model-hub/columns/col-9/rerun-operation/"
     assert rerun_res["body"] == {"operation_type": "api_call", "scope": "all"}
 
@@ -546,7 +548,7 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     qt = exps.quick_test("ds-1", sources=[sources[0]], row_id="r-1")
     assert qt.experiment_id == "exp-qt" and qt.run_id == "run-qt"
     assert exps.carry_over_preview(start_from_experiment_id="exp-prev", dataset_id="ds-1", sources=[sources[0]])["carried_over"] == 4
-    assert exps.add_variant("exp-99", sources=[sources[1]], append_only=True)["appended"] is True
+    assert exps.add_variant("exp-99", sources=[sources[1]])["appended"] is True
     waited_variant = exps.add_variant("exp-99", sources=[sources[1]], append_only=True, wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
     assert waited_variant.status == "COMPLETED"
     child = exps.create_run("exp-99", sources=[sources[2]])

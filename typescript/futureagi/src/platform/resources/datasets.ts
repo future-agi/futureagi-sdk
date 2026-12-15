@@ -975,6 +975,12 @@ export class Datasets extends DatasetsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    if (params.rowIds !== undefined) {
+      // rerun-operation reruns a whole column by scope; it has no row selection.
+      throw new Error(
+        "rerunColumn cannot rerun selected rows; pass scope 'all', 'changed' or 'failed' instead of rowIds",
+      );
+    }
     let resolvedOp = params.operationType;
     if (!resolvedOp && params.datasetId) {
       const table = await this._t.raw(

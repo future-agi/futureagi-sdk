@@ -1540,7 +1540,11 @@ class Datasets(DatasetsResource):
         sleep_fn: Callable[[float], None] = time.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
-        del row_ids  # RerunOperationRequestSerializer rejects row_ids (use `scope`).
+        if row_ids is not None:
+            # rerun-operation reruns a whole column by scope; it has no row selection.
+            raise ValueError(
+                "rerun_column cannot rerun selected rows; pass scope='all', 'changed' or 'failed' instead of row_ids"
+            )
         resolved_op = operation_type
         if resolved_op is None and dataset_id:
             table = self._t.raw(
@@ -2640,7 +2644,11 @@ class AsyncDatasets(AsyncDatasetsResource):
         sleep_fn: Callable[[float], Any] = asyncio.sleep,
         **extra: Any,
     ) -> Dict[str, Any]:
-        del row_ids
+        if row_ids is not None:
+            # rerun-operation reruns a whole column by scope; it has no row selection.
+            raise ValueError(
+                "rerun_column cannot rerun selected rows; pass scope='all', 'changed' or 'failed' instead of row_ids"
+            )
         resolved_op = operation_type
         if resolved_op is None and dataset_id:
             table = await self._t.raw(
