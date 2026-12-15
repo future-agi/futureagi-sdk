@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import math
@@ -198,19 +199,36 @@ _DISPATCHED_TRACE_PREFIXES = (
 )
 
 
-def _attach_dispatch_tracker(request: httpx.Request) -> Callable[[], bool]:
+def _attach_dispatch_tracker(
+    request: httpx.Request, *, is_async: bool = False
+) -> Callable[[], bool]:
     """Attach an httpcore trace hook to ``request`` that records whether any
-    request bytes were dispatched or response headers were received."""
+    request bytes were dispatched or response headers were received.
+
+    ``httpcore`` awaits the trace hook on async transports, so ``is_async=True``
+    attaches an ``async def`` callback that also awaits any prior awaitable hook.
+    """
     state = {"dispatched": False}
     prev_trace = request.extensions.get("trace")
 
-    def _trace(event_name: str, info: dict[str, Any]) -> None:
-        if event_name.startswith(_DISPATCHED_TRACE_PREFIXES):
-            state["dispatched"] = True
-        if prev_trace is not None:
-            prev_trace(event_name, info)
+    if is_async:
+        async def _atrace(event_name: str, info: dict[str, Any]) -> None:
+            if event_name.startswith(_DISPATCHED_TRACE_PREFIXES):
+                state["dispatched"] = True
+            if prev_trace is not None:
+                res = prev_trace(event_name, info)
+                if inspect.isawaitable(res):
+                    await res
 
-    request.extensions["trace"] = _trace
+        request.extensions["trace"] = _atrace
+    else:
+        def _trace(event_name: str, info: dict[str, Any]) -> None:
+            if event_name.startswith(_DISPATCHED_TRACE_PREFIXES):
+                state["dispatched"] = True
+            if prev_trace is not None:
+                prev_trace(event_name, info)
+
+        request.extensions["trace"] = _trace
     return lambda: state["dispatched"]
 
 
@@ -931,7 +949,7 @@ class AsyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
-        dispatched = _attach_dispatch_tracker(request)
+        dispatched = _attach_dispatch_tracker(request, is_async=True)
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
@@ -1054,7 +1072,7 @@ class AsyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
-        dispatched = _attach_dispatch_tracker(request)
+        dispatched = _attach_dispatch_tracker(request, is_async=True)
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
