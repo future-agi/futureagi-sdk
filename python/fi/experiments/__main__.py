@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import csv
 import importlib
 import importlib.util
+import inspect
 import json
+import os
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -33,6 +37,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Target path or callable spec (file.py, dir, file.py:attr, or package.module:attr)",
     )
     run_p.add_argument("--dataset", default=None, help="Path to JSON, JSONL, or CSV dataset rows")
+    run_p.add_argument(
+        "--dataset-name",
+        default=None,
+        help="Platform dataset name or ID label associated with the run",
+    )
     run_p.add_argument("--fail-under", type=float, default=None, help="Minimum mean score required to pass")
     run_p.add_argument(
         "--max-error-rate",
@@ -44,11 +53,45 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--no-env-file", action="store_true", help="Do not load .env files automatically")
     run_p.add_argument("--env-file", default=None, help="Optional .env file path")
     run_p.add_argument("--no-upload", action="store_true", help="Run locally without uploading results")
+    run_p.add_argument(
+        "--upload",
+        action="store_true",
+        help="Upload results to the Future AGI platform when credentials and --dataset-name are provided",
+    )
     run_p.add_argument("--no-trace", action="store_true", help="Disable tracing during local run")
     run_p.add_argument("--resume", default=None, metavar="RUN_ID", help="Resume an interrupted run by ID")
     run_p.add_argument("--filter", default=None, metavar="LABEL", help="Filter runs by label")
     run_p.add_argument("--help-all", action="store_true", help="Show full option reference")
     return parser
+
+
+def _load_env_file(env_path: Optional[str], *, no_env_file: bool) -> None:
+    if no_env_file:
+        return
+    if env_path:
+        p = Path(env_path)
+        if not p.is_file():
+            raise FileNotFoundError(f"env file not found: {env_path}")
+        paths = [p]
+    else:
+        default_p = Path(".env")
+        paths = [default_p] if default_p.is_file() else []
+    for candidate in paths:
+        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export ") :].lstrip()
+            if "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+                val = val[1:-1]
+            if key:
+                os.environ.setdefault(key, val)
 
 
 def _load_dataset(path_str: Optional[str]) -> List[Dict[str, Any]]:
@@ -108,7 +151,13 @@ def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
     files: List[Path] = []
     if p.is_dir():
         files = sorted(
-            [f for f in p.iterdir() if f.is_file() and f.suffix == ".py" and (f.name.startswith("eval_") or f.name.endswith("_eval.py"))]
+            [
+                f
+                for f in p.iterdir()
+                if f.is_file()
+                and f.suffix == ".py"
+                and (f.name.startswith("eval_") or f.name.endswith("_eval.py"))
+            ]
         )
     elif p.is_file():
         files = [p]
@@ -145,6 +194,32 @@ def _coerce_score(value: Any) -> Optional[float]:
     return None
 
 
+def _coerce_json_value(value: Any) -> Any:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_coerce_json_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): _coerce_json_value(v) for k, v in value.items()}
+    return str(value)
+
+
+def _invoke_target(fn: Callable[..., Any], row: Dict[str, Any]) -> Any:
+    accepts_arg = True
+    try:
+        sig = inspect.signature(fn)
+        params = list(sig.parameters.values())
+        if not params:
+            accepts_arg = False
+    except (TypeError, ValueError):
+        accepts_arg = True
+
+    result = fn(row if row else {}) if accepts_arg else fn()
+    if inspect.isawaitable(result):
+        return asyncio.run(result)
+    return result
+
+
 def _emit_error(code: str, message: str, exit_code: int) -> int:
     payload = {"error": {"code": code, "message": message, "exit_code": exit_code}}
     sys.stdout.write(json.dumps(payload) + "\n")
@@ -156,6 +231,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     if args.help_all:
         parser.parse_args(["run", "--help"])
         return 0
+    try:
+        _load_env_file(args.env_file, no_env_file=bool(args.no_env_file))
+    except FileNotFoundError as exc:
+        return _emit_error("INVALID_ENV_FILE", str(exc), 2)
+    except Exception as exc:
+        return _emit_error("INVALID_ENV_FILE", str(exc), 2)
+
     try:
         rows = _load_dataset(args.dataset)
     except FileNotFoundError as exc:
@@ -183,15 +265,50 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         completed = 0
         failed = 0
         scores: List[float] = []
-        for row in rows:
+        row_results: List[Dict[str, Any]] = []
+        for idx, row in enumerate(rows):
+            started = time.perf_counter()
+            row_entry: Dict[str, Any] = {
+                str(k): _coerce_json_value(v) for k, v in (row or {}).items()
+            }
+            if "row_index" not in row_entry:
+                row_entry["row_index"] = idx
+            if "row_id" not in row_entry and "example_id" not in row_entry:
+                row_entry["row_id"] = str(row_entry.get("id") or f"row-{idx}")
             try:
-                out = fn(row) if row else fn({})
+                out = _invoke_target(fn, row)
+                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
                 score = _coerce_score(out)
                 if score is not None:
                     scores.append(score)
                 completed += 1
-            except Exception:
+                row_entry["status"] = "completed"
+                row_entry["latency_ms"] = latency_ms
+                if isinstance(out, dict):
+                    if "output" in out:
+                        row_entry["output"] = _coerce_json_value(out["output"])
+                    elif "response" in out:
+                        row_entry["output"] = _coerce_json_value(out["response"])
+                    elif "result" in out:
+                        row_entry["output"] = _coerce_json_value(out["result"])
+                    else:
+                        row_entry["output"] = _coerce_json_value(out)
+                    if "passed" in out and isinstance(out["passed"], bool):
+                        row_entry["passed"] = out["passed"]
+                else:
+                    row_entry["output"] = _coerce_json_value(out)
+                if score is not None:
+                    row_entry["score"] = score
+                if "passed" not in row_entry and score is not None:
+                    threshold = args.fail_under if args.fail_under is not None else 0.5
+                    row_entry["passed"] = score >= threshold
+            except Exception as exc:
+                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
                 failed += 1
+                row_entry["status"] = "failed"
+                row_entry["error"] = f"{type(exc).__name__}: {exc}"
+                row_entry["latency_ms"] = latency_ms
+            row_results.append(row_entry)
 
         trials = len(rows)
         mean_score = (sum(scores) / len(scores)) if scores else (1.0 if failed == 0 else 0.0)
@@ -208,28 +325,55 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if gate_code == 1 or (gate_code == 5 and worst == 0):
             worst = gate_code
 
-        runs_out.append(
-            {
-                "label": label,
-                "run_id": run_id,
-                "name": label,
-                "status": "completed" if failed == 0 else "failed",
-                "url": None,
-                "url_note": "local run" if args.no_upload else None,
-                "journal_dir": None,
-                "summary": {
-                    "trials": trials,
-                    "completed": completed,
-                    "failed": failed,
-                    "skipped": 0,
-                    "mean_score": round(mean_score, 6),
-                },
-                "gate": {
-                    "exit_code": gate_code,
-                    "passed": gate_code == 0,
-                },
-            }
-        )
+        url: Optional[str] = None
+        url_note: Optional[str] = "local run" if args.no_upload else None
+        if args.upload and not args.no_upload:
+            if not args.dataset_name:
+                url_note = "upload skipped: --dataset-name dataset ID required for standalone upload"
+            elif not (os.environ.get("FI_API_KEY") and os.environ.get("FI_SECRET_KEY")):
+                url_note = "upload skipped: FI_API_KEY and FI_SECRET_KEY required"
+            else:
+                try:
+                    from fi.platform import Client
+
+                    client = Client()
+                    uploaded = client.experiments.upload_results(
+                        row_results,
+                        dataset_id=args.dataset_name,
+                        name=label,
+                    )
+                    if uploaded.get("run_id"):
+                        run_id = str(uploaded["run_id"])
+                    base_ui = os.environ.get("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+                    url = f"{base_ui}/dashboard/datasets/{args.dataset_name}/experiments/{run_id}"
+                    url_note = None
+                except Exception as exc:
+                    url_note = f"upload skipped: {type(exc).__name__}: {exc}"
+
+        run_record: Dict[str, Any] = {
+            "label": label,
+            "run_id": run_id,
+            "name": label,
+            "status": "completed" if failed == 0 else "failed",
+            "url": url,
+            "url_note": url_note,
+            "journal_dir": None,
+            "rows": row_results,
+            "summary": {
+                "trials": trials,
+                "completed": completed,
+                "failed": failed,
+                "skipped": 0,
+                "mean_score": round(mean_score, 6),
+            },
+            "gate": {
+                "exit_code": gate_code,
+                "passed": gate_code == 0,
+            },
+        }
+        if args.dataset_name:
+            run_record["dataset_name"] = args.dataset_name
+        runs_out.append(run_record)
 
     report = {"exit_code": worst, "runs": runs_out}
     sys.stdout.write(json.dumps(report) + "\n")

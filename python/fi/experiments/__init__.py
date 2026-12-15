@@ -29,6 +29,7 @@ _DATASET_EXPORTS = frozenset(
         "ApiSource",
         "COLUMN_TERMINAL",
         "ClassifySource",
+        "CodeSource",
         "ConditionalSource",
         "ExtractEntitiesSource",
         "ExtractJsonSource",

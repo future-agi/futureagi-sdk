@@ -2,8 +2,10 @@
 //
 // Provides typed run sources, the `ExperimentRun` handle (`wait`, `rows`,
 // `stats`, `evalStats`, `download`, `stop`/`cancel`, `rerun`, `rerunCells`,
-// `compare`, `addEval`, `runEvaluations`), and `client.experiments.run(...)`.
+// `compare`, `addEval`, `runEvaluations`), external runs, pairwise judges,
+// result reviews, and `client.experiments.run(...)`.
 
+import { v4 as uuidv4 } from "uuid";
 import { ExperimentsResource } from "./base";
 import { RequestOptions } from "../transport";
 
@@ -53,18 +55,19 @@ export interface HttpSourceInput {
   readonly kind?: "http";
   readonly url: string;
   readonly method?: string;
-  readonly headers?: Record<string, string>;
+  readonly headers?: Record<string, string> | ReadonlyArray<Record<string, unknown>>;
   readonly bodyTemplate?: unknown;
   readonly outputPath?: string;
   readonly streaming?: boolean;
-  readonly audio?: Record<string, unknown>;
+  readonly audio?: string | Record<string, unknown>;
   readonly variableMapping?: Record<string, unknown>;
+  readonly timeoutSeconds?: number;
   readonly name?: string;
 }
 
 export interface A2ASourceInput {
   readonly kind?: "a2a";
-  readonly cardUrl: string;
+  readonly cardUrl?: string;
   readonly card?: Record<string, unknown>;
   readonly skillId?: string;
   readonly textColumn?: string;
@@ -76,10 +79,12 @@ export interface A2ASourceInput {
 
 export interface McpToolSourceInput {
   readonly kind?: "mcp_tool";
-  readonly server: string;
+  readonly server: string | Record<string, unknown>;
   readonly tool: string;
   readonly arguments?: Record<string, unknown>;
   readonly sideEffects?: string;
+  readonly auth?: Record<string, unknown>;
+  readonly headers?: Record<string, string> | ReadonlyArray<Record<string, unknown>>;
   readonly name?: string;
 }
 
@@ -116,6 +121,8 @@ export interface EvalMetricInput {
   readonly errorLocalizer?: boolean;
   readonly kbId?: string | null;
   readonly compositeWeightOverrides?: Record<string, unknown> | null;
+  readonly pinnedVersionId?: string;
+  readonly evalType?: string;
 }
 
 export type ExperimentEvalInput = EvalMetricInput | Record<string, unknown>;
@@ -134,14 +141,19 @@ export interface ExperimentRunParams {
   readonly sources: ReadonlyArray<ExperimentSource>;
   readonly evaluations: ReadonlyArray<ExperimentEvalInput>;
   readonly experimentType?: ExperimentType;
+  readonly description?: string;
   readonly columnId?: string;
   readonly rowIds?: ReadonlyArray<string>;
   readonly splitIds?: ReadonlyArray<string>;
   readonly sample?: number | Record<string, unknown>;
   readonly trials?: number;
+  readonly maxConcurrency?: number;
   readonly limits?: Record<string, unknown>;
   readonly errorPolicy?: string | Record<string, unknown>;
+  readonly metadata?: Record<string, unknown>;
+  readonly record?: boolean;
   readonly startFromExperimentId?: string;
+  readonly carryOverFromExperimentId?: string;
   readonly datasetVersionId?: string;
   readonly wait?: boolean;
   readonly timeoutMs?: number;
@@ -204,11 +216,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function randomUuid(): string {
+  const webCrypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (webCrypto?.randomUUID) return webCrypto.randomUUID();
+  return uuidv4();
+}
+
 function extractResult(payload: unknown): unknown {
   if (isRecord(payload) && "result" in payload) {
     return payload.result;
   }
   return payload;
+}
+
+function normalizeHttpHeaders(
+  headers?: Record<string, unknown> | ReadonlyArray<Record<string, unknown>>,
+): Record<string, unknown>[] {
+  if (!headers) return [];
+  if (Array.isArray(headers)) {
+    return headers.map((item) => ({ ...item }));
+  }
+  if (isRecord(headers)) {
+    return Object.entries(headers).map(([k, v]) => ({
+      name: String(k),
+      value: v == null ? "" : String(v),
+    }));
+  }
+  return [];
+}
+
+function normalizeHttpBodyTemplate(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function normalizeHttpAudio(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string") return value;
+  return "text";
 }
 
 function serializeSource(source: ExperimentSource): Record<string, unknown> {
@@ -248,8 +292,9 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     if (voiceCol) out.voice_input_column_id = voiceCol;
     return out;
   }
-  if ("cardUrl" in source) {
-    const a2a: Record<string, unknown> = { card_url: source.cardUrl };
+  if ("cardUrl" in source || source.kind === "a2a") {
+    const a2a: Record<string, unknown> = {};
+    if (source.cardUrl !== undefined) a2a.card_url = source.cardUrl;
     if (source.card !== undefined) a2a.card = source.card;
     if (source.skillId !== undefined) a2a.skill_id = source.skillId;
     if (source.textColumn !== undefined) a2a.text_column = source.textColumn;
@@ -261,15 +306,26 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     return out;
   }
   if ("server" in source && "tool" in source) {
-    const out: Record<string, unknown> = {
-      target_type: "mcp_tool",
-      mcp_tool: {
-        server: source.server,
-        tool: source.tool,
-        arguments: source.arguments ?? {},
-        side_effects: source.sideEffects ?? "stubs",
-      },
+    const rawServer = source.server;
+    const serverCfg =
+      typeof rawServer === "string"
+        ? { transport: "http", url: rawServer }
+        : isRecord(rawServer)
+          ? { ...rawServer }
+          : rawServer;
+    const mcpCfg: Record<string, unknown> = {
+      server: serverCfg,
+      tool: source.tool,
+      arguments: source.arguments ?? {},
+      side_effects: source.sideEffects ?? "stubs",
     };
+    if (source.auth !== undefined && isRecord(source.auth)) mcpCfg.auth = { ...source.auth };
+    if (source.headers !== undefined) {
+      mcpCfg.headers = normalizeHttpHeaders(
+        source.headers as Record<string, unknown> | ReadonlyArray<Record<string, unknown>>,
+      );
+    }
+    const out: Record<string, unknown> = { target_type: "mcp_tool", mcp_tool: mcpCfg };
     if (source.name) out.name = source.name;
     return out;
   }
@@ -296,22 +352,30 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     return out;
   }
   if ("url" in source && typeof source.url === "string") {
-    const httpSrc = source as unknown as HttpSourceInput;
+    const raw = source as Record<string, unknown>;
+    const bodyTmpl = raw.bodyTemplate ?? raw.body_template;
+    const outPath = raw.outputPath ?? raw.output_path;
+    const varMap = raw.variableMapping ?? raw.variable_mapping;
+    const timeoutSec = raw.timeoutSeconds ?? raw.timeout_seconds;
     const httpCfg: Record<string, unknown> = {
-      url: httpSrc.url,
-      method: (typeof httpSrc.method === "string" ? httpSrc.method : "POST").toUpperCase(),
-      headers: httpSrc.headers ?? {},
-      streaming: Boolean(httpSrc.streaming),
+      url: raw.url,
+      method: (typeof raw.method === "string" ? raw.method : "POST").toUpperCase(),
+      headers: normalizeHttpHeaders(
+        raw.headers as Record<string, unknown> | ReadonlyArray<Record<string, unknown>> | undefined,
+      ),
+      streaming: Boolean(raw.streaming),
     };
-    if (httpSrc.bodyTemplate !== undefined) httpCfg.body_template = httpSrc.bodyTemplate;
-    if (httpSrc.outputPath !== undefined) httpCfg.output_path = httpSrc.outputPath;
-    if (httpSrc.audio !== undefined) httpCfg.audio = httpSrc.audio;
+    if (bodyTmpl !== undefined) httpCfg.body_template = normalizeHttpBodyTemplate(bodyTmpl);
+    if (typeof outPath === "string") httpCfg.output_path = outPath;
+    const normalizedAudio = normalizeHttpAudio(raw.audio);
+    if (normalizedAudio !== undefined) httpCfg.audio = normalizedAudio;
+    if (typeof timeoutSec === "number") httpCfg.timeout_seconds = Math.trunc(timeoutSec);
     const out: Record<string, unknown> = {
       target_type: "http",
       http: httpCfg,
-      variable_mapping: httpSrc.variableMapping ?? {},
+      variable_mapping: isRecord(varMap) ? { ...varMap } : {},
     };
-    if (httpSrc.name) out.name = httpSrc.name;
+    if (raw.name) out.name = raw.name;
     return out;
   }
   return { ...source };
@@ -333,6 +397,12 @@ function serializeEval(metric: ExperimentEvalInput): Record<string, unknown> {
     if (metric.compositeWeightOverrides !== undefined && metric.compositeWeightOverrides !== null) {
       out.composite_weight_overrides = metric.compositeWeightOverrides;
     }
+    if (metric.pinnedVersionId !== undefined && metric.pinnedVersionId !== null) {
+      out.pinned_version_id = metric.pinnedVersionId;
+    }
+    if (metric.evalType !== undefined && metric.evalType !== null) {
+      out.eval_type = metric.evalType;
+    }
     return out;
   }
   return { ...metric };
@@ -346,7 +416,6 @@ function parseExperimentFields(
   const data = extractResult(payload);
   if (isRecord(data)) {
     const expId = String(data.experiment_id ?? data.id ?? "");
-    // Keep runId empty when omitted so refresh()/wait() never overwrites a real runId with experimentId.
     const runId = data.run_id ? String(data.run_id) : "";
     return {
       id: expId,
@@ -397,6 +466,230 @@ function extractListItems(payload: unknown): Record<string, unknown>[] {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractLatestDatasetVersionId(payload: unknown): string | null {
+  const result = extractResult(payload);
+  if (isRecord(result)) {
+    const versions = result.versions;
+    if (Array.isArray(versions) && versions.length > 0 && isRecord(versions[0]) && versions[0].id) {
+      const vid = String(versions[0].id).trim();
+      return vid || null;
+    }
+    if (result.id && result.version_number !== undefined && result.version_number !== null) {
+      const vid = String(result.id).trim();
+      return vid || null;
+    }
+  }
+  return null;
+}
+
+function normalizeRerunCellsList(
+  cells?: ReadonlyArray<Record<string, unknown>> | Record<string, ReadonlyArray<string>>,
+): Record<string, unknown>[] | undefined {
+  if (cells === undefined) return undefined;
+  if (Array.isArray(cells)) {
+    return cells.map((item) => ({ ...item }));
+  }
+  if (isRecord(cells)) {
+    const out: Record<string, unknown>[] = [];
+    for (const [colId, rids] of Object.entries(cells)) {
+      if (Array.isArray(rids)) {
+        for (const rid of rids) {
+          out.push({ column_id: String(colId), row_id: String(rid) });
+        }
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function normalizeQuickTestConfig(
+  config: Record<string, unknown> | undefined,
+  sources: ReadonlyArray<ExperimentSource>,
+): Record<string, unknown> {
+  if (config !== undefined) return { ...config };
+  if (!sources || sources.length === 0) {
+    throw new Error("Provide config or at least one source for quickTest.");
+  }
+  const first = serializeSource(sources[0]!);
+  if (first.target_type === "http") {
+    return {
+      kind: "http",
+      http: isRecord(first.http) ? { ...first.http } : {},
+      variable_mapping: isRecord(first.variable_mapping) ? { ...first.variable_mapping } : {},
+    };
+  }
+  if (first.agent_id && first.agent_version) {
+    return {
+      kind: "agent",
+      agent_id: first.agent_id,
+      agent_version: first.agent_version,
+    };
+  }
+  const promptVersionId = first.prompt_version ?? first.prompt_version_id;
+  if (promptVersionId) {
+    const rawModel = first.model;
+    let modelSpec: Record<string, unknown>;
+    if (isRecord(rawModel)) {
+      modelSpec = { ...rawModel };
+    } else {
+      modelSpec = { id: String(rawModel ?? "") };
+      if (isRecord(first.model_params) && Object.keys(first.model_params).length > 0) {
+        modelSpec.params = { ...first.model_params };
+      }
+    }
+    return {
+      kind: "prompt",
+      prompt_version_id: promptVersionId,
+      model: modelSpec,
+    };
+  }
+  throw new Error("Cannot derive QuickTestConfig from the supplied source; pass config explicitly.");
+}
+
+function normalizeExternalRunResultItem(
+  runId: string,
+  item: Record<string, unknown>,
+): Record<string, unknown> {
+  const exampleId = String(item.example_id ?? item.row_id ?? "").trim();
+  if (!exampleId) {
+    throw new Error("Each uploaded result item requires example_id (or row_id).");
+  }
+  const trialNumber = Number(item.trial_number ?? 1);
+  const receiptKey = String(
+    item.receipt_key ?? `${runId}:${exampleId}:${Math.trunc(trialNumber)}`,
+  ).slice(0, 255);
+  const rawError = item.error;
+  const status = String(
+    item.status ?? (rawError !== undefined && rawError !== null ? "failed" : "completed"),
+  );
+  const out: Record<string, unknown> = {
+    example_id: exampleId,
+    trial_number: Math.trunc(trialNumber),
+    receipt_key: receiptKey,
+    status,
+  };
+  if ("output" in item) out.output = item.output;
+  if (status !== "completed" && rawError !== undefined && rawError !== null) {
+    out.error = rawError;
+  }
+  for (const optionalKey of [
+    "trace_id",
+    "root_span_id",
+    "latency_ms",
+    "token_usage",
+    "cost",
+    "score_refs",
+  ] as const) {
+    if (item[optionalKey] !== undefined && item[optionalKey] !== null) {
+      out[optionalKey] = item[optionalKey];
+    }
+  }
+  return out;
+}
+
+function buildExternalExpectedItems(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  expectedItems?: number | ReadonlyArray<Record<string, unknown>>,
+): Record<string, unknown>[] {
+  if (Array.isArray(expectedItems)) {
+    const identities: Record<string, unknown>[] = [];
+    const seen = new Set<string>();
+    for (const entry of expectedItems) {
+      const exId = String(entry.example_id ?? entry.row_id ?? "").trim();
+      const trial = Math.trunc(Number(entry.trial_number ?? 1));
+      if (!exId) throw new Error("Each expectedItems entry requires example_id.");
+      const key = `${exId}\0${trial}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        identities.push({ example_id: exId, trial_number: trial });
+      }
+    }
+    if (identities.length > 0) return identities;
+  }
+  const identities: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const exId = String(row.example_id ?? row.row_id ?? "").trim();
+    const trial = Math.trunc(Number(row.trial_number ?? 1));
+    if (!exId) throw new Error("Each uploaded result item requires example_id (or row_id).");
+    const key = `${exId}\0${trial}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      identities.push({ example_id: exId, trial_number: trial });
+    }
+  }
+  if (identities.length === 0) {
+    throw new Error("At least one item or expectedItems entry is required to create an experiment run.");
+  }
+  return identities;
+}
+
+function buildIterateBody(params: {
+  readonly parentRunId?: string;
+  readonly kind?: string;
+  readonly scope?: Record<string, unknown>;
+  readonly trials?: number;
+  readonly carryOver?: boolean;
+  readonly changes?: ReadonlyArray<Record<string, unknown>>;
+  readonly sources?: ReadonlyArray<ExperimentSource>;
+  readonly extra?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...(params.extra ?? {}) };
+  delete body.prompt_config;
+  if (params.parentRunId !== undefined) body.parent_run_id = params.parentRunId;
+  if (body.kind === undefined) body.kind = params.kind ?? "iteration";
+  if (params.scope !== undefined) {
+    body.scope = { ...params.scope };
+  } else if (body.scope === undefined) {
+    body.scope = { type: "all" };
+  }
+  if (body.trials === undefined) body.trials = Math.trunc(params.trials ?? 1);
+  if (body.carry_over === undefined) body.carry_over = Boolean(params.carryOver ?? true);
+  if (params.changes !== undefined) {
+    body.changes = params.changes.map((c) => ({ ...c }));
+  } else if (body.changes === undefined) {
+    const derived: Record<string, unknown>[] = [];
+    if (params.sources && params.sources.length > 0) {
+      const first = serializeSource(params.sources[0]!);
+      const model = first.model;
+      if (typeof model === "string" && model.trim()) {
+        derived.push({ axis: "model", field: "id", value: model });
+      } else if (isRecord(model) && typeof model.id === "string") {
+        derived.push({ axis: "model", field: "id", value: model.id });
+      }
+      if (Array.isArray(first.messages)) {
+        first.messages.forEach((msg, idx) => {
+          if (isRecord(msg) && typeof msg.content === "string") {
+            derived.push({ axis: "prompt", field: `messages.${idx}`, value: msg.content });
+          }
+        });
+      }
+    }
+    body.changes = derived;
+  }
+  return body;
+}
+
+function extractReviewsResult(payload: unknown): Record<string, unknown>[] {
+  const data = extractResult(payload);
+  const items = extractListItems(data);
+  if (items.length > 0) return items;
+  if (isRecord(data) && Object.keys(data).length > 0) return [{ ...data }];
+  return [];
+}
+
+function isRequestOptionsLike(value: unknown): value is RequestOptions {
+  if (!isRecord(value)) return false;
+  return (
+    "timeout" in value ||
+    "maxRetries" in value ||
+    "headers" in value ||
+    "idempotencyKey" in value ||
+    "strict" in value
+  );
 }
 
 export class ExperimentRun {
@@ -508,6 +801,9 @@ export class ExperimentRun {
   rerun(
     params: {
       name?: string;
+      experimentIds?: ReadonlyArray<string>;
+      useTemporal?: boolean;
+      maxConcurrentRows?: number;
       wait?: boolean;
       timeoutMs?: number;
       pollIntervalMs?: number;
@@ -521,14 +817,25 @@ export class ExperimentRun {
   }
 
   rerunCells(
-    params: { sourceIds?: ReadonlyArray<string>; cells?: Record<string, ReadonlyArray<string>> } = {},
+    params: {
+      sourceIds?: ReadonlyArray<string>;
+      cells?: ReadonlyArray<Record<string, unknown>> | Record<string, ReadonlyArray<string>>;
+      userEvalMetricIds?: ReadonlyArray<string>;
+      evaluatorVersionIds?: Record<string, string>;
+      acknowledgeHttpSideEffects?: boolean;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     return this._resource.rerunCells(this.experimentId, params, options);
   }
 
   compare(
-    params: { compareExperimentIds?: ReadonlyArray<string>; extra?: Record<string, unknown> } = {},
+    params: {
+      evalTemplateIds?: ReadonlyArray<string>;
+      weights?: Record<string, unknown>;
+      compareExperimentIds?: ReadonlyArray<string>;
+      extra?: Record<string, unknown>;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     return this._resource.compare(this.experimentId, params, options);
@@ -538,10 +845,14 @@ export class ExperimentRun {
     return this._resource.addEval(this.experimentId, metric, options);
   }
 
-  runEvaluations(evaluationIds?: ReadonlyArray<string>, options?: RequestOptions): Promise<Record<string, unknown>> {
-    return this._resource.runEvaluations(this.experimentId, evaluationIds, options);
+  runEvaluations(
+    evalIdsOrParams?:
+      | ReadonlyArray<string>
+      | { readonly evalTemplateIds?: ReadonlyArray<string>; readonly evaluationIds?: ReadonlyArray<string> },
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this._resource.runEvaluations(this.experimentId, evalIdsOrParams, options);
   }
-
 }
 
 /** `client.experiments`: generated `experiments.*` methods plus `ExperimentRun` workflows. */
@@ -554,6 +865,25 @@ export class Experiments extends ExperimentsResource {
     options?: RequestOptions,
   ): Promise<unknown> {
     return this._t.raw(method, path, { ...args, unwrap: null }, options);
+  }
+
+  private async _resolveLatestDatasetVersionId(
+    datasetId: string,
+    options?: RequestOptions,
+  ): Promise<string> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/datasets/${encodeURIComponent(datasetId)}/versions/`,
+      { query: { limit: 1, offset: 0 } },
+      options,
+    );
+    const verId = extractLatestDatasetVersionId(res);
+    if (!verId) {
+      throw new Error(
+        `No saved dataset version found for dataset ${datasetId}; pass datasetVersionId explicitly.`,
+      );
+    }
+    return verId;
   }
 
   async run(params: ExperimentRunParams): Promise<ExperimentRun> {
@@ -570,16 +900,21 @@ export class Experiments extends ExperimentsResource {
       prompt_config: params.sources.map(serializeSource),
       user_eval_metrics: params.evaluations.map(serializeEval),
     };
-    if (params.columnId !== undefined) {
-      body.column_id = params.columnId;
-    }
+    if (params.description !== undefined) body.description = params.description;
+    if (params.columnId !== undefined) body.column_id = params.columnId;
     if (params.rowIds !== undefined) body.row_ids = [...params.rowIds];
     if (params.splitIds !== undefined) body.split_ids = [...params.splitIds];
     if (params.sample !== undefined) body.sample = params.sample;
     if (params.trials !== undefined) body.trials = params.trials;
+    if (params.maxConcurrency !== undefined) body.max_concurrency = Math.trunc(params.maxConcurrency);
     if (params.limits !== undefined) body.limits = params.limits;
     if (params.errorPolicy !== undefined) body.error_policy = params.errorPolicy;
+    if (params.metadata !== undefined) body.metadata = { ...params.metadata };
+    if (params.record !== undefined) body.record = Boolean(params.record);
     if (params.startFromExperimentId !== undefined) body.start_from_experiment_id = params.startFromExperimentId;
+    if (params.carryOverFromExperimentId !== undefined) {
+      body.carry_over_from_experiment_id = params.carryOverFromExperimentId;
+    }
     if (params.datasetVersionId !== undefined) body.dataset_version_id = params.datasetVersionId;
 
     const raw = await this._raw("POST", "/model-hub/experiments/v2/", { body }, params.options);
@@ -599,7 +934,7 @@ export class Experiments extends ExperimentsResource {
             ...fields,
             id: expId,
             experimentId: expId,
-            runId: String(item.run_id ?? expId),
+            runId: item.run_id ? String(item.run_id) : "",
             status: item.status ? String(item.status) : fields.status,
           };
           break;
@@ -723,6 +1058,9 @@ export class Experiments extends ExperimentsResource {
     experimentId: string,
     params: {
       name?: string;
+      experimentIds?: ReadonlyArray<string>;
+      useTemporal?: boolean;
+      maxConcurrentRows?: number;
       wait?: boolean;
       timeoutMs?: number;
       pollIntervalMs?: number;
@@ -732,8 +1070,17 @@ export class Experiments extends ExperimentsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown> | ExperimentRun> {
-    const body: Record<string, unknown> = { experiment_id: experimentId, ...(params.extra ?? {}) };
-    if (params.name !== undefined) body.name = params.name;
+    const restExtra: Record<string, unknown> = { ...(params.extra ?? {}) };
+    delete restExtra.experiment_id;
+    delete restExtra.name;
+    const body: Record<string, unknown> = {
+      experiment_ids: params.experimentIds ? [...params.experimentIds] : [experimentId],
+      ...restExtra,
+    };
+    if (params.useTemporal !== undefined) body.use_temporal = Boolean(params.useTemporal);
+    if (params.maxConcurrentRows !== undefined) {
+      body.max_concurrent_rows = Math.trunc(params.maxConcurrentRows);
+    }
     const res = await this._raw("POST", "/model-hub/experiments/v2/re-run/", { body }, options);
     if (params.wait || params.returnHandle) {
       const parsed = parseExperimentFields(res, params.name ?? "");
@@ -758,12 +1105,26 @@ export class Experiments extends ExperimentsResource {
 
   async rerunCells(
     experimentId: string,
-    params: { sourceIds?: ReadonlyArray<string>; cells?: Record<string, ReadonlyArray<string>> } = {},
+    params: {
+      sourceIds?: ReadonlyArray<string>;
+      cells?: ReadonlyArray<Record<string, unknown>> | Record<string, ReadonlyArray<string>>;
+      userEvalMetricIds?: ReadonlyArray<string>;
+      evaluatorVersionIds?: Record<string, string>;
+      acknowledgeHttpSideEffects?: boolean;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = {};
     if (params.sourceIds !== undefined) body.source_ids = [...params.sourceIds];
-    if (params.cells !== undefined) body.cells = params.cells;
+    const normalizedCells = normalizeRerunCellsList(params.cells);
+    if (normalizedCells !== undefined) body.cells = normalizedCells;
+    if (params.userEvalMetricIds !== undefined) body.user_eval_metric_ids = [...params.userEvalMetricIds];
+    if (params.evaluatorVersionIds !== undefined) {
+      body.evaluator_version_ids = { ...params.evaluatorVersionIds };
+    }
+    if (params.acknowledgeHttpSideEffects !== undefined) {
+      body.acknowledge_http_side_effects = Boolean(params.acknowledgeHttpSideEffects);
+    }
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/rerun-cells/`,
@@ -776,13 +1137,17 @@ export class Experiments extends ExperimentsResource {
 
   async compare(
     experimentId: string,
-    params: { compareExperimentIds?: ReadonlyArray<string>; extra?: Record<string, unknown> } = {},
+    params: {
+      evalTemplateIds?: ReadonlyArray<string>;
+      weights?: Record<string, unknown>;
+      compareExperimentIds?: ReadonlyArray<string>;
+      extra?: Record<string, unknown>;
+    } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.compareExperimentIds !== undefined) {
-      body.experiment_ids = [...params.compareExperimentIds];
-    }
+    if (params.evalTemplateIds !== undefined) body.eval_template_ids = [...params.evalTemplateIds];
+    if (params.weights !== undefined) body.weights = { ...params.weights };
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/compare-experiments/`,
@@ -810,11 +1175,18 @@ export class Experiments extends ExperimentsResource {
 
   async runEvaluations(
     experimentId: string,
-    evaluationIds?: ReadonlyArray<string>,
+    evalIdsOrParams?:
+      | ReadonlyArray<string>
+      | { readonly evalTemplateIds?: ReadonlyArray<string>; readonly evaluationIds?: ReadonlyArray<string> },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const resolvedIds = Array.isArray(evalIdsOrParams)
+      ? evalIdsOrParams
+      : evalIdsOrParams && isRecord(evalIdsOrParams)
+        ? (evalIdsOrParams.evalTemplateIds ?? evalIdsOrParams.evaluationIds)
+        : undefined;
     const body: Record<string, unknown> = {};
-    if (evaluationIds !== undefined) body.evaluation_ids = [...evaluationIds];
+    if (resolvedIds !== undefined) body.eval_template_ids = [...resolvedIds];
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/${encodeURIComponent(experimentId)}/run-evaluations/`,
@@ -828,17 +1200,50 @@ export class Experiments extends ExperimentsResource {
   async createTraceRun(
     datasetId: string,
     params: {
+      readonly datasetVersionId?: string;
+      readonly projectId?: string;
+      readonly matchKey?: string;
+      readonly window?: Record<string, unknown>;
+      readonly filters?: ReadonlyArray<Record<string, unknown>>;
+      readonly evaluatorMetricIds?: ReadonlyArray<string>;
+      readonly experimentId?: string;
+      readonly runId?: string;
+      readonly preview?: boolean;
+      readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
       readonly name?: string;
       readonly traceIds?: ReadonlyArray<string>;
-      readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
       readonly extra?: Record<string, unknown>;
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const resolvedVerId =
+      params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(datasetId, options));
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.name !== undefined) body.name = params.name;
-    if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
-    if (params.evaluations?.length) body.user_eval_metrics = params.evaluations.map(serializeEval);
+    delete body.name;
+    delete body.trace_ids;
+    delete body.user_eval_metrics;
+    body.dataset_version_id = resolvedVerId;
+    if (params.projectId !== undefined) body.project_id = params.projectId;
+    body.match_key = params.matchKey ?? "example_id";
+    if (params.window !== undefined) body.window = { ...params.window };
+    if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
+    const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
+    if (metricIds.length === 0 && params.evaluations?.length) {
+      for (const ev of params.evaluations) {
+        if (typeof ev === "string") {
+          metricIds.push(ev);
+        } else {
+          const serialized = serializeEval(ev);
+          const mid = serialized.evaluator_metric_id ?? serialized.id ?? serialized.template_id;
+          if (mid) metricIds.push(String(mid));
+        }
+      }
+    }
+    if (metricIds.length > 0) body.evaluator_metric_ids = metricIds;
+    if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
+    if (params.runId !== undefined) body.run_id = params.runId;
+    if (params.preview !== undefined) body.preview = Boolean(params.preview);
+
     const res = await this._raw(
       "POST",
       `/model-hub/datasets/${encodeURIComponent(datasetId)}/trace-runs/`,
@@ -852,18 +1257,23 @@ export class Experiments extends ExperimentsResource {
   async quickTest(
     datasetId: string,
     params: {
-      readonly sources: ReadonlyArray<ExperimentSource>;
-      readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
+      readonly sources?: ReadonlyArray<ExperimentSource>;
+      readonly config?: Record<string, unknown>;
       readonly rowId?: string;
+      readonly trials?: number;
+      readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
   ): Promise<ExperimentRun> {
+    const extraClean: Record<string, unknown> = { ...(params.extra ?? {}) };
+    delete extraClean.prompt_config;
+    delete extraClean.user_eval_metrics;
     const body: Record<string, unknown> = {
-      prompt_config: params.sources.map(serializeSource),
-      ...(params.extra ?? {}),
+      trials: Math.trunc(params.trials ?? 1),
+      config: normalizeQuickTestConfig(params.config, params.sources ?? []),
+      ...extraClean,
     };
-    if (params.evaluations?.length) body.user_eval_metrics = params.evaluations.map(serializeEval);
     if (params.rowId !== undefined) body.row_id = params.rowId;
     const res = await this._raw(
       "POST",
@@ -876,21 +1286,28 @@ export class Experiments extends ExperimentsResource {
 
   async carryOverPreview(
     params: {
-      readonly startFromExperimentId: string;
+      readonly carryOverFromExperimentId?: string;
+      readonly startFromExperimentId?: string;
       readonly datasetId: string;
       readonly sources: ReadonlyArray<ExperimentSource>;
+      readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
       readonly extra?: Record<string, unknown>;
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const resolvedCarryOver = params.carryOverFromExperimentId ?? params.startFromExperimentId;
+    if (!resolvedCarryOver) {
+      throw new Error("carryOverFromExperimentId is required for carryOverPreview.");
+    }
     const res = await this._raw(
       "POST",
       "/model-hub/experiments/v2/carry-over-preview/",
       {
         body: {
-          start_from_experiment_id: params.startFromExperimentId,
+          carry_over_from_experiment_id: resolvedCarryOver,
           dataset_id: params.datasetId,
           prompt_config: params.sources.map(serializeSource),
+          user_eval_metrics: (params.evaluations ?? []).map(serializeEval),
           ...(params.extra ?? {}),
         },
       },
@@ -905,6 +1322,7 @@ export class Experiments extends ExperimentsResource {
     params: {
       readonly sources: ReadonlyArray<ExperimentSource>;
       readonly evaluations?: ReadonlyArray<ExperimentEvalInput>;
+      readonly appendOnly?: boolean;
       readonly wait?: boolean;
       readonly timeoutMs?: number;
       readonly pollIntervalMs?: number;
@@ -915,10 +1333,11 @@ export class Experiments extends ExperimentsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown> | ExperimentRun> {
     const body: Record<string, unknown> = {
-      append_only: true,
       prompt_config: params.sources.map(serializeSource),
       ...(params.extra ?? {}),
     };
+    // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
+    body.append_only = params.appendOnly ?? true;
     if (params.evaluations?.length) body.user_eval_metrics = params.evaluations.map(serializeEval);
     const res = await this._raw(
       "PUT",
@@ -950,13 +1369,18 @@ export class Experiments extends ExperimentsResource {
   async createRun(
     experimentId: string,
     params: {
+      readonly parentRunId?: string;
+      readonly kind?: string;
+      readonly scope?: Record<string, unknown>;
+      readonly trials?: number;
+      readonly carryOver?: boolean;
+      readonly changes?: ReadonlyArray<Record<string, unknown>>;
       readonly sources?: ReadonlyArray<ExperimentSource>;
       readonly extra?: Record<string, unknown>;
     } = {},
     options?: RequestOptions,
   ): Promise<ExperimentRun> {
-    const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.sources) body.prompt_config = params.sources.map(serializeSource);
+    const body = buildIterateBody(params);
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/`,
@@ -998,7 +1422,10 @@ export class Experiments extends ExperimentsResource {
           readonly options?: RequestOptions;
         })
       : undefined;
-    const options = maybeOptions ?? waitParams?.options ?? (hasWaitOpts ? undefined : (paramsOrOptions as RequestOptions | undefined));
+    const options =
+      maybeOptions ??
+      waitParams?.options ??
+      (hasWaitOpts ? undefined : (paramsOrOptions as RequestOptions | undefined));
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/resume/`,
@@ -1069,7 +1496,7 @@ export class Experiments extends ExperimentsResource {
     params: {
       readonly frequency: string;
       readonly time?: string;
-      readonly weekday?: number | string;
+      readonly weekday?: number;
       readonly timezone?: string;
       readonly threshold?: number;
       readonly notificationEmails?: ReadonlyArray<string>;
@@ -1084,8 +1511,8 @@ export class Experiments extends ExperimentsResource {
       ...(params.extra ?? {}),
     };
     if (params.time !== undefined) body.time = params.time;
-    if (params.weekday !== undefined) body.weekday = params.weekday;
-    if (params.threshold !== undefined) body.threshold = params.threshold;
+    if (params.weekday !== undefined) body.weekday = Math.trunc(params.weekday);
+    if (params.threshold !== undefined) body.threshold = Math.trunc(params.threshold);
     if (params.notificationEmails !== undefined) body.notification_emails = [...params.notificationEmails];
     if (params.webhookUrl !== undefined) body.webhook_url = params.webhookUrl;
     const res = await this._raw(
@@ -1101,21 +1528,58 @@ export class Experiments extends ExperimentsResource {
   async recordRun(
     experimentId: string,
     runId: string,
-    payload: {
-      readonly items?: ReadonlyArray<Record<string, unknown>>;
-      readonly outputs?: ReadonlyArray<Record<string, unknown>>;
-      readonly scores?: ReadonlyArray<Record<string, unknown>>;
-      readonly judgements?: ReadonlyArray<Record<string, unknown>>;
-      readonly status?: string;
-      readonly metadata?: Record<string, unknown>;
-      readonly [key: string]: unknown;
-    },
+    payload: Record<string, unknown> = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...payload };
+    delete body.items;
+    delete body.outputs;
+    delete body.scores;
+    delete body.judgements;
+    delete body.status;
+    delete body.metadata;
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/${encodeURIComponent(runId)}/record/`,
+      { body },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async getExternalRun(runId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/experiment-runs/${encodeURIComponent(runId)}/`,
+      {},
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async evaluateExternalRun(
+    runId: string,
+    params: {
+      readonly evaluatorMetricId: string;
+      readonly evalRunId?: string;
+      readonly evaluatorVersionId?: string;
+      readonly itemIds?: ReadonlyArray<string>;
+      readonly mapping?: Record<string, string>;
+    },
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {
+      run_id: params.evalRunId ?? randomUuid(),
+      evaluator_metric_id: params.evaluatorMetricId,
+    };
+    if (params.evaluatorVersionId !== undefined) body.evaluator_version_id = params.evaluatorVersionId;
+    if (params.itemIds !== undefined) body.item_ids = [...params.itemIds];
+    if (params.mapping !== undefined) body.mapping = { ...params.mapping };
+    const res = await this._raw(
+      "POST",
+      `/model-hub/experiment-runs/${encodeURIComponent(runId)}/evaluate/`,
       { body },
       options,
     );
@@ -1130,11 +1594,17 @@ export class Experiments extends ExperimentsResource {
       readonly name?: string;
       readonly runId?: string;
       readonly datasetVersionId?: string;
-      readonly expectedItems?: number;
+      readonly expectedItems?: number | ReadonlyArray<Record<string, unknown>>;
+      readonly evaluatorMetricIds?: ReadonlyArray<string>;
+      readonly experimentId?: string;
+      readonly modelConfig?: Record<string, unknown>;
+      readonly metadata?: Record<string, unknown>;
+      readonly create?: boolean;
       readonly batchSize?: number;
       readonly wait?: boolean;
       readonly timeoutMs?: number;
       readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
@@ -1142,20 +1612,36 @@ export class Experiments extends ExperimentsResource {
     if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
       throw new Error("batchSize must be an integer between 1 and 100");
     }
-    let targetRunId = (params.runId ?? "").trim();
-    let targetExpId = "";
-    if (!targetRunId) {
-      if (!params.datasetId || !params.name) {
-        throw new Error("datasetId and name are required when runId is not provided");
+    const explicitRunId = (params.runId ?? "").trim();
+    const shouldCreate =
+      params.create !== undefined
+        ? Boolean(params.create)
+        : !explicitRunId || params.datasetVersionId !== undefined || params.datasetId !== undefined;
+    let targetRunId = explicitRunId || randomUuid();
+    let targetExpId = (params.experimentId ?? "").trim();
+
+    if (shouldCreate) {
+      if (!params.datasetVersionId && !params.datasetId) {
+        throw new Error(
+          "datasetVersionId or datasetId is required when creating a new experiment run.",
+        );
       }
+      const resolvedVerId =
+        params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(params.datasetId ?? "", options));
       const createBody: Record<string, unknown> = {
-        dataset_id: params.datasetId,
-        name: params.name,
-        expected_items: params.expectedItems ?? items.length,
+        run_id: targetRunId,
+        dataset_version_id: resolvedVerId,
+        expected_items: buildExternalExpectedItems(items, params.expectedItems),
       };
-      if (params.datasetVersionId) {
-        createBody.dataset_version_id = params.datasetVersionId;
+      if (params.evaluatorMetricIds !== undefined) {
+        createBody.evaluator_metric_ids = [...params.evaluatorMetricIds];
       }
+      if (params.experimentId !== undefined) createBody.experiment_id = params.experimentId;
+      if (params.modelConfig !== undefined) createBody.model_config = { ...params.modelConfig };
+      const metaOut: Record<string, unknown> = { ...(params.metadata ?? {}) };
+      if (params.name && metaOut.name === undefined) metaOut.name = params.name;
+      if (Object.keys(metaOut).length > 0) createBody.metadata = metaOut;
+
       const createdRes = await this._raw(
         "POST",
         "/model-hub/experiment-runs/",
@@ -1164,16 +1650,15 @@ export class Experiments extends ExperimentsResource {
       );
       const created = extractResult(createdRes);
       if (isRecord(created)) {
-        targetRunId = String(created.run_id ?? created.id ?? "").trim();
-        targetExpId = String(created.experiment_id ?? created.id ?? "").trim();
-      }
-      if (!targetRunId) {
-        throw new Error("Server created experiment run without returning run_id");
+        targetRunId = String(created.run_id ?? created.id ?? targetRunId).trim() || targetRunId;
+        if (created.experiment_id) targetExpId = String(created.experiment_id).trim();
       }
     }
+
+    const normalizedRows = items.map((row) => normalizeExternalRunResultItem(targetRunId, row));
     let batchCount = 0;
-    for (let i = 0; i < items.length; i += batchSize) {
-      const batch = items.slice(i, i + batchSize);
+    for (let i = 0; i < normalizedRows.length; i += batchSize) {
+      const batch = normalizedRows.slice(i, i + batchSize);
       await this._raw(
         "POST",
         `/model-hub/experiment-runs/${encodeURIComponent(targetRunId)}/results/`,
@@ -1182,23 +1667,44 @@ export class Experiments extends ExperimentsResource {
       );
       batchCount += 1;
     }
+
     const out: Record<string, unknown> = {
       run_id: targetRunId,
-      uploaded_count: items.length,
+      uploaded_count: normalizedRows.length,
       batch_count: batchCount,
     };
-    if (targetExpId) {
-      out.experiment_id = targetExpId;
-    }
+    if (targetExpId) out.experiment_id = targetExpId;
     if (params.wait) {
-      const handle = await this.open(targetExpId || targetRunId, options);
-      await handle.wait({
-        timeoutMs: params.timeoutMs,
-        pollIntervalMs: params.pollIntervalMs,
-        options,
-      });
-      out.status = handle.status;
-      out.experiment = handle.raw;
+      const sleep = params.sleep ?? defaultSleep;
+      if (targetExpId) {
+        const handle = await this.open(targetExpId, options);
+        await handle.wait({
+          timeoutMs: params.timeoutMs,
+          pollIntervalMs: params.pollIntervalMs,
+          sleep,
+          options,
+        });
+        out.status = handle.status;
+        out.experiment = handle.raw;
+      } else {
+        const timeoutMs = params.timeoutMs ?? 600_000;
+        const pollIntervalMs = params.pollIntervalMs ?? 2_000;
+        if (timeoutMs <= 0 || pollIntervalMs <= 0) {
+          throw new RangeError("timeoutMs and pollIntervalMs must be positive");
+        }
+        const deadline = Date.now() + timeoutMs;
+        let detail = await this.getExternalRun(targetRunId, options);
+        while (!EXPERIMENT_TERMINAL.has(String(detail.status ?? detail.state ?? "").trim().toLowerCase())) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            throw new Error(`Experiment run ${targetRunId} did not finish within ${timeoutMs}ms`);
+          }
+          await sleep(Math.min(pollIntervalMs, remaining));
+          detail = await this.getExternalRun(targetRunId, options);
+        }
+        out.status = String(detail.status ?? detail.state ?? "");
+        out.run = detail;
+      }
     }
     return out;
   }
@@ -1206,38 +1712,48 @@ export class Experiments extends ExperimentsResource {
   async pairwiseJudge(
     experimentId: string,
     params: {
+      readonly runA?: string;
+      readonly runB?: string;
+      readonly judgeVersion?: string;
       readonly candidateA?: string;
       readonly candidateB?: string;
       readonly judgeTemplateId?: string;
-      readonly model?: string;
-      readonly criteria?: string;
-      readonly rowIds?: ReadonlyArray<string>;
       readonly wait?: boolean;
       readonly timeoutMs?: number;
       readonly pollIntervalMs?: number;
+      readonly sleep?: (ms: number) => Promise<void>;
       readonly [key: string]: unknown;
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const {
+      runA,
+      runB,
+      judgeVersion,
       candidateA,
       candidateB,
       judgeTemplateId,
-      model,
-      criteria,
-      rowIds,
       wait,
       timeoutMs = 600_000,
       pollIntervalMs = 2_000,
+      sleep = defaultSleep,
       ...rest
     } = params;
     const body: Record<string, unknown> = { ...rest };
-    if (candidateA !== undefined) body.candidate_a = candidateA;
-    if (candidateB !== undefined) body.candidate_b = candidateB;
-    if (judgeTemplateId !== undefined) body.judge_template_id = judgeTemplateId;
-    if (model !== undefined) body.model = model;
-    if (criteria !== undefined) body.criteria = criteria;
-    if (rowIds !== undefined) body.row_ids = [...rowIds];
+    delete body.candidate_a;
+    delete body.candidate_b;
+    delete body.judge_template_id;
+    delete body.model;
+    delete body.criteria;
+    delete body.row_ids;
+    delete body.rowIds;
+    const resolvedA = runA ?? candidateA;
+    const resolvedB = runB ?? candidateB;
+    const resolvedJudge = judgeVersion ?? judgeTemplateId;
+    if (resolvedA !== undefined) body.run_a = resolvedA;
+    if (resolvedB !== undefined) body.run_b = resolvedB;
+    if (resolvedJudge !== undefined) body.judge_version = resolvedJudge;
+
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/`,
@@ -1250,17 +1766,68 @@ export class Experiments extends ExperimentsResource {
       const jobId = String(out.job_id ?? out.id ?? "").trim();
       if (jobId) {
         const deadline = Date.now() + timeoutMs;
-        const terminalStates = new Set(["completed", "complete", "succeeded", "success", "failed", "error", "canceled", "cancelled", "stopped"]);
-        while (!terminalStates.has(String(out.status ?? out.state ?? "").trim().toLowerCase())) {
-          if (Date.now() >= deadline) {
+        while (!EXPERIMENT_TERMINAL.has(String(out.status ?? out.state ?? "").trim().toLowerCase())) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
             throw new Error(`Pairwise judge job ${jobId} did not finish within ${timeoutMs}ms`);
           }
-          await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, Math.max(0, deadline - Date.now()))));
+          await sleep(Math.min(pollIntervalMs, remaining));
           out = await this.getPairwiseJudge(experimentId, jobId, options);
         }
       }
     }
     return out;
+  }
+
+  async listPairwiseJudges(
+    experimentId: string,
+    params: { readonly runA: string; readonly runB: string; readonly offset?: number; readonly limit?: number },
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "GET",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/judges/`,
+      {
+        query: {
+          run_a: params.runA,
+          run_b: params.runB,
+          offset: params.offset ?? 0,
+          limit: params.limit ?? 50,
+        },
+      },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  async pairwisePreference(
+    experimentId: string,
+    params: {
+      readonly runA: string;
+      readonly runB: string;
+      readonly rowId: string;
+      readonly winner: string;
+      readonly note?: string;
+    },
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const res = await this._raw(
+      "POST",
+      `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/`,
+      {
+        body: {
+          run_a: params.runA,
+          run_b: params.runB,
+          row_id: params.rowId,
+          winner: params.winner,
+          note: params.note ?? "",
+        },
+      },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
   }
 
   async getPairwiseJudge(
@@ -1295,12 +1862,36 @@ export class Experiments extends ExperimentsResource {
 
   async pairwiseSummary(
     experimentId: string,
+    params?: { readonly runA?: string; readonly runB?: string; readonly judgeJob?: string },
     options?: RequestOptions,
+  ): Promise<Record<string, unknown>>;
+  async pairwiseSummary(
+    experimentId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>>;
+  async pairwiseSummary(
+    experimentId: string,
+    paramsOrOptions?:
+      | { readonly runA?: string; readonly runB?: string; readonly judgeJob?: string }
+      | RequestOptions,
+    maybeOptions?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const hasFilter =
+      isRecord(paramsOrOptions) &&
+      ("runA" in paramsOrOptions || "runB" in paramsOrOptions || "judgeJob" in paramsOrOptions) &&
+      !isRequestOptionsLike(paramsOrOptions);
+    const query: Record<string, string> = {};
+    if (hasFilter) {
+      const f = paramsOrOptions as { runA?: string; runB?: string; judgeJob?: string };
+      if (f.runA !== undefined) query.run_a = f.runA;
+      if (f.runB !== undefined) query.run_b = f.runB;
+      if (f.judgeJob !== undefined) query.judge_job = f.judgeJob;
+    }
+    const options = hasFilter ? maybeOptions : (paramsOrOptions as RequestOptions | undefined) ?? maybeOptions;
     const res = await this._raw(
       "GET",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/pairwise/summary/`,
-      {},
+      { query: Object.keys(query).length ? query : undefined },
       options,
     );
     const data = extractResult(res);
@@ -1311,20 +1902,47 @@ export class Experiments extends ExperimentsResource {
     datasetId: string,
     params: {
       readonly name: string;
-      readonly experimentId?: string;
+      readonly mode?: string;
+      readonly runId?: string;
+      readonly exampleIds?: ReadonlyArray<string>;
       readonly rowIds?: ReadonlyArray<string>;
-      readonly reviewerIds?: ReadonlyArray<string>;
+      readonly labelIds?: ReadonlyArray<string>;
       readonly instructions?: string;
+      readonly runBId?: string;
+      readonly blind?: boolean;
+      readonly queueId?: string;
       readonly [key: string]: unknown;
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const { name, experimentId, rowIds, reviewerIds, instructions, ...rest } = params;
-    const body: Record<string, unknown> = { name, ...rest };
-    if (experimentId !== undefined) body.experiment_id = experimentId;
-    if (rowIds !== undefined) body.row_ids = [...rowIds];
-    if (reviewerIds !== undefined) body.reviewer_ids = [...reviewerIds];
+    const {
+      name,
+      mode = "rubric",
+      runId,
+      exampleIds,
+      rowIds,
+      labelIds,
+      instructions,
+      runBId,
+      blind,
+      queueId,
+      ...rest
+    } = params;
+    const body: Record<string, unknown> = { ...rest, name, mode };
+    delete body.experiment_id;
+    delete body.experimentId;
+    delete body.row_ids;
+    delete body.reviewer_ids;
+    delete body.reviewerIds;
+    if (runId !== undefined) body.run_id = runId;
+    const resolvedExamples = exampleIds ?? rowIds;
+    if (resolvedExamples !== undefined) body.example_ids = [...resolvedExamples];
+    if (labelIds !== undefined) body.label_ids = [...labelIds];
     if (instructions !== undefined) body.instructions = instructions;
+    if (runBId !== undefined) body.run_b_id = runBId;
+    if (blind !== undefined) body.blind = Boolean(blind);
+    if (queueId !== undefined) body.queue_id = queueId;
+
     const res = await this._raw(
       "POST",
       `/model-hub/datasets/${encodeURIComponent(datasetId)}/result-reviews/`,
@@ -1337,18 +1955,29 @@ export class Experiments extends ExperimentsResource {
 
   async listReviews(
     datasetId: string,
-    params: { readonly experimentId?: string } = {},
+    params?: { readonly experimentId?: string },
     options?: RequestOptions,
+  ): Promise<Record<string, unknown>[]>;
+  async listReviews(
+    datasetId: string,
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>[]>;
+  async listReviews(
+    datasetId: string,
+    paramsOrOptions?: { readonly experimentId?: string } | RequestOptions,
+    maybeOptions?: RequestOptions,
   ): Promise<Record<string, unknown>[]> {
-    const query: Record<string, string> = {};
-    if (params.experimentId) query.experiment_id = params.experimentId;
+    const isFilterObj = isRecord(paramsOrOptions) && !isRequestOptionsLike(paramsOrOptions);
+    const options = isFilterObj
+      ? maybeOptions
+      : (paramsOrOptions as RequestOptions | undefined) ?? maybeOptions;
+    // ResultReviewView GET accepts zero query params.
     const res = await this._raw(
       "GET",
       `/model-hub/datasets/${encodeURIComponent(datasetId)}/result-reviews/`,
-      { query: Object.keys(query).length ? query : undefined },
+      {},
       options,
     );
-    return extractListItems(extractResult(res));
+    return extractReviewsResult(res);
   }
-
 }
