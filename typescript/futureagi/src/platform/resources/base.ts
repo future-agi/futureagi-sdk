@@ -2588,6 +2588,12 @@ export interface SimulationRlRunsCreateParams {
   release_digest?: string | null;
   /** Parallelism */
   parallelism?: number | null;
+  /** Training run */
+  training_run?: string | null;
+  /** Round */
+  round?: number | null;
+  /** Checkpoint */
+  checkpoint?: string | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -3765,7 +3771,7 @@ export class SimulationEnvironmentsVersionsResource extends Resource {
 export class SimulationEpochsCandidatesResource extends Resource {
 
   /**
-   * Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.
+   * Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.
    *
    * POST /simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/
    */
@@ -3884,7 +3890,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
