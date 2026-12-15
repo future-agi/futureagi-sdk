@@ -16,6 +16,7 @@ from fi.sandbox import (
     SandboxHibernatedError,
     SandboxNotFoundError,
 )
+from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -88,7 +89,7 @@ class _AsyncClientSandboxes:
     def __init__(self, api: AsyncSandboxes) -> None:
         self._api = api
 
-    async def create(
+    def create(
         self,
         *,
         body: Optional[Mapping[str, Any]] = None,
@@ -103,6 +104,41 @@ class _AsyncClientSandboxes:
         metadata: Optional[Mapping[str, Any]] = None,
         auto_delete: bool = True,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Create a sandbox. Use as `sbx = await client.sandboxes.create(...)` or
+        `async with client.sandboxes.create(...) as sbx:` (deletes on exit when `auto_delete` is true)."""
+        return _AsyncSandboxCreation(
+            lambda: self._create(
+                body=body,
+                template=template,
+                image=image,
+                size=size,
+                cpu=cpu,
+                memory_mb=memory_mb,
+                memory_gb=memory_gb,
+                name=name,
+                env=env,
+                metadata=metadata,
+                auto_delete=auto_delete,
+                options=options,
+            )
+        )
+
+    async def _create(
+        self,
+        *,
+        body: Optional[Mapping[str, Any]],
+        template: Optional[str],
+        image: Optional[str],
+        size: Optional[str],
+        cpu: Optional[int],
+        memory_mb: Optional[int],
+        memory_gb: Optional[float],
+        name: Optional[str],
+        env: Optional[Mapping[str, str]],
+        metadata: Optional[Mapping[str, Any]],
+        auto_delete: bool,
+        options: Optional[RequestOptions],
     ) -> AsyncSandbox:
         try:
             record = await self._api.create(
@@ -129,11 +165,21 @@ class _AsyncClientSandboxes:
             raise SandboxError("sandbox create returned no id")
         return AsyncSandbox(sb_id, self._api, info=record, _owns_sandboxes=False, _delete_on_exit=auto_delete)
 
-    async def connect(
+    def connect(
         self,
         sandbox_id: str,
         *,
         options: Optional[RequestOptions] = None,
+    ) -> "_AsyncSandboxCreation[AsyncSandbox]":
+        """Attach to an existing sandbox. Use as `sbx = await client.sandboxes.connect(id)` or
+        `async with client.sandboxes.connect(id) as sbx:` (never deletes on exit)."""
+        return _AsyncSandboxCreation(lambda: self._connect(sandbox_id, options=options))
+
+    async def _connect(
+        self,
+        sandbox_id: str,
+        *,
+        options: Optional[RequestOptions],
     ) -> AsyncSandbox:
         try:
             record = await self._api.get(sandbox_id, options=options)
@@ -234,10 +280,12 @@ class AsyncFutureAGIClient:
         return self._sandboxes
 
     async def close(self) -> None:
-        if self._sandbox_transport is not None:
-            await self._sandbox_transport.close()
-        if self._platform_client is not None:
-            await self._platform_client.close()
+        try:
+            if self._sandbox_transport is not None:
+                await _aclose_client(self._sandbox_transport)
+        finally:
+            if self._platform_client is not None:
+                await _aclose_client(self._platform_client)
 
     async def __aenter__(self) -> "AsyncFutureAGIClient":
         return self

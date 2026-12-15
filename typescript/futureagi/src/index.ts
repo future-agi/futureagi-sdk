@@ -5,6 +5,9 @@ export * from './prompt';
 export * from './annotations';
 export * from './queues';
 export * from './utils';
+// Namespaced forms the README's API overview documents (`import { constants, errors } from '@future-agi/sdk'`).
+export * as constants from './utils/constants';
+export * as errors from './utils/errors';
 // The generated platform client (`new Client()`), with its errors and models under `platform`.
 export { Auth, Client, ClientConfig, RequestOptions } from './platform';
 export * as platform from './platform';
@@ -37,6 +40,7 @@ export {
   type SandboxCreateOptions,
   type SandboxExecOptions,
   type SandboxTemplatesCatalog,
+  type SandboxTransportLike,
 } from './sandbox';
 export * as experiments from './experiments';
 export {
