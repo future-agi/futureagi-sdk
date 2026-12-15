@@ -315,12 +315,43 @@ class BaseClient(ABC):
         delay += random.uniform(-jitter, jitter)
         return min(delay, rc.backoff_max)
 
+    def _redacts_messages(self) -> bool:
+        return bool(getattr(getattr(self, "_owner", None), "redact_messages", False))
+
     def _for_callbacks(self, options: RequestOptions) -> RequestOptions:
         """What callbacks see: the request as sent, or with message content redacted when the
         owning client was created with `redact_messages=True`."""
-        if getattr(getattr(self, "_owner", None), "redact_messages", False):
+        if self._redacts_messages():
             return redact_callback_request(options)
         return options
+
+    def _for_callback_response(self, response: Any) -> Any:
+        if self._redacts_messages():
+            from fi.gateway.callbacks.base import redact_callback_response
+
+            return redact_callback_response(response)
+        return response
+
+    def _for_callback_stream_info(self, info: Any) -> Any:
+        if self._redacts_messages():
+            from fi.gateway.callbacks.base import StreamInfo, redact_agentcc_metadata
+
+            return StreamInfo(agentcc=redact_agentcc_metadata(info.agentcc), chunk_count=info.chunk_count)
+        return info
+
+    def _for_callback_stream_payload(self, payload: Any) -> Any:
+        if self._redacts_messages():
+            from fi.gateway.callbacks.base import redact_stream_payload
+
+            return redact_stream_payload(payload)
+        return payload
+
+    def _for_callback_error(self, error: Exception) -> Exception:
+        if self._redacts_messages():
+            from fi.gateway.callbacks.base import redact_callback_error
+
+            return redact_callback_error(error)
+        return error
 
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions."""
@@ -457,7 +488,7 @@ class SyncBaseClient(BaseClient):
             try:
                 result = self._request(options, response_cls, agentcc_params)
                 if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                    self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
                 _track_session(session, result)
                 return result
             except APIStatusError as exc:
@@ -467,10 +498,10 @@ class SyncBaseClient(BaseClient):
                         dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                     )
                     delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     time.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
             except APITimeoutError as exc:
                 last_exc = exc
@@ -479,10 +510,10 @@ class SyncBaseClient(BaseClient):
                 )
                 if attempt < effective_max:
                     delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     time.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
             except APIConnectionError as exc:
                 last_exc = exc
@@ -493,15 +524,15 @@ class SyncBaseClient(BaseClient):
                 )
                 if attempt < effective_max:
                     delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     time.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
 
         # Should not reach here, but just in case
         if last_exc is not None:
-            self._dispatch_callback("on_error", cb, last_exc)
+            self._dispatch_callback("on_error", cb, self._for_callback_error(last_exc))
             raise last_exc
         raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
@@ -671,23 +702,37 @@ class SyncBaseClient(BaseClient):
         try:
             response = self._stream_request(options, agentcc_params)
         except Exception as exc:
-            self._dispatch_callback("on_error", cb, exc)
+            self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
 
         def on_finish(stream: Any, error: Exception | None) -> None:
             if error is not None:
-                self._dispatch_callback("on_error", cb, error)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(error))
                 return
-            info = StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count)
-            self._dispatch_callback("on_stream_end", cb, info, stream.completion)
+            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(
-                    "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
+                    "on_request_end",
+                    cb,
+                    self._for_callback_response(
+                        CallbackResponse(
+                            status_code=response.status_code,
+                            headers=dict(response.headers),
+                            agentcc=stream.agentcc,
+                            body=None,
+                        )
+                    ),
                 )
             _track_session(session, _stream_result(stream))
 
-        stream = Stream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
-        self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
+        stream = Stream(
+            response,
+            chunk_cls,
+            on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
+            on_finish=on_finish,
+        )
+        self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream
 
     def close(self) -> None:
@@ -788,7 +833,7 @@ class AsyncBaseClient(BaseClient):
             try:
                 result = await self._request(options, response_cls, agentcc_params)
                 if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                    self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
                 _track_session(session, result)
                 return result
             except APIStatusError as exc:
@@ -798,10 +843,10 @@ class AsyncBaseClient(BaseClient):
                         dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                     )
                     delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     await anyio.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
             except APITimeoutError as exc:
                 last_exc = exc
@@ -810,10 +855,10 @@ class AsyncBaseClient(BaseClient):
                 )
                 if attempt < effective_max:
                     delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     await anyio.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
             except APIConnectionError as exc:
                 last_exc = exc
@@ -824,14 +869,14 @@ class AsyncBaseClient(BaseClient):
                 )
                 if attempt < effective_max:
                     delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                     await anyio.sleep(delay)
                     continue
-                self._dispatch_callback("on_error", cb, exc)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
                 raise
 
         if last_exc is not None:
-            self._dispatch_callback("on_error", cb, last_exc)
+            self._dispatch_callback("on_error", cb, self._for_callback_error(last_exc))
             raise last_exc
         raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
@@ -995,23 +1040,37 @@ class AsyncBaseClient(BaseClient):
         try:
             response = await self._stream_request(options, agentcc_params)
         except Exception as exc:
-            self._dispatch_callback("on_error", cb, exc)
+            self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
 
         def on_finish(stream: Any, error: Exception | None) -> None:
             if error is not None:
-                self._dispatch_callback("on_error", cb, error)
+                self._dispatch_callback("on_error", cb, self._for_callback_error(error))
                 return
-            info = StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count)
-            self._dispatch_callback("on_stream_end", cb, info, stream.completion)
+            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(
-                    "on_request_end", cb, CallbackResponse(status_code=response.status_code, headers=dict(response.headers), agentcc=stream.agentcc, body=None)
+                    "on_request_end",
+                    cb,
+                    self._for_callback_response(
+                        CallbackResponse(
+                            status_code=response.status_code,
+                            headers=dict(response.headers),
+                            agentcc=stream.agentcc,
+                            body=None,
+                        )
+                    ),
                 )
             _track_session(session, _stream_result(stream))
 
-        stream = AsyncStream(response, chunk_cls, on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, chunk), on_finish=on_finish)
-        self._dispatch_callback("on_stream_start", cb, StreamInfo(agentcc=stream.agentcc))
+        stream = AsyncStream(
+            response,
+            chunk_cls,
+            on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
+            on_finish=on_finish,
+        )
+        self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream
 
     async def aclose(self) -> None:

@@ -592,6 +592,7 @@ export interface AgentFixLaunchLimits {
   scenarios_min?: number | null;
   cases_min?: number | null;
   variations_per_case?: number | null;
+  variations_per_case_max?: number | null;
   verified_cases_min?: number | null;
   scenarios_max?: number | null;
 }
@@ -6003,6 +6004,9 @@ export interface RlRun {
   episodes?: number | null;
   policy?: RlPolicyView | null;
   state?: string | null;
+  training_run?: string | null;
+  round?: number | null;
+  checkpoint?: string | null;
   cancel_reason?: string | null;
   error?: RlRunError | null;
 }
@@ -6017,6 +6021,9 @@ export interface RlRunEpisodes {
   episodes?: Array<RlEpisode | null> | null;
   policy?: RlPolicyView | null;
   state?: string | null;
+  training_run?: string | null;
+  round?: number | null;
+  checkpoint?: string | null;
   cancel_reason?: string | null;
   error?: RlRunError | null;
   total?: number | null;
@@ -6561,6 +6568,8 @@ export interface SQLCatalog {
   max_rows?: number | null;
   max_window_days?: number | null;
   can_save?: boolean | null;
+  query_execution_available?: boolean | null;
+  query_unavailable_reason?: string | null;
 }
 
 export interface SQLColumn {
