@@ -215,12 +215,28 @@ function canRetry(op: Operation, status: number | null, attempt: number, maxRetr
   return RETRY_ANY_METHOD.has(status) || (RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method));
 }
 
+const MAX_RETRY_AFTER_SECONDS = 30;
+
+function parseRetryAfterSeconds(retryAfter: string | null): number | null {
+  if (!retryAfter) {
+    return null;
+  }
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds;
+  }
+  return null;
+}
+
+function retryAfterExceedsBudget(retryAfter: string | null): boolean {
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
+}
+
 function backoffMs(attempt: number, retryAfter: string | null): number {
-  if (retryAfter) {
-    const seconds = Number(retryAfter);
-    if (!Number.isNaN(seconds)) {
-      return Math.min(seconds, 30) * 1000;
-    }
+  const seconds = parseRetryAfterSeconds(retryAfter);
+  if (seconds !== null) {
+    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
@@ -548,7 +564,10 @@ export class Transport {
         }
         // A 429 that reports finished batch items is returned to the caller, not resent.
         let batchText: string | undefined;
-        if (canRetry(op, response.status, attempt, maxRetries)) {
+        if (
+          canRetry(op, response.status, attempt, maxRetries) &&
+          !retryAfterExceedsBudget(response.headers.get("retry-after"))
+        ) {
           if (response.status === 429) {
             batchText = await completedBatchBody(response);
           }
