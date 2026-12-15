@@ -485,15 +485,31 @@ def _check_send(config: Config, url: str, headers: Mapping[str, str], client: An
         _guard.refuse_proxied_client(client, url, ValueError)
 
 
-def _backoff(attempt: int, response: httpx.Response | None) -> float:
+_MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _parse_retry_after(response: httpx.Response | None) -> float | None:
     retry_after = response.headers.get("retry-after") if response is not None else None
-    if retry_after:
-        try:
-            parsed = float(retry_after)
-            if math.isfinite(parsed) and parsed >= 0:
-                return min(parsed, 30.0)
-        except ValueError:
-            pass
+    if not retry_after:
+        return None
+    try:
+        parsed = float(retry_after)
+    except ValueError:
+        return None
+    if math.isfinite(parsed) and parsed >= 0:
+        return parsed
+    return None
+
+
+def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
+    parsed = _parse_retry_after(response)
+    return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
+
+
+def _backoff(attempt: int, response: httpx.Response | None) -> float:
+    parsed = _parse_retry_after(response)
+    if parsed is not None:
+        return min(parsed, _MAX_RETRY_AFTER_SECONDS)
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
 
 
@@ -544,7 +560,11 @@ class SyncTransport:
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
                 continue
-            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
@@ -616,7 +636,11 @@ class AsyncTransport:
                 if method != op.method:
                     payload = {}
                 continue
-            if _can_retry(op, response.status_code, attempt, retries) and not _reports_completed_batch(response):
+            if (
+                _can_retry(op, response.status_code, attempt, retries)
+                and not _reports_completed_batch(response)
+                and not _retry_after_exceeds_budget(response)
+            ):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
