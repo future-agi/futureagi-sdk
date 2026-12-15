@@ -671,7 +671,7 @@ export abstract class ResponseHandler<T = any, U = any> {
         switch (status) {
             case 401:
             case 403:
-                throw new InvalidAuthError(message);
+                throw new InvalidAuthError();
             case 404:
                 throw new DatasetNotFoundError(message);
             case 429:
@@ -821,6 +821,7 @@ export class HttpClient {
             };
         }
 
+        const explicitRetryOptIn = config.retry_attempts !== undefined && config.retry_attempts > 1;
         // retry_attempts is the number of attempts: 0 (or less) is one attempt, and an unset value takes the client's.
         const retryAttempts = attemptsOf(config.retry_attempts, this._defaultRetryAttempts);
         const retryDelay = config.retry_delay || this._defaultRetryDelay;
@@ -836,7 +837,7 @@ export class HttpClient {
                 try {
                     response = await this._axiosInstance.request(requestConfig);
 
-                    if (idempotent) {
+                    if (idempotent || explicitRetryOptIn) {
                         return this._settleResponse<T>(response, responseHandler);
                     }
                 } catch (error) {
@@ -861,7 +862,7 @@ export class HttpClient {
 
                     // Last attempt, a streamed body that was read and cannot be sent again, or a request that is not
                     // idempotent and may have reached a server - throw the error
-                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data) || (!idempotent && !provablyUnsent(error))) {
+                    if (attempt === retryAttempts - 1 || bodyConsumed(requestConfig.data) || (!idempotent && !explicitRetryOptIn && !provablyUnsent(error))) {
                         if (error instanceof AxiosError && error.response) {
                             ResponseHandler._handleError(error.response);
                         }

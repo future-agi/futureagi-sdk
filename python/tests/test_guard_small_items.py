@@ -121,7 +121,14 @@ class TemplateSink(Sink):
                 self.requests.append(keys)
             template_id = self.ids.get(keys, self.default_id)
             payload = json.dumps(
-                {"result": {"id": str(template_id), "name": TEMPLATE, "version": "v1", "prompt_config": [{}]}}
+                {
+                    "result": {
+                        "id": str(template_id),
+                        "name": TEMPLATE,
+                        "version": "v1",
+                        "prompt_config": [{"messages": [{"role": "system", "content": "original"}]}],
+                    }
+                }
             ).encode()
             conn.sendall(
                 b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
@@ -235,16 +242,27 @@ def test_template_call_without_opt_in_after_opted_in_call_is_refused(
 
 @lookups
 def test_repeated_template_call_with_same_settings_is_served_from_the_cache(net, own_prompt_cache, lookup):
+    def edit_message(prompt, content):
+        message = prompt.template.messages[0]
+        if isinstance(message, dict):
+            message["content"] = content
+        else:
+            message.content = content
+
     sink = TemplateSink()
     try:
         base = _sink_base("api.futureagi.com", sink)
         a = _template(base, lookup=lookup, allow_insecure_http=True)
-        before = sink.connections
+        edit_message(a, "first edit")
 
         b = _template(base, lookup=lookup, allow_insecure_http=True)
+        assert b.compile() == [{"role": "system", "content": "original"}]
+        edit_message(b, "second edit")
 
-        assert sink.connections == before
-        assert b.template.id == a.template.id
+        c = _template(base, lookup=lookup, allow_insecure_http=True)
+        assert c.compile() == [{"role": "system", "content": "original"}]
+        assert a.template.id == b.template.id == c.template.id
+        assert sink.requests == [(KEY, SECRET)]
     finally:
         sink.close()
 
