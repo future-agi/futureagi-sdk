@@ -8,6 +8,7 @@ import math
 import random
 import time
 from abc import ABC
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, TypeVar
@@ -189,6 +190,60 @@ def _file_marks(options: RequestOptions) -> list[tuple[Any, int]] | None:
     return marks
 
 
+_DISPATCHED_TRACE_PREFIXES = (
+    "http11.send_request",
+    "http2.send_request",
+    "http11.receive_response",
+    "http2.receive_response",
+)
+
+
+def _attach_dispatch_tracker(request: httpx.Request) -> Callable[[], bool]:
+    """Attach an httpcore trace hook to ``request`` that records whether any
+    request bytes were dispatched or response headers were received."""
+    state = {"dispatched": False}
+    prev_trace = request.extensions.get("trace")
+
+    def _trace(event_name: str, info: dict[str, Any]) -> None:
+        if event_name.startswith(_DISPATCHED_TRACE_PREFIXES):
+            state["dispatched"] = True
+        if prev_trace is not None:
+            prev_trace(event_name, info)
+
+    request.extensions["trace"] = _trace
+    return lambda: state["dispatched"]
+
+
+def _raised_in_transport(exc: BaseException) -> bool:
+    """Return True when ``exc`` originated inside httpx's transport send path
+    rather than in a post-response event hook."""
+    tb = exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_name in (
+            "_send_single_request",
+            "handle_request",
+            "handle_async_request",
+        ):
+            return True
+        tb = tb.tb_next
+    return False
+
+
+def _is_pre_dispatch_error(
+    exc: httpx.HTTPError, *, dispatched: bool, client: Any
+) -> bool:
+    """Return True only when ``exc`` is a known pre-dispatch transport failure
+    (before any request bytes could reach the gateway)."""
+    if dispatched:
+        return False
+    if isinstance(exc, (httpx.PoolTimeout, httpx.ConnectTimeout)):
+        return True
+    if isinstance(exc, httpx.ConnectError):
+        has_response_hooks = bool(getattr(client, "event_hooks", {}).get("response"))
+        return not (has_response_hooks and not _raised_in_transport(exc))
+    return False
+
+
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
     try:
         for content, position in marks:
@@ -352,8 +407,8 @@ class BaseClient(ABC):
         if not options.idempotent:
             # After other failures the server may already have acted on the request.
             rate_limited = isinstance(exc, APIStatusError) and exc.status_code == 429
-            never_connected = isinstance(exc, APIConnectionError) and not isinstance(exc, APITimeoutError)
-            if not (rate_limited or never_connected):
+            pre_dispatch = bool(getattr(exc, "_pre_dispatch", False))
+            if not (rate_limited or pre_dispatch):
                 return False
         return marks is not None and _try_rewind(marks)
 
@@ -514,12 +569,17 @@ class SyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            err = APITimeoutError(f"Request timed out: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            err = APIConnectionError(f"Connection error: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
 
         # 246 is a guardrail warning — request succeeded but with a warning
         if response.status_code == 246:
@@ -634,12 +694,17 @@ class SyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            err = APITimeoutError(f"Request timed out: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            err = APIConnectionError(f"Connection error: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
@@ -866,12 +931,17 @@ class AsyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            err = APITimeoutError(f"Request timed out: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            err = APIConnectionError(f"Connection error: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
@@ -984,12 +1054,17 @@ class AsyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            err = APITimeoutError(f"Request timed out: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            err = APIConnectionError(f"Connection error: {e}")
+            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
