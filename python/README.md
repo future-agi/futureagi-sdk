@@ -171,7 +171,7 @@ npm install @future-agi/sdk
 pnpm add @future-agi/sdk
 ```
 
-**Requirements:** Python 3.9.1 or newer (the package declares `Requires-Python >3.9`) | Node.js >= 18
+**Requirements:** Python > 3.9 (3.10+ recommended) | Node.js >= 18
 
 ---
 
