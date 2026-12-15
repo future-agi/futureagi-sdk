@@ -8,7 +8,6 @@ import json
 import httpx
 import pytest
 import respx
-
 from fi.gateway import AsyncGateway, Gateway
 
 BASE = "https://gw.test"
