@@ -95,6 +95,19 @@ def _session_of(base: Any) -> Any:
     return getattr(getattr(base, "_owner", None), "_active_session", None)
 
 
+def _safe_cost(value: Any) -> float | None:
+    """Return *value* as a float when finite and non-negative, else ``None``."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        cost = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(cost) or cost < 0:
+        return None
+    return cost
+
+
 def _track_session(session: Any, result: Any) -> None:
     """Add a finished request's cost and tokens to the session the request was made in (not to
     whichever session is active when it completes: another task's could be)."""
@@ -102,7 +115,8 @@ def _track_session(session: Any, result: Any) -> None:
         return
     meta = getattr(result, "agentcc", None)
     usage = getattr(result, "usage", None)
-    session.track_request(cost=getattr(meta, "cost", None) or 0.0, tokens=getattr(usage, "total_tokens", None) or 0)
+    cost = _safe_cost(getattr(meta, "cost", None))
+    session.track_request(cost=cost if cost is not None else 0.0, tokens=getattr(usage, "total_tokens", None) or 0)
 
 
 _REDACTED = "[REDACTED]"
@@ -353,6 +367,19 @@ class BaseClient(ABC):
             return redact_callback_error(error)
         return error
 
+    def _record_cost(self, cb: RequestOptions, result: Any) -> None:
+        """Credit the owning client's cumulative cost and fire ``on_cost_update`` when it changes."""
+        meta = getattr(result, "agentcc", None)
+        cost = _safe_cost(getattr(meta, "cost", None))
+        if cost is None:
+            return
+        owner = getattr(self, "_owner", None)
+        if owner is None or not hasattr(owner, "_track_cost"):
+            return
+        cumulative = owner._track_cost(cost)
+        if cumulative is not None and cost > 0:
+            self._dispatch_callback("on_cost_update", cb, cost, cumulative)
+
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions."""
         for callback in self._callbacks:
@@ -487,6 +514,7 @@ class SyncBaseClient(BaseClient):
         for attempt in range(loop_max + 1):
             try:
                 result = self._request(options, response_cls, agentcc_params)
+                self._record_cost(cb, result)
                 if self._callbacks:
                     self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
                 _track_session(session, result)
@@ -709,6 +737,8 @@ class SyncBaseClient(BaseClient):
             if error is not None:
                 self._dispatch_callback("on_error", cb, self._for_callback_error(error))
                 return
+            stream_result = _stream_result(stream)
+            self._record_cost(cb, stream_result)
             info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
@@ -724,7 +754,7 @@ class SyncBaseClient(BaseClient):
                         )
                     ),
                 )
-            _track_session(session, _stream_result(stream))
+            _track_session(session, stream_result)
 
         stream = Stream(
             response,
@@ -832,6 +862,7 @@ class AsyncBaseClient(BaseClient):
         for attempt in range(loop_max + 1):
             try:
                 result = await self._request(options, response_cls, agentcc_params)
+                self._record_cost(cb, result)
                 if self._callbacks:
                     self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
                 _track_session(session, result)
@@ -1047,6 +1078,8 @@ class AsyncBaseClient(BaseClient):
             if error is not None:
                 self._dispatch_callback("on_error", cb, self._for_callback_error(error))
                 return
+            stream_result = _stream_result(stream)
+            self._record_cost(cb, stream_result)
             info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
@@ -1062,7 +1095,7 @@ class AsyncBaseClient(BaseClient):
                         )
                     ),
                 )
-            _track_session(session, _stream_result(stream))
+            _track_session(session, stream_result)
 
         stream = AsyncStream(
             response,
