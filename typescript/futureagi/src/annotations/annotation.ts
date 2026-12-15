@@ -345,7 +345,7 @@ export class Annotation extends APIKeyAuth {
       throw refusal;
     }
     if (error instanceof InvalidAuthError) {
-      throw error;
+      throw new InvalidAuthError();
     }
     const status = error?.response?.status;
     if (status === 401 || status === 403) {
