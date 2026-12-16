@@ -184,12 +184,13 @@ def redact_agentcc_metadata(meta: Any) -> Any:
 
 def redact_callback_response(response: CallbackResponse) -> CallbackResponse:
     """Return a copy of *response* with assistant text/tool arguments redacted and
-    ``agentcc.http_response`` cleared."""
+    ``agentcc.http_response`` cleared. A body that is not a JSON object (raw bytes such as
+    file content or audio, or a list) cannot be redacted field by field, so it is dropped."""
     return CallbackResponse(
         status_code=response.status_code,
         headers=dict(response.headers),
         agentcc=redact_agentcc_metadata(response.agentcc),
-        body=redact_response_body(response.body) if isinstance(response.body, dict) else response.body,
+        body=redact_response_body(response.body) if isinstance(response.body, dict) else None,
     )
 
 
