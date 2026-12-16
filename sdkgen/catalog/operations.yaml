@@ -368,6 +368,11 @@ operations:
 - id: evals.groups.get
   description: Return an evaluation group by its identifier.
   operation: {method: GET, path: '/model-hub/eval-groups/{id}/'}
+  contract_fix:
+    returns: {eval_group: EvalGroup, members: 'EvalGroupMember[]', required_keys: 'string[]', models: array, function_params_requirements: object}
+    definitions:
+      EvalGroupMember: {eval_template_id: string, name: string, description: string, added_on: string, added_by: string, tags: 'string[]', required_keys: array, optional_keys: array, models: array}
+    note: "contract says one EvalGroup; server returns {eval_group, members, required_keys, models, function_params_requirements}"
   surfaces:
     sdk: {}
     mcp: {name: get_eval_group, group: evaluations, access: read}
