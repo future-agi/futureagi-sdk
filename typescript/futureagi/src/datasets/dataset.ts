@@ -960,7 +960,9 @@ export class Dataset extends APIKeyAuth {
             DatasetResponseHandler
         ) as Promise<DatasetTable>;
 
+        const maxPages = 10_000;
         let pageIndex = 0;
+        let pagesFetched = 1;
         let page = await fetchPage(pageIndex);
         const datasetTable = { ...page, rows: [...page.rows] };
         while (true) {
@@ -970,13 +972,20 @@ export class Dataset extends APIKeyAuth {
                 throw new DatasetError(`Incomplete dataset download: missing pagination metadata on page ${pageIndex}.`);
             }
             if (!(has_more ?? moreByCount)) break;
+            if (pagesFetched > 1 && page.rows.length === 0) {
+                throw new DatasetError(`Incomplete dataset download: empty page ${pageIndex} reported more pages.`);
+            }
+            if (pagesFetched >= maxPages) {
+                throw new DatasetError(`Incomplete dataset download: exceeded maximum page limit (${maxPages}).`);
+            }
 
-            const next = next_page_index ?? (moreByCount ? pageIndex + 1 : undefined);
+            const next = next_page_index ?? (has_more || moreByCount ? pageIndex + 1 : undefined);
             if (!Number.isSafeInteger(next) || next <= pageIndex) {
                 throw new DatasetError(`Incomplete dataset download: invalid next page after page ${pageIndex}.`);
             }
             pageIndex = next;
             page = await fetchPage(pageIndex);
+            pagesFetched += 1;
             datasetTable.rows.push(...page.rows);
             datasetTable.metadata = page.metadata;
         }
