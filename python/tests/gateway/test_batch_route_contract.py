@@ -72,9 +72,9 @@ def test_sdk_batch_routes_match_gateway_router_contract(is_async: bool) -> None:
 
         asyncio.run(_run())
 
-    assert len(seen) == 3
+    assert len(seen) == len(GATEWAY_BATCH_ROUTES)
     for (op, (expected_method, pattern)), (actual_method, actual_path) in zip(
-        GATEWAY_BATCH_ROUTES.items(), seen, strict=True
+        GATEWAY_BATCH_ROUTES.items(), seen
     ):
         assert actual_method == expected_method, f"{op}: expected {expected_method}, got {actual_method}"
         assert pattern.match(actual_path), f"{op}: path {actual_path!r} does not match {pattern.pattern!r}"
