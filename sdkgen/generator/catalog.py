@@ -15,7 +15,7 @@ SURFACES = {"sdk", "mcp"}  # a CLI would be a third surface on the same catalog
 STABILITY = {"stable", "beta", "deprecated"}
 MCP_ACCESS = {"read", "write", "destructive"}
 MCP_KEYS = {"name", "group", "access", "open_world", "max_page_size", "required", "stability"}
-CONTRACT_FIXES = {"note", "untyped", "page_items", "returns", "optional_in_response", "body", "body_fields", "body_required", "query"}
+CONTRACT_FIXES = {"note", "untyped", "page_items", "returns", "definitions", "optional_in_response", "body", "body_fields", "body_required", "query"}
 FIX_TYPES = {"string", "integer", "number", "boolean", "object", "array", "file", "json"}
 DECODE_MODES = {"json", "text", "auto", "bytes"}  # bytes: lossless ZIP/download response
 OPERATION_HEADERS = {"idempotency-key": "idempotency_key", "x-context-resolution": "resolution_id"}
@@ -241,6 +241,32 @@ def _fix_schema(op_id: str, type_name: str) -> dict:
     return {"type": type_name}
 
 
+def _fix_response_field(op_id: str, spec: dict, type_name: str, own: frozenset[str] = frozenset()) -> dict:
+    """A `returns: {field: type}` entry: a primitive type, a definition of the contract
+    (`EvalGroup`, `EvalGroup[]`) so a synthesized response can nest a real model, or one of
+    `own`, the names the same fix declares under `definitions`."""
+    base = type_name[:-2] if type_name.endswith("[]") else type_name
+    found = spec["definitions"].get(base)
+    # The backend's own models, or this fix's declarations; never another op's synthesized one.
+    if found is not None and (base in own or "x-contract-fix" not in found):
+        ref = {"$ref": f"#/definitions/{base}"}
+        return {"type": "array", "items": ref} if type_name.endswith("[]") else ref
+    return _fix_schema(op_id, type_name)
+
+
+def _add_definition(op_id: str, spec: dict, key: str, name: str, fields: dict, own: frozenset[str]) -> None:
+    """Add an object synthesized from a contract_fix's `{field: type}` to the contract."""
+    definition = {
+        "type": "object",
+        "properties": {field: _fix_response_field(op_id, spec, kind, own) for field, kind in fields.items()},
+        "x-contract-fix": op_id,  # synthesized from the catalog, not from the backend
+    }
+    existing = spec["definitions"].get(name)
+    if existing is not None and existing != definition:
+        raise CatalogError(f"{op_id}: contract_fix.{key} would generate {name}, which the contract already defines differently")
+    spec["definitions"][name] = definition
+
+
 def _same_shape(a: dict | None, b: dict | None) -> bool:
     """Whether two schemas say the same thing as far as the emitters care (type, items, JSON-value)."""
     a, b = a or {}, b or {}
@@ -327,7 +353,12 @@ def _apply_response_fix(op_id: str, spec: dict, fix: dict | None, returns: dict 
     returns: Name          the response is really this definition of the contract (e.g. a create
                            that answers with the detail serializer, not the input one)
     returns: {name: type}  the response is an object the contract has no definition for; one named
-                           `<Resource><Method>Result` is generated from these fields
+                           `<Resource><Method>Result` is generated from these fields; a type may
+                           also name a definition of the contract (`EvalGroup`, `EvalGroup[]`)
+    definitions: {Name: {name: type}}  objects nested in that response that the contract has no
+                           definition for either (`members: 'EvalGroupMember[]'`); each is generated
+                           under its own name, and `returns` must use every one of them; a field
+                           here takes a primitive type or a definition of the contract
     optional_in_response: [field]  the response definition marks a field required that the server
                            never sends (a write-only input the serializer also documents as output);
                            it becomes optional on that definition, for every operation returning it
@@ -343,6 +374,8 @@ def _apply_response_fix(op_id: str, spec: dict, fix: dict | None, returns: dict 
         raise CatalogError(f"{op_id}: unknown contract_fix keys {sorted(unknown)}")
     if not fix.get("note"):
         raise CatalogError(f"{op_id}: contract_fix needs a `note` describing the contract bug")
+    if "definitions" in fix and not isinstance(fix.get("returns"), dict):
+        raise CatalogError(f"{op_id}: contract_fix.definitions needs `returns: {{field: type}}` to use them")
     if fix.get("untyped"):
         if "returns" in fix:
             raise CatalogError(f"{op_id}: contract_fix.untyped and contract_fix.returns contradict each other")
@@ -356,17 +389,25 @@ def _apply_response_fix(op_id: str, spec: dict, fix: dict | None, returns: dict 
                 raise CatalogError(f"{op_id}: contract_fix.returns is stale: the contract already answers with {target}")
             returns = {"$ref": f"#/definitions/{target}"}
         elif isinstance(target, dict) and target:
+            declared = fix.get("definitions") or {}
+            if not isinstance(declared, dict):
+                raise CatalogError(f"{op_id}: contract_fix.definitions must be {{Name: {{field: type}}}}")
+            for def_name, fields in declared.items():
+                if not isinstance(def_name, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*", def_name):
+                    raise CatalogError(f"{op_id}: contract_fix.definitions name {def_name!r} must be a CamelCase identifier")
+                found = spec["definitions"].get(def_name)
+                if found is not None and "x-contract-fix" not in found:
+                    raise CatalogError(f"{op_id}: contract_fix.definitions.{def_name} is stale: the contract defines {def_name}; name it in returns instead")
+                if not isinstance(fields, dict) or not fields:
+                    raise CatalogError(f"{op_id}: contract_fix.definitions.{def_name} must be {{field: type}}")
+                _add_definition(op_id, spec, "definitions", def_name, fields, frozenset())
             name = _result_name(op_id)
-            definition = {
-                "type": "object",
-                "properties": {field: _fix_schema(op_id, kind) for field, kind in target.items()},
-                "x-contract-fix": op_id,  # synthesized from the catalog, not from the backend
-            }
-            existing = spec["definitions"].get(name)
-            if existing is not None and existing != definition:
-                raise CatalogError(f"{op_id}: contract_fix.returns would generate {name}, which the contract already defines differently")
-            spec["definitions"][name] = definition
+            own = frozenset(declared)
+            _add_definition(op_id, spec, "returns", name, target, own)
             returns = {"$ref": f"#/definitions/{name}"}
+            unused = own - set(model_refs(spec, [returns]))
+            if unused:
+                raise CatalogError(f"{op_id}: contract_fix.definitions {sorted(unused)} are not used by contract_fix.returns")
         else:
             raise CatalogError(f"{op_id}: contract_fix.returns must be a definition name or {{field: type}}")
     if "optional_in_response" in fix:

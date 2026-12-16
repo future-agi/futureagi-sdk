@@ -2455,6 +2455,18 @@ class EvalGroup(_Model):
     is_sample: Optional[bool] = Field(default=None)
 
 
+class EvalGroupMember(_Model):
+    eval_template_id: Optional[str] = Field(default=None)
+    name: Optional[str] = Field(default=None)
+    description: Optional[str] = Field(default=None)
+    added_on: Optional[str] = Field(default=None)
+    added_by: Optional[str] = Field(default=None)
+    tags: Optional[List[Optional[str]]] = Field(default=None)
+    required_keys: Optional[List[Optional[Any]]] = Field(default=None)
+    optional_keys: Optional[List[Optional[Any]]] = Field(default=None)
+    models: Optional[List[Optional[Any]]] = Field(default=None)
+
+
 class EvalListResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['evals'])
     evals: Optional[List[Optional[Any]]] = Field(default=None)
@@ -2635,6 +2647,14 @@ class EvalTemplateUpdateResponseResult(_Model):
 
 class EvalsConfigsCreateResult(_Model):
     id: Optional[str] = Field(default=None)
+
+
+class EvalsGroupsGetResult(_Model):
+    eval_group: Optional[EvalGroup] = Field(default=None)
+    members: Optional[List[Optional[EvalGroupMember]]] = Field(default=None)
+    required_keys: Optional[List[Optional[str]]] = Field(default=None)
+    models: Optional[List[Optional[Any]]] = Field(default=None)
+    function_params_requirements: Optional[Any] = Field(default=None)
 
 
 class EvaluationColumn(_Model):
@@ -8945,6 +8965,7 @@ ErrorName.model_rebuild()
 EvalConfigResponse.model_rebuild()
 EvalExecutionResponseResult.model_rebuild()
 EvalGroup.model_rebuild()
+EvalGroupMember.model_rebuild()
 EvalListResult.model_rebuild()
 EvalRollup.model_rebuild()
 EvalRollupEval.model_rebuild()
@@ -8961,6 +8982,7 @@ EvalTemplateListItem.model_rebuild()
 EvalTemplateListResponseResult.model_rebuild()
 EvalTemplateUpdateResponseResult.model_rebuild()
 EvalsConfigsCreateResult.model_rebuild()
+EvalsGroupsGetResult.model_rebuild()
 EvaluationColumn.model_rebuild()
 EvaluationSummary.model_rebuild()
 EventsOverTimePoint.model_rebuild()
@@ -9741,6 +9763,7 @@ __all__ = [
     'EvalConfigResponse',
     'EvalExecutionResponseResult',
     'EvalGroup',
+    'EvalGroupMember',
     'EvalListResult',
     'EvalRollup',
     'EvalRollupEval',
@@ -9757,6 +9780,7 @@ __all__ = [
     'EvalTemplateListResponseResult',
     'EvalTemplateUpdateResponseResult',
     'EvalsConfigsCreateResult',
+    'EvalsGroupsGetResult',
     'EvaluationColumn',
     'EvaluationSummary',
     'EventsOverTimePoint',

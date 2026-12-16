@@ -1,6 +1,6 @@
 ---
 title: "Datasets & evals response models"
-description: "The 48 response models returned by the datasets & evals resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 50 response models returned by the datasets & evals resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.datasets`, `client.evals`, `client.experiments`, `client.optimizations`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires (see the [overview](/docs/sdk/reference#strict-mode)); TypeScript has no strict mode.
@@ -34,6 +34,7 @@ The models returned by `client.datasets`, `client.evals`, `client.experiments`, 
 | <span id="datasettablerow">`DatasetTableRow`</span> | `row_id: string` |
 | <span id="evalexecutionresponseresult">`EvalExecutionResponseResult`</span> | `output: any`, `result: any`, `reason: string`, `score: any`, `metadata: any`, `log_id: string`, `error_localizer: any`, `error_details: any`, `ran_working_copy: boolean` |
 | <span id="evalgroup">`EvalGroup`</span> | `id: string`, `name: string`, `organization: string`, `workspace: string`, `created_at: string`, `updated_at: string`, `description: string`, `created_by: any`, `is_sample: boolean` |
+| <span id="evalgroupmember">`EvalGroupMember`</span> | `eval_template_id: string`, `name: string`, `description: string`, `added_on: string`, `added_by: string`, `tags: string[]`, `required_keys: any[]`, `optional_keys: any[]`, `models: any[]` |
 | <span id="evallistresult">`EvalListResult`</span> | `evals: any[]`, `eval_recommendations: string[]` |
 | <span id="evaltask">`EvalTask`</span> | `id: string`, `project: string`, `name: string`, `filters: object`, `sampling_rate: number`, `sampling_policy:` [`SamplingPolicy`](#samplingpolicy), `last_run: string`, `spans_limit: integer`, `run_type: string`, `row_type: string`, `status: string`, `start_time: string`, `end_time: string`, `created_at: string`, `updated_at: string`, `evals_details: any`, `evals: string[]`, `failed_spans: any`, `progress: any` |
 | <span id="evaltaskcreateresult">`EvalTaskCreateResult`</span> | `id: string` |
@@ -47,6 +48,7 @@ The models returned by `client.datasets`, `client.evals`, `client.experiments`, 
 | <span id="evaltemplatelistresponseresult">`EvalTemplateListResponseResult`</span> | `items:` [`EvalTemplateListItem`](#evaltemplatelistitem)[], `total: integer`, `page: integer`, `page_size: integer` |
 | <span id="evaltemplateupdateresponseresult">`EvalTemplateUpdateResponseResult`</span> | `id: string`, `name: string`, `updated: boolean` |
 | <span id="evalsconfigscreateresult">`EvalsConfigsCreateResult`</span> | `id: string` |
+| <span id="evalsgroupsgetresult">`EvalsGroupsGetResult`</span> | `eval_group:` [`EvalGroup`](#evalgroup), `members:` [`EvalGroupMember`](#evalgroupmember)[], `required_keys: string[]`, `models: any[]`, `function_params_requirements: any` |
 | <span id="experimentdetailv2">`ExperimentDetailV2`</span> | `id: string`, `name: string`, `dataset_id: string`, `column_id: string`, `experiment_type: string`, `status: string`, `snapshot_dataset_id: string`, `prompt_configs: any`, `agent_configs: any`, `user_eval_metrics: any`, `created_at: string` |
 | <span id="experimentlistv2">`ExperimentListV2`</span> | `id: string`, `name: string`, `status: string`, `experiment_type: string`, `eval_templates_count: any`, `created_at: string`, `models_count: any`, `agents_count: any`, `dataset: string` |
 | <span id="localfiledatasetcreatestartedresult">`LocalFileDatasetCreateStartedResult`</span> | `message: string`, `dataset_id: string`, `dataset_name: string`, `dataset_model_type: string`, `processing_status: string`, `estimated_rows: integer`, `estimated_columns: integer` |
