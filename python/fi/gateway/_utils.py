@@ -52,7 +52,9 @@ def serialize_agentcc_param(key: str, value: Any) -> str:
     """Serialize a AgentCC parameter value to a header string, in the format the gateway parses.
 
     ``cache_ttl``: a number is seconds and is sent as a duration (``300`` -> ``"300s"``); a string
-    such as ``"10m"`` is sent as given. ``request_timeout``: milliseconds, sent as a whole number.
+    such as ``"10m"`` is sent as given. ``request_timeout``: milliseconds, sent as a whole number
+    (requests check it first with ``_header_contract.request_timeout_headers``, which leaves out a
+    string with a unit, a bool or a value below 1).
     """
     from fi.gateway._header_contract import cache_ttl_value, request_timeout_value
 

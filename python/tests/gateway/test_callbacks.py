@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+import respx
+
+from fi.gateway import AgentCC, AsyncAgentCC
+from fi.gateway._exceptions import AgentCCError, InternalServerError
 from fi.gateway.callbacks import (
     CallbackHandler,
     CallbackRequest,
@@ -100,6 +107,83 @@ def test_callback_exception_does_not_propagate() -> None:
     client = _TestClient(api_key="sk-test", base_url="http://localhost", callbacks=[_BrokenCallback()])
     # Should not raise
     client._dispatch_callback("on_request_start", _make_request())
+
+
+# --- Non-stream request lifecycle ---
+
+_Send = Callable[..., Awaitable[None]]
+
+
+@pytest.fixture(params=["/v1/chat/completions", "/v1/audio/speech"], ids=["json", "raw"])
+def resource_path(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
+@pytest.fixture(params=[AgentCC, AsyncAgentCC], ids=["sync", "async"])
+def send_request(request: pytest.FixtureRequest, resource_path: str) -> _Send:
+    async def send(callback: CallbackHandler, base_url: str = "https://gateway.test", **params: Any) -> None:
+        client = request.param(
+            api_key="sk-test", base_url=base_url, callbacks=[callback], max_retries=1, allow_insecure_http=False
+        )
+
+        def create() -> Any:
+            if resource_path == "/v1/audio/speech":
+                return client.audio.speech.create(model="tts-1", input="hello", voice="alloy", **params)
+            return client.chat.completions.create(
+                model="gpt-4o-mini", messages=[{"role": "user", "content": "hi"}], **params
+            )
+
+        if isinstance(client, AsyncAgentCC):
+            async with client:
+                await create()
+        else:
+            with client:
+                create()
+
+    return send
+
+
+def _assert_terminal_error(callback: _RecordingCallback, error: Exception, *, retried: bool = False) -> None:
+    expected = ["on_request_start", "on_retry", "on_error"] if retried else ["on_request_start", "on_error"]
+    assert [name for name, _ in callback.calls] == expected
+    error_request, reported_error = callback.calls[-1][1]
+    assert error_request is callback.calls[0][1][0]
+    assert reported_error is error
+
+
+async def test_invalid_guardrail_policy_reports_error(send_request: _Send) -> None:
+    class BrokenErrorHook(_RecordingCallback):
+        def on_error(self, request: CallbackRequest, error: Exception) -> None:
+            super().on_error(request, error)
+            raise RuntimeError("broken error hook")
+
+    callback = BrokenErrorHook()
+    with respx.mock as router:
+        with pytest.raises(ValueError, match="guardrail_policy") as caught:
+            await send_request(callback, guardrail_policy="STRICT")
+        assert not router.calls
+    _assert_terminal_error(callback, caught.value)
+
+
+async def test_plain_http_refusal_reports_error(send_request: _Send) -> None:
+    callback = _RecordingCallback()
+    with respx.mock as router:
+        with pytest.raises(AgentCCError, match="API keys are not sent over http://") as caught:
+            await send_request(callback, base_url="http://gateway.test")
+        assert not router.calls
+    _assert_terminal_error(callback, caught.value)
+
+
+async def test_api_error_reported_only_after_retries(send_request: _Send, resource_path: str) -> None:
+    callback = _RecordingCallback()
+    with respx.mock as router:
+        route = router.post(f"https://gateway.test{resource_path}").respond(
+            500, json={"error": {"message": "internal error"}}, headers={"Retry-After": "0"}
+        )
+        with pytest.raises(InternalServerError) as caught:
+            await send_request(callback)
+        assert route.call_count == 2
+    _assert_terminal_error(callback, caught.value, retried=True)
 
 
 # --- LoggingCallback tests ---

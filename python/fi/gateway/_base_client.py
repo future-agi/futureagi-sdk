@@ -9,7 +9,8 @@ import math
 import random
 import time
 from abc import ABC
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, TypeVar
@@ -501,6 +502,21 @@ class BaseClient(ABC):
         if cumulative is not None and cost > 0:
             self._dispatch_callback("on_cost_update", cb, cost, cumulative)
 
+    def _record_raw_cost(self, options: RequestOptions, response: httpx.Response) -> None:
+        """Credit the owning client's cumulative cost from a raw response's headers."""
+        from fi.gateway.types.agentcc_metadata import AgentCCMetadata
+
+        meta = AgentCCMetadata.from_headers(response.headers)
+        cost = _safe_cost(getattr(meta, "cost", None))
+        if cost is None:
+            return
+        owner = getattr(self, "_owner", None)
+        if owner is None or not hasattr(owner, "_track_cost"):
+            return
+        cumulative = owner._track_cost(cost)
+        if cumulative is not None and cost > 0:
+            self._dispatch_callback("on_cost_update", options, cost, cumulative)
+
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions."""
         for callback in self._callbacks:
@@ -512,6 +528,16 @@ class BaseClient(ABC):
                     logger.debug(
                         "Callback %s.%s raised an exception", type(callback).__name__, method_name, exc_info=True
                     )
+
+    @contextmanager
+    def _request_callbacks(self, request: RequestOptions) -> Iterator[None]:
+        """Report one start and only errors that escape the entire retry loop."""
+        self._dispatch_callback("on_request_start", request)
+        try:
+            yield
+        except Exception as exc:
+            self._dispatch_callback("on_error", request, self._for_callback_error(exc))
+            raise
 
     def _process_response_body(self, response: httpx.Response, response_cls: type[T]) -> T:
         """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
@@ -636,61 +662,56 @@ class SyncBaseClient(BaseClient):
         cb = self._for_callbacks(options)
         session = _session_of(self)
         marks = _file_marks(options)
-        self._dispatch_callback("on_request_start", cb)
-
-        for attempt in range(loop_max + 1):
-            try:
-                result = self._request(options, response_cls, agentcc_params)
-                self._record_cost(cb, result)
-                if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
-                _track_session(session, result)
-                return result
-            except APIStatusError as exc:
-                last_exc = exc
-                if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
-                    options, exc, marks
-                ):
-                    resp_headers = (
-                        dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+        with self._request_callbacks(cb):
+            for attempt in range(loop_max + 1):
+                try:
+                    result = self._request(options, response_cls, agentcc_params)
+                    self._record_cost(cb, result)
+                    if self._callbacks:
+                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                    _track_session(session, result)
+                    return result
+                except APIStatusError as exc:
+                    last_exc = exc
+                    if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
+                        options, exc, marks
+                    ):
+                        resp_headers = (
+                            dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+                        )
+                        delay = self._calculate_delay(attempt, resp_headers)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
+                except APITimeoutError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                     )
-                    delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
-            except APITimeoutError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
-                )
-                if attempt < effective_max and self._prepare_resend(options, exc, marks):
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
-            except APIConnectionError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_connection_error()
-                    if self._retry_policy is not None
-                    else max_retries
-                )
-                if attempt < effective_max and self._prepare_resend(options, exc, marks):
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
+                    if attempt < effective_max and self._prepare_resend(options, exc, marks):
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
+                except APIConnectionError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_connection_error()
+                        if self._retry_policy is not None
+                        else max_retries
+                    )
+                    if attempt < effective_max and self._prepare_resend(options, exc, marks):
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
 
-        if last_exc is not None:
-            self._dispatch_callback("on_error", cb, self._for_callback_error(last_exc))
-            raise last_exc
-        raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
     def _request_raw(
         self,
@@ -730,6 +751,7 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content
 
     def _request_raw_with_retry(
@@ -757,57 +779,52 @@ class SyncBaseClient(BaseClient):
 
         cb = self._for_callbacks(options)
         session = _session_of(self)
-        self._dispatch_callback("on_request_start", cb)
-
-        for attempt in range(loop_max + 1):
-            try:
-                result = self._request_raw(options, agentcc_params)
-                if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, _callback_response(result))
-                return result
-            except APIStatusError as exc:
-                last_exc = exc
-                if self._should_retry(exc.status_code, attempt, max_retries):
-                    resp_headers = (
-                        dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+        with self._request_callbacks(cb):
+            for attempt in range(loop_max + 1):
+                try:
+                    result = self._request_raw(options, agentcc_params)
+                    if self._callbacks:
+                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                    return result
+                except APIStatusError as exc:
+                    last_exc = exc
+                    if self._should_retry(exc.status_code, attempt, max_retries):
+                        resp_headers = (
+                            dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+                        )
+                        delay = self._calculate_delay(attempt, resp_headers)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
+                except APITimeoutError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                     )
-                    delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
-            except APITimeoutError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
-                )
-                if attempt < effective_max:
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
-            except APIConnectionError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_connection_error()
-                    if self._retry_policy is not None
-                    else max_retries
-                )
-                if attempt < effective_max:
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    time.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
+                    if attempt < effective_max:
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
+                except APIConnectionError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_connection_error()
+                        if self._retry_policy is not None
+                        else max_retries
+                    )
+                    if attempt < effective_max:
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        time.sleep(delay)
+                        continue
+                    raise
 
-        if last_exc is not None:
-            self._dispatch_callback("on_error", cb, last_exc)
-            raise last_exc
-        raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
     def _stream_request(
         self,
@@ -996,61 +1013,56 @@ class AsyncBaseClient(BaseClient):
         cb = self._for_callbacks(options)
         session = _session_of(self)
         marks = _file_marks(options)
-        self._dispatch_callback("on_request_start", cb)
-
-        for attempt in range(loop_max + 1):
-            try:
-                result = await self._request(options, response_cls, agentcc_params)
-                self._record_cost(cb, result)
-                if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
-                _track_session(session, result)
-                return result
-            except APIStatusError as exc:
-                last_exc = exc
-                if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
-                    options, exc, marks
-                ):
-                    resp_headers = (
-                        dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+        with self._request_callbacks(cb):
+            for attempt in range(loop_max + 1):
+                try:
+                    result = await self._request(options, response_cls, agentcc_params)
+                    self._record_cost(cb, result)
+                    if self._callbacks:
+                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                    _track_session(session, result)
+                    return result
+                except APIStatusError as exc:
+                    last_exc = exc
+                    if self._should_retry(exc.status_code, attempt, max_retries) and self._prepare_resend(
+                        options, exc, marks
+                    ):
+                        resp_headers = (
+                            dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+                        )
+                        delay = self._calculate_delay(attempt, resp_headers)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
+                except APITimeoutError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                     )
-                    delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
-            except APITimeoutError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
-                )
-                if attempt < effective_max and self._prepare_resend(options, exc, marks):
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
-            except APIConnectionError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_connection_error()
-                    if self._retry_policy is not None
-                    else max_retries
-                )
-                if attempt < effective_max and self._prepare_resend(options, exc, marks):
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
-                raise
+                    if attempt < effective_max and self._prepare_resend(options, exc, marks):
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
+                except APIConnectionError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_connection_error()
+                        if self._retry_policy is not None
+                        else max_retries
+                    )
+                    if attempt < effective_max and self._prepare_resend(options, exc, marks):
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
 
-        if last_exc is not None:
-            self._dispatch_callback("on_error", cb, self._for_callback_error(last_exc))
-            raise last_exc
-        raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
     async def _request_raw(
         self,
@@ -1090,6 +1102,7 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content
 
     async def _request_raw_with_retry(
@@ -1117,57 +1130,52 @@ class AsyncBaseClient(BaseClient):
 
         cb = self._for_callbacks(options)
         session = _session_of(self)
-        self._dispatch_callback("on_request_start", cb)
-
-        for attempt in range(loop_max + 1):
-            try:
-                result = await self._request_raw(options, agentcc_params)
-                if self._callbacks:
-                    self._dispatch_callback("on_request_end", cb, _callback_response(result))
-                return result
-            except APIStatusError as exc:
-                last_exc = exc
-                if self._should_retry(exc.status_code, attempt, max_retries):
-                    resp_headers = (
-                        dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+        with self._request_callbacks(cb):
+            for attempt in range(loop_max + 1):
+                try:
+                    result = await self._request_raw(options, agentcc_params)
+                    if self._callbacks:
+                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                    return result
+                except APIStatusError as exc:
+                    last_exc = exc
+                    if self._should_retry(exc.status_code, attempt, max_retries):
+                        resp_headers = (
+                            dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
+                        )
+                        delay = self._calculate_delay(attempt, resp_headers)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
+                except APITimeoutError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
                     )
-                    delay = self._calculate_delay(attempt, resp_headers)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
-            except APITimeoutError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_timeout() if self._retry_policy is not None else max_retries
-                )
-                if attempt < effective_max:
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
-            except APIConnectionError as exc:
-                last_exc = exc
-                effective_max = (
-                    self._retry_policy.get_retries_for_connection_error()
-                    if self._retry_policy is not None
-                    else max_retries
-                )
-                if attempt < effective_max:
-                    delay = self._calculate_delay(attempt)
-                    self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
-                    await anyio.sleep(delay)
-                    continue
-                self._dispatch_callback("on_error", cb, exc)
-                raise
+                    if attempt < effective_max:
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
+                except APIConnectionError as exc:
+                    last_exc = exc
+                    effective_max = (
+                        self._retry_policy.get_retries_for_connection_error()
+                        if self._retry_policy is not None
+                        else max_retries
+                    )
+                    if attempt < effective_max:
+                        delay = self._calculate_delay(attempt)
+                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        await anyio.sleep(delay)
+                        continue
+                    raise
 
-        if last_exc is not None:
-            self._dispatch_callback("on_error", cb, last_exc)
-            raise last_exc
-        raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
     async def _stream_request(
         self,
