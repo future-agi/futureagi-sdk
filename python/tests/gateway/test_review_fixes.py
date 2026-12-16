@@ -15,6 +15,7 @@ import respx
 
 from fi.gateway import AgentCC, AgentCCError, AsyncAgentCC, Gateway
 from fi.gateway._exceptions import (
+    APIConnectionError,
     APIStatusError,
     APITimeoutError,
     BadGatewayError,
@@ -350,6 +351,175 @@ def test_audio_from_a_stream_that_cannot_rewind_is_not_resent_empty(endpoint: st
         assert gateway.sent == [b"{}\n"]
     else:
         assert gateway.sent[0] == b"{}\n" and all(sent == b"{}\n" for sent in gateway.sent)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_upload_response_hook_connect_error_is_not_retried(is_async: bool) -> None:
+    """A caller-supplied httpx client whose response hook raises ConnectError after a
+    stored upload must not resend and store the upload twice."""
+    gateway = _FileGateway("ok")
+
+    def bad_response_hook(response: httpx.Response) -> None:
+        raise httpx.ConnectError("hook failed after response", request=response.request)
+
+    async def async_bad_response_hook(response: httpx.Response) -> None:
+        raise httpx.ConnectError("hook failed after response", request=response.request)
+
+    with pytest.raises(APIConnectionError):
+        if not is_async:
+            http = httpx.Client(
+                transport=httpx.MockTransport(gateway),
+                event_hooks={"response": [bad_response_hook]},
+            )
+            _gw(http_client=http, max_retries=2).files.create(file=("qa.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
+        else:
+            async def _run() -> None:
+                http = httpx.AsyncClient(
+                    transport=httpx.MockTransport(gateway),
+                    event_hooks={"response": [async_bad_response_hook]},
+                )
+                client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, max_retries=2)
+                await client.files.create(file=("qa.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
+
+            asyncio.run(_run())
+
+    assert list(gateway.stored.values()) == [b"{}\n"]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_batch_create_pool_timeout_is_retried_pre_dispatch(is_async: bool) -> None:
+    """A connection-pool acquisition timeout happens before dispatch, so batch create
+    safely retries and succeeds on the second attempt."""
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.PoolTimeout("pool exhausted", request=request)
+        return httpx.Response(
+            200,
+            json={"batch_id": "batch-0123456789ab", "status": "queued", "total": 1, "completed": 0, "failed": 0},
+        )
+
+    batch_req = [{"model": "gpt-4o-mini", "messages": MSG}]
+    if not is_async:
+        http = httpx.Client(transport=httpx.MockTransport(handler))
+        result = _gw(http_client=http, max_retries=2).batches.create(batch_req)
+    else:
+        async def _run() -> Any:
+            http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, max_retries=2)
+            return await client.batches.create(batch_req)
+
+        result = asyncio.run(_run())
+
+    assert attempts == 2
+    assert result.batch_id == "batch-0123456789ab"
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_batch_create_read_timeout_is_not_retried(is_async: bool) -> None:
+    """A read timeout after dispatch must not retry a non-idempotent batch create."""
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ReadTimeout("timed out waiting for response", request=request)
+
+    batch_req = [{"model": "gpt-4o-mini", "messages": MSG}]
+    with pytest.raises(APITimeoutError):
+        if not is_async:
+            http = httpx.Client(transport=httpx.MockTransport(handler))
+            _gw(http_client=http, max_retries=2).batches.create(batch_req)
+        else:
+            async def _run() -> None:
+                http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+                client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, max_retries=2)
+                await client.batches.create(batch_req)
+
+            asyncio.run(_run())
+
+    assert attempts == 1
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_connect_error_after_send_request_trace_is_not_retried(is_async: bool) -> None:
+    """If httpcore trace already recorded request dispatch, ConnectError must not retry."""
+    gateway = _FileGateway("ok")
+
+    def dispatched_connect_error(request: httpx.Request) -> httpx.Response:
+        trace = request.extensions.get("trace")
+        if trace is not None:
+            trace("http11.send_request_headers.started", {})
+        gateway.sent.append(_file_part(request))
+        raise httpx.ConnectError("reset after dispatch", request=request)
+
+    async def async_dispatched_connect_error(request: httpx.Request) -> httpx.Response:
+        trace = request.extensions.get("trace")
+        if trace is not None:
+            await trace("http11.send_request_headers.started", {})
+        gateway.sent.append(_file_part(request))
+        raise httpx.ConnectError("reset after dispatch", request=request)
+
+    with pytest.raises(APIConnectionError):
+        if not is_async:
+            http = httpx.Client(transport=httpx.MockTransport(dispatched_connect_error))
+            _gw(http_client=http, max_retries=2).files.create(file=("qa.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
+        else:
+            async def _run() -> None:
+                http = httpx.AsyncClient(transport=httpx.MockTransport(async_dispatched_connect_error))
+                client = AsyncAgentCC(api_key="sk-agentcc-x", base_url=BASE, http_client=http, max_retries=2)
+                await client.files.create(file=("qa.jsonl", io.BytesIO(b"{}\n")), purpose="batch")
+
+            asyncio.run(_run())
+
+    assert gateway.sent == [b"{}\n"]
+
+
+def test_async_client_completes_request_through_real_httpcore_async_pool() -> None:
+    """Real loopback socket test exercising httpcore.AsyncConnectionPool's awaitable trace hook."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    payload = json.dumps(
+        {"batch_id": "batch-0123456789ab", "status": "queued", "total": 1, "completed": 0, "failed": 0}
+    ).encode()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        async def _run() -> Any:
+            async with AsyncAgentCC(
+                api_key="sk-agentcc-x",
+                base_url=f"http://127.0.0.1:{port}",
+                allow_insecure_http=True,
+                max_retries=1,
+            ) as client:
+                return await client.batches.create([{"model": "gpt-4o-mini", "messages": MSG}])
+
+        result = asyncio.run(_run())
+        assert result.batch_id == "batch-0123456789ab"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 @respx.mock
