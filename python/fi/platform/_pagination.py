@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
+from ._errors import FutureAGIError
+
 T = TypeVar("T")
 
 MAX_PAGES = 10_000  # guard against a server that never says "last page"
@@ -37,6 +39,11 @@ class _PagerBase(Generic[T]):
     def __init__(self, spec: dict, parse: Callable[[Any], T]) -> None:
         self._spec = spec
         self._parse = parse
+
+    def _page_numbers(self) -> Iterator[int]:
+        first = self._spec["first_page"]
+        yield from range(first, first + MAX_PAGES)
+        raise FutureAGIError(f"Pagination truncated after {MAX_PAGES} pages: more items are available.")
 
     def _items(self, data: Any) -> list[T]:
         return [self._parse(item) for item in (_get(data, self._spec["items"]) or [])]
@@ -66,18 +73,20 @@ class SyncPager(_PagerBase[T]):
         return Page(self._items(data), page, data)
 
     def __iter__(self) -> Iterator[T]:
-        page, seen = self._spec["first_page"], 0
-        for _ in range(MAX_PAGES):
+        seen = 0
+        for page in self._page_numbers():
             data = self._fetch(page)
             items = self._items(data)
             seen += len(items)
             yield from items
             if self._is_last(data, page, len(items), seen):
                 return
-            page += 1
 
     def to_list(self, limit: int | None = None) -> list[T]:
-        """The first `limit` items (every item when None). `limit=0` fetches nothing."""
+        """Collect up to `limit` items (all if None, none if zero).
+
+        Raises FutureAGIError if the page cap prevents completing the collection.
+        """
         out: list[T] = []
         if limit is not None and limit <= 0:
             return out
@@ -101,8 +110,8 @@ class AsyncPager(_PagerBase[T]):
         return Page(self._items(data), page, data)
 
     async def __aiter__(self) -> AsyncIterator[T]:
-        page, seen = self._spec["first_page"], 0
-        for _ in range(MAX_PAGES):
+        seen = 0
+        for page in self._page_numbers():
             data = await self._fetch(page)
             items = self._items(data)
             seen += len(items)
@@ -110,9 +119,9 @@ class AsyncPager(_PagerBase[T]):
                 yield item
             if self._is_last(data, page, len(items), seen):
                 return
-            page += 1
 
     async def to_list(self, limit: int | None = None) -> list[T]:
+        """Async equivalent of `SyncPager.to_list`, with the same limits and errors."""
         out: list[T] = []
         if limit is not None and limit <= 0:
             return out

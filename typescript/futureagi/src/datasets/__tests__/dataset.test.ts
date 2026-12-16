@@ -61,6 +61,7 @@ describe('DatasetResponseHandler', () => {
                 },
                 config: {
                     url: 'https://api.futureagi.com/model-hub/develops/get-datasets-names/',
+                    params: { search_text: 'test-dataset' },
                     headers: {} as any,
                 } as any,
             };
@@ -81,6 +82,7 @@ describe('DatasetResponseHandler', () => {
                 },
                 config: {
                     url: 'https://api.futureagi.com/model-hub/develops/get-datasets-names/',
+                    params: { search_text: 'test-dataset' },
                     headers: {} as any,
                 } as any,
             };
@@ -95,13 +97,14 @@ describe('DatasetResponseHandler', () => {
                 data: {
                     result: {
                         datasets: [
-                            { dataset_id: '1', name: 'dataset1', },
-                            { dataset_id: '2', name: 'dataset2', },
+                            { dataset_id: '1', name: 'test-dataset', },
+                            { dataset_id: '2', name: 'test-dataset', },
                         ],
                     },
                 },
                 config: {
                     url: 'https://api.futureagi.com/model-hub/develops/get-datasets-names/',
+                    params: { search_text: 'test-dataset' },
                     headers: {} as any,
                 } as any,
             };

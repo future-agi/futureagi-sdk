@@ -8,6 +8,7 @@ import {
     KnowledgeBaseUpdateResponse,
     KnowledgeBaseListResponse,
     KnowledgeBaseOptions,
+    CONTENT_TYPE_MAP,
     SUPPORTED_FILE_TYPES,
     SupportedFileType
 } from './types';
@@ -20,8 +21,30 @@ import {
 import { AxiosResponse } from 'axios';
 import * as fs from 'fs';
 import * as path from 'path';
-import axios from 'axios';
 import { insecureHttpCause } from '../utils/plain-http';
+
+class KnowledgeBaseNotFoundError extends SDKException {}
+
+async function uploadBody(fields: Record<string, string>, paths: string[]) {
+    if (!paths.length) return { data: fields };
+
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    for (const filePath of paths) {
+        const filename = path.basename(filePath);
+        const ext = path.extname(filename).slice(1).toLowerCase() as SupportedFileType;
+        if (!SUPPORTED_FILE_TYPES.includes(ext)) throw new UnsupportedFileType(ext, filename);
+        const bytes = new Uint8Array(await fs.promises.readFile(filePath));
+        form.append('file', new Blob([bytes], { type: CONTENT_TYPE_MAP[ext] }), filename);
+    }
+    return { data: form, headers: { 'Content-Type': 'multipart/form-data' } };
+}
+
+function checkUploadCount(ids: string[] | undefined, expected: number): void {
+    if (!Array.isArray(ids) || ids.length !== expected) {
+        throw new SDKException(`Knowledge Base upload expected ${expected} file IDs, received ${ids?.length ?? 0}.`);
+    }
+}
 
 /**
  * Throws the refused keyed plain-http request (code insecure_http_origin) found in `error` or its chain of causes, so
@@ -109,7 +132,6 @@ class KBResponseHandler extends ResponseHandler<
  */
 export class KnowledgeBase extends APIKeyAuth {
     public kb?: KnowledgeBaseConfig;
-    private _validFilePaths: string[] = [];
     private _initError?: SDKException;
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
@@ -165,9 +187,11 @@ export class KnowledgeBase extends APIKeyAuth {
                 this.kb = await this._getKbFromName(kbName);
             }
 
+            const kb = this.kb;
+            let paths: string[] = [];
             if (filePaths) {
                 try {
-                    await this._checkFilePaths(filePaths);
+                    paths = await this._checkFilePaths(filePaths);
                 } catch (error) {
                     if (error instanceof FileNotFoundException || error instanceof UnsupportedFileType) {
                         throw new SDKException(
@@ -191,30 +215,14 @@ export class KnowledgeBase extends APIKeyAuth {
             const url = `${this.baseUrl}/${Routes.knowledge_base}`;
 
             // Prepare form fields
-            const bodyFields: Record<string, any> = {
-                name: newName ?? this.kb.name,
-                kb_id: this.kb.id
-            };
-
-            // Prepare files map for multipart upload (key uniqueness: file0, file1, ...)
-            const files: Record<string, any> = {};
-            this._validFilePaths.forEach((filePath, idx) => {
-                const fileName = path.basename(filePath);
-                const fileExt = path.extname(filePath).slice(1).toLowerCase() as SupportedFileType;
-
-                // Validate supported types again (defensive)
-                if (!SUPPORTED_FILE_TYPES.includes(fileExt)) {
-                    throw new UnsupportedFileType(fileExt, fileName);
-                }
-
-                files[`file${idx}`] = fs.createReadStream(filePath);
-            });
+            if (!kb.id) throw new SDKException('Knowledge Base ID is required for an update.');
+            const body = await uploadBody({ name: newName ?? kb.name, kb_id: kb.id }, paths);
+            const existingFiles = kb.files ?? (paths.length ? await this._getFileIds(kb.id) : undefined);
 
             const response = await this.request({
                 method: HttpMethod.PATCH,
                 url,
-                data: bodyFields,
-                files,
+                ...body,
                 timeout: 300_000 // 5-min timeout similar to Python
             } as RequestConfig, KBResponseHandler) as KnowledgeBaseUpdateResponse;
 
@@ -225,10 +233,27 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
-            if (response && this.kb) {
-                if (response.id) this.kb.id = response.id;
-                if (response.name) this.kb.name = response.name;
-                if (response.files) this.kb.files = response.files;
+            if (paths.length) {
+                // file_ids acknowledges this upload; files is the complete updated collection.
+                if (response.files !== undefined) {
+                    const previous = new Set(existingFiles);
+                    const added = Array.isArray(response.files)
+                        ? [...new Set(response.files)].filter(id => !previous.has(id))
+                        : undefined;
+                    checkUploadCount(added, paths.length);
+                }
+                if (response.file_ids !== undefined || response.files === undefined) {
+                    checkUploadCount(response.file_ids, paths.length);
+                }
+            }
+            if (response.id) kb.id = response.id;
+            if (response.name) kb.name = response.name;
+            if (response.files) {
+                kb.files = response.files;
+                kb.files_uploaded = response.files.length;
+            } else if (response.file_ids && existingFiles) {
+                kb.files = [...existingFiles, ...response.file_ids];
+                kb.files_uploaded = kb.files.length;
             }
 
             return this;
@@ -266,10 +291,11 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
+            const kb = this.kb;
             const url = `${this.baseUrl}/${Routes.knowledge_base_files}`;
             const data = {
                 file_names: fileNames,
-                kb_id: this.kb.id
+                kb_id: kb.id
             };
 
             await this.request({
@@ -279,6 +305,8 @@ export class KnowledgeBase extends APIKeyAuth {
                 headers: { 'Content-Type': 'application/json' }
             } as RequestConfig, KBResponseHandler);
 
+            delete kb.files;
+            delete kb.files_uploaded;
             return this;
 
         } catch (error) {
@@ -319,7 +347,9 @@ export class KnowledgeBase extends APIKeyAuth {
                         if (error instanceof InvalidAuthError) {
                             throw error;
                         }
-                        // ignore names that weren't found
+                        if (!(error instanceof KnowledgeBaseNotFoundError)) {
+                            throw error;
+                        }
                     }
                 }
                 if (resolvedIds.length === 0) {
@@ -388,31 +418,12 @@ export class KnowledgeBase extends APIKeyAuth {
             const finalKbName = name || (this.kb?.name) || "Unnamed KB";
             const url = `${this.baseUrl}/${Routes.knowledge_base}`;
 
-            // Prepare fields
-            const bodyFields: Record<string, any> = { name: finalKbName };
-
-            // Handle optional files
-            const files: Record<string, any> = {};
-            if (filePaths && filePaths.length > 0) {
-                await this._checkFilePaths(filePaths);
-
-                this._validFilePaths.forEach((filePath, idx) => {
-                    const fileName = path.basename(filePath);
-                    const fileExt = path.extname(filePath).slice(1).toLowerCase() as SupportedFileType;
-
-                    if (!SUPPORTED_FILE_TYPES.includes(fileExt)) {
-                        throw new UnsupportedFileType(fileExt, fileName);
-                    }
-
-                    files[`file${idx}`] = fs.createReadStream(filePath);
-                });
-            }
+            const paths = filePaths.length ? await this._checkFilePaths(filePaths) : [];
 
             const response = await this.request({
                 method: HttpMethod.POST,
                 url,
-                data: bodyFields,
-                files: Object.keys(files).length > 0 ? files : undefined,
+                ...await uploadBody({ name: finalKbName }, paths),
                 timeout: 300_000
             } as RequestConfig, KBResponseHandler) as KnowledgeBaseCreateResponse;
 
@@ -423,6 +434,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
+            if (paths.length) checkUploadCount(response.file_ids, paths.length);
             this.kb = {
                 id: response.kb_id,
                 name: response.kb_name,
@@ -485,25 +497,40 @@ export class KnowledgeBase extends APIKeyAuth {
             params: { search: kbName }
         } as RequestConfig, KBResponseHandler) as KnowledgeBaseListResponse;
 
-        const data = response.result.table_data;
-        if (!data || data.length === 0) {
-            throw new SDKException(`Knowledge Base with name '${kbName}' not found.`);
+        const matches = response.result.table_data?.filter(row => row.name === kbName);
+        if (!matches?.length) {
+            throw new KnowledgeBaseNotFoundError(`Knowledge Base with name '${kbName}' not found.`);
+        }
+        if (matches.length > 1) {
+            throw new SDKException(`Multiple Knowledge Bases found with the name '${kbName}'.`);
         }
 
-        return {
-            id: data[0].id,
-            name: data[0].name,
-            status: data[0].status,
-            files: data[0].files
-        };
+        const { id, name, status, files_uploaded, files } = matches[0];
+        return { id, name, status, files_uploaded, files };
+    }
+
+    private async _getFileIds(kbId: string): Promise<string[]> {
+        const ids = new Set<string>();
+        for (let page = 0; ; page++) {
+            const { table_data, total_rows } = await this.request({
+                method: HttpMethod.POST,
+                url: `${this.baseUrl}/${Routes.knowledge_base_files}`,
+                json: { kb_id: kbId, page_number: page, page_size: 100 }
+            }, KBResponseHandler) as { table_data: { id: string }[]; total_rows: number };
+
+            const previousSize = ids.size;
+            for (const row of table_data) ids.add(row.id);
+            if (ids.size >= total_rows) return [...ids];
+            if (ids.size === previousSize) {
+                throw new SDKException('Could not list all file IDs before the Knowledge Base update.');
+            }
+        }
     }
 
     /**
      * Validate file paths
      */
-    private async _checkFilePaths(filePaths: string | string[]): Promise<boolean> {
-        this._validFilePaths = [];
-
+    private async _checkFilePaths(filePaths: string | string[]): Promise<string[]> {
         if (typeof filePaths === 'string') {
             try {
                 const stats = await fs.promises.stat(filePaths);
@@ -527,11 +554,9 @@ export class KnowledgeBase extends APIKeyAuth {
                         );
                     }
                     
-                    this._validFilePaths = allFiles;
-                    return true;
+                    return allFiles;
                 } else if (stats.isFile()) {
-                    this._validFilePaths = [filePaths];
-                    return true;
+                    return [filePaths];
                 } else {
                     throw new FileNotFoundException(
                         filePaths,
@@ -585,8 +610,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
-            this._validFilePaths = validPaths;
-            return true;
+            return validPaths;
         } else {
             throw new SDKException(
                 `Unsupported type for file_paths: ${typeof filePaths}. Expected string or array.`

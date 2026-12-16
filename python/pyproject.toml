@@ -95,6 +95,8 @@ Issues = "https://github.com/future-agi/futureagi-sdk/issues"
 futureagi = "fi._cli.main:main"
 
 [tool.poetry.group.dev.dependencies]
+# These are floors for local development. CI installs the exact tool
+# versions pinned in .github/ci-requirements.txt, which may be newer.
 pre-commit = "^4.0.1"
 pytest = ">=8.3.3,<10"
 pytest-cov = "^6.0.0"
