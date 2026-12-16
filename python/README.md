@@ -258,7 +258,7 @@ if not dataset.dataset_config.id:
     dataset.add_evaluation(
         name="factual_accuracy",
         eval_template="is_factually_consistent",
-        model="gpt-4o-mini",
+        model="turing_flash",
         required_keys_to_column_names={
             "input": "user_query",
             "output": "ai_response",
@@ -271,6 +271,8 @@ else:
 
 print("✓ Dataset ready with automated evaluations")
 ```
+
+`turing_flash` is a Future AGI Turing model. A self-hosted deployment without Turing models refuses it, so pass a model your deployment provides instead.
 
 ### 🎨 Prompt Workbench
 
