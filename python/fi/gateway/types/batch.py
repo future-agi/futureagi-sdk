@@ -20,3 +20,12 @@ class BatchResponse(BaseModel):
     completed_at: str | None = None
     results: list[Any] | None = None
     summary: dict[str, Any] | None = None
+
+
+class BatchCancelResponse(BaseModel):
+    """Acknowledgement from the batch cancel endpoint."""
+
+    model_config = ConfigDict(extra="allow")
+
+    batch_id: str
+    status: str
