@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.4.0](https://github.com/future-agi/futureagi-sdk/compare/typescript-v0.3.1...typescript-v0.4.0) (2026-12-03)
+
+
+### Features
+
+* pair dev runs with one product commit and add the epoch MCP group ([1ad1f70](https://github.com/future-agi/futureagi-sdk/commit/1ad1f704bc7c769f3df57c6ff12f28ec1b4cc2c9))
+* **sdkgen:** add the Epoch-from-issue operations to the epoch MCP group ([31f14dd](https://github.com/future-agi/futureagi-sdk/commit/31f14dd6799cc03db3acacb84a167e067276b7bb))
+* **sdkgen:** Epoch-from-issue operations in the epoch MCP group ([05f0446](https://github.com/future-agi/futureagi-sdk/commit/05f04460e747bd1b3cab9481c4af7fc52705e184))
+* **skills:** Skills and agent-context clients with skill load telemetry (Preview) ([e97db03](https://github.com/future-agi/futureagi-sdk/commit/e97db03e40b6c23614776ee4b75225c37465e149))
+
+
+### Bug Fixes
+
+* **sdkgen:** re-sync scopes from product dev 018da02e and let the SDK re-sync scoped groups ([5d046e4](https://github.com/future-agi/futureagi-sdk/commit/5d046e47b5ba84e3c8e7d4cd72dc272fc5949b01))
+* **sdkgen:** re-sync the scoped slice from product dev 018da02e; pin only unscoped operations to the baseline ([7e0d50d](https://github.com/future-agi/futureagi-sdk/commit/7e0d50d0dcce66a3ee89245e7ebe47da72dd7151))
+* **typescript:** explicit auth keeps the direct plain-http route ([5bf4e63](https://github.com/future-agi/futureagi-sdk/commit/5bf4e633ff9e446ba32009cc43c312151139abc3))
+* **typescript:** only the API's 404 means a provider key is not configured ([59b460d](https://github.com/future-agi/futureagi-sdk/commit/59b460d42a2e48456e81ff60bd5e27b5e519aab4))
+* **typescript:** only the API's 404 means a provider key is not configured ([8efee6c](https://github.com/future-agi/futureagi-sdk/commit/8efee6cc6d2180125fed036d9528113c14ff0ac5))
+* **typescript:** read per-call headers given as pairs, Headers or a Map ([4dcb7bd](https://github.com/future-agi/futureagi-sdk/commit/4dcb7bde2814ea0747604447b4cdd6c62050068a))
+
 ## [0.3.1](https://github.com/future-agi/futureagi-sdk/compare/typescript-v0.3.0...typescript-v0.3.1) (2026-11-28)
 
 
