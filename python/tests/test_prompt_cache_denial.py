@@ -131,10 +131,13 @@ def test_a_fetch_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, f
     assert len(prompt_cache._store) == 1
 
     before = len(server.calls)
-    assert fetch(lookup).template == first
+    served = fetch(lookup)
+    assert served.template == first
     wait_for_refreshes()
     assert len(server.calls) == before + 1  # each call after expiry asks the server again, on a worker
     assert len(prompt_cache._store) == 1
+    served.template.messages.append({"role": "system", "content": "local edit"})
+    assert fetch(lookup).template.messages == []
 
 
 @pytest.mark.parametrize(
