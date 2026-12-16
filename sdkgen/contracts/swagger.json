@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
+      "backend_commit": "7d9fcfdb40b9e3a107a216062b4dd0b72e57f006",
+      "openapi_sha256": "cdb7e882182f2ae9166a22c07bfe35de8ec0b0cdd2781e9977654ed7c33e68f5",
+      "mcp_sha256": "e95986d8a52771e39041d96fa7f1f0bfae065e11d84891921497d2b5013dc9e1",
+      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
+      "backend_commit": "7d9fcfdb40b9e3a107a216062b4dd0b72e57f006",
+      "openapi_sha256": "cdb7e882182f2ae9166a22c07bfe35de8ec0b0cdd2781e9977654ed7c33e68f5",
+      "mcp_sha256": "e95986d8a52771e39041d96fa7f1f0bfae065e11d84891921497d2b5013dc9e1",
+      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
+      "backend_commit": "7d9fcfdb40b9e3a107a216062b4dd0b72e57f006",
+      "openapi_sha256": "cdb7e882182f2ae9166a22c07bfe35de8ec0b0cdd2781e9977654ed7c33e68f5",
+      "mcp_sha256": "e95986d8a52771e39041d96fa7f1f0bfae065e11d84891921497d2b5013dc9e1",
+      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -108,18 +108,18 @@
       ]
     },
     "rl": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
+      "backend_commit": "7d9fcfdb40b9e3a107a216062b4dd0b72e57f006",
+      "openapi_sha256": "cdb7e882182f2ae9166a22c07bfe35de8ec0b0cdd2781e9977654ed7c33e68f5",
+      "mcp_sha256": "e95986d8a52771e39041d96fa7f1f0bfae065e11d84891921497d2b5013dc9e1",
+      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "cbc2355bac2e25f277ef932b1c82e8fa510bd62f",
-      "slice_sha256": "0ff06c7c062ace9b41e2936324295b695176be96d14d50f24d6a6a5c104d0153",
+      "sdk_commit": "485b147995bbdb4b45057da878a3804090b51566",
+      "slice_sha256": "72fe2c8b606a112aad6722249a9bc1b43282e44567be69b70b445a9cde307b15",
       "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9"
     }
   },
