@@ -258,7 +258,7 @@ if not dataset.dataset_config.id:
     dataset.add_evaluation(
         name="factual_accuracy",
         eval_template="is_factually_consistent",
-        model="gpt-4o-mini",
+        model="turing_flash",
         required_keys_to_column_names={
             "input": "user_query",
             "output": "ai_response",
@@ -271,6 +271,8 @@ else:
 
 print("✓ Dataset ready with automated evaluations")
 ```
+
+`turing_flash` is a Future AGI Turing model. A self-hosted deployment without Turing models refuses it, so pass a model your deployment provides instead.
 
 ### 🎨 Prompt Workbench
 
@@ -496,6 +498,48 @@ print(reply.choices[0].message.content)
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.
 - Managing gateways (keys, providers, request logs, analytics) is a platform API: `fi.Client().gateway`.
+
+#### Budgeting for concurrent requests
+
+Share one `BudgetManager` across workers and reserve before sending each request. Release only if you know the request was not charged. A guardrail warning means the request completed; a timeout leaves the charge unknown. Choose a conservative estimate for missing or invalid costs. Settlement records the full reported charge even if it exceeds the estimate.
+
+```python
+from math import isfinite
+
+from fi.gateway import (
+    APIConnectionError, APITimeoutError, AuthenticationError, BudgetManager,
+    Gateway, GuardrailWarning, RateLimitError,
+)
+
+gw = Gateway(max_retries=0)  # one attempt per reservation
+budget = BudgetManager(max_budget=10.0)  # shared across requests
+estimate = 0.05
+
+def charge(raw):
+    try:
+        cost = float(raw)
+    except (TypeError, ValueError):  # missing or malformed cost
+        return estimate
+    return cost if isfinite(cost) and cost >= 0 else estimate
+
+hold = budget.reserve(estimate)
+try:
+    reply = gw.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": "Hello"}])
+except GuardrailWarning as warning:
+    hold.settle(charge(warning.response.headers.get("x-agentcc-cost")))
+    raise
+except APITimeoutError:  # a connection error, but the request may have been sent
+    hold.settle(estimate)
+    raise
+except (APIConnectionError, AuthenticationError, RateLimitError):  # not sent or refused by the gateway
+    hold.release()
+    raise
+except BaseException:  # charge unknown, including on interruption or cancellation
+    hold.settle(estimate)
+    raise
+else:
+    hold.settle(charge(reply.agentcc.cost if reply.agentcc is not None else None))
+```
 
 ---
 

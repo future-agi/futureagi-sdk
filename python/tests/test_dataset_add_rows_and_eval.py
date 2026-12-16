@@ -147,7 +147,9 @@ def test_add_evaluation_works_without_ai_evaluation(monkeypatch, without_ai_eval
         run=False,
     )
 
+    assert len(sent) == 3
     get_evals, eval_info, add_eval = sent
+    assert add_eval.json["model"] == "turing_flash"
     assert get_evals.url.endswith("/sdk/api/v1/get-evals/") and eval_info.url.endswith("/sdk/api/v1/eval/7/")
     assert add_eval.url == f"http://api.test/model-hub/develops/{DATASET_ID}/add_user_eval/"
     assert add_eval.json["template_id"] == "t-uuid" and add_eval.json["run"] is False

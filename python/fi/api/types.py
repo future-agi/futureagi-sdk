@@ -33,13 +33,27 @@ class RequestConfig(BaseModel):
 
     @property
     def json(self) -> Optional[Dict[str, Any]]:  # type: ignore[override]
+        """The JSON request body."""
         return self.json_body
+
+    @json.setter
+    def json(self, value: Optional[Dict[str, Any]]) -> None:
+        self.json_body = value
+
+    def model_dump(self, *, by_alias: bool = True, **kwargs: Any) -> Dict[str, Any]:
+        """Serialize with the request's wire keys by default."""
+        return super().model_dump(by_alias=by_alias, **kwargs)
+
+    def model_dump_json(self, *, by_alias: bool = True, **kwargs: Any) -> str:
+        """Serialize to JSON with the request's wire keys by default."""
+        return super().model_dump_json(by_alias=by_alias, **kwargs)
 
 
 class ModelProvider(str, Enum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     GOOGLE = "google"
+    GEMINI = "gemini"
     AZURE = "azure"
     AWS = "aws"
     COHERE = "cohere"

@@ -334,7 +334,13 @@ def test_redact_messages_covers_tool_call_arguments(tmp_path):
 # ---------------------------------------- redaction covers batch requests
 
 
-BATCH = {"batch_id": "batch-1", "status": "queued", "total": 2, "max_concurrency": 10}
+BATCH = {
+    "batch_id": "batch-1",
+    "status": "processing",
+    "total": 2,
+    "max_concurrency": 10,
+    "created_at": "2025-01-01T00:00:00Z",
+}
 
 
 def _batch_requests() -> list[dict]:
@@ -366,8 +372,8 @@ def _assert_batch_redacted(route, seen, recorder, requests, rec_path) -> None:
 
 @respx.mock
 def test_redact_messages_covers_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/v1/batches").mock(
-        return_value=httpx.Response(200, json=BATCH)
+    route = respx.post(f"{BASE}/-/batches").mock(
+        return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
     seen, recorder = _Seen(), RequestRecorder(str(rec_path))
@@ -381,8 +387,8 @@ def test_redact_messages_covers_batch_requests(tmp_path):
 
 @respx.mock
 def test_redact_messages_covers_async_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/v1/batches").mock(
-        return_value=httpx.Response(200, json=BATCH)
+    route = respx.post(f"{BASE}/-/batches").mock(
+        return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
     seen, recorder = _Seen(), RequestRecorder(str(rec_path))
