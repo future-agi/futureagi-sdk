@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 import respx
 
 from fi.gateway import AgentCC, AsyncAgentCC
+from fi.gateway._base_client import RequestOptions
 from fi.gateway._exceptions import AgentCCError, InternalServerError
 from fi.gateway.callbacks import (
     CallbackHandler,
     CallbackRequest,
     CallbackResponse,
+    JSONLoggingCallbackHandler,
     LoggingCallback,
     MetricsCallback,
     StreamInfo,
@@ -314,3 +319,145 @@ def test_stream_info_defaults() -> None:
     si = StreamInfo()
     assert si.agentcc is None
     assert si.chunk_count == 0
+
+
+def test_logging_callback_escapes_unicode_line_separators_and_c1_controls(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cb = LoggingCallback(level="INFO", logger_name="agentcc.test.unicode_lines")
+    req = CallbackRequest(
+        method="POST\u0085EXTRA",
+        url="https://gateway.test/v1\u2028INFO line2\u2029INFO line3",
+        headers={},
+        body=None,
+    )
+    resp = CallbackResponse(
+        status_code=200,
+        headers={},
+        agentcc=SimpleNamespace(
+            provider="openai\u2028extra",
+            latency_ms=15,
+            cost="0.01\u2029extra",
+        ),
+    )
+    err = RuntimeError("gateway error\u0085next\u2028sep\u2029para\x9b31m")
+
+    with caplog.at_level(logging.INFO, logger="agentcc.test.unicode_lines"):
+        cb.on_request_start(req)
+        cb.on_request_end(req, resp)
+        cb.on_error(req, err)
+        cb.on_retry(req, err, attempt=1, delay=0.25)
+        cb.on_cache_hit(req, resp, cache_type="exact\u2028extra")
+
+    assert len(caplog.records) == 5
+    for record in caplog.records:
+        msg = record.getMessage()
+        assert len(msg.splitlines()) == 1
+        for forbidden in ("\r", "\n", "\u0085", "\u2028", "\u2029", "\x9b"):
+            assert forbidden not in msg
+    assert "\\x85" in caplog.records[2].getMessage()
+    assert "\\u2028" in caplog.records[2].getMessage()
+    assert "\\u2029" in caplog.records[2].getMessage()
+    assert "\\x9b" in caplog.records[2].getMessage()
+    assert "\u2028" in str(err)
+
+
+@pytest.mark.parametrize("client_cls", [AgentCC, AsyncAgentCC], ids=["sync", "async"])
+async def test_raw_request_callback_receives_http_details_and_metadata(
+    client_cls: type[Any],
+) -> None:
+    callback = _RecordingCallback()
+    payload = b"ID3-audio-bytes"
+    response_headers = {
+        "x-agentcc-request-id": "req-raw-1",
+        "x-agentcc-provider": "openai",
+        "x-agentcc-latency-ms": "23",
+        "x-agentcc-cache": "hit_exact",
+        "x-custom-trace": "trace-raw",
+    }
+    with respx.mock as router:
+        router.post("https://gateway.test/v1/audio/speech").mock(
+            return_value=httpx.Response(201, content=payload, headers=response_headers)
+        )
+        client = client_cls(
+            api_key="sk-test",
+            base_url="https://gateway.test",
+            callbacks=[callback],
+            max_retries=0,
+            allow_insecure_http=False,
+        )
+        if isinstance(client, AsyncAgentCC):
+            async with client:
+                result = await client.audio.speech.create(
+                    model="tts-1", input="hello", voice="alloy"
+                )
+        else:
+            with client:
+                result = client.audio.speech.create(
+                    model="tts-1", input="hello", voice="alloy"
+                )
+
+    assert result == payload
+    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end"]
+    _, cb_resp = callback.calls[1][1]
+    assert isinstance(cb_resp, CallbackResponse)
+    assert cb_resp.status_code == 201
+    assert cb_resp.headers["x-custom-trace"] == "trace-raw"
+    assert cb_resp.agentcc is not None
+    assert cb_resp.agentcc.request_id == "req-raw-1"
+    assert cb_resp.agentcc.provider == "openai"
+    assert cb_resp.agentcc.latency_ms == 23
+    assert cb_resp.agentcc.cache_status == "hit_exact"
+    assert cb_resp.body == payload
+
+
+@pytest.mark.parametrize("client_cls", [AgentCC, AsyncAgentCC], ids=["sync", "async"])
+async def test_plain_dict_request_callback_receives_http_details_and_json_cache_status(
+    client_cls: type[Any],
+    tmp_path: Any,
+) -> None:
+    callback = _RecordingCallback()
+    log_file = tmp_path / "gateway.jsonl"
+    json_cb = JSONLoggingCallbackHandler(file_path=str(log_file))
+    expected_body = {"id": "obj-1", "model": "gpt-4o-mini"}
+    response_headers = {
+        "x-agentcc-request-id": "req-dict-1",
+        "x-agentcc-provider": "openai",
+        "x-agentcc-latency-ms": "11",
+        "x-agentcc-cache": "hit_semantic",
+    }
+    opts = RequestOptions(method="GET", url="/v1/control-plane/item")
+    with respx.mock as router:
+        router.get("https://gateway.test/v1/control-plane/item").mock(
+            return_value=httpx.Response(
+                202, json=expected_body, headers=response_headers
+            )
+        )
+        client = client_cls(
+            api_key="sk-test",
+            base_url="https://gateway.test",
+            callbacks=[callback, json_cb],
+            max_retries=0,
+            allow_insecure_http=False,
+        )
+        if isinstance(client, AsyncAgentCC):
+            async with client:
+                result = await client._get_base_client()._request_with_retry(opts, dict)
+        else:
+            with client:
+                result = client._get_base_client()._request_with_retry(opts, dict)
+
+    assert result == expected_body
+    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end"]
+    _, cb_resp = callback.calls[1][1]
+    assert isinstance(cb_resp, CallbackResponse)
+    assert cb_resp.status_code == 202
+    assert cb_resp.headers["x-agentcc-request-id"] == "req-dict-1"
+    assert cb_resp.agentcc is not None
+    assert cb_resp.agentcc.cache_status == "hit_semantic"
+    assert cb_resp.body == expected_body
+
+    entries = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert len(entries) == 1
+    assert entries[0]["status_code"] == 202
+    assert entries[0]["cache_hit"] == "hit_semantic"

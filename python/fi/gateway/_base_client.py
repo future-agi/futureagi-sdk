@@ -80,13 +80,24 @@ class RequestOptions:
     idempotent: bool = True  # False: resent only when the server did not act on it
 
 
-def _callback_response(result: Any) -> Any:
+def _callback_response(
+    result: Any,
+    response: httpx.Response | None = None,
+) -> Any:
     """What on_request_end hands to callbacks: the status, headers and metadata of the response."""
     from fi.gateway.callbacks.base import CallbackResponse
+    from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
     meta = getattr(result, "agentcc", None)
-    http = getattr(meta, "http_response", None)
-    body = result.model_dump() if hasattr(result, "model_dump") else None
+    http = getattr(meta, "http_response", None) or response
+    if meta is None and http is not None:
+        meta = AgentCCMetadata.from_headers(dict(http.headers), http_response=http)
+    if hasattr(result, "model_dump"):
+        body: Any = result.model_dump()
+    elif isinstance(result, (dict, list, bytes)):
+        body = result
+    else:
+        body = None
     return CallbackResponse(
         status_code=getattr(http, "status_code", 200),
         headers=dict(getattr(http, "headers", None) or {}),
@@ -592,13 +603,13 @@ class SyncBaseClient(BaseClient):
             self._owns_client = True
         return self._client
 
-    def _request(
+    def _request_with_response(
         self,
         options: RequestOptions,
         response_cls: type[T],
         agentcc_params: dict[str, Any] | None = None,
-    ) -> T:
-        """Execute a single HTTP request and return the parsed response."""
+    ) -> tuple[T, httpx.Response]:
+        """Execute a single HTTP request and return ``(parsed_response, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = options.timeout or self._timeout
@@ -632,7 +643,16 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls)
+        return self._process_response_body(response, response_cls), response
+
+    def _request(
+        self,
+        options: RequestOptions,
+        response_cls: type[T],
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> T:
+        """Execute a single HTTP request and return the parsed response."""
+        return self._request_with_response(options, response_cls, agentcc_params)[0]
 
     def _request_with_retry(
         self,
@@ -665,10 +685,14 @@ class SyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = self._request(options, response_cls, agentcc_params)
+                    result, http_response = self._request_with_response(options, response_cls, agentcc_params)
                     self._record_cost(cb, result)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     _track_session(session, result)
                     return result
                 except APIStatusError as exc:
@@ -713,12 +737,12 @@ class SyncBaseClient(BaseClient):
                 raise last_exc
             raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
-    def _request_raw(
+    def _request_raw_with_response(
         self,
         options: RequestOptions,
         agentcc_params: dict[str, Any] | None = None,
-    ) -> bytes:
-        """Execute a single HTTP request and return the raw response bytes."""
+    ) -> tuple[bytes, httpx.Response]:
+        """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = options.timeout or self._timeout
@@ -752,7 +776,15 @@ class SyncBaseClient(BaseClient):
             self._process_error(response)
 
         self._record_raw_cost(options, response)
-        return response.content
+        return response.content, response
+
+    def _request_raw(
+        self,
+        options: RequestOptions,
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> bytes:
+        """Execute a single HTTP request and return the raw response bytes."""
+        return self._request_raw_with_response(options, agentcc_params)[0]
 
     def _request_raw_with_retry(
         self,
@@ -782,9 +814,13 @@ class SyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = self._request_raw(options, agentcc_params)
+                    result, http_response = self._request_raw_with_response(options, agentcc_params)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     return result
                 except APIStatusError as exc:
                     last_exc = exc
@@ -793,7 +829,7 @@ class SyncBaseClient(BaseClient):
                             dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
@@ -804,7 +840,7 @@ class SyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
@@ -817,7 +853,7 @@ class SyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
@@ -946,12 +982,12 @@ class AsyncBaseClient(BaseClient):
             self._owns_client = True
         return self._client
 
-    async def _request(
+    async def _request_with_response(
         self,
         options: RequestOptions,
         response_cls: type[T],
         agentcc_params: dict[str, Any] | None = None,
-    ) -> T:
+    ) -> tuple[T, httpx.Response]:
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = options.timeout or self._timeout
@@ -984,7 +1020,16 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls)
+        return self._process_response_body(response, response_cls), response
+
+    async def _request(
+        self,
+        options: RequestOptions,
+        response_cls: type[T],
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> T:
+        result, _ = await self._request_with_response(options, response_cls, agentcc_params)
+        return result
 
     async def _request_with_retry(
         self,
@@ -1016,10 +1061,14 @@ class AsyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = await self._request(options, response_cls, agentcc_params)
+                    result, http_response = await self._request_with_response(options, response_cls, agentcc_params)
                     self._record_cost(cb, result)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     _track_session(session, result)
                     return result
                 except APIStatusError as exc:
@@ -1064,12 +1113,12 @@ class AsyncBaseClient(BaseClient):
                 raise last_exc
             raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
 
-    async def _request_raw(
+    async def _request_raw_with_response(
         self,
         options: RequestOptions,
         agentcc_params: dict[str, Any] | None = None,
-    ) -> bytes:
-        """Execute a single HTTP request and return the raw response bytes."""
+    ) -> tuple[bytes, httpx.Response]:
+        """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = options.timeout or self._timeout
@@ -1103,7 +1152,16 @@ class AsyncBaseClient(BaseClient):
             self._process_error(response)
 
         self._record_raw_cost(options, response)
-        return response.content
+        return response.content, response
+
+    async def _request_raw(
+        self,
+        options: RequestOptions,
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> bytes:
+        """Execute a single HTTP request and return the raw response bytes."""
+        result, _ = await self._request_raw_with_response(options, agentcc_params)
+        return result
 
     async def _request_raw_with_retry(
         self,
@@ -1133,9 +1191,13 @@ class AsyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = await self._request_raw(options, agentcc_params)
+                    result, http_response = await self._request_raw_with_response(options, agentcc_params)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     return result
                 except APIStatusError as exc:
                     last_exc = exc
@@ -1144,7 +1206,7 @@ class AsyncBaseClient(BaseClient):
                             dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
@@ -1155,7 +1217,7 @@ class AsyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
@@ -1168,7 +1230,7 @@ class AsyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
