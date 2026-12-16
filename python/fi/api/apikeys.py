@@ -3,8 +3,13 @@ from typing import List, Optional, Union
 from requests import Response
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 from fi.utils.routes import Routes
+
+
+def _canonical_provider(provider: ModelProvider) -> ModelProvider:
+    return ModelProvider.GEMINI if provider == ModelProvider.GOOGLE else provider
 
 
 class ProviderAPIKeyResponseHandler(ResponseHandler[ApiKey, None]):
@@ -51,6 +56,7 @@ class ProviderAPIKeyClient(APIKeyAuth):
         fi_api_key: Optional[str] = None,
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
+        **kwargs,
     ):
         """
         Initialize the ProviderAPIKeyClient
@@ -64,7 +70,8 @@ class ProviderAPIKeyClient(APIKeyAuth):
         Returns:
             ProviderAPIKeyClient: The initialized client
         """
-        super().__init__(fi_api_key, fi_secret_key, fi_base_url)
+        kwargs.setdefault("user_agent", handwritten_user_agent())
+        super().__init__(fi_api_key, fi_secret_key, fi_base_url, **kwargs)
         self.api_key = api_key
 
     # Instance methods for chaining
@@ -89,7 +96,7 @@ class ProviderAPIKeyClient(APIKeyAuth):
                 method=HttpMethod.POST,
                 url=self._base_url + "/" + Routes.model_hub_api_keys.value,
                 json={
-                    "provider": api_key.provider.value,
+                    "provider": _canonical_provider(api_key.provider).value,
                     "key": api_key.key,
                 },
             ),
@@ -107,8 +114,9 @@ class ProviderAPIKeyClient(APIKeyAuth):
             response_handler=ProviderAPIKeyResponseHandler,
         )
         if response:
+            canonical = _canonical_provider(provider)
             for api_key in response:
-                if api_key.provider == provider:
+                if api_key.provider is not None and _canonical_provider(api_key.provider) == canonical:
                     return api_key
         return None
 

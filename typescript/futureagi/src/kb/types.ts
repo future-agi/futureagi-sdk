@@ -20,6 +20,8 @@ export interface KnowledgeBaseConfig {
     status?: string;
     /** Last error message if any */
     last_error?: string;
+    /** File count when a listing does not include individual files */
+    files_uploaded?: number;
     /** List of file IDs or names in the knowledge base */
     files?: string[];
 }
@@ -41,6 +43,7 @@ export interface KnowledgeBaseUpdateResponse {
     id: string;
     name: string;
     files?: string[];
+    file_ids?: string[];
     not_uploaded?: string[];
 }
 
@@ -53,6 +56,7 @@ export interface KnowledgeBaseListResponse {
             id: string;
             name: string;
             status?: string;
+            files_uploaded?: number;
             files?: string[];
         }>;
     };
@@ -88,6 +92,10 @@ export interface KnowledgeBaseOptions {
     timeout?: number;
     /** Send keyed requests over plain http to hosts that are not loopback (also FI_ALLOW_INSECURE_HTTP=1). */
     allowInsecureHttp?: boolean;
+    /** Additional default headers sent on every request. */
+    defaultHeaders?: Record<string, string>;
+    /** Override the default User-Agent header. */
+    userAgent?: string;
 }
 
 export default {

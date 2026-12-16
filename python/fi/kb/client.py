@@ -1,13 +1,15 @@
-from typing import Dict, Optional, List, Union
+import os
+from typing import Dict, List, Optional, Union
+
+import requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig
-
-from fi.utils.errors import InvalidAuthError
+from fi.utils.errors import FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
 from fi.utils.routes import Routes
-from fi.utils.errors import FileNotFoundException, UnsupportedFileType, SDKException
-import os
+
 
 def _refused(error: BaseException) -> bool:
     """Whether ``error`` is the refusal of a keyed plain-http request, which is raised as it is."""
@@ -42,7 +44,7 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
     
     @classmethod
     def _handle_error(cls, response) -> None:
-        if response.status_code == 403:
+        if response.status_code in (401, 403):
             raise InvalidAuthError()
         elif response.status_code == 429:
             # Too many requests / quota exceeded – backend typically returns JSON with the reason.
@@ -103,6 +105,7 @@ class KnowledgeBase(APIKeyAuth):
                 If provided, the SDK will look it up server-side and cache its id for subsequent calls.
         """
 
+        kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
             fi_secret_key=fi_secret_key,
@@ -117,7 +120,7 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e):
+                if _refused(e) or isinstance(e, InvalidAuthError):
                     raise
                 raise SDKException(
                     f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
@@ -140,24 +143,24 @@ class KnowledgeBase(APIKeyAuth):
             self for chaining
         """
         files = []
+        valid_file_paths = []
         try:
-            import requests  
-            
             # Resolve the KB if not already cached or if a different kb_name is provided
             if not self.kb or self.kb.name != kb_name:
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
                 except Exception as e:
-                    if _refused(e):
+                    if _refused(e) or isinstance(e, InvalidAuthError):
                         raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to update."
                     )
 
+            self._valid_file_paths = []
             if file_paths:
                 try:
-                    self._check_file_paths(file_paths)
-                except (FileNotFoundException, UnsupportedFileType) as e: 
+                    valid_file_paths = self._check_file_paths(file_paths)
+                except (FileNotFoundException, UnsupportedFileType) as e:
                     raise SDKException("Knowledge Base update failed due to a file processing issue.", cause=e)
                 except SDKException as e:
                     raise SDKException("Knowledge Base update failed due to invalid file path arguments.", cause=e)
@@ -172,22 +175,21 @@ class KnowledgeBase(APIKeyAuth):
             }
             
             try:
-                if self._valid_file_paths:
-                    for file_path in self._valid_file_paths:
-                        file_name = os.path.basename(file_path)
-                        file_ext = file_path.split('.')[-1].lower()
-                        
-                        if file_ext not in ['pdf', 'docx', 'txt', 'rtf']:
-                            raise UnsupportedFileType(file_ext=file_ext, file_name=file_name)
-                        file_handle = None
-                        try:
-                            file_handle = open(file_path, 'rb')
-                            content_type = self._get_content_type(file_ext)
-                            files.append(('file', (file_name, file_handle, content_type)))
-                        except Exception as e:
-                            if file_handle:
-                                file_handle.close()
-                            raise SDKException(f"Error preparing file '{os.path.basename(file_path)}' for upload.", cause=e)
+                for file_path in valid_file_paths:
+                    file_name = os.path.basename(file_path)
+                    file_ext = file_path.split('.')[-1].lower()
+
+                    if file_ext not in ['pdf', 'docx', 'txt', 'rtf']:
+                        raise UnsupportedFileType(file_ext=file_ext, file_name=file_name)
+                    file_handle = None
+                    try:
+                        file_handle = open(file_path, 'rb')
+                        content_type = self._get_content_type(file_ext)
+                        files.append(('file', (file_name, file_handle, content_type)))
+                    except Exception as e:
+                        if file_handle:
+                            file_handle.close()
+                        raise SDKException(f"Error preparing file '{file_name}' for upload.", cause=e)
                 
                 headers = {
                     'Accept': 'application/json',
@@ -246,7 +248,9 @@ class KnowledgeBase(APIKeyAuth):
             if kb_name is not None:
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
-                except SDKException:
+                except SDKException as e:
+                    if isinstance(e, InvalidAuthError):
+                        raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to delete files."
                     )
@@ -313,7 +317,9 @@ class KnowledgeBase(APIKeyAuth):
                     try:
                         kb_conf = self._get_kb_from_name(name)
                         resolved_ids.append(str(kb_conf.id))
-                    except SDKException:
+                    except SDKException as e:
+                        if isinstance(e, InvalidAuthError):
+                            raise
                         # If a name isn't found we skip & warn later
                         continue
 
@@ -377,8 +383,6 @@ class KnowledgeBase(APIKeyAuth):
         Returns:
             self for chaining
         """
-        import requests
-        
         final_kb_name = name or "Unnamed KB"
 
         try:
@@ -388,10 +392,10 @@ class KnowledgeBase(APIKeyAuth):
             
             files = []
             
+            self._valid_file_paths = []
             try:
                 if file_paths:
-                    self._check_file_paths(file_paths)
-                    for file_path in self._valid_file_paths:
+                    for file_path in self._check_file_paths(file_paths):
                         file_name = os.path.basename(file_path)
                         file_ext = file_path.split('.')[-1].lower()
                         
@@ -413,10 +417,7 @@ class KnowledgeBase(APIKeyAuth):
                     'X-Secret-Key': self._fi_secret_key,
                 }
                 
-                if files:
-                    response = self._upload("POST", url, headers, data, files)
-                else:  # no files: a JSON body (an empty knowledge base), still sent through the key guard
-                    response = self._upload("POST", url, headers, None, [], json=data)
+                response = self._upload("POST", url, headers, data, files)
                 KBResponseHandler._handle_error(response)
                 parsed_result_data = KBResponseHandler._parse_success(response)
 
@@ -445,28 +446,31 @@ class KnowledgeBase(APIKeyAuth):
                 raise
             raise SDKException("Failed to create the Knowledge Base due to an unexpected error.", cause=e)
 
-    def _upload(self, method: str, url: str, headers: Dict[str, str], data: Optional[Dict], files: List, json: Optional[Dict] = None) -> "requests.Response":
-        """Send a multipart upload as ``requests.request`` does, through a fresh session: the client's session
-        settings do not apply, and the request is judged on its own headers (see ``fi.api.auth._send_prepared``)."""
-        import requests
-
+    def _upload(self, method: str, url: str, headers: Dict[str, str], data: Optional[Dict], files: List, json: Optional[Dict] = None) -> requests.Response:
+        """Send multipart when attaching files, otherwise JSON, through a fresh guarded session."""
         from fi.api.auth import _prepare, _send_prepared
 
+        build_headers = getattr(self, "_request_headers", None)
+        merged_headers = (
+            build_headers(headers)
+            if callable(build_headers)
+            else merge_headers(self._default_headers, headers)
+        )
+        if files:
+            request = requests.Request(method, url, headers=merged_headers, data=data, files=files)
+        else:
+            request = requests.Request(
+                method,
+                url,
+                headers=merged_headers,
+                json=data if json is None else json,
+            )
         with requests.Session() as session:
-            prepared = _prepare(session, requests.Request(method=method, url=url, headers=headers, data=data, files=files, json=json), self._allow_insecure_http)
+            prepared = _prepare(session, request, self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
-    def _check_file_paths(self, file_paths: Union[str, List[str]]) -> bool:
-        """
-        Validates the given file paths or directory path.
-        
-        Args:
-            file_paths (Union[str, List[str]]): List of file paths or a directory path
-        
-        Returns:
-            bool: True if all files exist or directory contains valid files, else False
-        """
-        self._valid_file_paths = []
+    def _check_file_paths(self, file_paths: Union[str, List[str]]) -> List[str]:
+        """Resolve the files for this upload from a list of paths or a directory."""
 
         if isinstance(file_paths, str):
             if os.path.isdir(file_paths):
@@ -477,8 +481,7 @@ class KnowledgeBase(APIKeyAuth):
                 ]
                 if not all_files:
                     raise FileNotFoundException(file_path=file_paths, message=f"The directory '{file_paths}' is empty or contains no files.")
-                self._valid_file_paths = all_files
-                return True
+                return all_files
             else:
                 raise FileNotFoundException(file_path=file_paths, message=f"The provided path '{file_paths}' is not a valid directory.")
         
@@ -503,8 +506,7 @@ class KnowledgeBase(APIKeyAuth):
             if not valid_paths:
                 raise FileNotFoundException(file_path=file_paths, message="No valid files found in the provided list.")
 
-            self._valid_file_paths = valid_paths
-            return True
+            return valid_paths
         
         raise SDKException(f"Unsupported type for file_paths: {type(file_paths)}. Expected str or list.")
 

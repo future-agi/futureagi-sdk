@@ -35,6 +35,13 @@ def _with(op_id: str, **changes) -> dict:
     return catalog
 
 
+def _fresh_contract() -> dict:
+    """The contract as committed. A load adds the definitions it synthesizes to the spec it is
+    given, and other tests load CONTRACT itself, so a test that changes a synthesizing fix starts
+    from this copy, whatever ran before it."""
+    return json.loads((ROOT / "sdkgen" / "contracts" / "swagger.json").read_text())
+
+
 def test_committed_outputs_are_up_to_date():
     stale = [
         str(p.relative_to(ROOT))
@@ -153,9 +160,15 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # The 111 tools of the v1.59.0 release, four of them SQL, plus the 26 tools of the product's
     # `epoch` group and the 13 of its `skills` group from the scoped product sources
     # (x-contract-sources.epoch and .skills), plus 33 simulation environment tools that product
-    # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183 in all. Product dev
-    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt, and
-    # 7efe746cd5d46009f33ec958f5f551d344b70fbb exposes the builder job, create_environment_build: 184.
+    # dev 1f6d3c3c10b4f54344f0fb4b0e11c41e178b454b exposes over MCP: 183. Product dev
+    # 9e6e5a023d9bced461055b846ed15acd15d213a4 added the 26th epoch tool, submit_epoch_attempt.
+    # The versioned agent and environment tools then retire 11 legacy simulation tools and
+    # name 21 operations the SDK already had: 193. Product 2a48ae5756 adds the 25 remaining
+    # versioned agent and environment tools: 218. Product e41b1a417a adds 25 more (environment
+    # and scratch design review, build retry, scenario tags, agent connect lookups and agent
+    # version code and compatibility reads): 243. Product c919f428c0 adds archive_agent and the
+    # three integration source reads (list_integration_connections, list_source_repositories,
+    # list_source_branches): 247. Plus 2 RL run tools: 249 in all.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -166,7 +179,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 184
+    assert len(names) == 249
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
@@ -285,6 +298,15 @@ def test_request_fixes_replace_what_the_contract_gets_wrong():
     assert "template_id" in {
         p.name for p in ops["prompts.history"].params if p.location == "query"
     }
+    # query `as`: a query `id` beside the path `id` keeps its wire name and contract schema
+    # under another argument name.
+    impact = {
+        p.name: p
+        for p in ops["simulation.environments.design_review.impact"].params
+        if p.location == "query"
+    }
+    assert impact["id"].arg_name == "item_id" and impact["id"].required
+    assert impact["id"].schema.get("maxLength") == 255
     # `as`: the wire field is `file`, the Python argument is `files`.
     upload = next(
         p for p in ops["file_knowledge_bases.create"].params if p.name == "file"
@@ -307,6 +329,93 @@ def test_request_fixes_replace_what_the_contract_gets_wrong():
         "evaluation_configs",
         "placeholders",
     }
+    # returns {field: Definition}: the synthesized response nests the contract's own model, and
+    # `definitions` declares the member object the contract has no definition for.
+    assert ops["evals.groups.get"].returns == {"$ref": "#/definitions/EvalsGroupsGetResult"}
+    detail = CONTRACT["definitions"]["EvalsGroupsGetResult"]["properties"]
+    assert detail["eval_group"] == {"$ref": "#/definitions/EvalGroup"}
+    assert detail["members"] == {"type": "array", "items": {"$ref": "#/definitions/EvalGroupMember"}}
+    assert set(detail) == {"eval_group", "members", "required_keys", "models", "function_params_requirements"}
+    member = CONTRACT["definitions"]["EvalGroupMember"]
+    assert member["x-contract-fix"] == "evals.groups.get"
+    assert member["properties"]["name"] == {"type": "string"}
+    assert set(member["properties"]) == {
+        "eval_template_id",
+        "name",
+        "description",
+        "added_on",
+        "added_by",
+        "tags",
+        "required_keys",
+        "optional_keys",
+        "models",
+    }
+
+
+def test_a_synthesized_response_can_nest_contract_and_declared_definitions():
+    fix = {
+        "returns": {"group": "EvalGroup", "groups": "EvalGroup[]", "n": "integer", "rows": "CatalogOnlyMember[]"},
+        "definitions": {"CatalogOnlyMember": {"label": "string", "group": "EvalGroup"}},
+        "note": "n",
+    }
+    contract = _fresh_contract()
+    ops = {o.id: o for o in generate.load(contract, _with("evals.groups.get", contract_fix=fix))}
+    assert ops["evals.groups.get"].returns == {"$ref": "#/definitions/EvalsGroupsGetResult"}
+    props = contract["definitions"]["EvalsGroupsGetResult"]["properties"]
+    assert props["group"] == {"$ref": "#/definitions/EvalGroup"}
+    assert props["groups"] == {"type": "array", "items": {"$ref": "#/definitions/EvalGroup"}}
+    assert props["n"] == {"type": "integer"}
+    assert props["rows"] == {"type": "array", "items": {"$ref": "#/definitions/CatalogOnlyMember"}}
+    assert contract["definitions"]["CatalogOnlyMember"]["properties"] == {
+        "label": {"type": "string"},
+        "group": {"$ref": "#/definitions/EvalGroup"},
+    }
+    # Loading the same catalog into the same contract again finds identical definitions.
+    generate.load(contract, _with("evals.groups.get", contract_fix=fix))
+
+
+@pytest.mark.parametrize(
+    "fix, message",
+    [
+        ({"returns": {"x": "NopeDefinition"}, "note": "n"}, "not one of"),
+        # Another operation's synthesized result is not a contract definition: prompts.run comes
+        # earlier in the catalog, so PromptsRunResult is in the spec when evals.groups.get loads.
+        ({"returns": {"x": "PromptsRunResult"}, "note": "n"}, "not one of"),
+        ({"returns": {"x": "PromptsRunResult[]"}, "note": "n"}, "not one of"),
+        (
+            {"returns": {"x": "PromptsRunResult"}, "definitions": {"PromptsRunResult": {"a": "string"}}, "note": "n"},
+            "definitions would generate PromptsRunResult, which the contract already defines differently",
+        ),
+        (
+            {"returns": {"x": "EvalGroup"}, "definitions": {"EvalGroup": {"name": "string"}}, "note": "n"},
+            "definitions.EvalGroup is stale",
+        ),
+        (
+            {"returns": {"x": "string"}, "definitions": {"CatalogOnlyMember": {"name": "string"}}, "note": "n"},
+            "not used by contract_fix.returns",
+        ),
+        (
+            {"returns": "DashboardDetail", "definitions": {"CatalogOnlyMember": {"name": "string"}}, "note": "n"},
+            "definitions needs",
+        ),
+        (
+            {"returns": {"x": "CatalogOnlyMember"}, "definitions": {"CatalogOnlyMember": {"x": "NopeDefinition"}}, "note": "n"},
+            "not one of",
+        ),
+        # A declared name may not shadow a primitive type or be an invalid identifier.
+        (
+            {"returns": {"x": "string"}, "definitions": {"string": {"name": "string"}}, "note": "n"},
+            "must be a CamelCase identifier",
+        ),
+        (
+            {"returns": {"x": "Eval-Member"}, "definitions": {"Eval-Member": {"name": "string"}}, "note": "n"},
+            "must be a CamelCase identifier",
+        ),
+    ],
+)
+def test_a_synthesized_response_rejects_names_it_may_not_use(fix, message):
+    with pytest.raises(generate.CatalogError, match=message):
+        generate.load(_fresh_contract(), _with("evals.groups.get", contract_fix=fix))
 
 
 def test_patch_bodies_are_partial_unless_the_catalog_says_otherwise():
@@ -526,6 +635,32 @@ def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     assert ops["simulation.scenarios.create"].returns is None
 
 
+def test_a_declared_idempotency_header_stays_one_optional_argument():
+    contract = copy.deepcopy(CONTRACT)
+    header = {"name": "Idempotency-Key", "in": "header", "type": "string", "required": True}
+    for path in ("/simulate/api/harness-environments/{id}/run/", "/simulate/api/harness-jobs/"):
+        parameters = contract["paths"][path]["post"].setdefault("parameters", [])
+        parameters[:] = [p for p in parameters if p.get("in") != "header"] + [dict(header)]
+    ops = {o.id: o for o in generate.load(contract, CATALOG)}
+    selected = [ops["simulation.environments.run"], ops["simulation.jobs.create"]]
+    for op in selected:
+        assert not op.params_in("header"), op.id
+    python = pygen.emit_resources(selected)
+    typescript = tsgen.emit_resources(selected)
+    for name in ("run", "create"):
+        signature = re.search(rf"    def {name}\(self, [^\n]*", python).group(0)
+        assert signature.count("idempotency_key") == 1
+        assert "idempotency_key: str | None = None" in signature
+    assert "required=('Idempotency-Key',)" not in python
+    assert python.count("options = with_idempotency_key(options, idempotency_key)") == 4
+    assert "idempotency_key:" not in typescript and "idempotency_key?:" not in typescript
+    assert typescript.count("idempotencyKey?: string;") == 2
+    assert typescript.count("withIdempotencyKey(") == 2
+    catalog = _with("simulation.jobs.create", surfaces={"sdk": {}, "mcp": False})
+    without_flag = {o.id: o for o in generate.load(contract, catalog)}
+    assert [p.name for p in without_flag["simulation.jobs.create"].params_in("header")] == ["Idempotency-Key"]
+
+
 def test_persona_update_takes_lists_like_persona_create():
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     update = {p.name: p.schema for p in ops["simulation.personas.update"].params if p.location == "body"}
@@ -595,3 +730,34 @@ def test_docs_reference_covers_every_sdk_operation_once():
                     if line.startswith("#")
                 } | set(re.findall(r'<span id="([a-z0-9_-]+)">', page_text))
                 assert anchor in anchors, (name, page, anchor)
+
+
+def test_docs_reference_uses_the_curated_examples_that_work_as_written():
+    """The queue and experiment examples must not be the empty lists the server rejects."""
+    from sdkgen.generator import docs as docsgen
+
+    spec, ops, _ = generate.load_ops()
+    pages = docsgen.emit_pages(spec, ops)
+    queues, experiments = pages["annotation-queues.mdx"], pages["experiments.mdx"]
+    assert "label_ids=[]" not in queues and "label_ids: []" not in queues
+    assert "client.annotations.labels.create(" in queues
+    assert 'settings={"no_of_stars": 5}' in queues
+    assert '"source_type": "trace", "source_id": "your-trace-id"' in queues
+    assert "prompt_config=[]" not in experiments and "user_eval_metrics=[]" not in experiments
+    for field in ('"prompt_version"', '"template_id"', '"config": {"mapping"'):
+        assert field in experiments
+    assert "Both `prompt_config` and `user_eval_metrics` must be non-empty." in experiments
+    for op_id, curated in docsgen.CURATED_EXAMPLES.items():
+        page = next(text for text in pages.values() if f"### {op_id}\n" in text)
+        assert curated["python"] in page and curated["typescript"] in page, op_id
+
+
+def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
+    from sdkgen.generator import docs as docsgen
+
+    spec, ops, _ = generate.load_ops()
+    monkeypatch.setitem(
+        docsgen.CURATED_EXAMPLES, "datasets.frobnicate", {"python": "x", "typescript": "x"}
+    )
+    with pytest.raises(ValueError, match="datasets.frobnicate"):
+        docsgen.emit_pages(spec, ops)

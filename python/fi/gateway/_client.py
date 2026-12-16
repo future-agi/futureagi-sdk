@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import math
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -136,7 +137,9 @@ class AgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context that auto-sets session headers on all requests.
+        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+
+        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
 
         Usage::
 
@@ -285,10 +288,13 @@ class AgentCC:
         """Cumulative cost across all API calls."""
         return self._current_cost
 
-    def _track_cost(self, cost: float) -> None:
-        """Add cost from a completed request."""
+    def _track_cost(self, cost: float) -> float | None:
+        """Add cost from a completed request when finite and non-negative."""
+        if isinstance(cost, bool) or not math.isfinite(cost) or cost < 0:
+            return None
         with self._cost_lock:
             self._current_cost += cost
+            return self._current_cost
 
     def reset_cost(self) -> None:
         """Reset the cumulative cost tracker to zero."""
@@ -307,12 +313,16 @@ class AgentCC:
         trace_id: Any = NOT_GIVEN,
         drop_params: Any = NOT_GIVEN,
     ) -> AgentCC:
-        """Return a new client with merged configuration, sharing the connection pool."""
+        """Return a new client with merged configuration, sharing the connection pool.
+
+        ``extra_headers`` replace the parent's ``default_headers`` whatever the case of the name, as
+        on a request: ``{"cache-control": ...}`` replaces a ``Cache-Control`` default."""
+        from fi.gateway._base_client import _put_header, _put_headers
+
         new_headers = dict(self._default_headers or {})
-        if extra_headers:
-            new_headers.update(extra_headers)
+        _put_headers(new_headers, extra_headers)
         if trace_id is not NOT_GIVEN and trace_id is not None:
-            new_headers[AGENTCC_PARAM_TO_HEADER["trace_id"]] = str(trace_id)
+            _put_header(new_headers, AGENTCC_PARAM_TO_HEADER["trace_id"], str(trace_id))
 
         new_query = dict(self._default_query or {})
         if extra_query:
@@ -363,9 +373,7 @@ class AgentCC:
         self.close()
 
     def __repr__(self) -> str:
-        key = self._api_key
-        key_preview = f"{key[:10]}...{key[-4:]}" if len(key) > 14 else "***"
-        return f"AgentCC(base_url={self._base_url!r}, api_key={key_preview!r})"
+        return f"AgentCC(base_url={self._base_url!r}, api_key='***')"
 
 
 class AsyncAgentCC:
@@ -489,7 +497,9 @@ class AsyncAgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context that auto-sets session headers on all requests.
+        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+
+        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
 
         Usage::
 
@@ -638,10 +648,13 @@ class AsyncAgentCC:
         """Cumulative cost across all API calls."""
         return self._current_cost
 
-    def _track_cost(self, cost: float) -> None:
-        """Add cost from a completed request."""
+    def _track_cost(self, cost: float) -> float | None:
+        """Add cost from a completed request when finite and non-negative."""
+        if isinstance(cost, bool) or not math.isfinite(cost) or cost < 0:
+            return None
         with self._cost_lock:
             self._current_cost += cost
+            return self._current_cost
 
     def reset_cost(self) -> None:
         """Reset the cumulative cost tracker to zero."""
@@ -660,11 +673,13 @@ class AsyncAgentCC:
         trace_id: Any = NOT_GIVEN,
         drop_params: Any = NOT_GIVEN,
     ) -> AsyncAgentCC:
+        """See `AgentCC.with_options`."""
+        from fi.gateway._base_client import _put_header, _put_headers
+
         new_headers = dict(self._default_headers or {})
-        if extra_headers:
-            new_headers.update(extra_headers)
+        _put_headers(new_headers, extra_headers)
         if trace_id is not NOT_GIVEN and trace_id is not None:
-            new_headers[AGENTCC_PARAM_TO_HEADER["trace_id"]] = str(trace_id)
+            _put_header(new_headers, AGENTCC_PARAM_TO_HEADER["trace_id"], str(trace_id))
 
         new_query = dict(self._default_query or {})
         if extra_query:
@@ -708,6 +723,4 @@ class AsyncAgentCC:
         await self.aclose()
 
     def __repr__(self) -> str:
-        key = self._api_key
-        key_preview = f"{key[:10]}...{key[-4:]}" if len(key) > 14 else "***"
-        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key={key_preview!r})"
+        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"

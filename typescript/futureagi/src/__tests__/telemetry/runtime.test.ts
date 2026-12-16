@@ -105,8 +105,9 @@ it("records the first supporting-file read, deduplicates roots, and stamps only 
     before.end();
     provider.getTracer("test").startSpan("after").end();
   });
-  expect(loads()).toHaveLength(1);
-  expect(loads()[0].attributes).toMatchObject({ "fi.skill.id": ID, "fi.skill.version_id": VERSION, "fi.skill.requested_label": "production", "fi.skill.load.via": "sdk.read_file", "fi.skill.load.evidence": "delivered", "fi.skill.load.cached": false, "fi.skill.load.root_file": false });
+  expect(loads()).toHaveLength(2);
+  expect(loads()[0].attributes).toMatchObject({ "fi.skill.id": ID, "fi.skill.version_id": VERSION, "fi.skill.requested_label": "production", "fi.skill.load.via": "sdk.read_file", "fi.skill.load.evidence": "delivered", "fi.skill.load.cached": false, "fi.skill.load.root_file": false, "fi.skill.files_read.ordinal": [1] });
+  expect(loads()[1].attributes).toMatchObject({ "fi.skill.load.via": "sdk.read_file", "fi.skill.load.root_file": true, "fi.skill.files_read.ordinal": [0] });
   const spans = exporter.getFinishedSpans();
   expect(spans.find(span => span.name === "before")!.attributes["fi.skills.count"]).toBeUndefined();
   expect(spans.find(span => span.name === "after")!.attributes["fi.skills.version_ids"]).toEqual([VERSION]);
@@ -142,8 +143,10 @@ it("readAll emits one load; declared evidence is not hidden by delivered evidenc
   expect(loads()).toHaveLength(2);
   expect(loads()[0].attributes["fi.skill.load.via"]).toBe("sdk.read_all");
   expect(loads()[0].attributes["fi.skill.load.root_file"]).toBe(true);
+  expect(loads()[0].attributes["fi.skill.files_read.ordinal"]).toEqual([0, 1]);
   expect(loads()[1].attributes["fi.skill.load.evidence"]).toBe("declared");
   expect(loads()[1].attributes["fi.skill.load.cached"]).toBe(true);
+  expect(loads()[1].attributes["fi.skill.files_read.ordinal"]).toBeUndefined();
 });
 
 it("does not record untraced reads and allows OTel to be registered later", async () => {
@@ -166,7 +169,7 @@ it("context readAll records available links but no skill loads; later child read
   expect(chunk).toHaveBeenCalledTimes(5);
   const contextLoad = exporter.getFinishedSpans().find(span => span.name === "context.load")!;
   expect(contextLoad.attributes["fi.context.linked_skill_version_ids"]).toEqual([VERSION]);
-  expect(loads()[0].attributes).toMatchObject({ "fi.skill.version_id": VERSION, "fi.skill.via_context.version_id": CTX, "fi.skill.load.via": "context.read", "fi.skill.load.root_file": false, "gen_ai.agent.name": "support", "fi.context.version_id": CTX });
+  expect(loads()[0].attributes).toMatchObject({ "fi.skill.version_id": VERSION, "fi.skill.via_context.version_id": CTX, "fi.skill.load.via": "context.read", "fi.skill.load.root_file": false, "gen_ai.agent.name": "support", "fi.context.version_id": CTX, "fi.skill.files_read.ordinal": [1] });
 });
 
 it("does not invent a linked identity or fetch extra files for a lazy direct read", async () => {
@@ -276,15 +279,35 @@ it("status and doctor report mode, rule and actionable diagnostics without ident
     expect(facts.processor_installed).toBe(true);
     expect(facts.last_load).toMatchObject({ name: "refund", version: 3, evidence: "delivered" });
     expect(doctorText()).not.toContain("private-agent-name");
-    expect(doctorText()).toContain("first read of any file");
+    expect(doctorText()).toContain("first read of each file");
   }));
 });
 
-it("automatic sibling reads deduplicate in load_only without publishing a scope registry", async () => {
+it.each(["direct_first", "read_all_first"] as const)("automatic sibling reads deduplicate in load_only without publishing a scope registry (%s)", async (order) => {
   configure({ skillsTracing: "load_only" });
-  const { snapshot } = fixture();
-  await request(async () => { await Promise.all([snapshot.readFile("SKILL.md"), snapshot.readAll()]); });
-  expect(loads()).toHaveLength(1);
+  const { snapshot, chunk } = fixture();
+  const real = chunk.getMockImplementation()!;
+  // Completion order decides the split. Hold one read's first chunk until the other
+  // read has completed: chunk call 1 is the direct read's, call 2 is readAll's first.
+  const held = order === "direct_first" ? 2 : 1;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  chunk.mockImplementation(async (id: unknown, path: string) => {
+    if (++calls === held) await gate;
+    return real(id, path);
+  });
+  await request(async () => {
+    const direct = snapshot.readFile("SKILL.md");
+    const all = snapshot.readAll();
+    if (order === "direct_first") { await direct; release(); await all; }
+    else { await all; release(); await direct; }
+  });
+  const summary = loads().map(span => [span.attributes["fi.skill.load.via"], span.attributes["fi.skill.files_read.ordinal"]]);
+  // Each ordinal is reported exactly once, by whichever read completed first.
+  expect(summary).toEqual(order === "direct_first"
+    ? [["sdk.read_file", [0]], ["sdk.read_all", [1]]]
+    : [["sdk.read_all", [0, 1]]]);
   expect((globalThis as unknown as Record<symbol, unknown>)[REGISTRY_KEY]).toBeUndefined();
 });
 

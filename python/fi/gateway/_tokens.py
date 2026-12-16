@@ -121,20 +121,31 @@ def trim_messages(
     system_tokens = token_counter(model, messages=system_msgs) if system_msgs else 0
     remaining_budget = budget - system_tokens
 
-    # Add non-system messages from newest to oldest until budget is exhausted
-    kept: list[dict[str, Any]] = []
+    # Group an assistant turn with tool_calls together with the tool replies that
+    # follow it: the group is kept or dropped as a unit, so a tool reply is never
+    # left without the call it answers (and a call never without its replies).
+    groups: list[list[dict[str, Any]]] = []
+    for msg in non_system_msgs:
+        if msg.get("role") == "tool" and groups and groups[-1][0].get("tool_calls"):
+            groups[-1].append(msg)
+        else:
+            groups.append([msg])
+
+    # Add groups from newest to oldest until budget is exhausted
+    kept: list[list[dict[str, Any]]] = []
     running_tokens = 0
-    for msg in reversed(non_system_msgs):
-        msg_tokens = token_counter(model, messages=[msg])
-        if running_tokens + msg_tokens <= remaining_budget:
-            kept.append(msg)
-            running_tokens += msg_tokens
+    for group in reversed(groups):
+        group_tokens = token_counter(model, messages=group)
+        if running_tokens + group_tokens <= remaining_budget:
+            kept.append(group)
+            running_tokens += group_tokens
         else:
             break
 
     # Reverse to restore chronological order and append after system messages
     kept.reverse()
-    result.extend(kept)
+    for group in kept:
+        result.extend(group)
     return result
 
 

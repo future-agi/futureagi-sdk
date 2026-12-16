@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import FormData from 'form-data';
 import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler } from '../api/auth';
+import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { DEFAULT_SETTINGS } from '../utils/constants';
@@ -94,12 +95,15 @@ export class DatasetResponseHandler extends ResponseHandler {
         const url = response.config.url || '';
 
         if (url.includes(Routes.dataset_names)) {
-            const datasets = data.result?.datasets;
+            const name = response.config.params?.search_text;
+            const datasets = data.result?.datasets?.filter((dataset: { name: string }) =>
+                typeof name === 'string' && dataset.name === name
+            );
             if (!datasets || datasets.length === 0) {
                 throw new DatasetNotFoundError("No dataset found matching the criteria.");
             }
             if (datasets.length > 1) {
-                throw new Error("Multiple datasets found. Please specify a dataset name.");
+                throw new DatasetError(`Multiple datasets found with the name '${name}'.`);
             }
             
             return {
@@ -207,7 +211,7 @@ export class Dataset extends APIKeyAuth {
     private _datasetConfig: DatasetConfig | null = null;
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
-        super(config);
+        super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
         
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()
@@ -720,6 +724,9 @@ export class Dataset extends APIKeyAuth {
         promptColumnName: string;
         optimizeType?: string;
         modelConfig?: Record<string, any>;
+        messages?: Array<Record<string, any>>;
+        userEvalTemplateIds?: string[];
+        userEvalTemplateMapping?: Record<string, string>;
     }): Promise<Dataset> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset must be configured with an ID to add optimization.");
@@ -730,6 +737,9 @@ export class Dataset extends APIKeyAuth {
             promptColumnName,
             optimizeType = "PROMPT_TEMPLATE",
             modelConfig,
+            messages,
+            userEvalTemplateIds,
+            userEvalTemplateMapping,
         } = options;
 
         if (!optimizationName) {
@@ -739,17 +749,87 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Prompt column name cannot be empty.");
         }
 
+        const validOptimizeTypes = ["PROMPT_TEMPLATE", "MODEL_PARAMETERS", "HYBRID"];
+        if (!validOptimizeTypes.includes(optimizeType)) {
+            throw new DatasetValidationError(
+                `Invalid optimize_type: '${optimizeType}'. Must be one of: ${validOptimizeTypes.join(", ")}`
+            );
+        }
+
+        const columnId = await this.getColumnId(promptColumnName);
+        if (!columnId) {
+            throw new DatasetError(
+                `Prompt Column '${promptColumnName}' not found in dataset '${this._datasetConfig.name}'`
+            );
+        }
+
+        let evalTemplateIds: string[] = Array.isArray(userEvalTemplateIds)
+            ? userEvalTemplateIds.filter((id): id is string => Boolean(id)).map(String)
+            : [];
+
+        if (evalTemplateIds.length === 0) {
+            const metricsUrl = `${this._baseUrl}/model-hub/metrics/by-column/`;
+            try {
+                const metricsResponse = await this.request<any>(
+                    {
+                        method: HttpMethod.GET,
+                        url: metricsUrl,
+                        params: { column_id: columnId },
+                        timeout: DEFAULT_API_TIMEOUT,
+                    },
+                    DatasetResponseHandler
+                );
+                const result = Array.isArray(metricsResponse?.result) ? metricsResponse.result : [];
+                evalTemplateIds = result
+                    .filter((metric: any) => metric && typeof metric === "object" && metric.id)
+                    .map((metric: any) => String(metric.id));
+            } catch {
+                evalTemplateIds = [];
+            }
+        }
+
+        if (evalTemplateIds.length === 0) {
+            try {
+                const evalStats = await this.getEvalStats();
+                const list = Array.isArray(evalStats)
+                    ? evalStats
+                    : Array.isArray(evalStats?.result)
+                      ? evalStats.result
+                      : [];
+                evalTemplateIds = list
+                    .filter((metric: any) => metric && typeof metric === "object" && metric.id)
+                    .map((metric: any) => String(metric.id));
+            } catch {
+                evalTemplateIds = [];
+            }
+        }
+
+        if (evalTemplateIds.length === 0) {
+            throw new DatasetError(
+                `No evaluation templates found for optimization in dataset '${this._datasetConfig.name}'. ` +
+                    `Please ensure you have added evaluations to the dataset before setting up optimization. ` +
+                    `The column '${promptColumnName}' needs to be referenced by at least one evaluation.`
+            );
+        }
+
+        const mapping: Record<string, string> =
+            userEvalTemplateMapping ??
+            Object.fromEntries(evalTemplateIds.map((evalId) => [String(evalId), String(evalId)]));
+
         const url = `${this._baseUrl}/${Routes.dataset_optimization_create}`;
         await this.request(
             {
                 method: HttpMethod.POST,
                 url,
                 json: {
-                    dataset_id: this._datasetConfig.id,
-                    optimization_name: optimizationName,
-                    prompt_column_name: promptColumnName,
+                    name: optimizationName,
+                    column_id: columnId,
                     optimize_type: optimizeType,
-                    model_config: modelConfig,
+                    user_eval_template_ids: evalTemplateIds,
+                    dataset_id: String(this._datasetConfig.id),
+                    model_config: modelConfig || {},
+                    messages: messages || [],
+                    user_eval_template_mapping: mapping,
                 },
                 timeout: DEFAULT_API_TIMEOUT,
             },
@@ -869,21 +949,61 @@ export class Dataset extends APIKeyAuth {
         }
 
         const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig.id)}`;
-        const datasetTable = await this.request<DatasetTable>(
+        const pageSize = 500;
+        const fetchPage = (pageIndex: number) => this.request<DatasetTable>(
             {
                 method: HttpMethod.GET,
                 url,
-                params: { page_size: 1000, current_page_index: 0 },
+                params: { page_size: pageSize, current_page_index: pageIndex },
                 timeout: DEFAULT_API_TIMEOUT,
             },
             DatasetResponseHandler
-        ) as DatasetTable;
+        ) as Promise<DatasetTable>;
+
+        const maxPages = 10_000;
+        let pageIndex = 0;
+        let pagesFetched = 1;
+        let page = await fetchPage(pageIndex);
+        const datasetTable = { ...page, rows: [...page.rows] };
+        while (true) {
+            const { has_more, next_page_index, total_pages } = page.metadata ?? {};
+            const moreByCount = Number.isSafeInteger(total_pages) && pageIndex + 1 < total_pages;
+            if (has_more == null && total_pages == null && page.rows.length >= pageSize) {
+                throw new DatasetError(`Incomplete dataset download: missing pagination metadata on page ${pageIndex}.`);
+            }
+            if (!(has_more ?? moreByCount)) break;
+            if (pagesFetched > 1 && page.rows.length === 0) {
+                throw new DatasetError(`Incomplete dataset download: empty page ${pageIndex} reported more pages.`);
+            }
+            if (pagesFetched >= maxPages) {
+                throw new DatasetError(`Incomplete dataset download: exceeded maximum page limit (${maxPages}).`);
+            }
+
+            const next = next_page_index ?? (has_more || moreByCount ? pageIndex + 1 : undefined);
+            if (!Number.isSafeInteger(next) || next <= pageIndex) {
+                throw new DatasetError(`Incomplete dataset download: invalid next page after page ${pageIndex}.`);
+            }
+            pageIndex = next;
+            page = await fetchPage(pageIndex);
+            pagesFetched += 1;
+            datasetTable.rows.push(...page.rows);
+            datasetTable.metadata = page.metadata;
+        }
 
         if (loadToMemory) {
             return datasetTable;
         }
 
-        const outputPath = filePath || `${name}.csv`;
+        let outputPath: string;
+        if (filePath) {
+            outputPath = filePath;
+        } else {
+            const safeBase = path.basename(String(name ?? '').trim());
+            if (!safeBase || safeBase === '.' || safeBase === '..' || safeBase !== String(name ?? '').trim()) {
+                throw new DatasetError(`Unsafe dataset name for default output filename: ${JSON.stringify(name)}`);
+            }
+            outputPath = `${safeBase}.csv`;
+        }
         const csvContent = DatasetTableUtils.toCsv(datasetTable);
         
         try {
@@ -929,17 +1049,38 @@ export class Dataset extends APIKeyAuth {
         );
     }
 
+    /**
+     * A row as the add-rows endpoint takes it: an id and cells of `column_name` and `value` only.
+     * The server refuses any other field (a stored cell's column_id, row_id, value_infos,
+     * metadata, status and failure_reason are not part of a new cell).
+     */
+    private static _rowForRequest(row: Row): { id?: string; cells: Array<{ column_name: string; value: any }> } {
+        const cells = (row.cells || []).map(cell => {
+            if (!cell.column_name) {
+                throw new DatasetValidationError("Each cell needs a column_name to be added to a dataset.");
+            }
+            return { column_name: cell.column_name, value: cell.value };
+        });
+        // The id is optional: a row without one is sent without an id field.
+        if (row.id === undefined || row.id === null || row.id === '') {
+            return { cells };
+        }
+        return { id: String(row.id), cells };
+    }
+
     private async _addRows(rows: Row[]): Promise<void> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset ID is required to add rows.");
         }
+
+        const serializedRows = rows.map(row => Dataset._rowForRequest(row));
 
         const url = `${this._baseUrl}/${Routes.dataset_add_rows.replace('{dataset_id}', this._datasetConfig.id)}`;
         await this.request(
             {
                 method: HttpMethod.POST,
                 url,
-                json: { rows },
+                json: { rows: serializedRows },
                 timeout: DEFAULT_API_TIMEOUT,
             },
             DatasetResponseHandler

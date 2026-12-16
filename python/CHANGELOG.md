@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+* A request whose method is not GET, HEAD, OPTIONS, PUT or DELETE (such as POST or PATCH) is no longer sent again automatically once it may have reached the server. It is sent again only when the failure shows that no server was reached in that attempt: connecting timed out, the connection was refused, or the host name did not resolve, on the request's first hop, before any response was received and before any redirect was followed. Any HTTP response, a read timeout, a connection reset or closed after the request was sent, a chunked-encoding or protocol error, an error raised by session authentication or a response hook, and a failure to connect while following a redirect are raised to the caller at once, because the server may already be processing the request. GET, HEAD, OPTIONS, PUT and DELETE requests are retried as before. This applies to the `fi.api`-based clients and to `Dataset.request_with_retry` in `fi.datasets`.
+
+
 ## [0.9.0](https://github.com/future-agi/futureagi-sdk/compare/python-v0.8.1...python-v0.9.0) (2026-12-03)
 
 

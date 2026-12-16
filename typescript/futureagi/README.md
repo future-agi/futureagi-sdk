@@ -26,8 +26,8 @@ generative-AI models – all from code.
 ## Features
 
 • 📊 **Datasets** – create, mutate, download & evaluate tabular datasets.  
-• 📜 **Prompt templates** – full CRUD, versioning and execution of
-  templates (including OpenAI-style chat messages & variables).  
+• 📜 **Prompt templates** – full CRUD, versioning, local compilation and
+  execution of templates (including OpenAI-style chat messages & variables).  
 • 📚 **Knowledge-bases** – upload files, list and delete KB assets.  
 • ⚙️ **Utilities** – bounded executors, helper constants and strong
   TypeScript types for all request / response payloads.  
@@ -58,8 +58,10 @@ environment:
 
 | Import style       | Runtime requirement | File served                |
 | ------------------ | ------------------- | -------------------------- |
-| `import … from`    | ES modules (Node 14+, browsers) | `dist/esm/**` (ES2020) |
-| `require('…')`     | CommonJS (all Node versions)    | `dist/src/**` (ES2016) |
+| `import … from`    | ES modules (Node 18+) | `dist/esm/**` (ES2020) |
+| `require('…')`     | CommonJS (Node 18+)    | `dist/src/**` (ES2016) |
+
+> **Note:** `@future-agi/sdk` targets Node.js 18+ (server-side) and is not supported in browser bundles.
 
 ## Authentication
 
@@ -121,43 +123,64 @@ async function main() {
 
   // Add two columns
   await ds.addColumns([
-    { name: 'prompt',  dataType: DataTypeChoices.TEXT },
-    { name: 'answer',  dataType: DataTypeChoices.TEXT }
+    { name: 'prompt', data_type: DataTypeChoices.TEXT },
+    { name: 'answer', data_type: DataTypeChoices.TEXT }
   ]);
 
-  // Add a couple of rows
+  // Each cell identifies the column its value belongs to.
+  const promptId = await ds.getColumnId('prompt');
+  const answerId = await ds.getColumnId('answer');
+  if (!promptId || !answerId) throw new Error('Expected both translation columns');
+
   await ds.addRows([
-    { prompt: 'Translate “Hello World” to French', answer: 'Bonjour le monde' },
-    { prompt: 'Translate “Good night”  to German', answer: 'Gute Nacht'      }
+    { order: 1, cells: [
+      { column_id: promptId, value: 'Translate “Hello World” to French' },
+      { column_id: answerId, value: 'Bonjour le monde' }
+    ] },
+    { order: 2, cells: [
+      { column_id: promptId, value: 'Translate “Good night” to German' },
+      { column_id: answerId, value: 'Gute Nacht' }
+    ] }
   ]);
 
   console.log('Dataset ready:', ds.getConfig());
 }
+
+await main();
 ```
 
-### 2. Create & execute a prompt template
+### 2. Create, compile & run a prompt template
 
 ```ts
-import { Prompt, MessageBase, ModelConfig } from '@future-agi/sdk';
+import { Client, Prompt, PromptTemplate, MessageBase, ModelConfig } from '@future-agi/sdk';
 
-const prompt = new Prompt();
+const prompt = new Prompt(new PromptTemplate({
+  name: 'translator',
+  messages: [
+    { role: 'system', content: 'You are a translator.' } as MessageBase,
+    { role: 'user',   content: 'Translate {{text}} to French.' } as MessageBase
+  ],
+  variable_names: { text: ['Good morning'] },
+  model_configuration: new ModelConfig({ model_name: 'gpt-4o-mini' })
+}));
 
-await prompt.createNewVersion({
-  template: {
-    name: 'translator',
-    messages: [
-      { role: 'system', content: 'You are a translator.' } as MessageBase,
-      { role: 'user',   content: 'Translate {{text}} to French.' } as MessageBase
-    ],
-    variable_names: { text: 'string' },
-    model_configuration: new ModelConfig({ model_name: 'gpt-3.5-turbo' })
-  }
-});
+// Creates the template, or adopts the existing one with the same name
+await prompt.open();
 
-// Run the template with variables
-const result = await prompt.template?.run({ text: 'Good morning' });
-console.log(result);
+// Fills {{text}} locally; no model call is made
+console.log(prompt.compile({ text: 'Good morning' }));
+
+// Run the prompt version on the platform
+const client = new Client();
+const id = prompt.template!.id!;
+const version = prompt.template?.version;
+await client.prompts.run(id, { version, variable_names: { text: ['Good morning'] }, is_run: 'prompt' });
+console.log(await client.prompts.runStatus(id, { template_version: version }));
 ```
+
+`compile()` runs locally. `client.prompts.run` starts an asynchronous run, and
+`client.prompts.runStatus` returns its output; see the `prompts.run` entry of the
+[SDK reference](https://github.com/future-agi/futureagi-sdk/blob/main/docs/sdk-reference/prompts.mdx).
 
 ### 3. Build a knowledge base
 
@@ -178,10 +201,15 @@ import {
   Dataset,          // datasets / evaluations
   KnowledgeBase,    // RAG knowledge-bases
   Prompt,           // prompt templates
-  constants,        // misc constants
-  errors            // rich error classes
+  SDKException,     // base class of SDK errors (InvalidAuthError, DatasetNotFoundError, ...)
+  InvalidAuthError,
+  DEFAULT_TIMEOUT,  // constants are flat named exports
+  API_KEY_ENVVAR_NAME
 } from '@future-agi/sdk';
 ```
+
+Constants and error classes are named exports of the package root; there are no
+`constants` or `errors` namespaces.
 
 See the full **TypeDoc API reference** at  
 <https://futureagi.com/docs/sdk/typescript>.
@@ -216,10 +244,10 @@ it sets. Through a proxy, the SDK uses the agent you pass when the client is cre
 All SDK-specific failures extend `SDKException`.
 
 ```ts
-import { SDKException } from '@future-agi/sdk/dist/src/utils/errors';
+import { Dataset, SDKException } from '@future-agi/sdk';
 
 try {
-  await Dataset.open('missing-dataset');
+  await Dataset.open('missing-dataset', { createIfMissing: false });
 } catch (err) {
   if (err instanceof SDKException) {
     console.error(err.getErrorCode(), err.getMessage());
@@ -239,8 +267,35 @@ Common subclasses include:
 
 Preview source build only. The current registry version does not certify these APIs.
 
-A load is recorded on the first read of any file of a skill version inside a
-recording trace. **Loaded** means verified bytes were given to the app, not that
+A load is recorded on the first read of **each** file of a skill version inside
+a recording trace. A read of a supporting file alone has
+`fi.skill.load.root_file=false`. The SDK emits one `skill.load` per read that
+reaches new files of a version, per evidence level, per scope; a `readAll` is
+one load. Declarations are recorded once per version. Each load lists the newly
+read files as `fi.skill.files_read.ordinal`: positions in the published
+version's path-sorted file list, at most 32 per load.
+`fi.skill.files_read.dropped_count` counts the newly read files beyond those 32
+that are not yet reported; a later traced read of such a file reports its
+ordinal. `fi.skill.files_read.unmanaged_count` counts the distinct paths in one
+read batch that are outside the published version, each once per version and
+evidence level, without the paths. An SDK read of such a path fails before
+delivery, so SDK loads do not carry it. A file is marked reported only when the
+load span kept its ordinal: on a provider with a low attribute limit, an
+ordinal the span dropped is reported by a later read. No file path, name or
+content hash is sent; `fi.skill.digest` is the whole version's manifest digest.
+
+Read loads (`delivered`) are recorded only for a verified manifest:
+one whose file list hashes to its identity digest. A read whose manifest fails
+that check still returns the bytes, but records no `skill.load`, does not add
+the version to `fi.skills.*` and does not enrich the current or a later span.
+Snapshots the SDK resolves are verified when built, and that result is cached.
+A manifest passed directly to the `ContextSnapshot` constructor is checked on
+each read unless it, its identity, its file list and each file entry are
+frozen, so a later change to its file list cannot be reported under the old
+digest. A repeated read of an already reported file is different: it records no
+new load but still counts as a verified read for the version lists.
+
+**Loaded** means verified bytes were given to the app, not that
 a model followed them. Fetches, linked skills, delivery and loads are different
 facts. A cached snapshot is not evidence of a new load until application code
 reads or explicitly reports it during a traced request.
@@ -323,8 +378,10 @@ provider from vanilla OTel; that truth-table diagnostic still requires integrati
   evidence. `LockedSkill` is an explicit, typed declaration with kind, name,
   resourceId, versionId, version, digest and requested selector. It does not
   verify external files. Ordinary SDK reads record **Given to the app** evidence.
-- A first supporting-file read records a load with `root_file: false`. A later
-  root read of the same version/evidence in the same scope does not add a load.
+- A first supporting-file read records a load with `root_file: false`. The first
+  root read after it records another load, with `root_file: true` and the root's
+  ordinal. Rereading a file already reported for the same version, evidence
+  level and scope does not add a load.
 - `readAll()` suppresses its inner file reads per call, including concurrent
   reads. A skill `readAll()` records one load; a context `readAll()` records only
   `context.load`, with linked versions available but not loaded.
@@ -348,9 +405,12 @@ provider from vanilla OTel; that truth-table diagnostic still requires integrati
 
 Automatic mode shares a bounded 4,096-trace, one-hour registry. Several agents
 interleaved in one trace share its list: use explicit scopes to separate them.
-Lists cap at 32 versions and set `fi.skills.truncated` after that. Evidence
-is deduplicated per version and evidence level; failed reads per reported name,
-selector and error category. `load_only` keeps private, bounded-lifetime evidence
+Lists cap at 32 versions and set `fi.skills.truncated` after that. Read evidence
+(`delivered`) is deduplicated per file: per version, evidence level, scope and
+file ordinal, so a read that reaches a new file of a version emits another load.
+Declarations are deduplicated per version and evidence level. The propagated
+version lists hold each version once, however many of its files were read.
+Failed reads are deduplicated per reported name, selector and error category. `load_only` keeps private, bounded-lifetime evidence
 state for deduplication but never publishes it to the propagation registry.
 
 A nested context replaces context identity and resets skill lists; a plain nested
@@ -382,6 +442,15 @@ registry ABI before the integration is qualified.
 All runtime, packaging and provider tests for this change require cloud
 qualification. No local execution is a substitute for that gate.
 
+## Target Service & Credentials
+
+| Surface | Target Service | Credentials |
+|---|---|---|
+| Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new Sandboxes(client)` from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+
+Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+
 ## Contributing
 
 1. Fork the repo and create your branch from `main`.  
@@ -392,5 +461,4 @@ See `CONTRIBUTING.md` at the project root for more details.
 
 ## License
 
-This project is distributed under a BSD-style license – see
-[LICENSE.md](../../LICENSE.md) for the full text.
+This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) for the full text.

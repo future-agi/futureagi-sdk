@@ -334,7 +334,13 @@ def test_redact_messages_covers_tool_call_arguments(tmp_path):
 # ---------------------------------------- redaction covers batch requests
 
 
-BATCH = {"batch_id": "batch-1", "status": "queued", "total": 2, "max_concurrency": 10}
+BATCH = {
+    "batch_id": "batch-1",
+    "status": "processing",
+    "total": 2,
+    "max_concurrency": 10,
+    "created_at": "2025-01-01T00:00:00Z",
+}
 
 
 def _batch_requests() -> list[dict]:
@@ -366,8 +372,8 @@ def _assert_batch_redacted(route, seen, recorder, requests, rec_path) -> None:
 
 @respx.mock
 def test_redact_messages_covers_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/v1/batches").mock(
-        return_value=httpx.Response(200, json=BATCH)
+    route = respx.post(f"{BASE}/-/batches").mock(
+        return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
     seen, recorder = _Seen(), RequestRecorder(str(rec_path))
@@ -381,8 +387,8 @@ def test_redact_messages_covers_batch_requests(tmp_path):
 
 @respx.mock
 def test_redact_messages_covers_async_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/v1/batches").mock(
-        return_value=httpx.Response(200, json=BATCH)
+    route = respx.post(f"{BASE}/-/batches").mock(
+        return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
     seen, recorder = _Seen(), RequestRecorder(str(rec_path))
@@ -466,8 +472,9 @@ def test_a_stream_closed_early_or_failing_is_still_reported_once():
         next(iter(stream))
         stream.close()
         stream.close()  # idempotent
-    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (1, 0, 0.5)  # the request happened; no usage arrived
-    assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1", "request_end:200:0.5"]
+    # Closed before its end: an error, not a finished request, and nothing added to the session.
+    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (0, 0, 0)
+    assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
 
     respx.post(f"{BASE}/v1/chat/completions").mock(return_value=httpx.Response(200, content=b"data: not json\n\n", headers=headers))
     seen.events.clear()

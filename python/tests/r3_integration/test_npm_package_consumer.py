@@ -25,10 +25,13 @@ def consumer_gate(tmp_path):
     binaries.mkdir()
     installed = tmp_path / "installed-bytes"
     # No registry, build tool, or JavaScript executes in these shell-contract tests.
+    readme_src = ROOT / "typescript/futureagi/README.md"
     commands = {
         "npm": '#!/bin/sh\ncase "$1" in\n'
         '  pack) echo "unexpected repack" >&2; exit 97;;\n'
-        '  install) cp ./package.tgz "$INSTALLED_BYTES";;\n'
+        '  install) cp ./package.tgz "$INSTALLED_BYTES" && '
+        'mkdir -p node_modules/@future-agi/sdk && '
+        'cp "$PACKAGE_README" node_modules/@future-agi/sdk/README.md;;\n'
         "esac\n",
         "npx": '#!/bin/sh\nexit "${COMPILER_STATUS:-0}"\n',
         "node": '#!/bin/sh\n'
@@ -43,6 +46,7 @@ def consumer_gate(tmp_path):
         **os.environ,
         "PATH": f"{binaries}:{os.environ['PATH']}",
         "INSTALLED_BYTES": str(installed),
+        "PACKAGE_README": str(readme_src),
     }
     return script, env, installed
 

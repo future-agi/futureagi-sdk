@@ -30,6 +30,21 @@ cp "$pkg"/consumer/*.mts "$pkg"/consumer/*.mjs "$pkg"/consumer/tsconfig.json .
 # Every TypeScript example of the generated reference, and its documented imports, as one
 # more consumer module: an example that does not compile against the packed package fails here.
 node "$pkg/scripts/docs-examples.mjs" "$pkg/../../docs/sdk-reference" docs-examples.mts
+# The package README's prompt and API overview examples, compiled the same way.
+node "$pkg/scripts/readme-examples.mjs" "$pkg/README.md" .
+
+# Compile each self-contained README example as its own consumer module.
+readme_example() {
+  awk -v heading="$1" '
+    /^#/ && !code { section = ($0 == heading) }
+    section && /^```ts$/ { code = 1; next }
+    code && /^```$/ { complete = 1; exit }
+    code { print; lines++ }
+    END { if (!complete || !lines) exit 1 }
+  ' node_modules/@future-agi/sdk/README.md > "$2" || { echo "Missing README example: $1" >&2; return 1; }
+}
+readme_example '### 1. Create a dataset & add rows' readme-dataset.mts
+readme_example '## Error handling' readme-error-handling.mts
 
 echo "consumer: NodeNext tsc against $tarball"
 npx tsc -p tsconfig.json
@@ -81,5 +96,28 @@ node --input-type=module -e '
   const contexts = require("@future-agi/sdk/context");
   const skills = require("@future-agi/sdk/skills");
   if (root.ContextClient !== contexts.ContextClient || root.SkillsClient !== skills.SkillsClient || typeof contexts.ContextSnapshot !== "function") throw new Error("CommonJS snapshot exports missing");
+'
+echo "consumer: sandbox exports and license metadata (ESM and CommonJS)"
+node --input-type=module -e '
+  import fs from "node:fs";
+  import path from "node:path";
+  import { createRequire } from "node:module";
+  import { FutureAGIClient, Sandbox, SandboxError } from "@future-agi/sdk";
+  import { FutureAGIClient as SubClient, Sandbox as SubSandbox } from "@future-agi/sdk/sandbox";
+  if (FutureAGIClient !== SubClient || Sandbox !== SubSandbox || typeof SandboxError !== "function") {
+    throw new Error("ESM sandbox / FutureAGIClient exports missing");
+  }
+  const require = createRequire(import.meta.url);
+  const root = require("@future-agi/sdk");
+  const sub = require("@future-agi/sdk/sandbox");
+  if (root.FutureAGIClient !== sub.FutureAGIClient || root.Sandbox !== sub.Sandbox) {
+    throw new Error("CommonJS sandbox / FutureAGIClient exports missing");
+  }
+  const pkgDir = path.resolve("node_modules/@future-agi/sdk");
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgDir, "package.json"), "utf8"));
+  if (pkgJson.license !== "Apache-2.0") throw new Error(`Expected license Apache-2.0, got ${pkgJson.license}`);
+  for (const lf of ["LICENSE", "NOTICE"]) {
+    if (!fs.existsSync(path.join(pkgDir, lf))) throw new Error(`Packed npm tarball missing ${lf}`);
+  }
 '
 echo "consumer: ok"
