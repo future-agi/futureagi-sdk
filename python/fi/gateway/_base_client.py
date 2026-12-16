@@ -430,6 +430,21 @@ class BaseClient(ABC):
         if cumulative is not None and cost > 0:
             self._dispatch_callback("on_cost_update", cb, cost, cumulative)
 
+    def _record_raw_cost(self, options: RequestOptions, response: httpx.Response) -> None:
+        """Credit the owning client's cumulative cost from a raw response's headers."""
+        from fi.gateway.types.agentcc_metadata import AgentCCMetadata
+
+        meta = AgentCCMetadata.from_headers(response.headers)
+        cost = _safe_cost(getattr(meta, "cost", None))
+        if cost is None:
+            return
+        owner = getattr(self, "_owner", None)
+        if owner is None or not hasattr(owner, "_track_cost"):
+            return
+        cumulative = owner._track_cost(cost)
+        if cumulative is not None and cost > 0:
+            self._dispatch_callback("on_cost_update", options, cost, cumulative)
+
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions."""
         for callback in self._callbacks:
@@ -654,6 +669,7 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content
 
     def _request_raw_with_retry(
@@ -994,6 +1010,7 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content
 
     async def _request_raw_with_retry(
