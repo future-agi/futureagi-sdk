@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,90 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "publish_skill",
-        "read_skill_file",
-        "set_skill_label",
-        "update_skill_tags"
-      ]
-    },
-    "rl": {
-      "backend_commit": "05fda66486998ac2196017ffeae83d2ae374bb35",
-      "openapi_sha256": "557f175e0928d9bd5fc86b193d69125aeb4a250d5e0321eb422c6f95f35a1c67",
-      "mcp_sha256": "d55c573699a31fec0efab3dbfb561ab8b00f66ce32e9e44c6936d7c6af27ef26",
-      "tools_yaml_sha256": "19748226e0d6dcc10e80e77b21b4255a6d18949b5ced849381368c6b14d7d39d",
-      "tools": [
-        "create_rl_run",
-        "list_rl_run_episodes"
-      ]
-    },
-    "other": {
-      "sdk_commit": "cbc2355bac2e25f277ef932b1c82e8fa510bd62f",
-      "slice_sha256": "0ff06c7c062ace9b41e2936324295b695176be96d14d50f24d6a6a5c104d0153",
-      "openapi_sha256": "f51ae4145552801dd99558e18eaaa3b9a5845786afdb8f2f5d784fa480748da9"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "35e6f5a0983a3b2b3345519ae3a84ca858a096011ea320f8a7b9ed88c4bcc72c",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -506,6 +423,13 @@
             "minLength": 1
           },
           {
+            "name": "metadata_error",
+            "in": "query",
+            "description": "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+            "required": false,
+            "type": "boolean"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -538,6 +462,13 @@
             "required": false,
             "type": "string",
             "maxLength": 255
+          },
+          {
+            "name": "account_pool_id",
+            "in": "query",
+            "description": "Comma-separated connected account pool IDs.",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "request_id",
@@ -1262,8 +1193,41 @@
         "description": "``BaseModel.delete()`` flips ``deleted=True`` instead of removing\nthe row. Attached automation rules go dormant (the scheduler\nfilters ``queue__deleted=False``), items stay invisible but\nrecoverable, label bindings preserved.\n\nFor truly destructive removal, use the ``hard-delete`` action\nbelow.",
         "parameters": [],
         "responses": {
-          "204": {
-            "description": ""
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/QueueArchiveResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
           },
           "default": {
             "description": "Default error response",
@@ -1600,6 +1564,12 @@
               "$ref": "#/definitions/ApiTextErrorResponse"
             }
           },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
           "400": {
             "description": "",
             "schema": {
@@ -1926,6 +1896,13 @@
               "created_at",
               "-created_at"
             ]
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "minimum": 1
           }
         ],
         "responses": {
@@ -2262,6 +2239,12 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/QueueAnnotateDetailResponse"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
             }
           },
           "400": {
@@ -5102,7 +5085,7 @@
           "200": {
             "description": "",
             "schema": {
-              "$ref": "#/definitions/ExperimentStringResultResponse"
+              "$ref": "#/definitions/ExperimentCreateV2Response"
             }
           },
           "400": {
@@ -13472,7 +13455,12 @@
             "type": "string",
             "enum": [
               "reading",
+              "reading_sources",
+              "applying_sources",
+              "source_failed",
+              "needs_review",
               "awaiting_approval",
+              "needs_input",
               "building",
               "running",
               "completed",
@@ -13486,7 +13474,9 @@
             "type": "string",
             "enum": [
               "voice",
-              "chat"
+              "chat",
+              "browser",
+              "computer"
             ]
           }
         ],
@@ -14173,14 +14163,14 @@
       ],
       "post": {
         "operationId": "simulate_api_harness-environments_build_retry",
-        "description": "Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.",
+        "description": "Start a stopped build again from the last completed step (or from the beginning when start_over=true). A build with a saved checkpoint resumes at world, scenarios, validation, or checks rather than restarting from step 1.",
         "parameters": [
           {
             "name": "data",
             "in": "body",
             "required": true,
             "schema": {
-              "$ref": "#/definitions/EmptyRequest"
+              "$ref": "#/definitions/HarnessEnvironmentBuildRetryRequest"
             }
           }
         ],
@@ -19003,7 +18993,7 @@
       "parameters": [],
       "get": {
         "operationId": "simulate_run-tests_list",
-        "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- summary: return the bounded list-card representation",
+        "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
         "parameters": [
           {
             "name": "search",
@@ -19023,6 +19013,17 @@
               "prompt"
             ],
             "default": ""
+          },
+          {
+            "name": "agent_type",
+            "in": "query",
+            "description": "Filter by agent type. Text includes prompt simulations.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "voice",
+              "text"
+            ]
           },
           {
             "name": "prompt_template_id",
@@ -19350,7 +19351,7 @@
       ],
       "get": {
         "operationId": "simulate_run-tests_executions_list",
-        "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries only id, status and the pinned\n  versions, without reading the calls; search does not apply",
+        "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- ids: optional comma-separated list of up to 100 run ids to include\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries id, status, agent version, stop,\n  status reason and the pinned versions, without reading the calls; search\n  does not apply",
         "parameters": [],
         "responses": {
           "200": {
@@ -19864,6 +19865,12 @@
           }
         ],
         "responses": {
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ViewerReadOnlyError"
+            }
+          },
           "200": {
             "description": "",
             "schema": {
@@ -21653,9 +21660,9 @@
           {
             "name": "project_id",
             "in": "query",
+            "description": "Optional project UUID or comma-separated list of project UUIDs.",
             "required": false,
-            "type": "string",
-            "format": "uuid"
+            "type": "string"
           },
           {
             "name": "search",
@@ -23080,6 +23087,15 @@
             "required": false,
             "type": "string",
             "format": "uuid"
+          },
+          {
+            "name": "cluster_id",
+            "in": "query",
+            "description": "Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.",
+            "required": false,
+            "type": "string",
+            "maxLength": 128,
+            "x-nullable": true
           }
         ],
         "responses": {
@@ -23096,6 +23112,12 @@
             }
           },
           "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiErrorResponse"
+            }
+          },
+          "404": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/ApiErrorResponse"
@@ -23316,13 +23338,6 @@
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}$",
             "minLength": 1
-          },
-          {
-            "name": "workspace_id",
-            "in": "query",
-            "required": false,
-            "type": "string",
-            "format": "uuid"
           }
         ],
         "responses": {
@@ -23438,9 +23453,6 @@
             },
             "blocked": {
               "type": "boolean"
-            },
-            "remaining_attempts": {
-              "type": "integer"
             },
             "block_time": {
               "type": "integer"
@@ -23800,6 +23812,16 @@
           "title": "Source id",
           "type": "string",
           "minLength": 1
+        },
+        "metadata": {
+          "title": "Metadata",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          },
+          "default": {},
+          "x-nullable": true
         }
       }
     },
@@ -24247,6 +24269,18 @@
           "title": "Reading enabled",
           "type": "boolean",
           "readOnly": true
+        },
+        "hosted_runner_ready": {
+          "title": "Hosted runner ready",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "hosted_runner_blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HostedRunnerBlocker"
+          },
+          "readOnly": true
         }
       }
     },
@@ -24357,6 +24391,38 @@
             "maxLength": 65536,
             "minLength": 1
           }
+        },
+        "required_env_names": {
+          "description": "Names the scan found the agent requires; kept on its first version.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "required_env_choices": {
+          "description": "Groups of names the scan found the agent needs one of; kept on its first version.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "maxItems": 8
+        },
+        "files": {
+          "description": "Credential files staged through secret-files/, by their refs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SecretReference"
+          },
+          "maxItems": 10
         }
       }
     },
@@ -24946,6 +25012,9 @@
         },
         "must_pass_summary": {
           "$ref": "#/definitions/AgentMustPassSummary"
+        },
+        "tracing_setup": {
+          "$ref": "#/definitions/AgentTracingSetup"
         }
       }
     },
@@ -25430,6 +25499,11 @@
         },
         "tested_by_environment": {
           "title": "Tested by environment",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "managed_by_environment": {
+          "title": "Managed by environment",
           "type": "boolean",
           "readOnly": true
         },
@@ -29918,6 +29992,36 @@
         }
       }
     },
+    "AgentTracingSetup": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "title": "Entry",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "instrumentor_packages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readOnly": true
+        },
+        "github_write_access": {
+          "title": "Github write access",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "github_app_configured": {
+          "title": "Github app configured",
+          "type": "boolean",
+          "readOnly": true
+        }
+      }
+    },
     "AgentValueName": {
       "type": "object",
       "properties": {
@@ -30071,6 +30175,17 @@
           },
           "readOnly": true
         },
+        "missing_required_choices": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "readOnly": true
+        },
         "followers_to_rebuild": {
           "title": "Followers to rebuild",
           "type": "integer",
@@ -30120,6 +30235,22 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "calls": {
+          "title": "Calls",
+          "type": "integer"
+        },
+        "limit": {
+          "title": "Limit",
+          "type": "integer"
+        },
+        "provider_failure": {
+          "title": "Provider failure",
+          "type": "string",
+          "enum": [
+            "provider_busy",
+            "provider_refused"
+          ]
         }
       },
       "x-nullable": true
@@ -30555,6 +30686,15 @@
           "type": "integer",
           "readOnly": true
         },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
+        },
+        "no_code_changes_from": {
+          "title": "No code changes from",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -30787,6 +30927,15 @@
           "type": "integer",
           "readOnly": true
         },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
+        },
+        "no_code_changes_from": {
+          "title": "No code changes from",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "source": {
           "$ref": "#/definitions/AgentVersionSource"
         },
@@ -30820,6 +30969,27 @@
           "readOnly": true
         }
       }
+    },
+    "AgentVersionReadingEnvironment": {
+      "description": "The environment still reading this version; nothing is built from it until the read finishes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "AgentVersionRef": {
       "required": [
@@ -31038,6 +31208,15 @@
           "type": "integer",
           "readOnly": true
         },
+        "reading_environment": {
+          "$ref": "#/definitions/AgentVersionReadingEnvironment"
+        },
+        "no_code_changes_from": {
+          "title": "No code changes from",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -31173,6 +31352,28 @@
           "items": {
             "type": "string",
             "minLength": 1
+          },
+          "readOnly": true
+        },
+        "required_choices": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "readOnly": true
+        },
+        "missing_required_choices": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           "readOnly": true
         },
@@ -31586,6 +31787,9 @@
             "failed",
             "no_score"
           ]
+        },
+        "live_web_metrics": {
+          "$ref": "#/definitions/SimulateRunV3LiveWebMetrics"
         }
       }
     },
@@ -32084,6 +32288,30 @@
           "title": "Masked actual key",
           "type": "object",
           "x-nullable": true
+        },
+        "auth_failed_at": {
+          "title": "Auth failed at",
+          "description": "When the provider last rejected this key; null once it is accepted or replaced.",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "auth_error_class": {
+          "title": "Auth error class",
+          "description": "The provider's error class for that rejection.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "source": {
+          "title": "Source",
+          "description": "Origin of the provider key entry ('model_hub' or 'gateway').",
+          "type": "string",
+          "enum": [
+            "model_hub",
+            "gateway"
+          ],
+          "default": "model_hub"
         }
       }
     },
@@ -33411,7 +33639,9 @@
         "not_comparable_reason",
         "scoring_status",
         "csat_status",
-        "csat_reason"
+        "csat_reason",
+        "failure_domain",
+        "failure_code"
       ],
       "type": "object",
       "properties": {
@@ -33604,6 +33834,11 @@
           "type": "string",
           "readOnly": true
         },
+        "persona_attribution": {
+          "title": "Persona attribution",
+          "type": "string",
+          "readOnly": true
+        },
         "scenario_graph": {
           "title": "Scenario graph",
           "type": "string",
@@ -33722,6 +33957,25 @@
           "title": "Processing skip reason",
           "type": "string",
           "readOnly": true
+        },
+        "ttfw_ms": {
+          "title": "Ttfw ms",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "media_connected_offset_ms": {
+          "title": "Media connected offset ms",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "provider_end_reason": {
+          "title": "Provider end reason",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
         },
         "rerun_snapshots": {
           "title": "Rerun snapshots",
@@ -33877,6 +34131,12 @@
             "minLength": 1
           }
         },
+        "outcome_reason": {
+          "title": "Outcome reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "cost_breakdown_cents": {
           "$ref": "#/definitions/CostBreakdown"
         },
@@ -33970,6 +34230,29 @@
         },
         "csat_reason": {
           "title": "Csat reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "failure_domain": {
+          "title": "Failure domain",
+          "type": "string",
+          "enum": [
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+            "policy",
+            "trainer"
+          ],
+          "x-nullable": true
+        },
+        "failure_code": {
+          "title": "Failure code",
           "type": "string",
           "minLength": 1,
           "x-nullable": true
@@ -34807,6 +35090,55 @@
           ]
         }
       }
+    },
+    "CapacityQueue": {
+      "required": [
+        "state",
+        "position",
+        "reason",
+        "queued_at",
+        "max_wait_seconds",
+        "wait_exceeded"
+      ],
+      "type": "object",
+      "properties": {
+        "state": {
+          "title": "State",
+          "type": "string",
+          "enum": [
+            "waiting_for_capacity"
+          ]
+        },
+        "position": {
+          "title": "Position",
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "enum": [
+            "platform_capacity",
+            "org_capacity",
+            "provider_rate_limited"
+          ]
+        },
+        "queued_at": {
+          "title": "Queued at",
+          "type": "string",
+          "format": "date-time"
+        },
+        "max_wait_seconds": {
+          "title": "Max wait seconds",
+          "type": "integer",
+          "minimum": 1
+        },
+        "wait_exceeded": {
+          "title": "Wait exceeded",
+          "type": "boolean"
+        }
+      },
+      "x-nullable": true
     },
     "CaptureCoverage": {
       "required": [
@@ -36481,6 +36813,15 @@
           ],
           "default": "day"
         },
+        "query_mode": {
+          "title": "Query mode",
+          "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          "type": "string",
+          "enum": [
+            "time_series",
+            "distribution"
+          ]
+        },
         "metrics": {
           "type": "array",
           "items": {
@@ -36660,6 +37001,11 @@
         "series_truncated": {
           "title": "Series truncated",
           "type": "boolean"
+        },
+        "unscored_count": {
+          "title": "Unscored count",
+          "type": "integer",
+          "minimum": 0
         },
         "query_complete": {
           "title": "Query complete",
@@ -36872,7 +37218,6 @@
     },
     "DashboardQuerySeriesPoint": {
       "required": [
-        "timestamp",
         "value"
       ],
       "type": "object",
@@ -36881,6 +37226,14 @@
           "title": "Timestamp",
           "type": "string",
           "minLength": 1
+        },
+        "bucket_start": {
+          "title": "Bucket start",
+          "type": "number"
+        },
+        "bucket_end": {
+          "title": "Bucket end",
+          "type": "number"
         },
         "value": {
           "title": "Value",
@@ -37009,7 +37362,7 @@
         },
         "chart_config": {
           "title": "Chart config",
-          "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+          "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           "type": "object"
         },
         "created_by": {
@@ -37582,6 +37935,7 @@
           "x-nullable": true
         },
         "user_eval_template_ids": {
+          "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
           "type": "array",
           "items": {
             "type": "string",
@@ -38059,7 +38413,8 @@
         },
         "avg_time": {
           "title": "Avg time",
-          "type": "number"
+          "type": "number",
+          "x-nullable": true
         },
         "prompts": {
           "type": "array",
@@ -38857,6 +39212,43 @@
           "type": "boolean"
         }
       }
+    },
+    "DefaultBaselineResponse": {
+      "description": "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "run_number": {
+          "title": "Run number",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "graded_pass_rate": {
+          "title": "Graded pass rate",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "scenario_pass_rate": {
+          "title": "Scenario pass rate",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "scenarios_flaky": {
+          "title": "Scenarios flaky",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "DerivedMetricDashboardContext": {
       "type": "object",
@@ -42284,8 +42676,18 @@
         },
         "choices": {
           "title": "Choices",
-          "type": "object",
-          "x-nullable": true
+          "description": "Template choices as a list, an object, or null.",
+          "x-nullable": true,
+          "x-anyOf": [
+            {
+              "type": "array",
+              "items": {}
+            },
+            {
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
         },
         "multi_choice": {
           "title": "Multi choice",
@@ -42767,6 +43169,25 @@
             "evaluation",
             "sub_goal"
           ]
+        },
+        "subject": {
+          "title": "Subject",
+          "type": "string",
+          "minLength": 1
+        },
+        "subject_kind": {
+          "title": "Subject kind",
+          "type": "string",
+          "enum": [
+            "task",
+            "worker"
+          ]
+        },
+        "worker_id": {
+          "title": "Worker id",
+          "description": "The worker whose own check this is.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -42778,6 +43199,7 @@
         "failed",
         "measured",
         "errored",
+        "input_missing",
         "missing",
         "pass_rate",
         "average_score",
@@ -42809,6 +43231,10 @@
         },
         "errored": {
           "title": "Errored",
+          "type": "integer"
+        },
+        "input_missing": {
+          "title": "Input missing",
           "type": "integer"
         },
         "missing": {
@@ -44739,6 +45165,86 @@
         }
       }
     },
+    "ExperimentCreateV2Response": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/ExperimentCreateV2Result"
+        }
+      }
+    },
+    "ExperimentCreateV2Result": {
+      "required": [
+        "id",
+        "experiment_id",
+        "name",
+        "status",
+        "dataset_id",
+        "message"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "experiment_id": {
+          "title": "Experiment id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "dataset_id": {
+          "title": "Dataset id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "snapshot_dataset_id": {
+          "title": "Snapshot dataset id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "experiment_type": {
+          "title": "Experiment type",
+          "type": "string",
+          "x-nullable": true
+        },
+        "workflow_id": {
+          "title": "Workflow id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "ExperimentDetailV2": {
       "required": [
         "name"
@@ -44912,24 +45418,6 @@
           "title": "Dataset",
           "type": "string",
           "format": "uuid"
-        }
-      }
-    },
-    "ExperimentStringResultResponse": {
-      "required": [
-        "status",
-        "result"
-      ],
-      "type": "object",
-      "properties": {
-        "status": {
-          "title": "Status",
-          "type": "boolean"
-        },
-        "result": {
-          "title": "Result",
-          "type": "string",
-          "minLength": 1
         }
       }
     },
@@ -45470,6 +45958,14 @@
           "readOnly": true,
           "minLength": 1
         },
+        "entry_options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FoundAgentEntryOption"
+          },
+          "readOnly": true,
+          "default": []
+        },
         "framework": {
           "$ref": "#/definitions/FoundAgentFramework"
         },
@@ -45499,8 +45995,40 @@
           },
           "readOnly": true
         },
+        "required_env_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readOnly": true,
+          "default": []
+        },
+        "required_env_choices": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "readOnly": true,
+          "default": []
+        },
         "estimates": {
           "$ref": "#/definitions/FoundAgentEstimates"
+        },
+        "instrumentation": {
+          "title": "Instrumentation",
+          "type": "string",
+          "enum": [
+            "traceai",
+            "opentelemetry",
+            "none"
+          ],
+          "readOnly": true,
+          "default": "none"
         },
         "connected_agent_id": {
           "title": "Connected agent id",
@@ -45510,6 +46038,29 @@
           "x-nullable": true
         }
       }
+    },
+    "FoundAgentEntryOption": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "enum": [
+            "start_command",
+            "serves",
+            "picked",
+            "runnable"
+          ],
+          "readOnly": true
+        }
+      },
+      "default": {}
     },
     "FoundAgentEstimates": {
       "type": "object",
@@ -48023,10 +48574,13 @@
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             "hosted_agent",
-            "mcp_client"
+            "mcp_client",
+            "cua_endpoint"
           ]
         },
         "mode": {
@@ -48221,7 +48775,7 @@
         "max_artifact_bytes": {
           "title": "Max artifact bytes",
           "type": "integer",
-          "default": 1073741824,
+          "default": 5368709120,
           "minimum": 0
         }
       }
@@ -48265,6 +48819,351 @@
           }
         }
       }
+    },
+    "HarnessBrowser": {
+      "required": [
+        "allowed_sites"
+      ],
+      "type": "object",
+      "properties": {
+        "allowed_sites": {
+          "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "maxItems": 100
+        }
+      }
+    },
+    "HarnessBuildCheckpoint": {
+      "required": [
+        "resume_stage",
+        "failed_stage",
+        "completed_stages",
+        "saved_at",
+        "rounds",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "resume_stage": {
+          "title": "Resume stage",
+          "type": "string",
+          "enum": [
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks"
+          ],
+          "x-nullable": true
+        },
+        "failed_stage": {
+          "title": "Failed stage",
+          "type": "string",
+          "x-nullable": true
+        },
+        "completed_stages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "understand",
+              "world",
+              "scenarios",
+              "validation"
+            ]
+          }
+        },
+        "saved_at": {
+          "title": "Saved at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "rounds": {
+          "title": "Rounds",
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessBuildFailureSummary": {
+      "required": [
+        "owner",
+        "title",
+        "message",
+        "action_hint",
+        "evidence_excerpt",
+        "cause",
+        "code"
+      ],
+      "type": "object",
+      "properties": {
+        "owner": {
+          "title": "Owner",
+          "type": "string",
+          "enum": [
+            "agent_code",
+            "agent_config",
+            "infrastructure",
+            "environment"
+          ]
+        },
+        "title": {
+          "title": "Title",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        },
+        "action_hint": {
+          "title": "Action hint",
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_excerpt": {
+          "title": "Evidence excerpt",
+          "type": "string",
+          "x-nullable": true
+        },
+        "cause": {
+          "title": "Cause",
+          "type": "string",
+          "x-nullable": true
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessBuildInputField": {
+      "required": [
+        "key",
+        "kind",
+        "label"
+      ],
+      "type": "object",
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "secret",
+            "env_var",
+            "file",
+            "agent_config",
+            "choice",
+            "text"
+          ]
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "default": ""
+        },
+        "sensitive": {
+          "title": "Sensitive",
+          "type": "boolean",
+          "default": false
+        },
+        "process": {
+          "title": "Process",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "source_location": {
+          "title": "Source location",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessBuildInputOption"
+          },
+          "default": []
+        },
+        "validation": {
+          "$ref": "#/definitions/HarnessBuildInputValidation"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "HarnessBuildInputOption": {
+      "required": [
+        "value",
+        "label"
+      ],
+      "type": "object",
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "default": ""
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "HarnessBuildInputRequest": {
+      "required": [
+        "schema_version",
+        "reason_code",
+        "failed_stage",
+        "resume_stage",
+        "summary",
+        "fields"
+      ],
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "title": "Schema version",
+          "type": "string",
+          "minLength": 1
+        },
+        "reason_code": {
+          "title": "Reason code",
+          "type": "string",
+          "minLength": 1
+        },
+        "failed_stage": {
+          "title": "Failed stage",
+          "type": "string",
+          "minLength": 1
+        },
+        "resume_stage": {
+          "title": "Resume stage",
+          "type": "string",
+          "enum": [
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks"
+          ]
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string",
+          "minLength": 1
+        },
+        "allow_start_over": {
+          "title": "Allow start over",
+          "type": "boolean",
+          "default": true
+        },
+        "allow_cancel": {
+          "title": "Allow cancel",
+          "type": "boolean",
+          "default": true
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessBuildInputField"
+          }
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessBuildInputValidation": {
+      "type": "object",
+      "properties": {
+        "min_length": {
+          "title": "Min length",
+          "type": "integer",
+          "maximum": 65536,
+          "minimum": 0
+        },
+        "max_length": {
+          "title": "Max length",
+          "type": "integer",
+          "maximum": 65536,
+          "minimum": 0
+        },
+        "accept": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "HarnessBuildOptions": {
+      "type": "object",
+      "properties": {
+        "python_version": {
+          "title": "Python version",
+          "type": "string",
+          "enum": [
+            "3.12",
+            "3.13",
+            "3.11",
+            "3.14"
+          ],
+          "x-nullable": true
+        },
+        "node_lockfile": {
+          "title": "Node lockfile",
+          "type": "string",
+          "enum": [
+            "use_committed",
+            "ignore_and_resolve"
+          ],
+          "x-nullable": true
+        },
+        "python_extras": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "maxItems": 8
+        }
+      },
+      "x-nullable": true
     },
     "HarnessBundleUploadResponse": {
       "required": [
@@ -49917,6 +50816,12 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "persona_attribution": {
+          "title": "Persona attribution",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "persona_details": {
           "$ref": "#/definitions/PersonaDetails"
         },
@@ -50106,7 +51011,9 @@
             "infrastructure",
             "grading",
             "platform_sync",
-            "artifact"
+            "artifact",
+            "policy",
+            "trainer"
           ],
           "x-nullable": true
         },
@@ -50953,6 +51860,18 @@
       ],
       "type": "object",
       "properties": {
+        "schema_version": {
+          "title": "Schema version",
+          "type": "integer"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "enum": [
+            "chat",
+            "build"
+          ]
+        },
         "message_id": {
           "title": "Message id",
           "type": "string",
@@ -50960,12 +51879,55 @@
         },
         "kind": {
           "title": "Kind",
-          "description": "question_requested or confirmation_requested.",
+          "description": "question_requested, confirmation_requested, or build_question.",
           "type": "string",
           "minLength": 1
         },
+        "question_id": {
+          "title": "Question id",
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override"
+          ]
+        },
+        "subject": {
+          "title": "Subject",
+          "type": "string",
+          "minLength": 1
+        },
+        "secret": {
+          "title": "Secret",
+          "type": "boolean"
+        },
+        "multi": {
+          "title": "Multi",
+          "type": "boolean"
+        },
         "prompt": {
           "title": "Prompt",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "body": {
+          "title": "Body",
+          "type": "string"
+        },
+        "primary_label": {
+          "title": "Primary label",
+          "type": "string"
+        },
+        "helper_text": {
+          "title": "Helper text",
           "type": "string"
         },
         "options": {
@@ -50978,9 +51940,51 @@
           "title": "Options only",
           "description": "True when only one of its options answers it: free text is not an answer.",
           "type": "boolean"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessConversationBlockingInputEvidence"
+          }
+        },
+        "warm_until": {
+          "title": "Warm until",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "parked": {
+          "title": "Parked",
+          "type": "boolean"
+        },
+        "expires_at": {
+          "title": "Expires at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
         }
       },
       "x-nullable": true
+    },
+    "HarnessConversationBlockingInputEvidence": {
+      "required": [
+        "path",
+        "line"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     },
     "HarnessConversationEventRead": {
       "required": [
@@ -52073,7 +53077,9 @@
           "type": "string",
           "enum": [
             "voice",
-            "chat"
+            "chat",
+            "browser",
+            "computer"
           ],
           "x-nullable": true
         },
@@ -52082,9 +53088,14 @@
           "type": "string",
           "enum": [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
+            "needs_input",
             "running",
             "completed",
             "failed"
@@ -52450,8 +53461,21 @@
           "type": "string",
           "enum": [
             "start",
+            "world",
+            "scenarios",
+            "validation",
             "checks"
           ]
+        }
+      }
+    },
+    "HarnessEnvironmentBuildRetryRequest": {
+      "type": "object",
+      "properties": {
+        "start_over": {
+          "title": "Start over",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -54023,7 +55047,9 @@
           "type": "string",
           "enum": [
             "voice",
-            "chat"
+            "chat",
+            "browser",
+            "computer"
           ],
           "x-nullable": true
         },
@@ -54032,9 +55058,14 @@
           "type": "string",
           "enum": [
             "reading",
+            "reading_sources",
+            "applying_sources",
+            "source_failed",
+            "needs_review",
             "building",
             "designing",
             "awaiting_approval",
+            "needs_input",
             "running",
             "completed",
             "failed"
@@ -54506,6 +55537,17 @@
           "type": "string",
           "format": "uuid",
           "x-nullable": true
+        },
+        "surface_task": {
+          "title": "Surface task",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
         }
       }
     },
@@ -54921,7 +55963,12 @@
     "HarnessEnvironmentStatusCounts": {
       "required": [
         "reading",
+        "reading_sources",
+        "applying_sources",
+        "source_failed",
+        "needs_review",
         "awaiting_approval",
+        "needs_input",
         "building",
         "running",
         "completed",
@@ -54933,8 +55980,28 @@
           "title": "Reading",
           "type": "integer"
         },
+        "reading_sources": {
+          "title": "Reading sources",
+          "type": "integer"
+        },
+        "applying_sources": {
+          "title": "Applying sources",
+          "type": "integer"
+        },
+        "source_failed": {
+          "title": "Source failed",
+          "type": "integer"
+        },
+        "needs_review": {
+          "title": "Needs review",
+          "type": "integer"
+        },
         "awaiting_approval": {
           "title": "Awaiting approval",
+          "type": "integer"
+        },
+        "needs_input": {
+          "title": "Needs input",
           "type": "integer"
         },
         "building": {
@@ -55177,6 +56244,110 @@
         }
       }
     },
+    "HarnessEnvironmentSurfaceSummary": {
+      "description": "Browser/desktop surface configuration when present.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "works_by": {
+          "title": "Works by",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "live_sites": {
+          "title": "Live sites",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "rl_blocked_reason": {
+          "title": "Rl blocked reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "remote_browser": {
+          "$ref": "#/definitions/RemoteBrowserSummary"
+        },
+        "url_gym": {
+          "$ref": "#/definitions/UrlGymSummary"
+        },
+        "max_parallel_browsers": {
+          "title": "Max parallel browsers",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "simulated_sites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              "description": "Any valid JSON value."
+            }
+          },
+          "x-nullable": true
+        },
+        "allowed_sites": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-nullable": true
+        },
+        "site_host_aliases": {
+          "title": "Site host aliases",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "x-nullable": true
+        },
+        "read_only_writes": {
+          "title": "Read only writes",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "local_world": {
+          "title": "Local world",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "viewport": {
+          "title": "Viewport",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "first_page": {
+          "title": "First page",
+          "type": "string",
+          "x-nullable": true
+        },
+        "desktop": {
+          "title": "Desktop",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        }
+      },
+      "x-nullable": true
+    },
     "HarnessEnvironmentTableField": {
       "description": "Its fields as the contract's data schema gives them; empty when it gives none.",
       "required": [
@@ -55404,11 +56575,12 @@
         },
         "status": {
           "title": "Status",
-          "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+          "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
           "type": "string",
           "enum": [
             "simulated",
             "in_process",
+            "surface",
             "unsupported",
             "unknown"
           ]
@@ -55698,6 +56870,9 @@
           "title": "Total rows",
           "description": "The seeded rows across `tables`.",
           "type": "integer"
+        },
+        "surface": {
+          "$ref": "#/definitions/HarnessEnvironmentSurfaceSummary"
         }
       },
       "x-nullable": true
@@ -55972,6 +57147,11 @@
         "source_selection": {
           "$ref": "#/definitions/HarnessDesignSourceSelection"
         },
+        "hold_until_checked": {
+          "title": "Hold until checked",
+          "description": "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+          "type": "boolean"
+        },
         "schema_version": {
           "title": "Schema version",
           "type": "string",
@@ -56009,6 +57189,9 @@
         "security": {
           "$ref": "#/definitions/HarnessSecurity"
         },
+        "browser": {
+          "$ref": "#/definitions/HarnessBrowser"
+        },
         "retry": {
           "$ref": "#/definitions/HarnessRetry"
         },
@@ -56042,6 +57225,30 @@
             "maxLength": 65536,
             "minLength": 1
           }
+        },
+        "required_env_names": {
+          "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "required_env_choices": {
+          "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "maxItems": 8
         }
       }
     },
@@ -56309,6 +57516,9 @@
           "type": "string",
           "minLength": 1
         },
+        "capacity_queue": {
+          "$ref": "#/definitions/CapacityQueue"
+        },
         "updated_at": {
           "title": "Updated at",
           "type": "string",
@@ -56395,12 +57605,27 @@
           "type": "object",
           "x-nullable": true
         },
+        "failure_summary": {
+          "$ref": "#/definitions/HarnessBuildFailureSummary"
+        },
+        "input_request": {
+          "$ref": "#/definitions/HarnessBuildInputRequest"
+        },
+        "checkpoint": {
+          "$ref": "#/definitions/HarnessBuildCheckpoint"
+        },
+        "public_failure": {
+          "$ref": "#/definitions/HarnessPublicFailure"
+        },
         "retry_from": {
           "title": "Retry from",
-          "description": "Where trying a stopped build again starts; null when it cannot be tried again.",
+          "description": "Where trying or resuming a stopped build starts; null when it cannot be resumed.",
           "type": "string",
           "enum": [
             "start",
+            "world",
+            "scenarios",
+            "validation",
             "checks"
           ],
           "x-nullable": true
@@ -57017,6 +58242,14 @@
           "description": "Whether the agent version is already this environment's default.",
           "type": "boolean"
         },
+        "first_build": {
+          "title": "First build",
+          "description": "An offer to try a stopped first build again on a newer version.",
+          "type": "boolean"
+        },
+        "reuse": {
+          "$ref": "#/definitions/HarnessNudgeReuse"
+        },
         "environment_diff": {
           "title": "Environment diff",
           "type": "object",
@@ -57138,6 +58371,51 @@
         }
       },
       "x-nullable": true
+    },
+    "HarnessNudgeReuse": {
+      "description": "What a first build tried again on the version keeps: checking while the version is read, keep to resume from runs_again_from, or start_over.",
+      "required": [
+        "status",
+        "runs_again_from",
+        "steps_again",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "checking",
+            "keep",
+            "start_over"
+          ]
+        },
+        "runs_again_from": {
+          "title": "Runs again from",
+          "type": "string",
+          "enum": [
+            "start",
+            "world",
+            "scenarios",
+            "validation",
+            "checks"
+          ],
+          "x-nullable": true
+        },
+        "steps_again": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "HarnessNudgeVariables": {
       "required": [
@@ -57347,6 +58625,9 @@
         "security": {
           "$ref": "#/definitions/HarnessSecurity"
         },
+        "browser": {
+          "$ref": "#/definitions/HarnessBrowser"
+        },
         "retry": {
           "$ref": "#/definitions/HarnessRetry"
         },
@@ -57379,6 +58660,30 @@
             "type": "string",
             "maxLength": 65536
           }
+        },
+        "required_env_names": {
+          "description": "Names the build form marked required; kept on the environment's first agent version with the ones its check finds.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "maxItems": 200
+        },
+        "required_env_choices": {
+          "description": "Groups of names the build form needs one of; kept on the environment's first agent version.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "maxItems": 8
         }
       }
     },
@@ -57409,7 +58714,10 @@
           "enum": [
             "passed",
             "failed",
-            "skipped"
+            "skipped",
+            "pass",
+            "warn",
+            "block"
           ]
         },
         "detail": {
@@ -57428,6 +58736,27 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "reason_code": {
+          "title": "Reason code",
+          "type": "string",
+          "x-nullable": true
+        },
+        "attribution": {
+          "title": "Attribution",
+          "type": "string",
+          "enum": [
+            "outside_scope",
+            "user_actionable",
+            "platform_internal"
+          ],
+          "x-nullable": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessPreflightEvidence"
+          }
         }
       }
     },
@@ -57469,6 +58798,25 @@
           "items": {
             "type": "object"
           }
+        }
+      }
+    },
+    "HarnessPreflightEvidence": {
+      "required": [
+        "path",
+        "line"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -57543,8 +58891,51 @@
           "title": "Agent definition id",
           "type": "string",
           "minLength": 1
+        },
+        "elapsed_ms": {
+          "title": "Elapsed ms",
+          "type": "integer",
+          "minimum": 0
+        },
+        "source": {
+          "$ref": "#/definitions/HarnessPreflightSource"
         }
       }
+    },
+    "HarnessPreflightSource": {
+      "type": "object",
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "entrypoint_candidates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "python_extras": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "x-nullable": true
     },
     "HarnessProofControl": {
       "required": [
@@ -57608,6 +58999,101 @@
         "excerpt": {
           "title": "Excerpt",
           "type": "string"
+        }
+      }
+    },
+    "HarnessPublicFailure": {
+      "required": [
+        "attribution",
+        "code",
+        "title",
+        "message",
+        "actions",
+        "incident_ref",
+        "charge_waived",
+        "retryable"
+      ],
+      "type": "object",
+      "properties": {
+        "attribution": {
+          "title": "Attribution",
+          "type": "string",
+          "enum": [
+            "outside_scope",
+            "user_actionable",
+            "platform_internal"
+          ]
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "title": "Title",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        },
+        "fields": {
+          "$ref": "#/definitions/HarnessPublicFailureFields"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "retry",
+              "answer",
+              "edit_source",
+              "contact_support"
+            ]
+          }
+        },
+        "incident_ref": {
+          "title": "Incident ref",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "charge_waived": {
+          "title": "Charge waived",
+          "type": "boolean"
+        },
+        "retryable": {
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "x-nullable": true
+    },
+    "HarnessPublicFailureFields": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -57766,11 +59252,13 @@
         },
         "resets": {
           "title": "Resets",
+          "description": "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
           "type": "string",
           "enum": [
             "passed",
             "failed",
-            "pending"
+            "pending",
+            "not_applicable"
           ]
         },
         "reference_passes": {
@@ -57803,7 +59291,7 @@
       }
     },
     "HarnessReleaseChecks": {
-      "description": "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+      "description": "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
       "required": [
         "status",
         "checks"
@@ -57812,7 +59300,7 @@
       "properties": {
         "status": {
           "title": "Status",
-          "description": "checks_pending until every release check has passed.",
+          "description": "checks_pending until every release check has passed (a not-applicable reset counts).",
           "type": "string",
           "enum": [
             "ready",
@@ -57857,6 +59345,15 @@
           "title": "Inspected at",
           "type": "string",
           "minLength": 1,
+          "x-nullable": true
+        },
+        "artifact_sources": {
+          "title": "Artifact sources",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
           "x-nullable": true
         }
       },
@@ -58459,6 +59956,13 @@
             "failed",
             "flaky"
           ]
+        },
+        "persona_id": {
+          "title": "Persona id",
+          "description": "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
         }
       }
     },
@@ -58704,17 +60208,20 @@
         },
         "held_back": {
           "title": "Held back",
-          "description": "Selected scenarios held back by blocked tools or readiness when the run would be refused; 0 when it runs.",
+          "description": "Selected scenarios held back by the ready release's binding proof, or by blocked tools or readiness when the run would be refused.",
           "type": "integer",
           "minimum": 0
         },
         "scenario_keys": {
-          "description": "The scenarios a run of the split would run, in suite order; absent without a split.",
+          "description": "The scenarios a split or ready-release run would run, in suite order.",
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
           }
+        },
+        "selection": {
+          "$ref": "#/definitions/HarnessRunPlanSelection"
         },
         "trials": {
           "title": "Trials",
@@ -58733,6 +60240,39 @@
         },
         "cost": {
           "$ref": "#/definitions/HarnessRunCostEstimate"
+        }
+      }
+    },
+    "HarnessRunPlanSelection": {
+      "description": "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
+      "required": [
+        "requested",
+        "running",
+        "held_back",
+        "reasons"
+      ],
+      "type": "object",
+      "properties": {
+        "requested": {
+          "title": "Requested",
+          "type": "integer",
+          "minimum": 0
+        },
+        "running": {
+          "title": "Running",
+          "type": "integer",
+          "minimum": 0
+        },
+        "held_back": {
+          "$ref": "#/definitions/HarnessRunHeldBack"
+        },
+        "reasons": {
+          "title": "Reasons",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -59095,6 +60635,15 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "details": {
+          "title": "Details",
+          "description": "Optional structured warning metadata such as documentation paths.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
         }
       }
     },
@@ -59218,6 +60767,17 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "surface_kind": {
+          "title": "Surface kind",
+          "type": "string",
+          "readOnly": true
+        },
+        "surface_task": {
+          "title": "Surface task",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
         }
       }
     },
@@ -59309,10 +60869,11 @@
         },
         "code": {
           "title": "Code",
-          "description": "applied (also when queued); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
+          "description": "applied (also when queued); unchanged: the field already had that value (outcome applied); fault_invalid: the test world cannot apply the test condition; needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
           "type": "string",
           "enum": [
             "applied",
+            "unchanged",
             "fault_invalid",
             "needs_rework",
             "not_editable",
@@ -60627,6 +62188,17 @@
           "type": "integer",
           "x-nullable": true
         },
+        "surface_kind": {
+          "title": "Surface kind",
+          "type": "string",
+          "readOnly": true
+        },
+        "surface_task": {
+          "title": "Surface task",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "status": {
           "title": "Status",
           "description": "Where it got to: `authored` before any call ran, else its call's status.",
@@ -61201,7 +62773,8 @@
             "archive",
             "bundle",
             "remote",
-            "provider"
+            "provider",
+            "website"
           ]
         },
         "repository": {
@@ -61244,6 +62817,13 @@
           "maxLength": 512,
           "x-nullable": true
         },
+        "entry": {
+          "title": "Entry",
+          "type": "string",
+          "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+          "maxLength": 512,
+          "x-nullable": true
+        },
         "archive_artifact_id": {
           "title": "Archive artifact id",
           "type": "string",
@@ -61263,6 +62843,9 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "website": {
+          "$ref": "#/definitions/WebsiteSource"
+        },
         "visibility": {
           "title": "Visibility",
           "type": "string",
@@ -61280,6 +62863,9 @@
             "maxLength": 65536,
             "minLength": 1
           }
+        },
+        "build_options": {
+          "$ref": "#/definitions/HarnessBuildOptions"
         }
       }
     },
@@ -61521,6 +63107,16 @@
       ],
       "type": "object",
       "properties": {
+        "kind": {
+          "title": "Kind",
+          "description": "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+          "type": "string",
+          "enum": [
+            "row",
+            "file"
+          ],
+          "default": "row"
+        },
         "path": {
           "description": "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
           "type": "array",
@@ -61537,19 +63133,16 @@
         },
         "table": {
           "title": "Table",
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "key_field": {
           "title": "Key field",
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "key": {
           "title": "Key",
           "description": "The fact's value, as text.",
-          "type": "string",
-          "minLength": 1
+          "type": "string"
         },
         "status": {
           "title": "Status",
@@ -61564,7 +63157,6 @@
           "title": "Summary",
           "description": "The row in one line: its key, then up to 2 of its other values; null when missing.",
           "type": "string",
-          "minLength": 1,
           "x-nullable": true
         },
         "fields": {
@@ -61572,7 +63164,8 @@
           "description": "The row as the world is seeded with it.",
           "type": "object",
           "additionalProperties": {
-            "type": "object"
+            "type": "object",
+            "x-nullable": true
           },
           "x-nullable": true
         },
@@ -61580,7 +63173,6 @@
           "title": "Note",
           "description": "Why the record is missing, in words to show.",
           "type": "string",
-          "minLength": 1,
           "x-nullable": true
         },
         "choices": {
@@ -62424,6 +64016,28 @@
         }
       }
     },
+    "HostedRunnerBlocker": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "docs_path": {
+          "title": "Docs path",
+          "type": "string",
+          "readOnly": true
+        }
+      }
+    },
     "HuggingFaceDatasetCreateRequest": {
       "required": [
         "huggingface_dataset_name",
@@ -62566,6 +64180,11 @@
           "title": "Status message",
           "type": "string",
           "x-nullable": true
+        },
+        "credentials_unreadable": {
+          "title": "Credentials unreadable",
+          "type": "boolean",
+          "readOnly": true
         },
         "external_project_name": {
           "title": "External project name",
@@ -66703,6 +68322,34 @@
         }
       }
     },
+    "QueueAddItemsError": {
+      "required": [
+        "error"
+      ],
+      "type": "object",
+      "properties": {
+        "error": {
+          "title": "Error",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_type": {
+          "title": "Source type",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "title": "Code",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "QueueAddItemsResponse": {
       "required": [
         "result"
@@ -66739,8 +68386,7 @@
         "errors": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/definitions/QueueAddItemsError"
           }
         },
         "queue_status": {
@@ -67200,6 +68846,45 @@
             "minLength": 1
           },
           "readOnly": true
+        }
+      }
+    },
+    "QueueArchiveResponse": {
+      "required": [
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean",
+          "default": true
+        },
+        "result": {
+          "$ref": "#/definitions/QueueArchiveResult"
+        }
+      }
+    },
+    "QueueArchiveResult": {
+      "required": [
+        "deleted",
+        "archived",
+        "queue_id"
+      ],
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "title": "Deleted",
+          "type": "boolean"
+        },
+        "archived": {
+          "title": "Archived",
+          "type": "boolean"
+        },
+        "queue_id": {
+          "title": "Queue id",
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -68497,6 +70182,64 @@
           "type": "boolean"
         }
       }
+    },
+    "RemoteBrowserSummary": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "title": "Provider",
+          "type": "string",
+          "enum": [
+            "browserbase",
+            "steel",
+            "anchor",
+            "remote_cdp"
+          ],
+          "x-nullable": true
+        },
+        "egress_policy": {
+          "title": "Egress policy",
+          "type": "string",
+          "enum": [
+            "strict",
+            "top_level_and_subresources",
+            "open_read_only"
+          ],
+          "x-nullable": true
+        },
+        "solve_captcha": {
+          "title": "Solve captcha",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "record_session": {
+          "title": "Record session",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "block_heavy_media": {
+          "title": "Block heavy media",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "stealth": {
+          "title": "Stealth",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "session_timeout_s": {
+          "title": "Session timeout s",
+          "type": "integer",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "RepresentativeTrace": {
       "required": [
@@ -69994,6 +71737,12 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "persona_attribution": {
+          "title": "Persona attribution",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "persona_details": {
           "$ref": "#/definitions/PersonaDetails"
         },
@@ -70183,7 +71932,9 @@
             "infrastructure",
             "grading",
             "platform_sync",
-            "artifact"
+            "artifact",
+            "policy",
+            "trainer"
           ],
           "x-nullable": true
         },
@@ -71657,6 +73408,19 @@
         "stop": {
           "$ref": "#/definitions/RunStop"
         },
+        "status_reason": {
+          "title": "Status reason",
+          "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          "type": "string",
+          "enum": [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start"
+          ],
+          "x-nullable": true
+        },
         "selected_scenario_keys": {
           "type": "array",
           "items": {
@@ -71706,6 +73470,9 @@
         },
         "regrade_available": {
           "$ref": "#/definitions/RunRegradeAvailable"
+        },
+        "capacity_queue": {
+          "$ref": "#/definitions/CapacityQueue"
         },
         "scenarios_total": {
           "title": "Scenarios total",
@@ -74254,6 +76021,30 @@
           "minLength": 1,
           "x-nullable": true
         },
+        "reason": {
+          "title": "Reason",
+          "description": "Grader reason from the first failing trial, else the first trial with a reason.",
+          "type": "string"
+        },
+        "subject": {
+          "title": "Subject",
+          "type": "string",
+          "minLength": 1
+        },
+        "subject_kind": {
+          "title": "Subject kind",
+          "type": "string",
+          "enum": [
+            "task",
+            "worker"
+          ]
+        },
+        "worker_id": {
+          "title": "Worker id",
+          "description": "The worker whose own check this is.",
+          "type": "string",
+          "minLength": 1
+        },
         "values": {
           "title": "Values",
           "description": "Trials by choice picked, for an eval with no pass or fail.",
@@ -75018,7 +76809,9 @@
           "enum": [
             "target_provider",
             "simulator_provider",
-            "source_checkout"
+            "source_checkout",
+            "browser_provider",
+            "target_site_login"
           ]
         }
       }
@@ -75483,6 +77276,13 @@
         },
         "scoring": {
           "$ref": "#/definitions/SimulateRunV3ScoringCounts"
+        },
+        "live_web_metrics": {
+          "$ref": "#/definitions/SimulateRunV3LiveWebMetrics"
+        },
+        "has_step_trajectories": {
+          "title": "Has step trajectories",
+          "type": "boolean"
         }
       }
     },
@@ -75550,6 +77350,25 @@
           "title": "Required",
           "description": "Marked required on the environment: a failing score fails the call.",
           "type": "boolean"
+        },
+        "subject": {
+          "title": "Subject",
+          "type": "string",
+          "minLength": 1
+        },
+        "subject_kind": {
+          "title": "Subject kind",
+          "type": "string",
+          "enum": [
+            "task",
+            "worker"
+          ]
+        },
+        "worker_id": {
+          "title": "Worker id",
+          "description": "The worker whose own check this is.",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -75662,6 +77481,60 @@
           "minLength": 1
         }
       }
+    },
+    "SimulateRunV3LiveWebMetrics": {
+      "required": [
+        "total_calls",
+        "measured_calls",
+        "bot_challenge_count",
+        "provider_error_count",
+        "agent_induced_block_count",
+        "bot_challenge_rate",
+        "provider_error_rate",
+        "measured_pass_rate"
+      ],
+      "type": "object",
+      "properties": {
+        "total_calls": {
+          "title": "Total calls",
+          "type": "integer",
+          "minimum": 0
+        },
+        "measured_calls": {
+          "title": "Measured calls",
+          "type": "integer",
+          "minimum": 0
+        },
+        "bot_challenge_count": {
+          "title": "Bot challenge count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "provider_error_count": {
+          "title": "Provider error count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "agent_induced_block_count": {
+          "title": "Agent induced block count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "bot_challenge_rate": {
+          "title": "Bot challenge rate",
+          "type": "number"
+        },
+        "provider_error_rate": {
+          "title": "Provider error rate",
+          "type": "number"
+        },
+        "measured_pass_rate": {
+          "title": "Measured pass rate",
+          "type": "number",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "SimulateRunV3ScoringCounts": {
       "required": [
@@ -79754,6 +81627,7 @@
         },
         "failed_only": {
           "title": "Failed only",
+          "description": "Retry only failed cells. Requires experiment_id when true.",
           "type": "boolean",
           "default": false
         }
@@ -79977,7 +81851,8 @@
       "required": [
         "framework",
         "source",
-        "model_source"
+        "model_source",
+        "tool_binding"
       ],
       "type": "object",
       "properties": {
@@ -79989,6 +81864,9 @@
         },
         "model_source": {
           "$ref": "#/definitions/StoredModelSource"
+        },
+        "tool_binding": {
+          "$ref": "#/definitions/StoredToolBinding"
         }
       }
     },
@@ -80180,6 +82058,53 @@
         }
       }
     },
+    "StoredToolBinding": {
+      "required": [
+        "tools"
+      ],
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/StoredToolBindingEntry"
+          }
+        }
+      },
+      "x-nullable": true
+    },
+    "StoredToolBindingEntry": {
+      "required": [
+        "name",
+        "binding",
+        "path",
+        "line"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "binding": {
+          "title": "Binding",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "title": "Path",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer",
+          "x-nullable": true
+        }
+      }
+    },
     "StoredToolEndpoint": {
       "required": [
         "url"
@@ -80246,6 +82171,17 @@
           "type": "boolean",
           "x-nullable": true
         },
+        "verdict": {
+          "title": "Verdict",
+          "description": "Sub-goal grading verdict: passed, failed, skipped, or pending.",
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed",
+            "skipped",
+            "pending"
+          ]
+        },
         "result": {
           "title": "Result",
           "type": "string",
@@ -80266,6 +82202,12 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "cited_turn": {
+          "title": "Cited turn",
+          "description": "1-based transcript turn cited by the grader, when given.",
+          "type": "integer",
+          "minimum": 1
         },
         "subject": {
           "title": "Subject",
@@ -81264,6 +83206,33 @@
         },
         "unfinished": {
           "$ref": "#/definitions/RunUnfinished"
+        },
+        "status_reason": {
+          "title": "Status reason",
+          "description": "Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.",
+          "type": "string",
+          "enum": [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start"
+          ],
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "capacity_queue": {
+          "$ref": "#/definitions/CapacityQueue"
+        },
+        "run_number": {
+          "title": "Run number",
+          "description": "1-based chronological ordinal of the run within its run test.",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "default_baseline": {
+          "$ref": "#/definitions/DefaultBaselineResponse"
         }
       }
     },
@@ -81374,6 +83343,17 @@
         "graph": {
           "title": "Graph",
           "type": "object"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TraceErrorFeedIssue"
+          }
+        },
+        "active_cluster_id": {
+          "title": "Active cluster id",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -81490,6 +83470,49 @@
         "memory_context": {
           "title": "Memory context",
           "type": "object"
+        }
+      }
+    },
+    "TraceErrorFeedIssue": {
+      "required": [
+        "cluster_id",
+        "title",
+        "severity",
+        "status"
+      ],
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "title": "Title",
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "title": "Severity",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "origin_span_id": {
+          "title": "Origin span id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "symptom_span_id": {
+          "title": "Symptom span id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -81813,7 +83836,7 @@
           "$ref": "#/definitions/TraceObserveListMetadata"
         },
         "table": {
-          "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+          "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
           "type": "array",
           "items": {
             "type": "object",
@@ -82952,6 +84975,46 @@
         }
       }
     },
+    "UrlGymSummary": {
+      "type": "object",
+      "properties": {
+        "track": {
+          "title": "Track",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "target_url": {
+          "title": "Target url",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "capture_epoch_ms": {
+          "title": "Capture epoch ms",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "archive_digest": {
+          "title": "Archive digest",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "origins_count": {
+          "title": "Origins count",
+          "type": "integer",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
+    },
     "UsageErrorResponse": {
       "required": [
         "status"
@@ -83599,7 +85662,10 @@
         "org_level",
         "ws_level",
         "effective_level",
-        "restrict_simulate_to_environments"
+        "restrict_simulate_to_environments",
+        "waitlist_status",
+        "profiling_step",
+        "org_setup_pending"
       ],
       "type": "object",
       "properties": {
@@ -83724,6 +85790,31 @@
         "restrict_simulate_to_environments": {
           "title": "Restrict simulate to environments",
           "type": "boolean"
+        },
+        "waitlist_status": {
+          "title": "Waitlist status",
+          "type": "string",
+          "enum": [
+            "waitlisted",
+            "priority_review",
+            "granted"
+          ],
+          "x-nullable": true
+        },
+        "profiling_step": {
+          "title": "Profiling step",
+          "type": "string",
+          "enum": [
+            "role",
+            "goals",
+            "building",
+            "done"
+          ]
+        },
+        "org_setup_pending": {
+          "title": "Org setup pending",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -83824,6 +85915,83 @@
           "type": "string"
         }
       }
+    },
+    "WebsiteSource": {
+      "required": [
+        "url",
+        "authorization_attested"
+      ],
+      "type": "object",
+      "properties": {
+        "url": {
+          "title": "Url",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048,
+          "minLength": 1
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "auto",
+            "replay",
+            "hybrid",
+            "clone"
+          ],
+          "default": "auto"
+        },
+        "auth_secret_alias": {
+          "title": "Auth secret alias",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "openapi_spec": {
+          "title": "Openapi spec",
+          "type": "string",
+          "maxLength": 1048576,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "extra_origins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "default": [],
+          "maxItems": 10
+        },
+        "max_states": {
+          "title": "Max states",
+          "type": "integer",
+          "default": 50,
+          "maximum": 50,
+          "minimum": 5
+        },
+        "capture_write_policy": {
+          "title": "Capture write policy",
+          "type": "string",
+          "enum": [
+            "block",
+            "sandbox_tenant"
+          ],
+          "default": "block"
+        },
+        "authorization_attested": {
+          "title": "Authorization attested",
+          "type": "boolean"
+        },
+        "target_is_test_tenant": {
+          "title": "Target is test tenant",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "x-nullable": true
     },
     "WorkerBoundary": {
       "description": "One row per declared worker; empty when the contract declares none.",

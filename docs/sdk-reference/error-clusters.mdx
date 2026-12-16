@@ -119,6 +119,7 @@ client.error_clusters.list(
 client.errorClusters.list(params: ErrorClustersListParams = {}, options?: RequestOptions): Promise<models.FeedListResponse>
 
 export interface ErrorClustersListParams {
+  /** Optional project UUID or comma-separated list of project UUIDs. */
   project_id?: string | null;
   search?: string | null;
   status?: "escalating" | "for_review" | "reopened" | "acknowledged" | "resolved" | null;
@@ -138,7 +139,9 @@ export interface ErrorClustersListParams {
 
 #### Parameters
 
-<ParamField query="project_id" type="string" optional />
+<ParamField query="project_id" type="string" optional>
+  Optional project UUID or comma-separated list of project UUIDs.
+</ParamField>
 <ParamField query="search" type="string" optional />
 <ParamField query="status" type="string" optional enum={["escalating", "for_review", "reopened", "acknowledged", "resolved"]} />
 <ParamField query="severity" type="string" optional enum={["critical", "high", "medium", "low"]} />
