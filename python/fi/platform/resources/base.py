@@ -1285,13 +1285,13 @@ class AnnotationQueuesItemsResource(Resource):
         body = {'annotations': annotations, 'annotator_id': annotator_id, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_ITEMS_IMPORT_ANNOTATIONS, path=path, query=query, body=body, model=models.QueueImportAnnotationsResult, options=options)
 
-    def list(self, queue_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, source_type: List[str] | None | NotGiven = NOT_GIVEN, assigned_to: str | None | NotGiven = NOT_GIVEN, review_status: str | None | NotGiven = NOT_GIVEN, ordering: Literal['created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.QueueItem]:
+    def list(self, queue_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, source_type: List[str] | None | NotGiven = NOT_GIVEN, assigned_to: str | None | NotGiven = NOT_GIVEN, review_status: str | None | NotGiven = NOT_GIVEN, ordering: Literal['created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.QueueItem]:
         """List items belonging to an annotation queue.
 
         GET /model-hub/annotation-queues/{queue_id}/items/
         """
         path = {'queue_id': queue_id}
-        query = {'limit': limit, 'status': status, 'source_type': source_type, 'assigned_to': assigned_to, 'review_status': review_status, 'ordering': ordering, **(extra_query or {})}
+        query = {'limit': limit, 'status': status, 'source_type': source_type, 'assigned_to': assigned_to, 'review_status': review_status, 'ordering': ordering, 'page_size': page_size, **(extra_query or {})}
         return self._t.paginate(_ops.OP_ANNOTATION_QUEUES_ITEMS_LIST, path=path, query=query, model=models.QueueItem, options=options)
 
     def list_annotations(self, queue_id: str, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.Score]:
@@ -1824,13 +1824,13 @@ class GatewayRequestLogsResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentccRequestLog]:
+    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentccRequestLog]:
         """List request logs recorded by the AI gateway.
 
         GET /agentcc/request-logs/
         """
         path = None
-        query = {'status_code': status_code, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
+        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
         return self._t.paginate(_ops.OP_GATEWAY_REQUEST_LOGS_LIST, path=path, query=query, model=models.AgentccRequestLog, options=options)
 
 
@@ -2032,7 +2032,7 @@ class SimulationEnvironmentsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_GET, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.HarnessEnvironment]:
+    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'reading_sources', 'applying_sources', 'source_failed', 'needs_review', 'awaiting_approval', 'needs_input', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat', 'browser', 'computer'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.HarnessEnvironment]:
         """List simulation environments in the current workspace, optionally for one agent definition.
 
         GET /simulate/api/harness-environments/
@@ -2051,24 +2051,24 @@ class SimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def retry_build(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
+    def retry_build(self, id: str, *, start_over: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
         """Start a failed environment build again, or one stopped after its design was approved, from the approved design. A build that already froze its world and scenarios resumes at the release checks (resume_from checks); any other starts over (start). It runs in a build sandbox and makes model calls, so it may incur usage charges; poll simulation.jobs.get.
 
         POST /simulate/api/harness-environments/{id}/build/retry/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {**(extra_body or {})}
+        body = {'start_over': start_over, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, 'persona_id': persona_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
@@ -2378,14 +2378,14 @@ class SimulationJobsResource(Resource):
         body = {'reason': reason, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_JOBS_CANCEL, path=path, query=query, body=body, model=None, options=options)
 
-    def create(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def create(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, hold_until_checked: bool | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, browser: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. idempotency_key is sent as the Idempotency-Key header the job needs (a new one when left out); the same key with the same body gets the same job back.
 
         POST /simulate/api/harness-jobs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, **(extra_body or {})}
+        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'hold_until_checked': hold_until_checked, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'browser': browser, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_JOBS_CREATE, path=path, query=query, body=body, model=None, options=options)
 
@@ -2409,14 +2409,14 @@ class SimulationJobsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_JOBS_GET, path=path, query=query, body=body, model=None, options=options)
 
-    def preflight(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessPreflightResponse:
+    def preflight(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, browser: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessPreflightResponse:
         """Check a builder job body without creating a job; missing credentials show as failed checks.
 
         POST /simulate/api/harness-jobs/preflight/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, **(extra_body or {})}
+        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'browser': browser, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_JOBS_PREFLIGHT, path=path, query=query, body=body, model=models.HarnessPreflightResponse, options=options)
 
     def send_message(self, id: str, *, content: str, client_request_id: str, source_review_id: str | None | NotGiven = NOT_GIVEN, kind: Literal['user_message', 'user_response', 'approval', 'interrupt', 'cancel_operation'] | None | NotGiven = NOT_GIVEN, reply_to: str | None | NotGiven = NOT_GIVEN, payload: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessConversationRead:
@@ -2617,13 +2617,13 @@ class SimulationTestsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_TESTS_GET, path=path, query=query, body=body, model=models.RunTestResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.RunTestResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.RunTestResponse]:
         """List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.
 
         GET /simulate/run-tests/
         """
         path = None
-        query = {'search': search, 'simulation_type': simulation_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
+        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SIMULATION_TESTS_LIST, path=path, query=query, model=models.RunTestResponse, options=options)
 
     def list_executions(self, run_test_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.TestExecutionItemResponse]:
@@ -2717,14 +2717,14 @@ class AgentsResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_CONFIRM_FOUND_CHECK, path=path, query=query, body=body, model=models.AgentFoundCheckResponse, options=options)
 
-    def connect(self, *, kind: Literal['github', 'archive'], name: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, repository: str | None | NotGiven = NOT_GIVEN, ref: str | None | NotGiven = NOT_GIVEN, visibility: Literal['public', 'private'] | None | NotGiven = NOT_GIVEN, installation_id: str | None | NotGiven = NOT_GIVEN, repository_id: int | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, commit_sha: str | None | NotGiven = NOT_GIVEN, subfolder: str | None | NotGiven = NOT_GIVEN, entry: str | None | NotGiven = NOT_GIVEN, env_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectResponse:
+    def connect(self, *, kind: Literal['github', 'archive'], name: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, repository: str | None | NotGiven = NOT_GIVEN, ref: str | None | NotGiven = NOT_GIVEN, visibility: Literal['public', 'private'] | None | NotGiven = NOT_GIVEN, installation_id: str | None | NotGiven = NOT_GIVEN, repository_id: int | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, commit_sha: str | None | NotGiven = NOT_GIVEN, subfolder: str | None | NotGiven = NOT_GIVEN, entry: str | None | NotGiven = NOT_GIVEN, env_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectResponse:
         """Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values; agents.scans.get gives subfolder and entry. The code is read in a sandbox, which may incur usage charges. Connecting the same repository and folder again returns the agent already there.
 
         POST /simulate/agents/connect/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, **(extra_body or {})}
+        body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, 'files': files, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_CONNECT, path=path, query=query, body=body, model=models.AgentConnectResponse, options=options)
 
     def connect_availability(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectAvailabilityResponse:
@@ -2843,7 +2843,7 @@ class AnnotationQueuesResource(Resource):
         body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_CREATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
-    def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueArchiveResult:
         """Delete an annotation queue.
 
         DELETE /model-hub/annotation-queues/{id}/
@@ -2851,7 +2851,7 @@ class AnnotationQueuesResource(Resource):
         path = {'id': id}
         query = {**(extra_query or {})}
         body = {**(extra_body or {})}
-        return self._t.call(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=None, options=options)
+        return self._t.call(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=models.QueueArchiveResult, options=options)
 
     def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Export a queue's annotations, as JSON or, with `export_format=csv`, as CSV text.
@@ -3153,14 +3153,14 @@ class DashboardsResource(Resource):
         body = None
         return self._t.call(_ops.OP_DASHBOARDS_LIST, path=path, query=query, body=body, model=List[models.Dashboard], options=options)
 
-    def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
+    def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
         """Run an ad-hoc dashboard query (time_range and metrics, with optional filters and breakdowns) and return chart data without saving a widget.
 
         POST /tracer/dashboard/query/
         """
         path = None
         query = {'refresh': refresh, **(extra_query or {})}
-        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
+        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
         return self._t.call(_ops.OP_DASHBOARDS_QUERY, path=path, query=query, body=body, model=models.DashboardQueryResult, options=options)
 
     def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardDetail:
@@ -3328,7 +3328,7 @@ class ExperimentsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
         """Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
@@ -3336,7 +3336,7 @@ class ExperimentsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'column_id': column_id, 'experiment_type': experiment_type, **(extra_body or {})}
-        return self._t.call(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=None, options=options)
+        return self._t.call(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=models.ExperimentCreateV2Result, options=options)
 
     def get(self, experiment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
         """Return an experiment by its identifier.
@@ -4090,13 +4090,13 @@ class TracesResource(Resource):
         body = None
         return self._t.call(_ops.OP_TRACES_ERROR_ANALYSIS, path=path, query=query, body=body, model=models.TraceErrorAnalysisResult, options=options)
 
-    def get(self, id: str, *, test_execution_id: str | None | NotGiven = NOT_GIVEN, call_execution_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceDetailResult:
+    def get(self, id: str, *, test_execution_id: str | None | NotGiven = NOT_GIVEN, call_execution_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, cluster_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceDetailResult:
         """Return a trace by its identifier.
 
         GET /tracer/trace/{id}/
         """
         path = {'id': id}
-        query = {'test_execution_id': test_execution_id, 'call_execution_id': call_execution_id, 'project_id': project_id, **(extra_query or {})}
+        query = {'test_execution_id': test_execution_id, 'call_execution_id': call_execution_id, 'project_id': project_id, 'cluster_id': cluster_id, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_TRACES_GET, path=path, query=query, body=body, model=models.TraceDetailResult, options=options)
 
@@ -4116,13 +4116,13 @@ class UsageResource(Resource):
 
     _t: SyncTransport
 
-    def overview(self, *, period: str | None | NotGiven = NOT_GIVEN, period_end: str | None | NotGiven = NOT_GIVEN, workspace_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UsageOverviewResult:
+    def overview(self, *, period: str | None | NotGiven = NOT_GIVEN, period_end: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UsageOverviewResult:
         """Return the current organization's usage and cost overview.
 
         GET /usage/v2/usage-overview/
         """
         path = None
-        query = {'period': period, 'period_end': period_end, 'workspace_id': workspace_id, **(extra_query or {})}
+        query = {'period': period, 'period_end': period_end, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_USAGE_OVERVIEW, path=path, query=query, body=body, model=models.UsageOverviewResult, options=options)
 
@@ -5410,13 +5410,13 @@ class AsyncAnnotationQueuesItemsResource(Resource):
         body = {'annotations': annotations, 'annotator_id': annotator_id, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_ITEMS_IMPORT_ANNOTATIONS, path=path, query=query, body=body, model=models.QueueImportAnnotationsResult, options=options)
 
-    def list(self, queue_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, source_type: List[str] | None | NotGiven = NOT_GIVEN, assigned_to: str | None | NotGiven = NOT_GIVEN, review_status: str | None | NotGiven = NOT_GIVEN, ordering: Literal['created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.QueueItem]:
+    def list(self, queue_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, source_type: List[str] | None | NotGiven = NOT_GIVEN, assigned_to: str | None | NotGiven = NOT_GIVEN, review_status: str | None | NotGiven = NOT_GIVEN, ordering: Literal['created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.QueueItem]:
         """List items belonging to an annotation queue.
 
         GET /model-hub/annotation-queues/{queue_id}/items/
         """
         path = {'queue_id': queue_id}
-        query = {'limit': limit, 'status': status, 'source_type': source_type, 'assigned_to': assigned_to, 'review_status': review_status, 'ordering': ordering, **(extra_query or {})}
+        query = {'limit': limit, 'status': status, 'source_type': source_type, 'assigned_to': assigned_to, 'review_status': review_status, 'ordering': ordering, 'page_size': page_size, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_ANNOTATION_QUEUES_ITEMS_LIST, path=path, query=query, model=models.QueueItem, options=options)
 
     async def list_annotations(self, queue_id: str, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.Score]:
@@ -5949,13 +5949,13 @@ class AsyncGatewayRequestLogsResource(Resource):
 
     _t: AsyncTransport
 
-    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentccRequestLog]:
+    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentccRequestLog]:
         """List request logs recorded by the AI gateway.
 
         GET /agentcc/request-logs/
         """
         path = None
-        query = {'status_code': status_code, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
+        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_GATEWAY_REQUEST_LOGS_LIST, path=path, query=query, model=models.AgentccRequestLog, options=options)
 
 
@@ -6157,7 +6157,7 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_GET, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.HarnessEnvironment]:
+    def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, status: Literal['reading', 'reading_sources', 'applying_sources', 'source_failed', 'needs_review', 'awaiting_approval', 'needs_input', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'chat', 'browser', 'computer'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.HarnessEnvironment]:
         """List simulation environments in the current workspace, optionally for one agent definition.
 
         GET /simulate/api/harness-environments/
@@ -6176,24 +6176,24 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = {'name': name, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
-    async def retry_build(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
+    async def retry_build(self, id: str, *, start_over: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
         """Start a failed environment build again, or one stopped after its design was approved, from the approved design. A build that already froze its world and scenarios resumes at the release checks (resume_from checks); any other starts over (start). It runs in a build sandbox and makes model calls, so it may incur usage charges; poll simulation.jobs.get.
 
         POST /simulate/api/harness-environments/{id}/build/retry/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {**(extra_body or {})}
+        body = {'start_over': start_over, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: int | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, **(extra_body or {})}
+        body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, 'persona_id': persona_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
 
@@ -6503,14 +6503,14 @@ class AsyncSimulationJobsResource(Resource):
         body = {'reason': reason, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_CANCEL, path=path, query=query, body=body, model=None, options=options)
 
-    async def create(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def create(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, hold_until_checked: bool | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, browser: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Start a builder job (a new environment) from an uploaded source and an agent; artifacts.level is required. idempotency_key is sent as the Idempotency-Key header the job needs (a new one when left out); the same key with the same body gets the same job back.
 
         POST /simulate/api/harness-jobs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, **(extra_body or {})}
+        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'hold_until_checked': hold_until_checked, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'browser': browser, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_CREATE, path=path, query=query, body=body, model=None, options=options)
 
@@ -6534,14 +6534,14 @@ class AsyncSimulationJobsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_GET, path=path, query=query, body=body, model=None, options=options)
 
-    async def preflight(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessPreflightResponse:
+    async def preflight(self, *, agent: Dict[str, Any], artifacts: Dict[str, Any], test_focus: str | None | NotGiven = NOT_GIVEN, source_selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, source: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scenario_count: int | None | NotGiven = NOT_GIVEN, seed: int | None | NotGiven = NOT_GIVEN, runtime: Dict[str, Any] | None | NotGiven = NOT_GIVEN, security: Dict[str, Any] | None | NotGiven = NOT_GIVEN, browser: Dict[str, Any] | None | NotGiven = NOT_GIVEN, retry: Dict[str, Any] | None | NotGiven = NOT_GIVEN, platform_run_id: str | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, credential_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessPreflightResponse:
         """Check a builder job body without creating a job; missing credentials show as failed checks.
 
         POST /simulate/api/harness-jobs/preflight/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, **(extra_body or {})}
+        body = {'agent': agent, 'artifacts': artifacts, 'test_focus': test_focus, 'source_selection': source_selection, 'schema_version': schema_version, 'run_id': run_id, 'source': source, 'scenario_count': scenario_count, 'seed': seed, 'runtime': runtime, 'security': security, 'browser': browser, 'retry': retry, 'platform_run_id': platform_run_id, 'metadata': metadata, 'credential_values': credential_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_PREFLIGHT, path=path, query=query, body=body, model=models.HarnessPreflightResponse, options=options)
 
     async def send_message(self, id: str, *, content: str, client_request_id: str, source_review_id: str | None | NotGiven = NOT_GIVEN, kind: Literal['user_message', 'user_response', 'approval', 'interrupt', 'cancel_operation'] | None | NotGiven = NOT_GIVEN, reply_to: str | None | NotGiven = NOT_GIVEN, payload: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessConversationRead:
@@ -6742,13 +6742,13 @@ class AsyncSimulationTestsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_TESTS_GET, path=path, query=query, body=body, model=models.RunTestResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.RunTestResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.RunTestResponse]:
         """List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.
 
         GET /simulate/run-tests/
         """
         path = None
-        query = {'search': search, 'simulation_type': simulation_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
+        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SIMULATION_TESTS_LIST, path=path, query=query, model=models.RunTestResponse, options=options)
 
     def list_executions(self, run_test_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.TestExecutionItemResponse]:
@@ -6842,14 +6842,14 @@ class AsyncAgentsResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_CONFIRM_FOUND_CHECK, path=path, query=query, body=body, model=models.AgentFoundCheckResponse, options=options)
 
-    async def connect(self, *, kind: Literal['github', 'archive'], name: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, repository: str | None | NotGiven = NOT_GIVEN, ref: str | None | NotGiven = NOT_GIVEN, visibility: Literal['public', 'private'] | None | NotGiven = NOT_GIVEN, installation_id: str | None | NotGiven = NOT_GIVEN, repository_id: int | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, commit_sha: str | None | NotGiven = NOT_GIVEN, subfolder: str | None | NotGiven = NOT_GIVEN, entry: str | None | NotGiven = NOT_GIVEN, env_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectResponse:
+    async def connect(self, *, kind: Literal['github', 'archive'], name: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, repository: str | None | NotGiven = NOT_GIVEN, ref: str | None | NotGiven = NOT_GIVEN, visibility: Literal['public', 'private'] | None | NotGiven = NOT_GIVEN, installation_id: str | None | NotGiven = NOT_GIVEN, repository_id: int | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, commit_sha: str | None | NotGiven = NOT_GIVEN, subfolder: str | None | NotGiven = NOT_GIVEN, entry: str | None | NotGiven = NOT_GIVEN, env_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, required_env_names: List[str] | None | NotGiven = NOT_GIVEN, required_env_choices: List[List[str]] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectResponse:
         """Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values; agents.scans.get gives subfolder and entry. The code is read in a sandbox, which may incur usage charges. Connecting the same repository and folder again returns the agent already there.
 
         POST /simulate/agents/connect/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, **(extra_body or {})}
+        body = {'kind': kind, 'name': name, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'repository': repository, 'ref': ref, 'visibility': visibility, 'installation_id': installation_id, 'repository_id': repository_id, 'archive_artifact_id': archive_artifact_id, 'commit_sha': commit_sha, 'subfolder': subfolder, 'entry': entry, 'env_values': env_values, 'required_env_names': required_env_names, 'required_env_choices': required_env_choices, 'files': files, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_CONNECT, path=path, query=query, body=body, model=models.AgentConnectResponse, options=options)
 
     async def connect_availability(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentConnectAvailabilityResponse:
@@ -6968,7 +6968,7 @@ class AsyncAnnotationQueuesResource(Resource):
         body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_CREATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
-    async def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueArchiveResult:
         """Delete an annotation queue.
 
         DELETE /model-hub/annotation-queues/{id}/
@@ -6976,7 +6976,7 @@ class AsyncAnnotationQueuesResource(Resource):
         path = {'id': id}
         query = {**(extra_query or {})}
         body = {**(extra_body or {})}
-        return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=None, options=options)
+        return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=models.QueueArchiveResult, options=options)
 
     async def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Export a queue's annotations, as JSON or, with `export_format=csv`, as CSV text.
@@ -7278,14 +7278,14 @@ class AsyncDashboardsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_DASHBOARDS_LIST, path=path, query=query, body=body, model=List[models.Dashboard], options=options)
 
-    async def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
+    async def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
         """Run an ad-hoc dashboard query (time_range and metrics, with optional filters and breakdowns) and return chart data without saving a widget.
 
         POST /tracer/dashboard/query/
         """
         path = None
         query = {'refresh': refresh, **(extra_query or {})}
-        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
+        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DASHBOARDS_QUERY, path=path, query=query, body=body, model=models.DashboardQueryResult, options=options)
 
     async def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardDetail:
@@ -7453,7 +7453,7 @@ class AsyncExperimentsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    async def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
         """Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
@@ -7461,7 +7461,7 @@ class AsyncExperimentsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'column_id': column_id, 'experiment_type': experiment_type, **(extra_body or {})}
-        return await self._t.acall(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=None, options=options)
+        return await self._t.acall(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=models.ExperimentCreateV2Result, options=options)
 
     async def get(self, experiment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
         """Return an experiment by its identifier.
@@ -8215,13 +8215,13 @@ class AsyncTracesResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_TRACES_ERROR_ANALYSIS, path=path, query=query, body=body, model=models.TraceErrorAnalysisResult, options=options)
 
-    async def get(self, id: str, *, test_execution_id: str | None | NotGiven = NOT_GIVEN, call_execution_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceDetailResult:
+    async def get(self, id: str, *, test_execution_id: str | None | NotGiven = NOT_GIVEN, call_execution_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, cluster_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceDetailResult:
         """Return a trace by its identifier.
 
         GET /tracer/trace/{id}/
         """
         path = {'id': id}
-        query = {'test_execution_id': test_execution_id, 'call_execution_id': call_execution_id, 'project_id': project_id, **(extra_query or {})}
+        query = {'test_execution_id': test_execution_id, 'call_execution_id': call_execution_id, 'project_id': project_id, 'cluster_id': cluster_id, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_TRACES_GET, path=path, query=query, body=body, model=models.TraceDetailResult, options=options)
 
@@ -8241,13 +8241,13 @@ class AsyncUsageResource(Resource):
 
     _t: AsyncTransport
 
-    async def overview(self, *, period: str | None | NotGiven = NOT_GIVEN, period_end: str | None | NotGiven = NOT_GIVEN, workspace_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UsageOverviewResult:
+    async def overview(self, *, period: str | None | NotGiven = NOT_GIVEN, period_end: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UsageOverviewResult:
         """Return the current organization's usage and cost overview.
 
         GET /usage/v2/usage-overview/
         """
         path = None
-        query = {'period': period, 'period_end': period_end, 'workspace_id': workspace_id, **(extra_query or {})}
+        query = {'period': period, 'period_end': period_end, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_USAGE_OVERVIEW, path=path, query=query, body=body, model=models.UsageOverviewResult, options=options)
 

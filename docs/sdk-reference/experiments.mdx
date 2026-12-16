@@ -95,11 +95,11 @@ client.experiments.create(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> str
+) -> models.ExperimentCreateV2Result
 ```
 
 ```typescript TypeScript
-client.experiments.create(params: ExperimentsCreateParams, options?: RequestOptions): Promise<string>
+client.experiments.create(params: ExperimentsCreateParams, options?: RequestOptions): Promise<models.ExperimentCreateV2Result>
 
 export interface ExperimentsCreateParams {
   name: string;
@@ -124,7 +124,7 @@ export interface ExperimentsCreateParams {
 
 #### Returns
 
-`string`.
+[`ExperimentCreateV2Result`](/docs/sdk/reference/datasets-evals-models#experimentcreatev2result).
 
 ### experiments.get
 

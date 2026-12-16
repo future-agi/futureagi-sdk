@@ -1,6 +1,6 @@
 ---
 title: "Annotation response models"
-description: "The 30 response models returned by the annotation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
+description: "The 32 response models returned by the annotation resources of the Future AGI Python and TypeScript SDKs, with every field and its type."
 ---
 
 The models returned by `client.annotation_queues`, `client.annotations`, `client.scores`, importable from `fi.platform.models` (Python) and `@future-agi/sdk/platform/models` (TypeScript). Types are language-neutral: `string[]` is a Python `list[str]` and a TypeScript `string[]`, and a type named after another model links to that model. Parsing is tolerant by default: a response that leaves a field out or adds one never breaks a call. In Python, `Client(strict_responses=True)` rejects a response that misses a field the contract requires; in TypeScript, `Client({ strictResponses: true })` validates strict-wire operations. For typed TypeScript results from `contexts.get` and `skills.latest_load`, pass `{ strictResponse: true }` in the per-call options; without it those methods return `unknown`. See the [overview](/docs/sdk/reference#strict-mode).
@@ -15,7 +15,8 @@ The models returned by `client.annotation_queues`, `client.annotations`, `client
 | <span id="annotationslabels">`AnnotationsLabels`</span> | `id: string`, `name: string`, `type: string`, `organization: string`, `settings: any`, `project: string`, `description: string`, `allow_notes: boolean`, `created_at: string`, `trace_annotations_count: integer`, `annotation_count: integer`, `archived: boolean` |
 | <span id="bulkannotationresponseresult">`BulkAnnotationResponseResult`</span> | `message: string`, `annotations_created: integer`, `annotations_updated: integer`, `notes_created: integer`, `succeeded_count: integer`, `errors_count: integer`, `warnings_count: integer`, `warnings: any[]`, `errors: any[]` |
 | <span id="bulkcreatescoresresult">`BulkCreateScoresResult`</span> | `scores:` [`Score`](#score)[], `errors: string[]` |
-| <span id="queueadditemsresult">`QueueAddItemsResult`</span> | `added: integer`, `duplicates: integer`, `errors: string[]`, `queue_status: string`, `total_matching: integer`, `total_matching_is_lower_bound: boolean`, `has_more: boolean`, `next_cursor: string`, `next_cursor_fingerprint: string` |
+| <span id="queueadditemserror">`QueueAddItemsError`</span> | `error: string`, `source_type: string`, `source_id: string`, `code: string` |
+| <span id="queueadditemsresult">`QueueAddItemsResult`</span> | `added: integer`, `duplicates: integer`, `errors:` [`QueueAddItemsError`](#queueadditemserror)[], `queue_status: string`, `total_matching: integer`, `total_matching_is_lower_bound: boolean`, `has_more: boolean`, `next_cursor: string`, `next_cursor_fingerprint: string` |
 | <span id="queueaddlabelresult">`QueueAddLabelResult`</span> | `label:` [`QueueLabelResult`](#queuelabelresult), `created: boolean`, `reopened_items: integer`, `queue_status: string` |
 | <span id="queueagreementannotatorpair">`QueueAgreementAnnotatorPair`</span> | `annotator_1_id: string`, `annotator_2_id: string`, `agreement_pct: number`, `total_comparisons: integer` |
 | <span id="queueagreementlabel">`QueueAgreementLabel`</span> | `label_name: string`, `label_type: string`, `agreement_pct: number`, `cohens_kappa: number`, `disagreement_count: integer`, `disagreement_items: string[]` |
@@ -26,6 +27,7 @@ The models returned by `client.annotation_queues`, `client.annotations`, `client
 | <span id="queueanalyticsthroughputdaily">`QueueAnalyticsThroughputDaily`</span> | `date: string`, `count: integer` |
 | <span id="queueannotatedetailresult">`QueueAnnotateDetailResult`</span> | `item: any`, `queue: any`, `labels: any[]`, `annotations: any[]`, `review_comments: any[]`, `review_threads: any[]`, `existing_notes: string`, `span_notes: any[]`, `span_notes_source_id: string`, `progress: any`, `next_item_id: string`, `prev_item_id: string` |
 | <span id="queueannotatornested">`QueueAnnotatorNested`</span> | `id: string`, `user_id: string`, `name: string`, `email: string`, `role: string`, `roles: string[]` |
+| <span id="queuearchiveresult">`QueueArchiveResult`</span> | `deleted: boolean`, `archived: boolean`, `queue_id: string` |
 | <span id="queueassignitemsresult">`QueueAssignItemsResult`</span> | `assigned: integer` |
 | <span id="queuebulkremoveitemsresult">`QueueBulkRemoveItemsResult`</span> | `removed: integer` |
 | <span id="queueexporttodatasetresult">`QueueExportToDatasetResult`</span> | `dataset_id: string`, `dataset_name: string`, `rows_created: integer`, `columns: string[]` |
