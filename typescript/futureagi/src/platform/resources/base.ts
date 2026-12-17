@@ -993,6 +993,8 @@ export interface EvalsTasksCreateParams {
   evals_details?: Record<string, unknown> | null;
   /** Failed spans */
   failed_spans?: Record<string, unknown> | null;
+  /** Reuse existing */
+  reuse_existing?: boolean | null;
 }
 
 export interface EvalsTasksListParams {
@@ -1606,6 +1608,8 @@ export interface SessionsListParams {
   interval?: string | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  topic?: string | null;
 }
 
 export interface SimulationCallsWorkersParams {
@@ -2990,6 +2994,8 @@ export interface TracesListParams {
   interval?: string | null;
   /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
   simulation_filter?: "exclude" | "include" | "only" | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  topic?: string | null;
 }
 
 export interface TracesPropertiesListParams {
@@ -4530,7 +4536,7 @@ export class EvalsTasksResource extends Resource {
    * POST /tracer/eval-task/
    */
   create(params: EvalsTasksCreateParams, options?: RequestOptions): Promise<models.EvalTaskCreateResult> {
-    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, sampling_policy: params.sampling_policy, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, evals_details: params.evals_details, failed_spans: params.failed_spans } }, options);
+    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, sampling_policy: params.sampling_policy, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, evals_details: params.evals_details, failed_spans: params.failed_spans, reuse_existing: params.reuse_existing } }, options);
   }
 
   /**
@@ -6596,7 +6602,7 @@ export class SessionsResource extends Resource {
    * GET /tracer/trace-session/list_sessions/
    */
   list(params: SessionsListParams = {}, options?: RequestOptions): Promise<models.TraceSessionListResult> {
-    return this._t.call<models.TraceSessionListResult>(ops.OP_SESSIONS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, bookmarked: params.bookmarked, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, interval: params.interval, allow_sampled: params.allow_sampled } }, options);
+    return this._t.call<models.TraceSessionListResult>(ops.OP_SESSIONS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, bookmarked: params.bookmarked, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, interval: params.interval, allow_sampled: params.allow_sampled, topic: params.topic } }, options);
   }
 }
 
@@ -6719,7 +6725,7 @@ Both resource kinds share this read and the caller's workspace scope.
   }
 
   /**
-   * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+   * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
    *
    * POST /model-hub/skills/publish/
    */
@@ -6907,7 +6913,7 @@ export class TracesResource extends Resource {
    * GET /tracer/trace/list_traces_of_session/
    */
   list(params: TracesListParams = {}, options?: RequestOptions): Promise<models.TraceObserveListResult> {
-    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter } }, options);
+    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter, topic: params.topic } }, options);
   }
 }
 
