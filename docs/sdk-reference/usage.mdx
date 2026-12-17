@@ -44,7 +44,6 @@ client.usage.overview(
     *,
     period: str | None | NotGiven = NOT_GIVEN,
     period_end: str | None | NotGiven = NOT_GIVEN,
-    workspace_id: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.UsageOverviewResult
@@ -56,7 +55,6 @@ client.usage.overview(params: UsageOverviewParams = {}, options?: RequestOptions
 export interface UsageOverviewParams {
   period?: string | null;
   period_end?: string | null;
-  workspace_id?: string | null;
 }
 ```
 
@@ -66,7 +64,6 @@ export interface UsageOverviewParams {
 
 <ParamField query="period" type="string" optional />
 <ParamField query="period_end" type="string" optional />
-<ParamField query="workspace_id" type="string" optional />
 
 #### Returns
 

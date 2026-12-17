@@ -96,6 +96,7 @@ client.traces.get(
     test_execution_id: str | None | NotGiven = NOT_GIVEN,
     call_execution_id: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
+    cluster_id: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceDetailResult
@@ -111,6 +112,8 @@ export interface TracesGetParams {
   call_execution_id?: string | null;
   /** Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read. */
   project_id?: string | null;
+  /** Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues. */
+  cluster_id?: string | null;
 }
 ```
 
@@ -129,6 +132,9 @@ export interface TracesGetParams {
 </ParamField>
 <ParamField query="project_id" type="string" optional>
   Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read.
+</ParamField>
+<ParamField query="cluster_id" type="string" optional>
+  Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.
 </ParamField>
 
 #### Returns

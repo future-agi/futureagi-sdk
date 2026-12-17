@@ -698,8 +698,7 @@ operations:
     mcp: {name: get_experiment, group: experiments, access: read}
 
 - id: experiments.create
-  description: Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass
-    it to get_experiment to follow the run.
+  description: Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
   operation: {method: POST, path: /model-hub/experiments/v2/}
   surfaces:
     sdk: {}
