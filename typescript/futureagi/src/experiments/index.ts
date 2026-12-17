@@ -41,3 +41,16 @@ export {
   type ExtractJsonSource,
   type VectorDBSource,
 } from "../platform/resources/datasets";
+
+export {
+  runExperiment,
+  type EvaluatorFn,
+  type EvaluatorOutput,
+  type ExperimentDatasetRow,
+  type ExperimentEvaluator,
+  type LocalExperimentResult,
+  type LocalExperimentRowResult,
+  type LocalExperimentSummary,
+  type NamedEvaluator,
+  type RunExperimentParams,
+} from "./runner";

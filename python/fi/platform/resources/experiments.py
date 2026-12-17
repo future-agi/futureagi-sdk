@@ -535,12 +535,17 @@ class ExperimentRun:
 
     def download(
         self,
+        path: Optional[Union[str, Path]] = None,
         *,
+        format: Optional[str] = None,
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
         return self._resource.download(
-            self.experiment_id, file_path=file_path, options=options
+            self.experiment_id,
+            file_path=file_path if file_path is not None else path,
+            format=format,
+            options=options,
         )
 
     def stop(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
@@ -626,6 +631,21 @@ class ExperimentRun:
             evaluation_ids=evaluation_ids,
             options=options,
         )
+
+    def rescore(
+        self,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return self.run_evaluations(
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
 
 class AsyncExperimentRun:
     """Async handle for a dataset experiment run (wait, rows, stats, download, cancel)."""
@@ -723,12 +743,17 @@ class AsyncExperimentRun:
 
     async def download(
         self,
+        path: Optional[Union[str, Path]] = None,
         *,
+        format: Optional[str] = None,
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
         return await self._resource.download(
-            self.experiment_id, file_path=file_path, options=options
+            self.experiment_id,
+            file_path=file_path if file_path is not None else path,
+            format=format,
+            options=options,
         )
 
     async def stop(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
@@ -814,6 +839,21 @@ class AsyncExperimentRun:
             evaluation_ids=evaluation_ids,
             options=options,
         )
+
+    async def rescore(
+        self,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return await self.run_evaluations(
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
 
 def _build_create_body(
     *,
@@ -1322,11 +1362,14 @@ class Experiments(ExperimentsResource):
         experiment_id: str,
         *,
         file_path: Optional[Union[str, Path]] = None,
+        format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        query = {"format": format} if format else None
         res = self._t.raw(
             "GET",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/download/",
+            query=query,
             decode="bytes",
             unwrap=None,
             options=options,
@@ -1522,6 +1565,26 @@ class Experiments(ExperimentsResource):
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
     # --- W6 / W7 / W11 / W12 / E3 / E4 / E5 / E7 / E8 ---
+
+    def rescore(
+        self,
+        experiment_id: str,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return self.run_evaluations(
+            experiment_id,
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
+    def run_on_traces(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias for `create_trace_run()`."""
+        return self.create_trace_run(*args, **kwargs)
 
     def create_trace_run(
         self,
@@ -2431,11 +2494,14 @@ class AsyncExperiments(AsyncExperimentsResource):
         experiment_id: str,
         *,
         file_path: Optional[Union[str, Path]] = None,
+        format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        query = {"format": format} if format else None
         res = await self._t.raw(
             "GET",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/download/",
+            query=query,
             decode="bytes",
             unwrap=None,
             options=options,
@@ -2628,6 +2694,26 @@ class AsyncExperiments(AsyncExperimentsResource):
         )
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    async def rescore(
+        self,
+        experiment_id: str,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return await self.run_evaluations(
+            experiment_id,
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
+    async def run_on_traces(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias for `create_trace_run()`."""
+        return await self.create_trace_run(*args, **kwargs)
 
     async def create_trace_run(
         self,
