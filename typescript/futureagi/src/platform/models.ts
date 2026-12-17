@@ -1586,6 +1586,7 @@ export interface CustomEvalConfig {
   kb_id?: string | null;
   model?: string | null;
   eval_group?: unknown | null;
+  pinned_version?: string | null;
 }
 
 export interface Dashboard {
@@ -1951,6 +1952,7 @@ export interface DatasetTableResult {
   synthetic_dataset?: boolean | null;
   synthetic_dataset_percentage?: number | null;
   synthetic_regenerate?: boolean | null;
+  failure_reason?: string | null;
   is_processing_data?: boolean | null;
 }
 
@@ -2382,10 +2384,12 @@ export interface EvalTask {
   evals?: Array<string | null> | null;
   failed_spans?: unknown | null;
   progress?: unknown | null;
+  reuse_existing?: boolean | null;
 }
 
 export interface EvalTaskCreateResult {
   id?: string | null;
+  matched_status?: string | null; // one of: pending, running, completed, failed, paused, deleted
 }
 
 export interface EvalTaskDetailsSamplingPolicy {
@@ -2939,6 +2943,14 @@ export interface FoundAgentFramework {
   label?: string | null;
 }
 
+export interface GatewayConfigLogging {
+  request_logging?: boolean | null;
+  storage_mode?: string | null;
+  level?: string | null;
+  include_bodies?: boolean | null;
+  content_mode?: string | null;
+}
+
 export interface GatewayConfigProvider {
   id?: string | null;
   name?: string | null;
@@ -2978,6 +2990,7 @@ export interface GatewayConfigResult {
   created_at?: string | null;
   updated_at?: string | null;
   providers?: unknown | null;
+  logging?: GatewayConfigLogging | null;
   gateway?: GatewayStatus | null;
 }
 
@@ -2997,6 +3010,7 @@ export interface GatewaySummaryResult {
   last_health_check?: string | null;
   provider_count?: number | null;
   model_count?: number | null;
+  delegated_batch_available?: boolean | null;
 }
 
 export interface GroupAggregates {

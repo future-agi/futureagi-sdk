@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "b2035783450c19d5acba91103174143b31f948b6",
-      "openapi_sha256": "e7371e55c6037bb015f6578dd88f02daf024c4dab158037c4170e05bd4b75f93",
-      "mcp_sha256": "d45582127f581f72a9a5e69daa7a108a8fe746540b47f05f193638ff98b3a7c5",
-      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
+      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
+      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
+      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "b2035783450c19d5acba91103174143b31f948b6",
-      "openapi_sha256": "e7371e55c6037bb015f6578dd88f02daf024c4dab158037c4170e05bd4b75f93",
-      "mcp_sha256": "d45582127f581f72a9a5e69daa7a108a8fe746540b47f05f193638ff98b3a7c5",
-      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
+      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
+      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
+      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "b2035783450c19d5acba91103174143b31f948b6",
-      "openapi_sha256": "e7371e55c6037bb015f6578dd88f02daf024c4dab158037c4170e05bd4b75f93",
-      "mcp_sha256": "d45582127f581f72a9a5e69daa7a108a8fe746540b47f05f193638ff98b3a7c5",
-      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
+      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
+      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
+      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -108,19 +108,19 @@
       ]
     },
     "rl": {
-      "backend_commit": "b2035783450c19d5acba91103174143b31f948b6",
-      "openapi_sha256": "e7371e55c6037bb015f6578dd88f02daf024c4dab158037c4170e05bd4b75f93",
-      "mcp_sha256": "d45582127f581f72a9a5e69daa7a108a8fe746540b47f05f193638ff98b3a7c5",
-      "tools_yaml_sha256": "d95abcc5c51565dc0f01149acd117dfd3deacfb90ba7473c0139b97993e45d5f",
+      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
+      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
+      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "93b9ee84671a04a1a2d00e079d88a0ebb4400833",
-      "slice_sha256": "155481eccd124de46a0ee9a1e9f86eccbb75521267977b75ac560204a72e24f7",
-      "openapi_sha256": "e7371e55c6037bb015f6578dd88f02daf024c4dab158037c4170e05bd4b75f93"
+      "sdk_commit": "1cc22382c4d1cd27842b12c7f2409f1022ae4da6",
+      "slice_sha256": "6d5f045603f2b290c1cfecdd1504a670b2b736d1e515361b15e7adf610838b99",
+      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
   "paths": {
@@ -10012,7 +10012,7 @@
       "parameters": [],
       "post": {
         "operationId": "model-hub_skills_publish_create",
-        "description": "Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.",
+        "description": "Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.",
         "parameters": [
           {
             "name": "data",
@@ -19443,6 +19443,12 @@
               "$ref": "#/definitions/RunTestErrorResponse"
             }
           },
+          "402": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/RunTestErrorResponse"
+            }
+          },
           "404": {
             "description": "",
             "schema": {
@@ -20019,6 +20025,12 @@
             }
           },
           "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ErrorResponse"
+            }
+          },
+          "402": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/ErrorResponse"
@@ -22890,6 +22902,14 @@
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
             "required": false,
             "type": "boolean"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "required": false,
+            "type": "string",
+            "maxLength": 128
           }
         ],
         "responses": {
@@ -23138,6 +23158,14 @@
               "only"
             ],
             "default": "exclude"
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "required": false,
+            "type": "string",
+            "maxLength": 128
           }
         ],
         "responses": {
@@ -32070,7 +32098,8 @@
         "is_default": {
           "title": "Is default",
           "type": "boolean",
-          "readOnly": true
+          "readOnly": true,
+          "default": false
         },
         "labels": {
           "type": "array",
@@ -35944,6 +35973,13 @@
           "title": "Eval group",
           "type": "string",
           "readOnly": true
+        },
+        "pinned_version": {
+          "title": "Pinned version",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true,
+          "x-nullable": true
         }
       }
     },
@@ -38850,6 +38886,12 @@
         "synthetic_regenerate": {
           "title": "Synthetic regenerate",
           "type": "boolean"
+        },
+        "failure_reason": {
+          "title": "Failure reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "is_processing_data": {
           "title": "Is processing data",
@@ -41997,6 +42039,10 @@
           "title": "Progress",
           "type": "string",
           "readOnly": true
+        },
+        "reuse_existing": {
+          "title": "Reuse existing",
+          "type": "boolean"
         }
       }
     },
@@ -42026,6 +42072,20 @@
           "title": "Id",
           "type": "string",
           "format": "uuid"
+        },
+        "matched_status": {
+          "title": "Matched status",
+          "description": "Set only when reuse_existing handed back a matching live task instead of saving one: that task's status.",
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "paused",
+            "deleted"
+          ],
+          "x-nullable": true
         }
       }
     },
@@ -46274,6 +46334,36 @@
         }
       }
     },
+    "GatewayConfigLogging": {
+      "required": [
+        "request_logging",
+        "storage_mode"
+      ],
+      "type": "object",
+      "properties": {
+        "request_logging": {
+          "title": "Request logging",
+          "type": "boolean"
+        },
+        "storage_mode": {
+          "title": "Storage mode",
+          "type": "string",
+          "minLength": 1
+        },
+        "level": {
+          "title": "Level",
+          "type": "string"
+        },
+        "include_bodies": {
+          "title": "Include bodies",
+          "type": "boolean"
+        },
+        "content_mode": {
+          "title": "Content mode",
+          "type": "string"
+        }
+      }
+    },
     "GatewayConfigProvider": {
       "required": [
         "id",
@@ -46476,6 +46566,9 @@
             "$ref": "#/definitions/GatewayConfigProvider"
           }
         },
+        "logging": {
+          "$ref": "#/definitions/GatewayConfigLogging"
+        },
         "gateway": {
           "$ref": "#/definitions/GatewayStatus"
         }
@@ -46577,6 +46670,11 @@
         "model_count": {
           "title": "Model count",
           "type": "integer"
+        },
+        "delegated_batch_available": {
+          "title": "Delegated batch available",
+          "description": "Whether this console can submit a batch job through the gateway.",
+          "type": "boolean"
         }
       }
     },
@@ -63752,7 +63850,9 @@
         },
         "data": {
           "title": "Data",
-          "type": "object"
+          "type": "object",
+          "x-json-value": true,
+          "description": "Any valid JSON value."
         }
       }
     },
@@ -65614,6 +65714,19 @@
           "format": "uuid"
         },
         "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "default": []
+        },
+        "dataset_id": {
+          "title": "Dataset id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "column_ids": {
           "type": "array",
           "items": {
             "type": "string",
@@ -80113,23 +80226,6 @@
         }
       }
     },
-    "SkillsHubFileInput": {
-      "required": [
-        "path",
-        "content"
-      ],
-      "type": "object",
-      "properties": {
-        "path": {
-          "title": "Path",
-          "type": "string"
-        },
-        "content": {
-          "title": "Content",
-          "type": "string"
-        }
-      }
-    },
     "SkillsHubLabelOut": {
       "required": [
         "name",
@@ -80322,6 +80418,45 @@
         },
         "content": {
           "title": "Content",
+          "type": "string"
+        }
+      }
+    },
+    "SkillsHubMissingFileRef": {
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "SkillsHubPushFileInput": {
+      "required": [
+        "path"
+      ],
+      "type": "object",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "description": "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
           "type": "string"
         }
       }
@@ -80703,7 +80838,7 @@
         "files": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/SkillsHubFileInput"
+            "$ref": "#/definitions/SkillsHubPushFileInput"
           }
         },
         "note": {
@@ -81685,12 +81820,33 @@
           "title": "Frontmatter",
           "type": "object",
           "x-nullable": true
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkillsHubMissingFileRef"
+          }
         }
       },
       "additionalProperties": false,
       "x-anyOf": [
         {
           "$ref": "#/definitions/SkillsHubChecksResult"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "missing"
+          ],
+          "properties": {
+            "missing": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/SkillsHubMissingFileRef"
+              }
+            }
+          }
         },
         {
           "type": "object",
