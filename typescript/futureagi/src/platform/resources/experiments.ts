@@ -785,6 +785,7 @@ export class ExperimentRun {
     return this._resource.evalStats(this.experimentId, evaluationId, options);
   }
 
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
   download(
     paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,
     options?: RequestOptions,
@@ -1027,6 +1028,7 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
   async download(
     experimentId: string,
     paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,

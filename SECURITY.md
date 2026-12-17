@@ -39,4 +39,4 @@ For vulnerabilities that affect the broader Future AGI platform, see the [main r
 ## Supported Versions & Retired Packages
 
 - **Active & supported:** `futureagi >= 0.8.1` (PyPI) and `@future-agi/sdk >= 0.4.0` (npm). Users running `futureagi 0.5.x` should upgrade to `futureagi >= 0.8.1`.
-- **Retired / deprecated packages:** `ai-evaluation`, `@future-agi/ai-evaluation`, `agent-opt`, `simulate-sdk`, `agentcc`, `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, and `@agentcc/react` no longer receive updates. Migrate to `futureagi`, `@future-agi/sdk`, or `agent-learning-kit` (see `README.md`).
+- **Retired / deprecated packages:** `ai-evaluation`, `@future-agi/ai-evaluation`, `agent-opt`, `agent-simulate`, `agentcc`, `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, and `@agentcc/react` no longer receive updates. Migrate to `futureagi` (including `fi.gateway` for Python `agentcc`), `@future-agi/sdk`, or `agent-learning-kit` (`@future-agi/agent-learning-kit`); a TypeScript gateway client replacement for `@agentcc/*` is not shipped in `@future-agi/sdk` yet (see `README.md`).

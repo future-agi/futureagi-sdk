@@ -541,6 +541,7 @@ class ExperimentRun:
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         return self._resource.download(
             self.experiment_id,
             file_path=file_path if file_path is not None else path,
@@ -749,6 +750,7 @@ class AsyncExperimentRun:
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         return await self._resource.download(
             self.experiment_id,
             file_path=file_path if file_path is not None else path,
@@ -1365,6 +1367,7 @@ class Experiments(ExperimentsResource):
         format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         query = {"format": format} if format else None
         res = self._t.raw(
             "GET",
@@ -2497,6 +2500,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         query = {"format": format} if format else None
         res = await self._t.raw(
             "GET",

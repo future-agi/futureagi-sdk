@@ -39,7 +39,7 @@ export interface RunExperimentParams<TOutput = unknown> {
   datasetId?: string;
   /** Optional platform client or experiments resource used when upload is true. */
   client?: { experiments: Pick<Experiments, "uploadResults"> };
-  /** Upload results to Future AGI via client.experiments.uploadResults(). */
+  /** Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local). */
   upload?: boolean;
   /** Optional concurrency limit (default: 4). */
   concurrency?: number;
