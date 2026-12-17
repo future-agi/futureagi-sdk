@@ -6126,7 +6126,7 @@ export class EvalsResource extends Resource {
 export class ExperimentsResource extends Resource {
 
   /**
-   * Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
+   * Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
    *
    * POST /model-hub/experiments/v2/
    */

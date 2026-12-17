@@ -21,7 +21,7 @@ description: "Reference for client.experiments in the Future AGI Python and Type
 
 ### experiments.create
 
-Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=\<uuid>`; pass it to get_experiment to follow the run.
+Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
 
 <ApiEndpoint method="POST" path="/model-hub/experiments/v2/" />
 

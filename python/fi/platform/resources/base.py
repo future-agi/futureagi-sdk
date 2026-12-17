@@ -3329,7 +3329,7 @@ class ExperimentsResource(Resource):
     _t: SyncTransport
 
     def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
-        """Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
+        """Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
         """
@@ -7454,7 +7454,7 @@ class AsyncExperimentsResource(Resource):
     _t: AsyncTransport
 
     async def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
-        """Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.
+        """Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
         """

@@ -845,9 +845,12 @@ def test_experiments_and_optimizations(client, dataset, code_template, prompt):
     if isinstance(message, dict):
         created_id = message.get("experiment_id") or message.get("id")
         assert created_id, message
-    else:
+    elif isinstance(message, str):
         assert "experiment_id=" in message
         created_id = None
+    else:
+        created_id = message.experiment_id
+        assert created_id, message
     experiments = client.experiments.list(dataset_id=ds.dataset_id).to_list()
     assert len(experiments) == 1
     if created_id is not None:
