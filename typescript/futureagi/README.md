@@ -470,6 +470,6 @@ Older standalone TypeScript/JavaScript packages have been retired or consolidate
 | Legacy Package | Status | Replacement |
 | --- | --- | --- |
 | `@future-agi/ai-evaluation` | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
-| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | `npm install @future-agi/sdk` |
 
 Note: `@traceai/vercel` (from `future-agi/traceAI`) remains the active OpenTelemetry tracing package for Vercel AI SDK applications and is distinct from deprecated `@agentcc/vercel`.
