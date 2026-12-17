@@ -624,3 +624,14 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](https:
 Made with ❤️ by the Future AGI Team
 
 </div>
+
+## Package Status & Legacy Migrations
+
+Older standalone Python packages have been retired or consolidated into `futureagi` and `agent-learning-kit`. Users on `futureagi 0.5.x` should upgrade to `futureagi>=0.8.1` for updated security and dependency floors.
+
+| Legacy Package | Status | Replacement |
+| --- | --- | --- |
+| `ai-evaluation` | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` |
+| `agent-opt` | Retired (archived) | `pip install agent-learning-kit` |
+| `agent-simulate` | Retired (archived) | `pip install agent-learning-kit` |
+| `agentcc` | Deprecated (archived) | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |

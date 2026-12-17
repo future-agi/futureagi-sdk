@@ -462,3 +462,14 @@ See `CONTRIBUTING.md` at the project root for more details.
 ## License
 
 This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) for the full text.
+
+## Package Status & Legacy Migrations
+
+Older standalone TypeScript/JavaScript packages have been retired or consolidated into `@future-agi/sdk` and `@future-agi/agent-learning-kit`:
+
+| Legacy Package | Status | Replacement |
+| --- | --- | --- |
+| `@future-agi/ai-evaluation` | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | `npm install @future-agi/sdk` |
+
+Note: `@traceai/vercel` (from `future-agi/traceAI`) remains the active OpenTelemetry tracing package for Vercel AI SDK applications and is distinct from deprecated `@agentcc/vercel`.

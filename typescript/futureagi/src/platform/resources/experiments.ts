@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 // Hand-written additions to `client.experiments`.
 //
 // Provides typed run sources, the `ExperimentRun` handle (`wait`, `rows`,
@@ -784,8 +785,12 @@ export class ExperimentRun {
     return this._resource.evalStats(this.experimentId, evaluationId, options);
   }
 
-  download(options?: RequestOptions): Promise<Uint8Array> {
-    return this._resource.download(this.experimentId, options);
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
+  download(
+    paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,
+    options?: RequestOptions,
+  ): Promise<Uint8Array> {
+    return this._resource.download(this.experimentId, paramsOrOptions, options);
   }
 
   async stop(options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -852,6 +857,13 @@ export class ExperimentRun {
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     return this._resource.runEvaluations(this.experimentId, evalIdsOrParams, options);
+  }
+
+  rescore(
+    params: Parameters<ExperimentRun["runEvaluations"]>[0] = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this.runEvaluations(params, options);
   }
 }
 
@@ -1016,16 +1028,34 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
-  async download(experimentId: string, options?: RequestOptions): Promise<Uint8Array> {
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
+  async download(
+    experimentId: string,
+    paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,
+    options?: RequestOptions,
+  ): Promise<Uint8Array> {
+    const isDownloadParams =
+      isRecord(paramsOrOptions) && ("format" in paramsOrOptions || "filePath" in paramsOrOptions);
+    const format = isDownloadParams ? (paramsOrOptions as { format?: string }).format : undefined;
+    const filePath = isDownloadParams ? (paramsOrOptions as { filePath?: string }).filePath : undefined;
+    const reqOpts = isDownloadParams ? options : (paramsOrOptions as RequestOptions | undefined);
+    const query = format ? { format } : undefined;
     const res = await this._raw(
       "GET",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/download/`,
-      { decode: "bytes" },
-      options,
+      { query, decode: "bytes" },
+      reqOpts,
     );
-    if (res instanceof Uint8Array) return res;
-    if (typeof res === "string") return new TextEncoder().encode(res);
-    return new TextEncoder().encode(JSON.stringify(res));
+    const bytes =
+      res instanceof Uint8Array
+        ? res
+        : typeof res === "string"
+          ? new TextEncoder().encode(res)
+          : new TextEncoder().encode(JSON.stringify(res));
+    if (filePath) {
+      fs.writeFileSync(filePath, bytes);
+    }
+    return bytes;
   }
 
   async stop(experimentId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -1195,6 +1225,22 @@ export class Experiments extends ExperimentsResource {
     );
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  rescore(
+    experimentId: string,
+    params?: Parameters<Experiments["runEvaluations"]>[1],
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this.runEvaluations(experimentId, params, options);
+  }
+
+  runOnTraces(
+    datasetId: string,
+    params?: Parameters<Experiments["createTraceRun"]>[1],
+    options?: RequestOptions,
+  ): ReturnType<Experiments["createTraceRun"]> {
+    return this.createTraceRun(datasetId, params, options);
   }
 
   async createTraceRun(

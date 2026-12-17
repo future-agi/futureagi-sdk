@@ -80,8 +80,8 @@ Legacy packages superseded by the packages above:
 | `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
 | `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
 | `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
-| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
-| `simulate-sdk` | GitHub / Python | Retired | `pip install agent-learning-kit` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | TypeScript gateway client is not shipped in `@future-agi/sdk` yet (for Python, use `fi.gateway` in `futureagi`) |
+| `agent-simulate` | PyPI | Retired | `pip install agent-learning-kit` |
 
 Users running `futureagi` `0.5.x` releases should upgrade to `futureagi>=0.8.1` to receive current dependency constraints and evaluation APIs.
 
