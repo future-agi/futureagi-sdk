@@ -1713,6 +1713,7 @@ class CustomEvalConfig(_Model):
     kb_id: Optional[str] = Field(default=None)
     model: Optional[str] = Field(default=None)
     eval_group: Optional[Any] = Field(default=None)
+    pinned_version: Optional[str] = Field(default=None)
 
 
 class Dashboard(_Model):
@@ -2104,6 +2105,7 @@ class DatasetTableResult(_Model):
     synthetic_dataset: Optional[bool] = Field(default=None)
     synthetic_dataset_percentage: Optional[float] = Field(default=None)
     synthetic_regenerate: Optional[bool] = Field(default=None)
+    failure_reason: Optional[str] = Field(default=None)
     is_processing_data: Optional[bool] = Field(default=None)
 
 
@@ -2575,11 +2577,13 @@ class EvalTask(_Model):
     evals: Optional[List[Optional[str]]] = Field(default=None)
     failed_spans: Optional[Any] = Field(default=None)
     progress: Optional[Any] = Field(default=None)
+    reuse_existing: Optional[bool] = Field(default=None)
 
 
 class EvalTaskCreateResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['id'])
     id: Optional[str] = Field(default=None)
+    matched_status: Optional[str] = Field(default=None)  # one of: pending, running, completed, failed, paused, deleted
 
 
 class EvalTaskDetailsSamplingPolicy(_Model):
@@ -3178,6 +3182,15 @@ class FoundAgentFramework(_Model):
     label: Optional[str] = Field(default=None)
 
 
+class GatewayConfigLogging(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['request_logging', 'storage_mode'])
+    request_logging: Optional[bool] = Field(default=None)
+    storage_mode: Optional[str] = Field(default=None)
+    level: Optional[str] = Field(default=None)
+    include_bodies: Optional[bool] = Field(default=None)
+    content_mode: Optional[str] = Field(default=None)
+
+
 class GatewayConfigProvider(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['display_name', 'id', 'is_active', 'models', 'name'])
     id: Optional[str] = Field(default=None)
@@ -3219,6 +3232,7 @@ class GatewayConfigResult(_Model):
     created_at: Optional[str] = Field(default=None)
     updated_at: Optional[str] = Field(default=None)
     providers: Optional[Any] = Field(default=None)
+    logging: Optional[GatewayConfigLogging] = Field(default=None)
     gateway: Optional[GatewayStatus] = Field(default=None)
 
 
@@ -3240,6 +3254,7 @@ class GatewaySummaryResult(_Model):
     last_health_check: Optional[str] = Field(default=None)
     provider_count: Optional[int] = Field(default=None)
     model_count: Optional[int] = Field(default=None)
+    delegated_batch_available: Optional[bool] = Field(default=None)
 
 
 class GroupAggregates(_Model):
@@ -9405,6 +9420,7 @@ FoundAgent.model_rebuild()
 FoundAgentEntryOption.model_rebuild()
 FoundAgentEstimates.model_rebuild()
 FoundAgentFramework.model_rebuild()
+GatewayConfigLogging.model_rebuild()
 GatewayConfigProvider.model_rebuild()
 GatewayConfigResult.model_rebuild()
 GatewayStatus.model_rebuild()
@@ -10234,6 +10250,7 @@ __all__ = [
     'FoundAgentEntryOption',
     'FoundAgentEstimates',
     'FoundAgentFramework',
+    'GatewayConfigLogging',
     'GatewayConfigProvider',
     'GatewayConfigResult',
     'GatewayStatus',
