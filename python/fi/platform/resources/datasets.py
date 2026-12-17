@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from .. import _operations as _ops
 from .. import models
+from .._errors import ResponseValidationError
 from .._transport import RequestOptions, _parse
 from .base import (
     AsyncDatasetsPromptsResource,
@@ -889,6 +890,12 @@ def _resolve_remote_job_id(template_id_or_job_id: str, job_id: Optional[str]) ->
 
 def _parse_prompt_stats(data: Any, strict: bool) -> models.DatasetRunPromptStatsResult:
     """Validate dataset prompt stats while accepting nullable `avg_time` when no prompt runs completed."""
+    if strict and isinstance(data, Mapping) and "avg_time" not in data:
+        raise ResponseValidationError(
+            _ops.OP_DATASETS_PROMPTS_STATS.id,
+            ValueError("missing required field(s): avg_time"),
+            data,
+        )
     if isinstance(data, Mapping) and "avg_time" in data and data.get("avg_time") is None:
         validated = _parse(
             _ops.OP_DATASETS_PROMPTS_STATS,

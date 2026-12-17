@@ -301,11 +301,11 @@ client.annotation_queues.delete(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> Any
+) -> models.QueueArchiveResult
 ```
 
 ```typescript TypeScript
-client.annotationQueues.delete(id: string, options?: RequestOptions): Promise<unknown>
+client.annotationQueues.delete(id: string, options?: RequestOptions): Promise<models.QueueArchiveResult>
 ```
 
 </Expandable>
@@ -318,7 +318,7 @@ client.annotationQueues.delete(id: string, options?: RequestOptions): Promise<un
 
 #### Returns
 
-The decoded response. The contract does not describe its shape, so it is untyped.
+[`QueueArchiveResult`](/docs/sdk/reference/annotation-models#queuearchiveresult).
 
 ### annotation_queues.export
 
@@ -1152,6 +1152,7 @@ client.annotation_queues.items.list(
     assigned_to: str | None | NotGiven = NOT_GIVEN,
     review_status: str | None | NotGiven = NOT_GIVEN,
     ordering: Literal['created_at', '-created_at'] | None | NotGiven = NOT_GIVEN,
+    page_size: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.QueueItem]
@@ -1168,6 +1169,7 @@ export interface AnnotationQueuesItemsListParams {
   assigned_to?: string | null;
   review_status?: string | null;
   ordering?: "created_at" | "-created_at" | null;
+  page_size?: number | null;
 }
 ```
 
@@ -1186,6 +1188,7 @@ export interface AnnotationQueuesItemsListParams {
 <ParamField query="assigned_to" type="string" optional />
 <ParamField query="review_status" type="string" optional />
 <ParamField query="ordering" type="string" optional enum={["created_at", "-created_at"]} />
+<ParamField query="page_size" type="integer" optional />
 
 The pager sends `page` itself; pass `limit` to change the page size.
 
