@@ -136,6 +136,7 @@ export interface ResolvedConfig {
 const RETRY_ANY_METHOD = new Set([429]);
 const RETRY_IDEMPOTENT = new Set([408, 500, 502, 503, 504]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
+const BODY_RESENDING_METHODS = new Set(["POST", "PATCH"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 
@@ -177,7 +178,11 @@ function followRedirect(baseUrl: string, from: string, status: number, location:
     throw new APIConnectionError(`${status} redirect to ${target} was not followed: it leaves ${baseUrl} and the API keys would go with it`);
   }
   const asGet = status === 303 || ((status === 301 || status === 302) && method === "POST"); // the way browsers re-issue these
-  return { url: target, method: asGet ? "GET" : method };
+  const nextMethod = asGet ? "GET" : method;
+  if (BODY_RESENDING_METHODS.has(nextMethod)) {
+    throw new APIConnectionError(`${status} redirect to ${target} was not followed: it would re-send the ${nextMethod} request body`);
+  }
+  return { url: target, method: nextMethod };
 }
 
 /** Release a response we will not read, so its connection is free for the next attempt. Not awaited:
