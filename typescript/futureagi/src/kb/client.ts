@@ -132,6 +132,8 @@ class KBResponseHandler extends ResponseHandler<
  */
 export class KnowledgeBase extends APIKeyAuth {
     public kb?: KnowledgeBaseConfig;
+    /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
+    public readonly ready: Promise<void>;
     private _initError?: SDKException;
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
@@ -147,25 +149,38 @@ export class KnowledgeBase extends APIKeyAuth {
 
         this.kb = undefined;
 
-        if (kbName) {
-            // Resolve name → id at construction time without producing an unhandled rejection
-            this._getKbFromName(kbName)
-                .then(foundKb => {
-                    this.kb = foundKb;
-                })
-                .catch((error) => {
-                    if (insecureHttpCause(error)) {
-                        // A refused keyed plain-http request is not a missing name. Nothing awaits this lookup, so it
-                        // settles here; `kb` stays unset and the next call on this client meets the same refusal.
-                        return;
-                    }
-                    this._initError =
-                        error instanceof InvalidAuthError
-                            ? error
-                            : new SDKException(
-                                `Knowledge Base with name '${kbName}' not found. Please create it first.`
-                            );
-                });
+        this.ready = kbName
+            ? this._getKbFromName(kbName).then(
+                  foundKb => {
+                      this.kb = foundKb;
+                  },
+                  error => {
+                      if (!insecureHttpCause(error)) {
+                          this._initError =
+                              error instanceof InvalidAuthError
+                                  ? error
+                                  : new SDKException(
+                                        `Knowledge Base with name '${kbName}' not found. Please create it first.`
+                                    );
+                      }
+                      throw error;
+                  }
+              )
+            : Promise.resolve();
+        // Observe failures even when legacy callers do not await readiness.
+        // Keep the original promise rejected so callers can catch the actual cause.
+        void this.ready.catch(() => {});
+    }
+
+    /** Resolve an existing name and return a ready-to-use client. */
+    static async open(kbName: string, options: KnowledgeBaseOptions = {}): Promise<KnowledgeBase> {
+        const instance = new KnowledgeBase(kbName, options);
+        try {
+            await instance.ready;
+            return instance;
+        } catch (error) {
+            await instance.close();
+            throw error;
         }
     }
 
@@ -181,6 +196,7 @@ export class KnowledgeBase extends APIKeyAuth {
         newName?: string;
         filePaths?: string | string[];
     }): Promise<KnowledgeBase> {
+        await this.ready;
         try {
             // Resolve target KB by name if needed
             if (!this.kb || this.kb.name !== kbName) {
@@ -280,6 +296,7 @@ export class KnowledgeBase extends APIKeyAuth {
         kbName: string;
         fileNames: string[];
     }): Promise<KnowledgeBase> {
+        await this.ready;
         try {
             if (!this.kb || this.kb.name !== kbName) {
                 this.kb = await this._getKbFromName(kbName);
@@ -331,6 +348,7 @@ export class KnowledgeBase extends APIKeyAuth {
         kbNames?: string | string[];
         kbIds?: string | string[];
     } = {}): Promise<KnowledgeBase> {
+        await this.ready;
         try {
             const resolvedIds: string[] = [];
 
@@ -413,6 +431,7 @@ export class KnowledgeBase extends APIKeyAuth {
         name?: string,
         filePaths: string | string[] = []
     ): Promise<KnowledgeBase> {
+        await this.ready;
         try {
 
             const finalKbName = name || (this.kb?.name) || "Unnamed KB";
