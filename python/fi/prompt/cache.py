@@ -57,10 +57,13 @@ class _CacheItem:
 # ---------------------------------------------------------------------------
 
 
+_STOP_SENTINEL: object = object()
+
+
 class _RefreshWorker(threading.Thread):
     """Continuously processes refresh callables from the shared queue."""
 
-    def __init__(self, q: "Queue[Callable[[], None]]", identifier: int):
+    def __init__(self, q: "Queue[object]", identifier: int):
         super().__init__(daemon=True, name=f"PromptCacheWorker-{identifier}")
         self._queue = q
         self._running = True
@@ -72,8 +75,13 @@ class _RefreshWorker(threading.Thread):
             except Empty:
                 continue  # check _running flag again
 
+            if task is _STOP_SENTINEL:
+                self._queue.task_done()
+                break
+
             try:
-                task()
+                if callable(task):
+                    task()
             except Exception as exc:  # pragma: no cover – log + continue
                 logger.warning("Prompt cache refresh task failed: %s", exc, exc_info=True)
             finally:
@@ -88,18 +96,21 @@ class _TaskManager:
 
     def __init__(self, num_workers: int):
         self._num_workers = max(int(num_workers), 0)
-        self._queue: "Queue[Callable[[], None]]" = Queue()
+        self._queue: "Queue[object]" = Queue()
         self._workers: list[_RefreshWorker] = []
         self._start_lock = threading.Lock()
         self._started = False
+        self._stopped = False
 
     # Public API -----------------------------------------------------------
 
     def ensure_started(self) -> bool:
-        if self._num_workers <= 0:
+        if self._num_workers <= 0 or self._stopped:
             return False
         if not self._started:
             with self._start_lock:
+                if self._stopped:
+                    return False
                 if not self._started:
                     for i in range(self._num_workers):
                         worker = _RefreshWorker(self._queue, i)
@@ -116,20 +127,26 @@ class _TaskManager:
     # Private --------------------------------------------------------------
 
     def _shutdown(self):
-        if not self._workers:
+        with self._start_lock:
+            self._stopped = True
+            workers = list(self._workers)
+        if not workers:
             return
         logger.debug("Shutting down PromptCache workers …")
-        for w in self._workers:
+        for w in workers:
             w.stop()
-        # Drain queue quickly
-        while not self._queue.empty():
+        # Drain pending work before waking idle workers so they exit immediately
+        # rather than waiting for Queue.get(timeout=1) to expire.
+        while True:
             try:
                 self._queue.get_nowait()
                 self._queue.task_done()
             except Empty:
                 break
-        for w in self._workers:
-            w.join(timeout=1)
+        for _ in workers:
+            self._queue.put(_STOP_SENTINEL)
+        for w in workers:
+            w.join(timeout=2.0)
         logger.debug("PromptCache workers shut down.")
 
 

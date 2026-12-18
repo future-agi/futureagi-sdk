@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from fi.prompt.cache import PromptCache
@@ -99,3 +100,24 @@ def test_lazy_workers_preserve_scoped_invalidation() -> None:
     assert cache.get(key_a) is None
     assert cache.get(key_b) is not None
     assert cache._tm._workers == []
+
+
+def test_shutdown_wakes_idle_workers_promptly_without_waiting_for_queue_timeout() -> None:
+    cache = PromptCache(ttl_sec=60, max_workers=2)
+    done = threading.Event()
+    tpl = PromptTemplate(name="wake-tpl", messages=[MessageBase(role="user", content="ok")])
+
+    def fetch() -> PromptTemplate:
+        done.set()
+        return tpl
+
+    assert cache.refresh_async("wake-tpl", fetch) is True
+    assert done.wait(timeout=5.0)
+    assert len(cache._tm._workers) == 2
+
+    start = time.monotonic()
+    cache._tm._shutdown()
+    elapsed = time.monotonic() - start
+
+    assert not any(w.is_alive() for w in cache._tm._workers)
+    assert elapsed < 0.5, f"shutdown waited too long ({elapsed:.3f}s)"
