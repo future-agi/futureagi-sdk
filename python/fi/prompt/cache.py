@@ -87,21 +87,37 @@ class _TaskManager:
     """Manages background refresh workers and graceful shutdown."""
 
     def __init__(self, num_workers: int):
+        self._num_workers = max(int(num_workers), 0)
         self._queue: "Queue[Callable[[], None]]" = Queue()
-        self._workers = [_RefreshWorker(self._queue, i) for i in range(num_workers)]
-        for w in self._workers:
-            w.start()
-
-        atexit.register(self._shutdown)
+        self._workers: list[_RefreshWorker] = []
+        self._start_lock = threading.Lock()
+        self._started = False
 
     # Public API -----------------------------------------------------------
 
+    def ensure_started(self) -> bool:
+        if self._num_workers <= 0:
+            return False
+        if not self._started:
+            with self._start_lock:
+                if not self._started:
+                    for i in range(self._num_workers):
+                        worker = _RefreshWorker(self._queue, i)
+                        worker.start()
+                        self._workers.append(worker)
+                    atexit.register(self._shutdown)
+                    self._started = True
+        return any(worker.is_alive() for worker in self._workers)
+
     def submit(self, task: Callable[[], None]):
-        self._queue.put(task)
+        if self.ensure_started():
+            self._queue.put(task)
 
     # Private --------------------------------------------------------------
 
     def _shutdown(self):
+        if not self._workers:
+            return
         logger.debug("Shutting down PromptCache workers …")
         for w in self._workers:
             w.stop()
@@ -278,7 +294,7 @@ class PromptCache:
         Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
         no workers, or this process was forked from the one that started them); else ``True``.
         """
-        if not any(worker.is_alive() for worker in self._tm._workers):
+        if not self._tm.ensure_started():
             return False
         with self._lock:
             if key in self._refreshing_keys:
