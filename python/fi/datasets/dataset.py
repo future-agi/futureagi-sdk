@@ -169,7 +169,7 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
             row_id = cls._get(row, "row_id", "rowId")
             order = row.pop("order", 0)
             for column_id, value in row.items():
-                if column_id in {"row_id", "rowId"}:
+                if column_id in {"row_id", "rowId", "row_meta", "rowMeta"}:
                     continue
                 cells.append(
                     Cell(
@@ -953,7 +953,7 @@ class Dataset(APIKeyAuth):
     ) -> DatasetConfig:
         """Create dataset from Hugging Face"""
         data = {
-            "new_dataset_name": config.name,
+            "name": config.name,
             "huggingface_dataset_name": hf_config.name,
             "model_type": config.model_type.value,
         }
@@ -1068,7 +1068,8 @@ class Dataset(APIKeyAuth):
                         total_pages = int(raw_total) if raw_total is not None else 0
                     except (ValueError, TypeError):
                         total_pages = 0
-                    if total_pages <= params["current_page_index"] or not dataset_table.rows:
+                    has_more = metadata.get("has_more", metadata.get("hasMore"))
+                    if has_more is False or total_pages <= params["current_page_index"] or not dataset_table.rows:
                         pbar.update(1)
                         break
             if extension == ".json":
