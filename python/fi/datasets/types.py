@@ -346,10 +346,24 @@ class DatasetTable(BaseModel):
         df = self.to_df()
         if not file_path:
             return file_path
-        if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0:
-            df.to_csv(file_path, mode="a", header=False, index=False)
-        else:
-            df.to_csv(file_path, index=False)
+        should_append = (
+            append and os.path.exists(file_path) and os.path.getsize(file_path) > 0
+        )
+        if should_append:
+            try:
+                columns = pd.read_csv(file_path, nrows=0).columns
+            except pd.errors.EmptyDataError:
+                should_append = False
+            else:
+                if set(columns) != set(df.columns):
+                    raise ValueError("Cannot append CSV pages with different columns")
+                df = df.loc[:, columns]
+        df.to_csv(
+            file_path,
+            mode="a" if should_append else "w",
+            header=not should_append,
+            index=False,
+        )
         return file_path
 
     def to_excel(self, file_path: str, append: bool = True) -> str:
