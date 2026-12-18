@@ -47,11 +47,31 @@ openssl pkeyutl -verify -pubin \
 
 4. Extract and run the packaged CLI archive after verification:
 
+   `futureagi-cli-<version>.tar.gz` bundles the executable launcher (`bin/futureagi`), the full `fi` Python package (`python/fi/`), `README.txt`, `requirements.txt` (derived from `python/pyproject.toml`), `LICENSE`, and `NOTICE`.
+   `--help` works with the Python standard library alone; executing live CLI commands (`sandbox`, `evals`, etc.) requires Python `>3.9` and the third-party runtime dependencies declared in `futureagi-cli/requirements.txt` (including `httpx`, `requests`, `pydantic`, `jsonschema`, `anyio`, `urllib3`, `pandas`, `numpy`, `scipy`, and `requests-futures`).
+
 ```bash
 tar -xzf ./release-provenance/futureagi-cli-0.9.0.tar.gz -C ./cli-extract
+python3 -m venv ./cli-venv
+./cli-venv/bin/pip install -r ./cli-extract/futureagi-cli/requirements.txt
+
+# Run the packaged launcher with the prepared Python environment:
+./cli-venv/bin/python ./cli-extract/futureagi-cli/bin/futureagi --help
+./cli-venv/bin/python ./cli-extract/futureagi-cli/bin/futureagi sandbox --help
+
+# Or activate the virtualenv and invoke directly or as a Python module:
+source ./cli-venv/bin/activate
 ./cli-extract/futureagi-cli/bin/futureagi --help
-# Or invoke as a Python module:
 PYTHONPATH=./cli-extract/futureagi-cli/python python3 -m fi._cli --help
+```
+
+   Alternatively, install the verified Python wheel (or PyPI package), which installs both the third-party runtime dependencies and the `futureagi` CLI entry point:
+
+```bash
+pip install ./release-provenance/futureagi-0.9.0-py3-none-any.whl
+# Or from PyPI:
+pip install futureagi==0.9.0
+futureagi --help
 ```
 
 Verification fails closed if any byte of the archive, SBOM, provenance statement, or detached signature has been altered.

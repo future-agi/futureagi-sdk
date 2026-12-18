@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -280,12 +281,114 @@ def _add_tar_bytes(
     tar.addfile(info, io.BytesIO(data))
 
 
+_EXCLUDED_FI_SUBTREES: tuple[tuple[str, ...], ...] = (
+    ("integrations", "otel"),
+    ("evals",),
+)
+_EXCLUDED_DIR_NAMES = frozenset(
+    {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+)
+_EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo", ".pyd", ".so"})
+_PYTHON_CLAUSE_RE = re.compile(r"^(<=|>=|==|!=|<|>)\s*([0-9]+(?:\.[0-9]+)*)$")
+
+
+def _poetry_python_marker_to_pep508(spec: str) -> str:
+    clauses: list[str] = []
+    for raw in spec.split(","):
+        clause = raw.strip()
+        if not clause:
+            continue
+        match = _PYTHON_CLAUSE_RE.match(clause)
+        if not match:
+            raise ValueError(
+                f"Unsupported python marker clause in pyproject.toml: {clause!r}"
+            )
+        op, ver = match.groups()
+        clauses.append(f'python_version {op} "{ver}"')
+    if not clauses:
+        raise ValueError(f"Empty python marker in pyproject.toml: {spec!r}")
+    return " and ".join(clauses)
+
+
+def _poetry_version_to_pep440(spec: str) -> str:
+    cleaned = spec.strip()
+    if not cleaned or cleaned == "*":
+        return ""
+    if cleaned.startswith("^"):
+        raw_ver = cleaned[1:].strip()
+        parts = [int(p) for p in raw_ver.split(".")]
+        while len(parts) < 3:
+            parts.append(0)
+        major, minor, patch = parts[0], parts[1], parts[2]
+        if major > 0:
+            upper = f"{major + 1}.0.0"
+        elif minor > 0:
+            upper = f"0.{minor + 1}.0"
+        else:
+            upper = f"0.0.{patch + 1}"
+        return f">={raw_ver},<{upper}"
+    return cleaned
+
+
+def extract_python_runtime_dependencies(pyproject_path: Path) -> tuple[str, list[str]]:
+    """Extract requires-python and non-optional PEP 508 runtime dependencies from python/pyproject.toml."""
+    data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    deps = data.get("tool", {}).get("poetry", {}).get("dependencies", {})
+    if not isinstance(deps, dict) or not deps:
+        raise ValueError(f"Missing [tool.poetry.dependencies] in {pyproject_path}")
+
+    requires_python = str(deps.get("python", ">3.9")).strip()
+    requirements: list[str] = []
+
+    def _append_entry(name: str, entry: Any) -> None:
+        if isinstance(entry, str):
+            ver_spec = _poetry_version_to_pep440(entry)
+            requirements.append(f"{name}{ver_spec}")
+            return
+        if isinstance(entry, dict):
+            if entry.get("optional"):
+                return
+            ver_spec = _poetry_version_to_pep440(str(entry.get("version", "*")))
+            py_constraint = entry.get("python")
+            if py_constraint:
+                marker = _poetry_python_marker_to_pep508(str(py_constraint))
+                requirements.append(f"{name}{ver_spec}; {marker}")
+            else:
+                requirements.append(f"{name}{ver_spec}")
+            return
+        raise ValueError(
+            f"Unsupported dependency declaration for {name!r} in {pyproject_path}: {entry!r}"
+        )
+
+    for dep_name, raw_spec in deps.items():
+        if dep_name == "python":
+            continue
+        if isinstance(raw_spec, list):
+            for item in raw_spec:
+                _append_entry(dep_name, item)
+        else:
+            _append_entry(dep_name, raw_spec)
+
+    if not requirements:
+        raise ValueError(f"No runtime dependencies found in {pyproject_path}")
+    return requires_python, sorted(requirements)
+
+
 def _collect_python_tree(pkg_dir: Path, archive_prefix: str) -> list[tuple[Path, str]]:
     if not pkg_dir.is_dir():
         return []
     entries: list[tuple[Path, str]] = []
-    for src in sorted(pkg_dir.rglob("*.py")):
-        if "__pycache__" in src.parts:
+    for src in sorted(pkg_dir.rglob("*")):
+        if not src.is_file() or src.is_symlink():
+            continue
+        rel_parts = src.relative_to(pkg_dir).parts
+        if any(
+            part in _EXCLUDED_DIR_NAMES or part.startswith(".") for part in rel_parts
+        ):
+            continue
+        if src.suffix in _EXCLUDED_SUFFIXES:
+            continue
+        if any(rel_parts[: len(excl)] == excl for excl in _EXCLUDED_FI_SUBTREES):
             continue
         rel = src.relative_to(pkg_dir).as_posix()
         entries.append((src, f"{archive_prefix}/{rel}"))
@@ -300,21 +403,29 @@ def package_cli_archive(
     tag: str,
     commit: str,
 ) -> Path:
-    """Create a deterministic CLI archive bundling the runnable launcher, fi._cli package, runtime modules, and legal files."""
+    """Create a deterministic CLI archive bundling the runnable launcher, full fi package, runtime dependency manifest, and legal files."""
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_path = out_dir / f"futureagi-cli-{version}.tar.gz"
     python_root = repo_root / "python"
+    pyproject_path = python_root / "pyproject.toml"
     required_files = [
+        pyproject_path,
         python_root / "fi" / "__init__.py",
         python_root / "fi" / "_cli" / "__init__.py",
         python_root / "fi" / "_cli" / "__main__.py",
         python_root / "fi" / "_cli" / "main.py",
         python_root / "fi" / "_cli" / "evals.py",
         python_root / "fi" / "_cli" / "sandbox.py",
+        python_root / "fi" / "sandbox" / "__init__.py",
+        python_root / "fi" / "platform" / "__init__.py",
+        python_root / "fi" / "platform" / "_wire_definitions.json",
+        python_root / "fi" / "utils" / "__init__.py",
     ]
     for req in required_files:
         if not req.is_file():
             raise FileNotFoundError(f"Required CLI source file not found: {req}")
+
+    requires_python, runtime_deps = extract_python_runtime_dependencies(pyproject_path)
 
     manifest = {
         "name": "futureagi-cli",
@@ -325,7 +436,45 @@ def package_cli_archive(
         "entrypoint": "bin/futureagi",
         "module": "fi._cli",
         "license": "Apache-2.0",
+        "requires_python": requires_python,
+        "requirements": "requirements.txt",
+        "readme": "README.txt",
+        "runtime_dependencies": runtime_deps,
     }
+    requirements_txt = (
+        f"# Runtime Python dependencies for futureagi-cli {version} (Python {requires_python})\n"
+        "# Derived from python/pyproject.toml [tool.poetry.dependencies].\n"
+        "# Install with: pip install -r requirements.txt\n"
+        f"# Or install the full published package with: pip install futureagi=={version}\n"
+        + "\n".join(runtime_deps)
+        + "\n"
+    ).encode("utf-8")
+    readme_txt = (
+        f"Future AGI CLI Archive (futureagi-cli {version})\n"
+        "================================================\n\n"
+        "Contents:\n"
+        "  bin/futureagi      Executable CLI launcher\n"
+        "  python/fi/         Complete bundled Future AGI Python SDK & CLI package\n"
+        "  requirements.txt   Third-party Python runtime dependencies (from python/pyproject.toml)\n"
+        "  cli-manifest.json  Release metadata and runtime dependency list\n"
+        "  LICENSE, NOTICE    Apache-2.0 license and attribution notices\n\n"
+        f"Runtime Requirements (Python {requires_python}):\n"
+        "  `--help` works with Python standard library only. Running live CLI commands\n"
+        "  (such as `sandbox` and `evals`) requires the third-party Python packages in\n"
+        "  `requirements.txt` (including httpx, requests, pydantic, jsonschema, anyio,\n"
+        "  urllib3, pandas, numpy, scipy, and requests-futures).\n\n"
+        "Quick Start:\n"
+        "  1. Install runtime dependencies into a virtual environment:\n"
+        "       python3 -m venv .venv\n"
+        "       .venv/bin/pip install -r ./futureagi-cli/requirements.txt\n"
+        f"     (Alternatively, install the published wheel directly: pip install futureagi=={version})\n\n"
+        "  2. Run the CLI using that Python environment:\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi --help\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi sandbox list\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi evals run --help\n"
+        "     Or invoke as a module:\n"
+        "       PYTHONPATH=./futureagi-cli/python .venv/bin/python -m fi._cli --help\n"
+    ).encode()
     launcher_script = (
         b"#!/usr/bin/env python3\n"
         b'"""Launcher for the packaged Future AGI CLI archive."""\n'
@@ -343,22 +492,9 @@ def package_cli_archive(
     cli_files: list[tuple[Path, str]] = [
         (repo_root / "LICENSE", "futureagi-cli/LICENSE"),
         (repo_root / "NOTICE", "futureagi-cli/NOTICE"),
-        (python_root / "fi" / "__init__.py", "futureagi-cli/python/fi/__init__.py"),
     ]
     cli_files.extend(
-        _collect_python_tree(
-            python_root / "fi" / "_cli", "futureagi-cli/python/fi/_cli"
-        )
-    )
-    cli_files.extend(
-        _collect_python_tree(
-            python_root / "fi" / "sandbox", "futureagi-cli/python/fi/sandbox"
-        )
-    )
-    cli_files.extend(
-        _collect_python_tree(
-            python_root / "fi" / "platform", "futureagi-cli/python/fi/platform"
-        )
+        _collect_python_tree(python_root / "fi", "futureagi-cli/python/fi")
     )
 
     with (
@@ -371,6 +507,10 @@ def package_cli_archive(
         )
         _add_tar_bytes(
             tar, "futureagi-cli/cli-manifest.json", manifest_bytes, mode=0o644
+        )
+        _add_tar_bytes(tar, "futureagi-cli/README.txt", readme_txt, mode=0o644)
+        _add_tar_bytes(
+            tar, "futureagi-cli/requirements.txt", requirements_txt, mode=0o644
         )
         _add_tar_bytes(tar, "futureagi-cli/bin/futureagi", launcher_script, mode=0o755)
         for src, arcname in cli_files:

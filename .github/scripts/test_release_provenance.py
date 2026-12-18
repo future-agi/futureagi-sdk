@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import site
 import subprocess
 import sys
 import tarfile
@@ -18,10 +21,122 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parents[1]
 SCRIPT = SCRIPTS_DIR / "release_provenance.py"
 PUBLISH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "publish.yml"
+VERIFICATION_DOC = REPO_ROOT / "docs" / "release-verification.md"
 
 RFC4122_UUID5_URN_RE = re.compile(
     r"^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
+_CLI_RUNTIME_IMPORT_CHECKS = (
+    "httpx",
+    "requests",
+    "pydantic",
+    "jsonschema",
+    "urllib3",
+    "anyio",
+    "pandas",
+)
+
+
+def _missing_cli_runtime_deps() -> list[str]:
+    return [
+        mod
+        for mod in _CLI_RUNTIME_IMPORT_CHECKS
+        if importlib.util.find_spec(mod) is None
+    ]
+
+
+def _audit_extracted_fi_import_closure(extracted_python: Path) -> list[str]:
+    """Walk transitive fi.* imports starting from fi/__init__, fi/_cli, fi/sandbox, and fi/platform."""
+    queue: list[Path] = []
+    for seed in ("fi/__init__.py", "fi/_cli", "fi/sandbox", "fi/platform"):
+        target = extracted_python / seed
+        if target.is_file():
+            queue.append(target)
+        elif target.is_dir():
+            queue.extend(sorted(target.rglob("*.py")))
+
+    visited: set[Path] = set()
+    missing: set[str] = set()
+
+    def _resolve_fi_module(mod_name: str) -> list[Path]:
+        parts = mod_name.split(".")
+        if not parts or parts[0] != "fi":
+            return []
+        for length in range(len(parts), 1, -1):
+            candidate = extracted_python.joinpath(*parts[:length])
+            py_file = candidate.with_suffix(".py")
+            if py_file.is_file():
+                found = [py_file]
+                for depth in range(2, length):
+                    pkg_init = extracted_python.joinpath(*parts[:depth], "__init__.py")
+                    if pkg_init.is_file():
+                        found.append(pkg_init)
+                return found
+            if candidate.is_dir() and (candidate / "__init__.py").is_file():
+                found = [candidate / "__init__.py"]
+                for depth in range(2, length):
+                    pkg_init = extracted_python.joinpath(*parts[:depth], "__init__.py")
+                    if pkg_init.is_file():
+                        found.append(pkg_init)
+                return found
+        return []
+
+    while queue:
+        src = queue.pop(0)
+        if src in visited:
+            continue
+        visited.add(src)
+        rel = src.relative_to(extracted_python).with_suffix("")
+        tree = ast.parse(src.read_text(encoding="utf-8"), filename=str(src))
+        fi_refs: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "fi" or alias.name.startswith("fi."):
+                        fi_refs.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level > 0:
+                    base_parts = list(rel.parts[: -node.level])
+                    mod_parts = node.module.split(".") if node.module else []
+                    full = ".".join(base_parts + mod_parts)
+                    if full == "fi" or full.startswith("fi."):
+                        fi_refs.add(full)
+                        if not node.module:
+                            for alias in node.names:
+                                if alias.name != "*":
+                                    fi_refs.add(f"{full}.{alias.name}")
+                elif node.module and (
+                    node.module == "fi" or node.module.startswith("fi.")
+                ):
+                    fi_refs.add(node.module)
+                    if node.module == "fi":
+                        for alias in node.names:
+                            if alias.name != "*":
+                                fi_refs.add(f"fi.{alias.name}")
+
+        for mod_name in sorted(fi_refs):
+            if mod_name == "fi":
+                continue
+            resolved = _resolve_fi_module(mod_name)
+            if not resolved:
+                # Permit lazy attributes re-exported from fi.__init__ (e.g. `from fi import Client`)
+                parts = mod_name.split(".")
+                if (
+                    len(parts) == 2
+                    and (extracted_python / "fi" / "__init__.py").is_file()
+                ):
+                    init_text = (extracted_python / "fi" / "__init__.py").read_text(
+                        encoding="utf-8"
+                    )
+                    if f'"{parts[1]}"' in init_text:
+                        continue
+                missing.add(mod_name)
+            else:
+                for path in resolved:
+                    if path not in visited:
+                        queue.append(path)
+
+    return sorted(missing)
 
 
 class ReleaseProvenanceTests(unittest.TestCase):
@@ -239,6 +354,299 @@ class ReleaseProvenanceTests(unittest.TestCase):
         )
         self.assertEqual(res_main.returncode, 0, res_main.stderr)
         self.assertIn("futureagi", res_main.stdout)
+
+    def test_cli_archive_bundles_complete_fi_closure_and_runtime_docs(self) -> None:
+        bundle_dir_a = self.root / "cli-closure-a"
+        bundle_dir_b = self.root / "cli-closure-b"
+        for out_dir in (bundle_dir_a, bundle_dir_b):
+            pkg = self._run(
+                "package-cli",
+                "--repo-root",
+                str(REPO_ROOT),
+                "--out-dir",
+                str(out_dir),
+                "--version",
+                "0.9.0",
+                "--tag",
+                "python-v0.9.0",
+                "--commit",
+                "e" * 40,
+            )
+            self.assertEqual(pkg.returncode, 0, pkg.stderr)
+
+        archive_a = bundle_dir_a / "futureagi-cli-0.9.0.tar.gz"
+        archive_b = bundle_dir_b / "futureagi-cli-0.9.0.tar.gz"
+        self.assertEqual(
+            hashlib.sha256(archive_a.read_bytes()).hexdigest(),
+            hashlib.sha256(archive_b.read_bytes()).hexdigest(),
+            "CLI archive must be byte-for-byte deterministic",
+        )
+
+        with tarfile.open(archive_a, "r:gz") as tar:
+            names = tar.getnames()
+            self.assertEqual(
+                len(names), len(set(names)), "Archive must not contain duplicate paths"
+            )
+            extract_dir = self.root / "extracted-closure"
+            extract_dir.mkdir()
+            tar.extractall(extract_dir, filter="data")
+
+        cli_root = extract_dir / "futureagi-cli"
+        self.assertTrue(
+            (cli_root / "python" / "fi" / "utils" / "__init__.py").is_file()
+        )
+        self.assertTrue((cli_root / "python" / "fi" / "utils" / "errors.py").is_file())
+        self.assertTrue(
+            (
+                cli_root / "python" / "fi" / "platform" / "_wire_definitions.json"
+            ).is_file()
+        )
+
+        req_path = cli_root / "requirements.txt"
+        readme_path = cli_root / "README.txt"
+        manifest_path = cli_root / "cli-manifest.json"
+        self.assertTrue(req_path.is_file())
+        self.assertTrue(readme_path.is_file())
+        self.assertTrue(manifest_path.is_file())
+
+        req_text = req_path.read_text(encoding="utf-8")
+        for dep in ("httpx", "requests", "pydantic", "jsonschema", "anyio", "urllib3"):
+            self.assertIn(dep, req_text)
+        for optional_dep in ("tiktoken", "opentelemetry-api", "deepagents"):
+            self.assertNotIn(optional_dep, req_text)
+
+        readme_text = readme_path.read_text(encoding="utf-8")
+        doc_text = VERIFICATION_DOC.read_text(encoding="utf-8")
+        for text in (readme_text, doc_text):
+            for token in (
+                "requirements.txt",
+                "httpx",
+                "requests",
+                "pydantic",
+                "jsonschema",
+                "pip install",
+            ):
+                self.assertIn(token, text)
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["requirements"], "requirements.txt")
+        self.assertEqual(manifest["readme"], "README.txt")
+        self.assertTrue(manifest["requires_python"])
+        self.assertGreaterEqual(len(manifest["runtime_dependencies"]), 10)
+
+        missing_fi = _audit_extracted_fi_import_closure(cli_root / "python")
+        self.assertEqual(
+            missing_fi,
+            [],
+            f"Extracted CLI archive is missing transitive fi.* modules: {missing_fi}",
+        )
+
+    def test_cli_archive_clean_extract_has_zero_missing_fi_imports_on_subcommands(
+        self,
+    ) -> None:
+        bundle_dir = self.root / "cli-subcmd-check"
+        pkg = self._run(
+            "package-cli",
+            "--repo-root",
+            str(REPO_ROOT),
+            "--out-dir",
+            str(bundle_dir),
+            "--version",
+            "0.9.0",
+            "--tag",
+            "python-v0.9.0",
+            "--commit",
+            "f" * 40,
+        )
+        self.assertEqual(pkg.returncode, 0, pkg.stderr)
+
+        extract_dir = self.root / "extracted-subcmd-check"
+        extract_dir.mkdir()
+        with tarfile.open(bundle_dir / "futureagi-cli-0.9.0.tar.gz", "r:gz") as tar:
+            tar.extractall(extract_dir, filter="data")
+
+        cli_root = extract_dir / "futureagi-cli"
+        launcher = cli_root / "bin" / "futureagi"
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PYTHONPATH", "FI_API_KEY", "FI_SECRET_KEY", "FI_BASE_URL")
+        }
+        clean_env["PYTHONPATH"] = str(cli_root / "python")
+
+        for subcmd_args in (
+            ["sandbox", "list"],
+            ["evals", "run", "--dataset", "ds-1", "--eval", "ev-1"],
+        ):
+            res = subprocess.run(
+                [sys.executable, str(launcher), *subcmd_args],
+                cwd=extract_dir,
+                env=clean_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotIn("No module named 'fi", res.stderr)
+            self.assertNotIn('No module named "fi', res.stderr)
+
+    @unittest.skipIf(
+        bool(_missing_cli_runtime_deps()),
+        f"CLI third-party runtime dependencies not installed in {sys.executable}: {_missing_cli_runtime_deps()}",
+    )
+    def test_cli_archive_clean_extract_imports_and_executes_subcommands(self) -> None:
+        bundle_dir = self.root / "cli-runtime-bundle"
+        pkg = self._run(
+            "package-cli",
+            "--repo-root",
+            str(REPO_ROOT),
+            "--out-dir",
+            str(bundle_dir),
+            "--version",
+            "0.9.0",
+            "--tag",
+            "python-v0.9.0",
+            "--commit",
+            "1" * 40,
+        )
+        self.assertEqual(pkg.returncode, 0, pkg.stderr)
+
+        extract_dir = self.root / "extracted-runtime"
+        extract_dir.mkdir()
+        with tarfile.open(bundle_dir / "futureagi-cli-0.9.0.tar.gz", "r:gz") as tar:
+            tar.extractall(extract_dir, filter="data")
+
+        cli_root = extract_dir / "futureagi-cli"
+        extracted_python = (cli_root / "python").resolve()
+        launcher = (cli_root / "bin" / "futureagi").resolve()
+        third_party_site_dirs = [
+            p
+            for p in site.getsitepackages()
+            if not Path(p).resolve().is_relative_to(REPO_ROOT.resolve())
+        ]
+
+        isolated_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PYTHONPATH", "FI_API_KEY", "FI_SECRET_KEY", "FI_BASE_URL")
+        }
+        isolated_env["PYTHONPATH"] = str(extracted_python)
+
+        # 1. Clean-extract import verification with -S (no editable .pth files, ZERO repo path)
+        import_probe = (
+            "import json, pathlib, sys\n"
+            f"ext_py = pathlib.Path({str(extracted_python)!r}).resolve()\n"
+            f"repo_root = pathlib.Path({str(REPO_ROOT.resolve())!r}).resolve()\n"
+            "sys.path[:] = [p for p in sys.path if p and not pathlib.Path(p).resolve().is_relative_to(repo_root)]\n"
+            "sys.path.insert(0, str(ext_py))\n"
+            f"for sp in {third_party_site_dirs!r}:\n"
+            "    if sp not in sys.path:\n"
+            "        sys.path.append(sp)\n"
+            "import fi, fi.utils, fi.platform, fi.platform._wire, fi.sandbox, fi._cli.evals, fi._cli.sandbox\n"
+            "fi_mods = {k: v for k, v in sys.modules.items() if k == 'fi' or k.startswith('fi.')}\n"
+            "assert len(fi_mods) >= 10, f'unexpectedly few fi modules loaded: {sorted(fi_mods)}'\n"
+            "for name, mod in sorted(fi_mods.items()):\n"
+            "    mod_file = getattr(mod, '__file__', None)\n"
+            "    assert mod_file is not None, f'missing __file__ on {name}'\n"
+            "    resolved = pathlib.Path(mod_file).resolve()\n"
+            "    assert resolved.is_relative_to(ext_py), f'{name} loaded outside archive: {resolved}'\n"
+            "    assert not resolved.is_relative_to(repo_root), f'{name} leaked from repo checkout: {resolved}'\n"
+            "wire_defs = pathlib.Path(fi.platform._wire.__file__).resolve().parent / '_wire_definitions.json'\n"
+            "assert wire_defs.is_file() and isinstance(json.loads(wire_defs.read_text(encoding='utf-8')), dict)\n"
+            "print(f'CLEAN_IMPORT_OK:{len(fi_mods)}')\n"
+        )
+        res_import = subprocess.run(
+            [sys.executable, "-S", "-c", import_probe],
+            cwd=extract_dir,
+            env=isolated_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_import.returncode, 0, res_import.stderr)
+        self.assertIn("CLEAN_IMPORT_OK:", res_import.stdout)
+
+        # 2. Real subcommand execution via extracted bin/futureagi under -S (ZERO editable repo visibility)
+        for subcmd_args, expected_rc, expected_err in (
+            (["sandbox", "list"], 1, "FI_API_KEY"),
+            (["evals", "run", "--dataset", "ds-1", "--eval", "ev-1"], 1, "FI_API_KEY"),
+            (
+                [
+                    "evals",
+                    "run",
+                    "--dataset",
+                    "ds-1",
+                    "--eval",
+                    "ev-1",
+                    "--config",
+                    "not-json",
+                ],
+                2,
+                "invalid --config JSON",
+            ),
+        ):
+            runner_code = (
+                "import pathlib, runpy, sys\n"
+                f"ext_py = pathlib.Path({str(extracted_python)!r}).resolve()\n"
+                f"repo_root = pathlib.Path({str(REPO_ROOT.resolve())!r}).resolve()\n"
+                "sys.path[:] = [p for p in sys.path if p and not pathlib.Path(p).resolve().is_relative_to(repo_root)]\n"
+                "sys.path.insert(0, str(ext_py))\n"
+                f"for sp in {third_party_site_dirs!r}:\n"
+                "    if sp not in sys.path:\n"
+                "        sys.path.append(sp)\n"
+                f"sys.argv = [{str(launcher)!r}, *{subcmd_args!r}]\n"
+                f"runpy.run_path({str(launcher)!r}, run_name='__main__')\n"
+            )
+            res_sub = subprocess.run(
+                [sys.executable, "-S", "-c", runner_code],
+                cwd=extract_dir,
+                env=isolated_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_sub.returncode, expected_rc, res_sub.stderr)
+            self.assertIn(expected_err, res_sub.stderr)
+            self.assertNotIn("ModuleNotFoundError", res_sub.stderr)
+            self.assertNotIn("Traceback", res_sub.stderr)
+
+        # 3. Direct launcher and `python -m fi._cli` invocation with PYTHONPATH=extracted_python
+        for cmd in (
+            [sys.executable, str(launcher), "sandbox", "list"],
+            [
+                sys.executable,
+                str(launcher),
+                "evals",
+                "run",
+                "--dataset",
+                "ds-1",
+                "--eval",
+                "ev-1",
+            ],
+            [sys.executable, "-m", "fi._cli", "sandbox", "list"],
+            [
+                sys.executable,
+                "-m",
+                "fi._cli",
+                "evals",
+                "run",
+                "--dataset",
+                "ds-1",
+                "--eval",
+                "ev-1",
+            ],
+        ):
+            res_direct = subprocess.run(
+                cmd,
+                cwd=extract_dir,
+                env=isolated_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_direct.returncode, 1, res_direct.stderr)
+            self.assertIn("FI_API_KEY", res_direct.stderr)
+            self.assertNotIn("ModuleNotFoundError", res_direct.stderr)
+            self.assertNotIn("Traceback", res_direct.stderr)
 
     def test_verify_fails_closed_on_tampered_archive_sbom_provenance_or_signature(
         self,
