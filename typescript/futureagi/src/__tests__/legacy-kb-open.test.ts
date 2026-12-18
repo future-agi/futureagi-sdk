@@ -81,6 +81,19 @@ describe('awaitable knowledge-base initialization', () => {
         } finally { await kb.close(); }
     });
 
+    it('allows createKb after named construction when the KB does not exist yet', async () => {
+        const request = jest.spyOn(KnowledgeBase.prototype, 'request')
+            .mockResolvedValueOnce({ result: { table_data: [] } })
+            .mockResolvedValueOnce({ kb_id: 'new-kb-id', kb_name: 'new-kb', file_ids: [] });
+        const kb = new KnowledgeBase('new-kb', auth);
+        try {
+            await expect(kb.createKb('new-kb')).resolves.toBe(kb);
+            expect(kb.kb).toMatchObject({ id: 'new-kb-id', name: 'new-kb' });
+            expect((kb as any)._initError).toBeUndefined();
+            expect(request).toHaveBeenCalledTimes(2);
+        } finally { await kb.close(); }
+    });
+
     it('rejects dataset download when metadata reports query_complete: false', async () => {
         const ds = new Dataset({
             ...auth,

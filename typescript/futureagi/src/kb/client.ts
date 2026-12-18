@@ -196,7 +196,7 @@ export class KnowledgeBase extends APIKeyAuth {
         newName?: string;
         filePaths?: string | string[];
     }): Promise<KnowledgeBase> {
-        await this.ready;
+        await this.ready.catch(() => {});
         try {
             // Resolve target KB by name if needed
             if (!this.kb || this.kb.name !== kbName) {
@@ -296,7 +296,7 @@ export class KnowledgeBase extends APIKeyAuth {
         kbName: string;
         fileNames: string[];
     }): Promise<KnowledgeBase> {
-        await this.ready;
+        await this.ready.catch(() => {});
         try {
             if (!this.kb || this.kb.name !== kbName) {
                 this.kb = await this._getKbFromName(kbName);
@@ -348,7 +348,11 @@ export class KnowledgeBase extends APIKeyAuth {
         kbNames?: string | string[];
         kbIds?: string | string[];
     } = {}): Promise<KnowledgeBase> {
-        await this.ready;
+        if (kbNames || kbIds) {
+            await this.ready.catch(() => {});
+        } else {
+            await this.ready;
+        }
         try {
             const resolvedIds: string[] = [];
 
@@ -431,7 +435,7 @@ export class KnowledgeBase extends APIKeyAuth {
         name?: string,
         filePaths: string | string[] = []
     ): Promise<KnowledgeBase> {
-        await this.ready;
+        await this.ready.catch(() => {});
         try {
 
             const finalKbName = name || (this.kb?.name) || "Unnamed KB";
@@ -459,6 +463,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 name: response.kb_name,
                 files: response.file_ids || []
             };
+            this._initError = undefined;
 
             return this;
 
