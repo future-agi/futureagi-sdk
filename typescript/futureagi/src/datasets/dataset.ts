@@ -989,6 +989,9 @@ export class Dataset extends APIKeyAuth {
             datasetTable.rows.push(...page.rows);
             datasetTable.metadata = page.metadata;
         }
+        if (datasetTable.metadata?.query_complete === false) {
+            throw new DatasetError('Dataset download is incomplete. Please retry the export.');
+        }
 
         if (loadToMemory) {
             return datasetTable;
