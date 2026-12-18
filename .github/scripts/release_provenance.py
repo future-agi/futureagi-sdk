@@ -8,19 +8,26 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1"
+_CYCLONEDX_SERIAL_RE = re.compile(
+    r"^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -32,9 +39,13 @@ def sha256_file(path: Path) -> str:
 
 
 def _run_openssl(args: list[str]) -> None:
-    proc = subprocess.run(["openssl", *args], capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        ["openssl", *args], capture_output=True, text=True, check=False
+    )
     if proc.returncode != 0:
-        raise RuntimeError(f"openssl {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        raise RuntimeError(
+            f"openssl {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}"
+        )
 
 
 def _ensure_signing_keypair(
@@ -49,8 +60,12 @@ def _ensure_signing_keypair(
 
     if private_key_path is not None:
         if not private_key_path.is_file():
-            raise FileNotFoundError(f"Signing private key not found: {private_key_path}")
-        _run_openssl(["pkey", "-in", str(private_key_path), "-pubout", "-out", str(pub_path)])
+            raise FileNotFoundError(
+                f"Signing private key not found: {private_key_path}"
+            )
+        _run_openssl(
+            ["pkey", "-in", str(private_key_path), "-pubout", "-out", str(pub_path)]
+        )
         return private_key_path, pub_path, False
 
     if env_key:
@@ -62,8 +77,8 @@ def _ensure_signing_keypair(
 
     if not allow_ephemeral_key:
         raise RuntimeError(
-            "No signing private key configured (pass --signing-key, set RELEASE_SIGNING_PRIVATE_KEY, "
-            "or pass --allow-ephemeral-key for keyless/ephemeral CI verification)."
+            "No signing private key configured (pass --signing-key or set RELEASE_SIGNING_PRIVATE_KEY; "
+            "--allow-ephemeral-key is reserved for local/test dry runs)."
         )
 
     tmp = Path(tempfile.mkstemp(prefix="fi-release-ephemeral-", suffix=".pem")[1])
@@ -74,7 +89,9 @@ def _ensure_signing_keypair(
 
 
 def sign_file(target: Path, private_key: Path, sig_path: Path) -> None:
-    with tempfile.NamedTemporaryFile(prefix="fi-sig-", suffix=".bin", delete=False) as raw_sig:
+    with tempfile.NamedTemporaryFile(
+        prefix="fi-sig-", suffix=".bin", delete=False
+    ) as raw_sig:
         raw_sig_path = Path(raw_sig.name)
     try:
         _run_openssl(
@@ -101,11 +118,15 @@ def verify_file_signature(target: Path, public_key: Path, sig_path: Path) -> Non
     if not sig_path.is_file():
         raise ValueError(f"Missing detached signature: {sig_path}")
     try:
-        raw_sig_bytes = base64.b64decode(sig_path.read_text(encoding="utf-8").strip(), validate=True)
+        raw_sig_bytes = base64.b64decode(
+            sig_path.read_text(encoding="utf-8").strip(), validate=True
+        )
     except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Malformed base64 signature in {sig_path}: {exc}") from exc
 
-    with tempfile.NamedTemporaryFile(prefix="fi-vsig-", suffix=".bin", delete=False) as raw_sig:
+    with tempfile.NamedTemporaryFile(
+        prefix="fi-vsig-", suffix=".bin", delete=False
+    ) as raw_sig:
         raw_sig.write(raw_sig_bytes)
         raw_sig_path = Path(raw_sig.name)
     try:
@@ -157,10 +178,14 @@ def build_cyclonedx_sbom(
         }
         for binary_name in binaries
     ]
+    serial_uuid = uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"https://futureagi.com/sbom/{package_name}/{version}/{digest}",
+    )
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
-        "serialNumber": f"urn:uuid:futureagi-{package_name}-{version}-{digest[:12]}",
+        "serialNumber": f"urn:uuid:{serial_uuid}",
         "version": 1,
         "metadata": {
             "timestamp": timestamp,
@@ -171,11 +196,18 @@ def build_cyclonedx_sbom(
                 "licenses": [{"license": {"id": "Apache-2.0"}}],
                 "hashes": [{"alg": "SHA-256", "content": digest}],
                 "externalReferences": [
-                    {"type": "vcs", "url": f"https://github.com/{repository}", "comment": f"commit:{commit}"}
+                    {
+                        "type": "vcs",
+                        "url": f"https://github.com/{repository}",
+                        "comment": f"commit:{commit}",
+                    }
                 ],
                 "properties": [
                     {"name": "futureagi:artifact_filename", "value": artifact.name},
-                    {"name": "futureagi:artifact_size_bytes", "value": str(artifact.stat().st_size)},
+                    {
+                        "name": "futureagi:artifact_size_bytes",
+                        "value": str(artifact.stat().st_size),
+                    },
                 ],
             },
         },
@@ -234,6 +266,32 @@ def build_slsa_provenance(
     }
 
 
+def _add_tar_bytes(
+    tar: tarfile.TarFile, arcname: str, data: bytes, *, mode: int = 0o644
+) -> None:
+    info = tarfile.TarInfo(arcname)
+    info.size = len(data)
+    info.mtime = 0
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    info.mode = mode
+    tar.addfile(info, io.BytesIO(data))
+
+
+def _collect_python_tree(pkg_dir: Path, archive_prefix: str) -> list[tuple[Path, str]]:
+    if not pkg_dir.is_dir():
+        return []
+    entries: list[tuple[Path, str]] = []
+    for src in sorted(pkg_dir.rglob("*.py")):
+        if "__pycache__" in src.parts:
+            continue
+        rel = src.relative_to(pkg_dir).as_posix()
+        entries.append((src, f"{archive_prefix}/{rel}"))
+    return entries
+
+
 def package_cli_archive(
     *,
     repo_root: Path,
@@ -242,43 +300,82 @@ def package_cli_archive(
     tag: str,
     commit: str,
 ) -> Path:
-    """Create a deterministic standalone CLI archive bundling the CLI entrypoint and legal files."""
+    """Create a deterministic CLI archive bundling the runnable launcher, fi._cli package, runtime modules, and legal files."""
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_path = out_dir / f"futureagi-cli-{version}.tar.gz"
+    python_root = repo_root / "python"
+    required_files = [
+        python_root / "fi" / "__init__.py",
+        python_root / "fi" / "_cli" / "__init__.py",
+        python_root / "fi" / "_cli" / "__main__.py",
+        python_root / "fi" / "_cli" / "main.py",
+        python_root / "fi" / "_cli" / "evals.py",
+        python_root / "fi" / "_cli" / "sandbox.py",
+    ]
+    for req in required_files:
+        if not req.is_file():
+            raise FileNotFoundError(f"Required CLI source file not found: {req}")
+
     manifest = {
         "name": "futureagi-cli",
         "version": version,
         "tag": tag,
         "commit": commit,
-        "binaries": ["futureagi", "futureagi-telemetry"],
+        "binaries": ["futureagi"],
+        "entrypoint": "bin/futureagi",
+        "module": "fi._cli",
         "license": "Apache-2.0",
     }
-    cli_files = [
+    launcher_script = (
+        b"#!/usr/bin/env python3\n"
+        b'"""Launcher for the packaged Future AGI CLI archive."""\n'
+        b"from __future__ import annotations\n\n"
+        b"import pathlib\n"
+        b"import sys\n\n"
+        b'_PYTHON_DIR = str(pathlib.Path(__file__).resolve().parents[1] / "python")\n'
+        b"if _PYTHON_DIR not in sys.path:\n"
+        b"    sys.path.insert(0, _PYTHON_DIR)\n\n"
+        b"from fi._cli.main import main\n\n"
+        b'if __name__ == "__main__":\n'
+        b"    raise SystemExit(main())\n"
+    )
+
+    cli_files: list[tuple[Path, str]] = [
         (repo_root / "LICENSE", "futureagi-cli/LICENSE"),
         (repo_root / "NOTICE", "futureagi-cli/NOTICE"),
-        (repo_root / "python" / "fi" / "_cli" / "main.py", "futureagi-cli/python/fi/_cli/main.py"),
+        (python_root / "fi" / "__init__.py", "futureagi-cli/python/fi/__init__.py"),
     ]
-    with tarfile.open(archive_path, "w:gz") as tar:
-        manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
-        info = tarfile.TarInfo("futureagi-cli/cli-manifest.json")
-        info.size = len(manifest_bytes)
-        info.mtime = 0
-        info.mode = 0o644
-        with tempfile.TemporaryFile() as buf:
-            buf.write(manifest_bytes)
-            buf.seek(0)
-            tar.addfile(info, buf)
+    cli_files.extend(
+        _collect_python_tree(
+            python_root / "fi" / "_cli", "futureagi-cli/python/fi/_cli"
+        )
+    )
+    cli_files.extend(
+        _collect_python_tree(
+            python_root / "fi" / "sandbox", "futureagi-cli/python/fi/sandbox"
+        )
+    )
+    cli_files.extend(
+        _collect_python_tree(
+            python_root / "fi" / "platform", "futureagi-cli/python/fi/platform"
+        )
+    )
+
+    with (
+        archive_path.open("wb") as raw_fh,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh,
+        tarfile.open(fileobj=gz_fh, mode="w") as tar,
+    ):
+        manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode(
+            "utf-8"
+        )
+        _add_tar_bytes(
+            tar, "futureagi-cli/cli-manifest.json", manifest_bytes, mode=0o644
+        )
+        _add_tar_bytes(tar, "futureagi-cli/bin/futureagi", launcher_script, mode=0o755)
         for src, arcname in cli_files:
             if src.is_file():
-                data = src.read_bytes()
-                finfo = tarfile.TarInfo(arcname)
-                finfo.size = len(data)
-                finfo.mtime = 0
-                finfo.mode = 0o644
-                with tempfile.TemporaryFile() as buf:
-                    buf.write(data)
-                    buf.seek(0)
-                    tar.addfile(finfo, buf)
+                _add_tar_bytes(tar, arcname, src.read_bytes(), mode=0o644)
     return archive_path
 
 
@@ -307,7 +404,10 @@ def generate_bundle(
         private_key_path=signing_key,
         allow_ephemeral_key=allow_ephemeral_key,
     )
-    workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", f"{repository}/.github/workflows/publish.yml@refs/heads/main")
+    workflow_ref = os.environ.get(
+        "GITHUB_WORKFLOW_REF",
+        f"{repository}/.github/workflows/publish.yml@refs/heads/main",
+    )
     invocation_id = os.environ.get("GITHUB_RUN_ID", f"local-{commit[:12]}")
 
     checksum_lines: list[str] = []
@@ -330,7 +430,9 @@ def generate_bundle(
                 commit=commit,
                 binaries=binaries,
             )
-            sbom_path.write_text(json.dumps(sbom_obj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            sbom_path.write_text(
+                json.dumps(sbom_obj, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
 
             prov_obj = build_slsa_provenance(
                 art,
@@ -342,7 +444,9 @@ def generate_bundle(
                 workflow_ref=workflow_ref,
                 invocation_id=invocation_id,
             )
-            prov_path.write_text(json.dumps(prov_obj, sort_keys=True) + "\n", encoding="utf-8")
+            prov_path.write_text(
+                json.dumps(prov_obj, sort_keys=True) + "\n", encoding="utf-8"
+            )
 
             sign_file(art, priv_key, sig_path)
             sign_file(prov_path, priv_key, prov_sig_path)
@@ -391,11 +495,15 @@ def generate_bundle(
         },
     }
     meta_path = out_dir / "release-metadata.json"
-    meta_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    meta_path.write_text(
+        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     return meta_path
 
 
-def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | None) -> dict[str, Any]:
+def verify_bundle(
+    *, artifacts: list[Path], out_dir: Path, public_key: Path | None
+) -> dict[str, Any]:
     meta_path = out_dir / "release-metadata.json"
     sums_path = out_dir / "SHA256SUMS.txt"
     if not meta_path.is_file():
@@ -404,11 +512,16 @@ def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | No
         raise ValueError(f"Missing checksums manifest: {sums_path}")
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    pub_path = public_key or (out_dir / str(meta.get("public_key", "release-signing-public.pem")))
+    pub_path = public_key or (
+        out_dir / str(meta.get("public_key", "release-signing-public.pem"))
+    )
     if not pub_path.is_file():
         raise ValueError(f"Missing public signing key: {pub_path}")
 
-    if meta.get("public_key_sha256") and sha256_file(pub_path) != meta["public_key_sha256"]:
+    if (
+        meta.get("public_key_sha256")
+        and sha256_file(pub_path) != meta["public_key_sha256"]
+    ):
         raise ValueError("Public key SHA-256 does not match release-metadata.json")
 
     sums_map: dict[str, str] = {}
@@ -430,12 +543,16 @@ def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | No
     for entry in meta_entries:
         fname = str(entry["filename"])
         if fname not in art_by_name:
-            raise ValueError(f"Shipped artifact missing from verification inputs: {fname}")
+            raise ValueError(
+                f"Shipped artifact missing from verification inputs: {fname}"
+            )
         art = art_by_name[fname]
         actual_digest = sha256_file(art)
 
         if actual_digest != entry["sha256"]:
-            raise ValueError(f"Digest mismatch for {fname}: expected {entry['sha256']}, got {actual_digest}")
+            raise ValueError(
+                f"Digest mismatch for {fname}: expected {entry['sha256']}, got {actual_digest}"
+            )
         if sums_map.get(fname) != actual_digest:
             raise ValueError(f"SHA256SUMS mismatch for {fname}")
 
@@ -446,11 +563,31 @@ def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | No
             raise ValueError(f"SHA256SUMS mismatch for SBOM {sbom_path.name}")
         sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
         if sbom.get("bomFormat") != "CycloneDX":
-            raise ValueError(f"Unexpected SBOM format in {sbom_path.name}: {sbom.get('bomFormat')}")
-        sbom_hashes = (sbom.get("metadata") or {}).get("component", {}).get("hashes") or []
-        sbom_sha = next((h.get("content") for h in sbom_hashes if h.get("alg") == "SHA-256"), None)
+            raise ValueError(
+                f"Unexpected SBOM format in {sbom_path.name}: {sbom.get('bomFormat')}"
+            )
+        serial_number = sbom.get("serialNumber")
+        if not isinstance(serial_number, str) or not _CYCLONEDX_SERIAL_RE.match(
+            serial_number
+        ):
+            raise ValueError(
+                f"Invalid CycloneDX serialNumber in {sbom_path.name}: {serial_number!r}"
+            )
+        parsed_serial = uuid.UUID(serial_number.removeprefix("urn:uuid:"))
+        if parsed_serial.variant != uuid.RFC_4122:
+            raise ValueError(
+                f"Non-RFC-4122 CycloneDX serialNumber in {sbom_path.name}: {serial_number!r}"
+            )
+        sbom_hashes = (sbom.get("metadata") or {}).get("component", {}).get(
+            "hashes"
+        ) or []
+        sbom_sha = next(
+            (h.get("content") for h in sbom_hashes if h.get("alg") == "SHA-256"), None
+        )
         if sbom_sha != actual_digest:
-            raise ValueError(f"SBOM digest mismatch for {fname}: expected {actual_digest}, got {sbom_sha}")
+            raise ValueError(
+                f"SBOM digest mismatch for {fname}: expected {actual_digest}, got {sbom_sha}"
+            )
 
         prov_path = out_dir / str(entry["provenance"])
         if not prov_path.is_file():
@@ -458,10 +595,17 @@ def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | No
         if sums_map.get(prov_path.name) != sha256_file(prov_path):
             raise ValueError(f"SHA256SUMS mismatch for provenance {prov_path.name}")
         prov = json.loads(prov_path.read_text(encoding="utf-8").strip())
-        if prov.get("_type") != IN_TOTO_STATEMENT_TYPE or prov.get("predicateType") != SLSA_PROVENANCE_V1:
+        if (
+            prov.get("_type") != IN_TOTO_STATEMENT_TYPE
+            or prov.get("predicateType") != SLSA_PROVENANCE_V1
+        ):
             raise ValueError(f"Invalid provenance statement schema in {prov_path.name}")
         subjects = prov.get("subject") or []
-        if not any(s.get("name") == fname and (s.get("digest") or {}).get("sha256") == actual_digest for s in subjects):
+        if not any(
+            s.get("name") == fname
+            and (s.get("digest") or {}).get("sha256") == actual_digest
+            for s in subjects
+        ):
             raise ValueError(f"Provenance subject digest mismatch for {fname}")
 
         sig_path = out_dir / str(entry["signature"])
@@ -474,7 +618,11 @@ def verify_bundle(*, artifacts: list[Path], out_dir: Path, public_key: Path | No
         raise ValueError(
             f"Verification input count mismatch: {len(art_by_name)} artifacts provided, {verified_count} attested."
         )
-    return {"verified": verified_count, "tag": meta.get("tag"), "version": meta.get("version")}
+    return {
+        "verified": verified_count,
+        "tag": meta.get("tag"),
+        "version": meta.get("version"),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -488,19 +636,28 @@ def main(argv: list[str] | None = None) -> int:
     pkg_p.add_argument("--tag", required=True)
     pkg_p.add_argument("--commit", required=True)
 
-    gen_p = sub.add_parser("generate", help="Generate detached signatures, SBOMs, provenance, and metadata")
+    gen_p = sub.add_parser(
+        "generate", help="Generate detached signatures, SBOMs, provenance, and metadata"
+    )
     gen_p.add_argument("--artifacts", type=Path, nargs="+", required=True)
     gen_p.add_argument("--out-dir", type=Path, required=True)
     gen_p.add_argument("--tag", required=True)
     gen_p.add_argument("--version", required=True)
     gen_p.add_argument("--package", required=True)
     gen_p.add_argument("--commit", required=True)
-    gen_p.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "future-agi/futureagi-sdk"))
-    gen_p.add_argument("--binaries", nargs="*", default=["futureagi", "futureagi-telemetry"])
+    gen_p.add_argument(
+        "--repository",
+        default=os.environ.get("GITHUB_REPOSITORY", "future-agi/futureagi-sdk"),
+    )
+    gen_p.add_argument(
+        "--binaries", nargs="*", default=["futureagi", "futureagi-telemetry"]
+    )
     gen_p.add_argument("--signing-key", type=Path, default=None)
     gen_p.add_argument("--allow-ephemeral-key", action="store_true")
 
-    ver_p = sub.add_parser("verify", help="Verify detached signatures, SBOMs, provenance, and checksums")
+    ver_p = sub.add_parser(
+        "verify", help="Verify detached signatures, SBOMs, provenance, and checksums"
+    )
     ver_p.add_argument("--artifacts", type=Path, nargs="+", required=True)
     ver_p.add_argument("--out-dir", type=Path, required=True)
     ver_p.add_argument("--public-key", type=Path, default=None)
@@ -537,7 +694,9 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir,
             public_key=args.public_key,
         )
-        print(f"verified {res['verified']} release artifact(s) for {res['tag']} ({res['version']})")
+        print(
+            f"verified {res['verified']} release artifact(s) for {res['tag']} ({res['version']})"
+        )
         return 0
     except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

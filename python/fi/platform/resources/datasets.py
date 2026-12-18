@@ -525,7 +525,8 @@ def _extract_table_rows(data: Mapping[str, Any]) -> List[Any]:
 def _table_next_page_index(data: Mapping[str, Any], current_page: int, page_row_count: int) -> Optional[int]:
     if page_row_count <= 0:
         return None
-    meta = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
+    raw_meta = data.get("metadata")
+    meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
     has_more = meta.get("has_more")
     if isinstance(has_more, bool):
         if not has_more:
@@ -919,6 +920,133 @@ def _parse_prompt_stats(data: Any, strict: bool) -> models.DatasetRunPromptStats
 
 
 MAX_DATASET_EXAMPLES_LIMIT = 200
+MAX_DATASET_EXAMPLE_PAGES = 10_000
+
+
+def _validate_table_page_scope(dataset_id: str, page_data: Mapping[str, Any]) -> None:
+    raw_ds_cfg = page_data.get("dataset_config")
+    resp_ds_cfg: Mapping[str, Any] = raw_ds_cfg if isinstance(raw_ds_cfg, Mapping) else {}
+    resp_ds_id = str(page_data.get("dataset_id") or resp_ds_cfg.get("id") or "").strip()
+    if resp_ds_id and resp_ds_id != dataset_id:
+        raise ValueError(
+            f"Dataset scope mismatch: requested dataset {dataset_id!r} but received {resp_ds_id!r}."
+        )
+
+
+def _build_examples_base_query(
+    *,
+    limit: int,
+    offset: int,
+    row_ids: Optional[Sequence[str]],
+    order_by: Optional[str],
+    norm_order: str,
+    search: Optional[str],
+    filters: Optional[str],
+    exact_snapshot: Optional[bool],
+) -> Dict[str, Any]:
+    page_size = (
+        min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
+        if row_ids is None
+        else MAX_DATASET_EXAMPLES_LIMIT
+    )
+    query: Dict[str, Any] = {"page_size": page_size}
+    if search is not None:
+        query["search"] = search
+    if filters is not None:
+        query["filters"] = filters
+    if order_by is not None:
+        query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
+    if exact_snapshot is not None:
+        query["exact_snapshot"] = "true" if exact_snapshot else "false"
+    return query
+
+
+class _ExamplesPageAccumulator:
+    """Accumulate workspace-scoped server pages until offset+limit or row_ids are satisfied."""
+
+    def __init__(
+        self,
+        dataset_id: str,
+        *,
+        limit: int,
+        offset: int,
+        row_ids: Optional[Sequence[str]],
+    ) -> None:
+        self.dataset_id = dataset_id
+        self.limit = limit
+        self.offset = offset
+        self.requested_row_set: Optional[set[str]] = (
+            {str(r).strip() for r in row_ids if str(r).strip()}
+            if row_ids is not None
+            else None
+        )
+        self.dataset_config: Dict[str, Any] = {}
+        self.column_config: List[Dict[str, Any]] = []
+        self._seen_col_keys: set[str] = set()
+        self.combined_rows: List[Any] = []
+        self.in_scope_count = 0
+        self.found_row_ids: set[str] = set()
+        self.server_has_more = False
+        self._seen_pages: set[int] = {0}
+
+    def add_page(self, page_index: int, raw_payload: Any) -> Optional[int]:
+        page_data = _unwrap_result(raw_payload)
+        _validate_table_page_scope(self.dataset_id, page_data)
+
+        resp_ds_cfg = page_data.get("dataset_config")
+        if not self.dataset_config and isinstance(resp_ds_cfg, Mapping):
+            self.dataset_config = dict(resp_ds_cfg)
+
+        for col in page_data.get("column_config") or page_data.get("columns") or []:
+            if not isinstance(col, Mapping):
+                continue
+            key = str(col.get("id") or col.get("name") or "").strip()
+            if key and key not in self._seen_col_keys:
+                self._seen_col_keys.add(key)
+                self.column_config.append(dict(col))
+
+        page_rows = _extract_table_rows(page_data)
+        self.combined_rows.extend(page_rows)
+        for row in page_rows:
+            if not isinstance(row, Mapping):
+                continue
+            row_ds_id = str(row.get("dataset_id") or "").strip()
+            if row_ds_id and row_ds_id != self.dataset_id:
+                continue
+            if self.requested_row_set is not None:
+                rid = str(row.get("row_id") or row.get("rowId") or row.get("id") or "").strip()
+                if rid not in self.requested_row_set:
+                    continue
+                self.found_row_ids.add(rid)
+            self.in_scope_count += 1
+
+        next_idx = _table_next_page_index(page_data, page_index, len(page_rows))
+        if next_idx is None or next_idx in self._seen_pages:
+            self.server_has_more = False
+            return None
+
+        if self.requested_row_set is not None:
+            if self.requested_row_set.issubset(self.found_row_ids):
+                self.server_has_more = False
+                return None
+        elif self.in_scope_count >= self.offset + self.limit:
+            self.server_has_more = True
+            return None
+
+        self._seen_pages.add(next_idx)
+        self.server_has_more = True
+        return next_idx
+
+    def to_merged_payload(self) -> Dict[str, Any]:
+        return {
+            "result": {
+                "dataset_id": self.dataset_id,
+                "dataset_config": self.dataset_config or {"id": self.dataset_id},
+                "column_config": self.column_config,
+                "table": self.combined_rows,
+                "metadata": {"has_more": self.server_has_more},
+            }
+        }
 
 
 def _validate_examples_params(
@@ -963,12 +1091,7 @@ def _extract_examples_from_table_payload(
     """Extract bounded, workspace-scoped dataset examples suitable for application prompts."""
     data = _unwrap_result(table_payload)
 
-    resp_ds_cfg = data.get("dataset_config") if isinstance(data.get("dataset_config"), Mapping) else {}
-    resp_ds_id = str(data.get("dataset_id") or resp_ds_cfg.get("id") or "").strip()
-    if resp_ds_id and resp_ds_id != dataset_id:
-        raise ValueError(
-            f"Dataset scope mismatch: requested dataset {dataset_id!r} but received {resp_ds_id!r}."
-        )
+    _validate_table_page_scope(dataset_id, data)
 
     col_entries = data.get("column_config") or data.get("columns") or []
     id_to_name: Dict[str, str] = {}
@@ -1067,12 +1190,10 @@ def _extract_examples_from_table_payload(
             for req_field in field_allowlist:
                 resolved_name = id_to_name.get(req_field, req_field)
                 if resolved_name in values:
-                    filtered_values[resolved_name] = _maybe_truncate(values[resolved_name])
+                    filtered_values[resolved_name] = values[resolved_name]
                 elif req_field in values:
-                    filtered_values[req_field] = _maybe_truncate(values[req_field])
+                    filtered_values[req_field] = values[req_field]
             values = filtered_values
-        else:
-            values = {k: _maybe_truncate(v) for k, v in values.items()}
 
         parsed_rows.append(
             {
@@ -1104,12 +1225,13 @@ def _extract_examples_from_table_payload(
         parsed_rows.sort(key=lambda item: int(item["order"]), reverse=reverse)
 
     total_available = len(parsed_rows)
-    if offset > 0 and len(parsed_rows) > limit:
-        sliced = parsed_rows[offset : offset + limit]
-    else:
-        sliced = parsed_rows[:limit]
+    sliced = parsed_rows[offset : offset + limit]
+    if max_field_chars is not None:
+        for item in sliced:
+            item["values"] = {k: _maybe_truncate(v) for k, v in item["values"].items()}
 
-    meta = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
+    raw_meta = data.get("metadata")
+    meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
     has_more = bool(meta.get("has_more")) or (offset + len(sliced) < total_available)
     out_columns = (
         [id_to_name.get(f, f) for f in field_allowlist]
@@ -1214,33 +1336,32 @@ class Datasets(DatasetsResource):
             order=order,
             max_field_chars=max_field_chars,
         )
-        page_size = (
-            min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
-            if row_ids is None
-            else MAX_DATASET_EXAMPLES_LIMIT
+        base_query = _build_examples_base_query(
+            limit=limit,
+            offset=offset,
+            row_ids=row_ids,
+            order_by=order_by,
+            norm_order=norm_order,
+            search=search,
+            filters=filters,
+            exact_snapshot=exact_snapshot,
         )
-        query: Dict[str, Any] = {
-            "page_size": page_size,
-            "current_page_index": 0,
-        }
-        if search is not None:
-            query["search"] = search
-        if filters is not None:
-            query["filters"] = filters
-        if order_by is not None:
-            query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
-        if exact_snapshot is not None:
-            query["exact_snapshot"] = "true" if exact_snapshot else "false"
-        raw = self._t.raw(
-            "GET",
-            f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
-            query=query,
-            unwrap=None,
-            options=options,
-        )
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        page_index: Optional[int] = 0
+        for _ in range(MAX_DATASET_EXAMPLE_PAGES):
+            if page_index is None:
+                break
+            raw = self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={**base_query, "current_page_index": page_index},
+                unwrap=None,
+                options=options,
+            )
+            page_index = acc.add_page(page_index, raw)
         return _extract_examples_from_table_payload(
             ds_id,
-            raw,
+            acc.to_merged_payload(),
             limit=limit,
             offset=offset,
             fields=fields,
@@ -2378,33 +2499,32 @@ class AsyncDatasets(AsyncDatasetsResource):
             order=order,
             max_field_chars=max_field_chars,
         )
-        page_size = (
-            min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
-            if row_ids is None
-            else MAX_DATASET_EXAMPLES_LIMIT
+        base_query = _build_examples_base_query(
+            limit=limit,
+            offset=offset,
+            row_ids=row_ids,
+            order_by=order_by,
+            norm_order=norm_order,
+            search=search,
+            filters=filters,
+            exact_snapshot=exact_snapshot,
         )
-        query: Dict[str, Any] = {
-            "page_size": page_size,
-            "current_page_index": 0,
-        }
-        if search is not None:
-            query["search"] = search
-        if filters is not None:
-            query["filters"] = filters
-        if order_by is not None:
-            query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
-        if exact_snapshot is not None:
-            query["exact_snapshot"] = "true" if exact_snapshot else "false"
-        raw = await self._t.raw(
-            "GET",
-            f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
-            query=query,
-            unwrap=None,
-            options=options,
-        )
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        page_index: Optional[int] = 0
+        for _ in range(MAX_DATASET_EXAMPLE_PAGES):
+            if page_index is None:
+                break
+            raw = await self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={**base_query, "current_page_index": page_index},
+                unwrap=None,
+                options=options,
+            )
+            page_index = acc.add_page(page_index, raw)
         return _extract_examples_from_table_payload(
             ds_id,
-            raw,
+            acc.to_merged_payload(),
             limit=limit,
             offset=offset,
             fields=fields,

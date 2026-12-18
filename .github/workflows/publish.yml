@@ -84,7 +84,7 @@ jobs:
     timeout-minutes: 15
     environment: pypi
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -131,11 +131,30 @@ jobs:
             --version "$version" \
             --package futureagi \
             --commit "${{ needs.verify.outputs.sha }}" \
-            --binaries futureagi \
-            --allow-ephemeral-key
+            --binaries futureagi
           python .github/scripts/release_provenance.py verify \
             --artifacts python/dist/*.whl python/dist/*.tar.gz "$bundle_dir"/futureagi-cli-*.tar.gz \
             --out-dir "$bundle_dir"
+      - name: Upload Python verification bundle artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-provenance-${{ env.TAG }}
+          path: ${{ runner.temp }}/python-provenance
+          if-no-files-found: error
+      - name: Attach verification bundle to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bundle_dir="$RUNNER_TEMP/python-provenance"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            python/dist/*.whl \
+            python/dist/*.tar.gz \
+            "$bundle_dir"/* \
+            --clobber
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: python/dist
@@ -180,7 +199,7 @@ jobs:
     timeout-minutes: 15
     environment: npm
     permissions:
-      contents: read
+      contents: write
       id-token: write # npm provenance
     defaults:
       run:
@@ -224,11 +243,29 @@ jobs:
             --version "$version" \
             --package @future-agi/sdk \
             --commit "${{ needs.verify.outputs.sha }}" \
-            --binaries futureagi-telemetry \
-            --allow-ephemeral-key
+            --binaries futureagi-telemetry
           python3 "$GITHUB_WORKSPACE/.github/scripts/release_provenance.py" verify \
             --artifacts "$RUNNER_TEMP"/npm-dist/*.tgz \
             --out-dir "$bundle_dir"
+      - name: Upload npm verification bundle artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-provenance-${{ env.TAG }}
+          path: ${{ runner.temp }}/npm-provenance
+          if-no-files-found: error
+      - name: Attach verification bundle to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bundle_dir="$RUNNER_TEMP/npm-provenance"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP"/npm-dist/*.tgz \
+            "$bundle_dir"/* \
+            --clobber
       - name: Publish through the npm trusted publisher
         run: |
           name=$(node -p "require('./package.json').name")

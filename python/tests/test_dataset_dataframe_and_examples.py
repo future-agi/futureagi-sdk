@@ -9,7 +9,6 @@ from typing import Any
 
 import pandas as pd
 import pytest
-
 from fi.datasets import Dataset
 from fi.datasets.types import DatasetConfig, ModelTypes
 from fi.platform.resources.datasets import (
@@ -26,7 +25,9 @@ class _CapturedUploadDataset(Dataset):
         self._base_url = "https://api.futureagi.test"
         self.captured: list[Any] = []
 
-    def request_with_retry(self, config: Any, response_handler: Any, max_retries: int = 3) -> Any:
+    def request_with_retry(
+        self, config: Any, response_handler: Any, max_retries: int = 3
+    ) -> Any:
         del response_handler, max_retries
         self.captured.append(config)
         assert self.dataset_config is not None
@@ -58,15 +59,34 @@ def test_dataset_create_accepts_dataframe_and_preserves_values_and_identity() ->
 
     req = ds.captured[0]
     assert req.url.endswith("/model-hub/develops/create-dataset-from-local-file/")
-    assert req.data == {"model_type": ModelTypes.GENERATIVE_LLM.value, "new_dataset_name": "df-upload-test"}
+    assert req.data == {
+        "model_type": ModelTypes.GENERATIVE_LLM.value,
+        "new_dataset_name": "df-upload-test",
+    }
     filename, raw_bytes, content_type = req.files["file"]
     assert filename == "df-upload-test.jsonl"
     assert content_type == "application/x-ndjson"
 
-    rows = [json.loads(line) for line in raw_bytes.decode("utf-8").splitlines() if line.strip()]
+    rows = [
+        json.loads(line)
+        for line in raw_bytes.decode("utf-8").splitlines()
+        if line.strip()
+    ]
     assert rows == [
-        {"row_id": "row-a", "question": "What is 2+2?", "score": 1.0, "active": True, "meta": {"tag": "math"}},
-        {"row_id": "row-b", "question": "Line1\nLine2", "score": 0.5, "active": False, "meta": None},
+        {
+            "row_id": "row-a",
+            "question": "What is 2+2?",
+            "score": 1.0,
+            "active": True,
+            "meta": {"tag": "math"},
+        },
+        {
+            "row_id": "row-b",
+            "question": "Line1\nLine2",
+            "score": 0.5,
+            "active": False,
+            "meta": None,
+        },
     ]
 
 
@@ -108,7 +128,9 @@ class _StubAsyncTransport:
         self.calls: list[tuple[str, str, Any]] = []
         self._handler = handler
 
-    async def raw(self, method: str, path: str, *, query: Any = None, **kwargs: Any) -> Any:
+    async def raw(
+        self, method: str, path: str, *, query: Any = None, **kwargs: Any
+    ) -> Any:
         del kwargs
         self.calls.append((method, path, query))
         return self._handler(method, path, query)
@@ -179,10 +201,18 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
     assert selected["examples"][0]["values"] == {"answer": "A"}
 
 
-def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> None:
+def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> (
+    None
+):
     def mismatched_handler(m: str, p: str, q: Any) -> dict[str, Any]:
         del m, p, q
-        return {"result": {"dataset_config": {"id": "ds-wrong-workspace"}, "column_config": [], "table": []}}
+        return {
+            "result": {
+                "dataset_config": {"id": "ds-wrong-workspace"},
+                "column_config": [],
+                "table": [],
+            }
+        }
 
     datasets = Datasets(_StubSyncTransport(mismatched_handler))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="Dataset scope mismatch"):
@@ -201,10 +231,179 @@ def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and
         datasets.get_examples("ds-expected", max_field_chars=0)
 
     async def _run_async() -> None:
-        adatasets = AsyncDatasets(_StubAsyncTransport(lambda m, p, q: _sample_table_response()))  # type: ignore[arg-type]
-        out = await adatasets.get_examples("ds-prompt-1", limit=1, fields=["question"], order="desc")
+        adatasets = AsyncDatasets(
+            _StubAsyncTransport(lambda m, p, q: _sample_table_response())
+        )  # type: ignore[arg-type]
+        out = await adatasets.get_examples(
+            "ds-prompt-1", limit=1, fields=["question"], order="desc"
+        )
         assert out["total_returned"] == 1
         assert out["examples"][0]["row_id"] == "r-2"
         assert "internal_notes" not in out["examples"][0]["values"]
 
     asyncio.run(_run_async())
+
+
+def _paginated_table_handler(
+    dataset_id: str,
+    total_rows: int,
+    server_page_cap: int,
+    *,
+    bad_scope_page: int | None = None,
+) -> Any:
+    all_rows = [
+        {
+            "row_id": f"r-{i}",
+            "order": i,
+            "col-q": {"cell_value": f"Question {i:04d}"},
+            "col-a": {"cell_value": f"Answer {i:04d}"},
+        }
+        for i in range(total_rows)
+    ]
+
+    def _handle(method: str, path: str, query: Any) -> dict[str, Any]:
+        del method, path
+        page_index = int((query or {}).get("current_page_index", 0))
+        req_page_size = int((query or {}).get("page_size", server_page_cap))
+        effective_size = min(req_page_size, server_page_cap)
+        start = page_index * effective_size
+        end = start + effective_size
+        page_rows = all_rows[start:end]
+        has_more = end < total_rows
+        resp_ds_id = (
+            "ds-foreign-page"
+            if bad_scope_page is not None and page_index == bad_scope_page
+            else dataset_id
+        )
+        return {
+            "status": True,
+            "result": {
+                "dataset_config": {"id": resp_ds_id},
+                "column_config": [
+                    {"id": "col-q", "name": "question"},
+                    {"id": "col-a", "name": "answer"},
+                ],
+                "table": page_rows,
+                "metadata": {"has_more": has_more},
+            },
+        }
+
+    return _handle
+
+
+def test_datasets_get_examples_offset_pagination_edge_cases_and_multipage_sync() -> (
+    None
+):
+    # 1. total=2, limit=20, offset=20 -> [] (must NOT repeat first page)
+    ds_two = Datasets(
+        _StubSyncTransport(
+            _paginated_table_handler("ds-2", total_rows=2, server_page_cap=200)
+        )
+    )  # type: ignore[arg-type]
+    empty_page = ds_two.get_examples("ds-2", limit=20, offset=20)
+    assert empty_page["examples"] == []
+    assert empty_page["total_returned"] == 0
+    assert empty_page["offset"] == 20
+    assert empty_page["has_more"] is False
+
+    # 2. total=5: offset=0, offset=2, offset=4, offset=5
+    ds_five = Datasets(
+        _StubSyncTransport(
+            _paginated_table_handler("ds-5", total_rows=5, server_page_cap=200)
+        )
+    )  # type: ignore[arg-type]
+    page0 = ds_five.get_examples("ds-5", limit=2, offset=0)
+    assert [r["row_id"] for r in page0["examples"]] == ["r-0", "r-1"]
+    assert page0["total_returned"] == 2
+    assert page0["has_more"] is True
+
+    page1 = ds_five.get_examples("ds-5", limit=2, offset=2)
+    assert [r["row_id"] for r in page1["examples"]] == ["r-2", "r-3"]
+    assert page1["total_returned"] == 2
+    assert page1["has_more"] is True
+
+    page2 = ds_five.get_examples("ds-5", limit=2, offset=4)
+    assert [r["row_id"] for r in page2["examples"]] == ["r-4"]
+    assert page2["total_returned"] == 1
+    assert page2["has_more"] is False
+
+    page3 = ds_five.get_examples("ds-5", limit=2, offset=5)
+    assert page3["examples"] == []
+    assert page3["total_returned"] == 0
+    assert page3["has_more"] is False
+
+    # 3. Multi-page server pagination when offset spans multiple server pages (server cap=2, total=7)
+    transport_mp = _StubSyncTransport(
+        _paginated_table_handler("ds-mp", total_rows=7, server_page_cap=2)
+    )
+    ds_mp = Datasets(transport_mp)  # type: ignore[arg-type]
+    mid = ds_mp.get_examples("ds-mp", limit=2, offset=3)
+    assert [r["row_id"] for r in mid["examples"]] == ["r-3", "r-4"]
+    assert mid["total_returned"] == 2
+    assert mid["has_more"] is True
+    # Needed rows 0..4 => fetched pages 0, 1, 2 (stopped before page 3)
+    assert [c[2]["current_page_index"] for c in transport_mp.calls] == [0, 1, 2]
+
+    # 4. Offset beyond MAX_DATASET_EXAMPLES_LIMIT (server cap=200, total=250, offset=210, limit=20)
+    transport_big = _StubSyncTransport(
+        _paginated_table_handler("ds-big", total_rows=250, server_page_cap=200)
+    )
+    ds_big = Datasets(transport_big)  # type: ignore[arg-type]
+    deep = ds_big.get_examples("ds-big", limit=20, offset=210)
+    assert [r["row_id"] for r in deep["examples"]] == [
+        f"r-{i}" for i in range(210, 230)
+    ]
+    assert deep["total_returned"] == 20
+    assert deep["has_more"] is True
+    assert [c[2]["current_page_index"] for c in transport_big.calls] == [0, 1]
+
+    # 5. Offset past end across multiple server pages -> []
+    transport_past = _StubSyncTransport(
+        _paginated_table_handler("ds-past", total_rows=5, server_page_cap=2)
+    )
+    ds_past = Datasets(transport_past)  # type: ignore[arg-type]
+    past = ds_past.get_examples("ds-past", limit=2, offset=10)
+    assert past["examples"] == []
+    assert past["total_returned"] == 0
+    assert past["has_more"] is False
+    assert [c[2]["current_page_index"] for c in transport_past.calls] == [0, 1, 2]
+
+    # 6. Scope mismatch on a subsequent server page fails closed
+    ds_bad = Datasets(
+        _StubSyncTransport(
+            _paginated_table_handler(
+                "ds-scope", total_rows=6, server_page_cap=2, bad_scope_page=1
+            )
+        )
+    )  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="Dataset scope mismatch"):
+        ds_bad.get_examples("ds-scope", limit=2, offset=2)
+
+
+def test_datasets_get_examples_offset_pagination_async() -> None:
+    async def _run() -> None:
+        # total=2, limit=20, offset=20 -> []
+        ads_two = AsyncDatasets(
+            _StubAsyncTransport(
+                _paginated_table_handler("ds-a2", total_rows=2, server_page_cap=200)
+            )
+        )  # type: ignore[arg-type]
+        empty = await ads_two.get_examples("ds-a2", limit=20, offset=20)
+        assert empty["examples"] == []
+        assert empty["total_returned"] == 0
+        assert empty["has_more"] is False
+
+        # Multi-page offset across server cap=200
+        transport = _StubAsyncTransport(
+            _paginated_table_handler("ds-abig", total_rows=230, server_page_cap=200)
+        )
+        ads_big = AsyncDatasets(transport)  # type: ignore[arg-type]
+        out = await ads_big.get_examples("ds-abig", limit=15, offset=210)
+        assert [r["row_id"] for r in out["examples"]] == [
+            f"r-{i}" for i in range(210, 225)
+        ]
+        assert out["total_returned"] == 15
+        assert out["has_more"] is True
+        assert [c[2]["current_page_index"] for c in transport.calls] == [0, 1]
+
+    asyncio.run(_run())
