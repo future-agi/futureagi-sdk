@@ -859,7 +859,7 @@ export class Prompt extends APIKeyAuth {
     const modelCfg = serializeModelConfig(this.template.model_configuration);
 
     const body = {
-      is_run: 'draft',
+      is_run: false,
       is_sdk: true,
       version: this.template.version,
       prompt_config: [
