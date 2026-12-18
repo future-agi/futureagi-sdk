@@ -145,16 +145,15 @@ class KnowledgeBase(APIKeyAuth):
         files = []
         valid_file_paths = []
         try:
-            # Resolve the KB if not already cached or if a different kb_name is provided
-            if not self.kb or self.kb.name != kb_name:
-                try:
-                    self.kb = self._get_kb_from_name(kb_name)
-                except Exception as e:
-                    if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
-                        raise
-                    raise SDKException(
-                        f"Knowledge Base named '{kb_name}' not found when attempting to update."
-                    )
+            # Resolve the explicit name again; a cached name may now target another KB.
+            try:
+                self.kb = self._get_kb_from_name(kb_name)
+            except Exception as e:
+                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
+                    raise
+                raise SDKException(
+                    f"Knowledge Base named '{kb_name}' not found when attempting to update."
+                )
 
             self._valid_file_paths = []
             if file_paths:

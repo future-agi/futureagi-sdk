@@ -249,6 +249,7 @@ def test_prompt_get_and_delete_by_name_and_kb_update_send_handwritten_ua(tmp_pat
             "id": "00000000-0000-4000-8000-000000000001",
             "name": "docs-v2",
             "files": ["note.txt"],
+            "table_data": [{"id": "00000000-0000-4000-8000-000000000001", "name": "docs"}],
         },
     }
     with _RecorderServer(body=kb_payload) as server:
@@ -258,7 +259,7 @@ def test_prompt_get_and_delete_by_name_and_kb_update_send_handwritten_ua(tmp_pat
             kb.update_kb("docs", new_name="docs-v2", file_paths=[str(sample)])
         finally:
             kb.close()
-        assert server.recorded_user_agents == [EXPECTED_HANDWRITTEN_UA]
+        assert server.recorded_user_agents == [EXPECTED_HANDWRITTEN_UA] * 2
 
 
 def test_handwritten_user_agent_falls_back_when_fi_version_missing(monkeypatch) -> None:
