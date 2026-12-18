@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import threading
 import time
@@ -194,6 +195,53 @@ class PromptCache:
             for k in self._refreshing_keys:
                 if k.startswith(key_prefix):
                     self._count_discard(k)
+
+    @staticmethod
+    def _matches_scoped_key(key: str, name: str, scope: list[str]) -> bool:
+        try:
+            parsed = json.loads(key)
+        except (TypeError, ValueError):
+            return False
+        return (
+            isinstance(parsed, list)
+            and len(parsed) >= len(scope) + 2
+            and parsed[0] == "prompt-template"
+            and parsed[1] == name
+            and parsed[-len(scope):] == scope
+        )
+
+    def invalidate_template(self, name: str):
+        """Remove one template's exact key and version/label selector keys."""
+        selector_prefixes = (f"{name}|v:", f"{name}|label:")
+        with self._lock:
+            # Valid template names can contain selector syntax, so keys alone
+            # cannot distinguish a selector from a different template's name.
+            to_delete = [
+                key for key, item in self._store.items()
+                if item.value.name == name
+                and (key == name or key.startswith(selector_prefixes))
+            ]
+            for key in to_delete:
+                del self._store[key]
+            for key in self._refreshing_keys:
+                if key == name or key.startswith(selector_prefixes):
+                    self._count_discard(key)
+
+    def invalidate_scoped_template(self, name: str, *, scope: list[str]):
+        """Evict this identity's selectors, leaving other authenticated scopes intact."""
+        with self._lock:
+            to_delete = [
+                key for key in self._store
+                if self._matches_scoped_key(key, name, scope)
+            ]
+            for key in to_delete:
+                del self._store[key]
+            for key in self._refreshing_keys:
+                if self._matches_scoped_key(key, name, scope):
+                    self._count_discard(key)
+        # Retain cleanup for direct legacy cache users. Public fetches never
+        # consume these identity-free entries, and this cannot match scoped keys.
+        self.invalidate_template(name)
 
     def _count_discard(self, key: str) -> None:
         # Called with self._lock held.
