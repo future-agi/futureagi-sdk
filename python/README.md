@@ -319,6 +319,10 @@ print(compiled)
 
 **A/B Testing Example:**
 
+Install the optional provider client with `pip install openai`; the base
+`futureagi` installation does not include it. Set `OPENAI_API_KEY` to your
+OpenAI API key, separately from `FI_API_KEY` and `FI_SECRET_KEY`.
+
 ```python
 import os
 import random
@@ -390,7 +394,10 @@ A label moved to another version (a promotion or a rollback) therefore reaches a
 
 ### 📚 Knowledge Base (RAG)
 
-Manage documents for retrieval-augmented generation:
+Manage documents for retrieval-augmented generation. Supply existing local files
+in the supported formats: PDF, DOCX, TXT or RTF. The example expects `manual.pdf`,
+`faq.txt`, `guide.docx` and `updates.pdf` in the current directory; Markdown is not
+supported. It deletes the example knowledge base at the end.
 
 ```python
 from fi.kb import KnowledgeBase
