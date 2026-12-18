@@ -206,6 +206,13 @@ def _mock_stream_generator(model: str, mock_response: str) -> Iterator[Any]:
     )
 
 
+def _effective_drop_params(client: Any, drop_params: Any) -> Any:
+    # Keep the disabled default omitted while preserving explicit call overrides.
+    if drop_params is NOT_GIVEN and getattr(client, "_drop_params", False):
+        return True
+    return drop_params
+
+
 class ChatCompletions:
     """Sync chat completions resource."""
 
@@ -301,7 +308,7 @@ class ChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -411,7 +418,7 @@ class ChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -539,7 +546,7 @@ class AsyncChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -649,7 +656,7 @@ class AsyncChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
