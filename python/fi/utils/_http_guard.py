@@ -1,8 +1,8 @@
 """Which requests that carry API keys may be sent over plain ``http://``.
 
 A request carries a key when its final headers (client defaults merged with per-call headers, after
-authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or an ``Authorization`` header
-with a Bearer or Basic value.
+authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or any non-empty
+``Authorization`` header.
 
 * ``https://`` and requests without a key are left as they are.
 * Plain ``http://`` to a loopback host is sent directly, through no proxy.
@@ -13,7 +13,6 @@ with a Bearer or Basic value.
 
 from __future__ import annotations
 
-import base64
 import importlib
 import ipaddress
 import os
@@ -47,17 +46,8 @@ def _items(headers: Any):
 
 
 def _authorization_holds_key(value: str) -> bool:
-    parts = value.split(None, 1)
-    scheme = parts[0].lower() if parts else ""
-    rest = parts[1].strip() if len(parts) > 1 else ""
-    if scheme == "bearer":
-        return bool(rest)
-    if scheme == "basic":
-        try:
-            return bool(base64.b64decode(rest + "=" * (-len(rest) % 4)).strip(b":"))
-        except Exception:
-            return bool(rest)
-    return False
+    """Any non-empty ``Authorization`` value counts as a key, matching the TypeScript SDK."""
+    return bool(value.strip())
 
 
 def carries_key(headers: Any) -> bool:
