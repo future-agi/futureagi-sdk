@@ -86,6 +86,23 @@ const ds = await Dataset.open('my-dataset', {
 
 ## Quick-start
 
+After installing the SDK and setting the environment variables above, you can run
+an individual TypeScript example with `tsx`:
+
+```bash
+npm install --save-dev tsx
+```
+
+Save the example as `quickstart.mts` (an ES module, so top-level `await` works),
+then run it from your project directory:
+
+```bash
+npx tsx quickstart.mts
+```
+
+The examples are independent. Use new dataset, prompt and knowledge-base names
+when creating resources, and supply any local files named by the example.
+
 ### 0. The platform client (every API, one object)
 
 `Client` covers the whole platform (283 operations across Skills, contexts, datasets, prompts, evals, traces, annotation
@@ -184,14 +201,20 @@ console.log(await client.prompts.runStatus(id, { template_version: version }));
 
 ### 3. Build a knowledge base
 
+Use the platform client for file uploads. Supply an existing file in
+one of the supported formats: PDF, DOCX, TXT or RTF (not Markdown). For this
+example, create `notes.txt` in your project directory with the text you want to
+upload; paths are relative to the directory where you run the command.
+
 ```ts
-import { KnowledgeBase } from '@future-agi/sdk';
+import { Client } from '@future-agi/sdk';
 
-const kb = new KnowledgeBase();
-await kb.createKb('docs', ['./README.md', './whitepaper.pdf']);
-
-const list = await kb.listKbs();
-console.log(`You now have ${list.length} knowledge-bases!`);
+const client = new Client();
+const kb = await client.fileKnowledgeBases.create({
+  name: 'docs',
+  file: ['./notes.txt'],
+});
+console.log('Knowledge base created:', kb);
 ```
 
 ## API overview
@@ -208,8 +231,8 @@ import {
 } from '@future-agi/sdk';
 ```
 
-Constants and error classes are named exports of the package root; there are no
-`constants` or `errors` namespaces.
+Constants and error classes are exported both as flat named exports at the
+package root and under the `constants` and `errors` namespaces.
 
 See the full **TypeDoc API reference** at  
 <https://futureagi.com/docs/sdk/typescript>.
@@ -259,9 +282,10 @@ try {
 
 Common subclasses include:
 
-* `InvalidAuthError` – wrong or missing credentials.  
-* `DatasetNotFoundError` – dataset name not found.  
-* `RateLimitError` – API quota exceeded.
+* `MissingAuthError` – missing API key or secret when constructing a legacy helper.
+* `InvalidAuthError` – credentials rejected by a legacy prompt or knowledge-base call; legacy dataset calls use `DatasetAuthError`.
+* `DatasetNotFoundError` – dataset name not found.
+* `RateLimitError` – API quota exceeded in a legacy dataset call; platform `Client` calls use `platform.RateLimitError` instead.
 
 ## Skill and agent-context traces
 
