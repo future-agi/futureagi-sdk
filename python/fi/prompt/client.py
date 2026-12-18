@@ -1,3 +1,4 @@
+import copy
 import hashlib as _hashlib
 import json as _json
 import re
@@ -20,6 +21,19 @@ from fi.utils.routes import Routes
 from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
+
+
+def _model_config_to_wire(config: ModelConfig) -> Dict:
+    """Send every model setting that has a value, using the backend's model key.
+
+    Settings left as None are omitted rather than sent as null, so a saved
+    prompt never stores null where the backend later expects a value such as
+    a list of tools. Values nested inside a setting are sent unchanged.
+    """
+    raw = config.model_dump() if hasattr(config, "model_dump") else vars(config)
+    payload = {key: value for key, value in raw.items() if value is not None}
+    payload["model"] = payload.pop("model_name")
+    return payload
 
 
 class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
@@ -213,11 +227,12 @@ def _template_fetch_transient(exc: BaseException) -> bool:
 
 def _template_cache_scope(client: APIKeyAuth) -> List[str]:
     """The parts of a template cache key that tie it to one client: its base URL, its effective plain http opt-in
-    and a digest of its keys (the raw keys are not kept in the cache)."""
-    headers = client._default_headers
-    keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
+    and a digest of its effective auth and workspace headers (raw header values are not kept in the cache)."""
+    headers = dict(client._default_headers)
+    normalized = sorted((name.lower(), value) for name, value in headers.items())
     opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
-    return [client._base_url, opted_in, _hashlib.sha256(keys.encode("utf-8")).hexdigest()]
+    digest = _hashlib.sha256(_json.dumps(normalized, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return [client._base_url, opted_in, digest]
 
 
 def _template_missing(exc: BaseException) -> bool:
@@ -627,6 +642,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Label requested during draft create; will be assigned on commit
         self._pending_label: Optional[str] = None
+        self._last_generation_id: Optional[str] = None
 
         if template and not template.id:
             try:
@@ -649,7 +665,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             self.template = template
 
     def generate(self, requirements: str) -> "Prompt":
-        """Generate a prompt and return self for chaining"""
+        """Submit a generation job and return self for chaining.
+
+        Queued responses leave messages unchanged; ``last_generation_id``
+        identifies the submitted job. Legacy immediate prompt results still
+        update the last message.
+        """
         if not self.template:
             raise ValueError("No template configured")
         response = self.request(
@@ -660,11 +681,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             ),
             response_handler=PromptResponseHandler,
         )
-        self.template.messages[-1].content = response["result"]["prompt"]
+        self._apply_generation_response(response)
         return self
 
     def improve(self, requirements: str) -> "Prompt":
-        """Improve prompt and return self for chaining"""
+        """Submit an improvement job and return self for chaining.
+
+        As with ``generate()``, queued responses expose ``last_generation_id``
+        without replacing the current messages.
+        """
         if not self.template:
             raise ValueError("No template configured")
 
@@ -683,8 +708,22 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             ),
             response_handler=PromptResponseHandler,
         )
-        self.template.messages[-1].content = improved_response["result"]["prompt"]
+        self._apply_generation_response(improved_response)
         return self
+
+    @property
+    def last_generation_id(self) -> Optional[str]:
+        """Job ID from the latest successful generate/improve response, if present."""
+        return self._last_generation_id
+
+    def _apply_generation_response(self, response) -> None:
+        result = response.get("result", response) if isinstance(response, dict) else None
+        self._last_generation_id = (
+            result.get("generation_id") if isinstance(result, dict) else None
+        )
+        # Retain support for older backends returning an immediate prompt.
+        if isinstance(result, dict) and "prompt" in result and self.template.messages:
+            self.template.messages[-1].content = result["prompt"]
 
     def create(self, *, label: Optional[str] = None) -> "Prompt":
         """Create a draft prompt template and return self for chaining.
@@ -724,14 +763,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             "prompt_config": [
                 {
                     "messages": messages,
-                    "configuration": {
-                        "model": self.template.model_configuration.model_name,
-                        "temperature": self.template.model_configuration.temperature,
-                        "max_tokens": self.template.model_configuration.max_tokens,
-                        "top_p": self.template.model_configuration.top_p,
-                        "frequency_penalty": self.template.model_configuration.frequency_penalty,
-                        "presence_penalty": self.template.model_configuration.presence_penalty,
-                    },
+                    "configuration": _model_config_to_wire(self.template.model_configuration),
                     "placeholders": list(placeholders.keys()),
                 }
             ],
@@ -786,14 +818,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         messages, placeholders = self._prepare_messages_and_placeholders()
 
-        model_config = {
-            "model": self.template.model_configuration.model_name,
-            "temperature": self.template.model_configuration.temperature,
-            "max_tokens": self.template.model_configuration.max_tokens,
-            "top_p": self.template.model_configuration.top_p,
-            "frequency_penalty": self.template.model_configuration.frequency_penalty,
-            "presence_penalty": self.template.model_configuration.presence_penalty,
-        }
+        model_config = _model_config_to_wire(self.template.model_configuration)
 
         draft_entry = {
             "prompt_config": [
@@ -829,13 +854,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
     def delete(self) -> bool:
         """Delete the current template (requires `self.template.id`).
 
-        Returns True when deletion succeeds. If the template has no `id`, a
-        ValueError is raised.
+        Returns True on HTTP 2xx. HTTP errors leave the template and cache
+        unchanged. If the template has no `id`, a ValueError is raised.
         """
         if not self.template or not self.template.id:
             raise ValueError("Template ID missing; cannot delete.")
 
-        self.request(
+        scope = _template_cache_scope(self)
+        response = self.request(
             config=RequestConfig(
                 method=HttpMethod.DELETE,
                 url=self._base_url
@@ -844,6 +870,16 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             ),
             response_handler=None,
         )
+
+        response.raise_for_status()
+        if not 200 <= response.status_code < 300:
+            raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+
+        if self.template.name:
+            try:
+                prompt_cache.invalidate_scoped_template(self.template.name, scope=scope)
+            except Exception:
+                logger.warning("Prompt cache invalidation failed after delete()", exc_info=True)
 
         # Clear local reference so user knows it's gone.
         self.template = None
@@ -859,7 +895,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         *,
         allow_insecure_http: Optional[bool] = None,
     ) -> bool:
-        """Delete a template by its exact name.
+        """Delete a template by its exact name, preserving cache on HTTP failure.
         """
 
         client = APIKeyAuth(
@@ -871,6 +907,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         )
 
         try:
+            scope = _template_cache_scope(client)
             tmpl: PromptTemplate = client.request(
                 config=RequestConfig(
                     method=HttpMethod.GET,
@@ -882,7 +919,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             if not getattr(tmpl, "id", None):
                 raise SDKException(f"The server returned no id for template '{name}'; nothing was deleted.")
 
-            client.request(
+            response = client.request(
                 config=RequestConfig(
                     method=HttpMethod.DELETE,
                     url=client._base_url
@@ -891,6 +928,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 ),
                 response_handler=None,
             )
+            response.raise_for_status()
+            if not 200 <= response.status_code < 300:
+                raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+
+            try:
+                prompt_cache.invalidate_scoped_template(name, scope=scope)
+            except Exception:
+                logger.warning("Prompt cache invalidation failed after delete_template_by_name()", exc_info=True)
+
             return True
         finally:
             client.close()
@@ -1322,14 +1368,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         # Prepare messages and configuration just like in _create_new_draft
         messages, placeholders = self._prepare_messages_and_placeholders()
 
-        model_cfg = {
-            "model": self.template.model_configuration.model_name,
-            "temperature": self.template.model_configuration.temperature,
-            "max_tokens": self.template.model_configuration.max_tokens,
-            "top_p": self.template.model_configuration.top_p,
-            "frequency_penalty": self.template.model_configuration.frequency_penalty,
-            "presence_penalty": self.template.model_configuration.presence_penalty,
-        }
+        model_cfg = _model_config_to_wire(self.template.model_configuration)
 
         body = {
             "is_run": "draft",  # purely save changes
@@ -1369,10 +1408,20 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         )
 
     @classmethod
+    def _render_nested_content(cls, value: Any, substitute) -> Any:
+        if isinstance(value, str):
+            return substitute(value)
+        if isinstance(value, list):
+            return [cls._render_nested_content(part, substitute) for part in value]
+        if isinstance(value, dict):
+            return {key: cls._render_nested_content(part, substitute) for key, part in value.items()}
+        return copy.deepcopy(value)
+
+    @classmethod
     def _normalize_compiled_content(cls, content: Any, substitute) -> Any:
         """Normalize content blocks and apply variable substitution without stringifying lists."""
         if content is None:
-            return ""
+            return None
         if isinstance(content, str):
             return substitute(content)
         if isinstance(content, list):
@@ -1380,18 +1429,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 return ""
             if all(cls._is_plain_text_block(part) for part in content):
                 return "".join(substitute(part["text"]) for part in content)
-            normalized_parts: list[Any] = []
-            for part in content:
-                if isinstance(part, dict):
-                    copied = dict(part)
-                    if isinstance(copied.get("text"), str):
-                        copied["text"] = substitute(copied["text"])
-                    normalized_parts.append(copied)
-                elif isinstance(part, str):
-                    normalized_parts.append(substitute(part))
-                else:
-                    normalized_parts.append(part)
-            return normalized_parts
+            return [cls._render_nested_content(part, substitute) for part in content]
+        if isinstance(content, dict):
+            return cls._render_nested_content(content, substitute)
         return substitute(str(content))
 
     @classmethod
@@ -1408,6 +1448,27 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 and all(part["text"].strip() == "" for part in content)
             )
         return False
+
+    @classmethod
+    def _compile_message(cls, message: Any, substitute) -> Optional[dict]:
+        if isinstance(message, dict):
+            result = copy.deepcopy(message)
+        elif hasattr(message, "model_dump"):
+            # variable_names is SDK bookkeeping, not a provider message field.
+            result = message.model_dump(exclude={"variable_names"})
+        else:
+            result = {
+                "role": getattr(message, "role", None),
+                "content": getattr(message, "content", None),
+            }
+        role = result.get("role")
+        if role is None:
+            raise ValueError("Message object missing 'role' attribute")
+        normalized = cls._normalize_compiled_content(result.get("content"), substitute)
+        if cls._is_empty_system_message(role, normalized):
+            return None
+        result["content"] = normalized
+        return result
 
     def compile(self, **kwargs) -> list[dict]:
         """Return a fully-rendered list of chat messages by substituting variables and placeholders."""
@@ -1436,36 +1497,20 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     # Insert each provided chat message
                     for ph_msg in kwargs[ph_name]:
                         if isinstance(ph_msg, dict) and "role" in ph_msg and "content" in ph_msg:
-                            ph_role = ph_msg["role"]
-                            ph_content = self._normalize_compiled_content(
-                                ph_msg["content"], _substitute_vars
-                            )
-                            if self._is_empty_system_message(ph_role, ph_content):
-                                continue
-                            compiled.append({
-                                "role": ph_role,
-                                "content": ph_content,
-                            })
+                            rendered = self._compile_message(ph_msg, _substitute_vars)
+                            if rendered is not None:
+                                compiled.append(rendered)
                         else:
                             raise ValueError(
                                 f"Each chat message for placeholder '{ph_name}' must include 'role' and 'content'."
                             )
                 else:
-                    # Placeholder unresolved – keep as-is
-                    compiled.append(msg)
+                    # Keep unresolved placeholders without sharing mutable data.
+                    compiled.append(copy.deepcopy(msg))
             else:
-                # Handle MessageBase or raw dict with role/content
-                role = getattr(msg, "role", msg.get("role") if isinstance(msg, dict) else None)
-                content = getattr(msg, "content", msg.get("content") if isinstance(msg, dict) else None)
-                if role is None:
-                    raise ValueError("Message object missing 'role' attribute")
-                normalized = self._normalize_compiled_content(content, _substitute_vars)
-                if self._is_empty_system_message(role, normalized):
-                    continue
-                compiled.append({
-                    "role": role,
-                    "content": normalized,
-                })
+                rendered = self._compile_message(msg, _substitute_vars)
+                if rendered is not None:
+                    compiled.append(rendered)
 
         return compiled
 
