@@ -628,12 +628,14 @@ class SyncBaseClient(BaseClient):
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         # 246 is a guardrail warning — request succeeded but with a warning
@@ -761,12 +763,14 @@ class SyncBaseClient(BaseClient):
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
@@ -882,12 +886,19 @@ class SyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = client.send(request, follow_redirects=False, stream=True)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code >= 300 or response.status_code == 246:
             try:
@@ -1006,12 +1017,14 @@ class AsyncBaseClient(BaseClient):
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
@@ -1137,12 +1150,14 @@ class AsyncBaseClient(BaseClient):
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
@@ -1258,12 +1273,19 @@ class AsyncBaseClient(BaseClient):
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request, is_async=True)
         try:
             response = await client.send(request, follow_redirects=False, stream=True)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code >= 300 or response.status_code == 246:
             try:
