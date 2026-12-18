@@ -1,4 +1,5 @@
 import { Client, RateLimitError } from "../index";
+import { withIdempotencyKey } from "../transport";
 
 const KEYS = {
   apiKey: "synthetic-key",
@@ -20,9 +21,12 @@ describe("Platform transport Retry-After wait budget", () => {
     const client = new Client({ ...KEYS, maxRetries: 2, fetch });
     const started = Date.now();
     await expect(
-      client.request("POST", "/simulate/agents/scan/", {
-        body: { kind: "github", repository: "example/agent" },
-      }),
+      client.request(
+        "POST",
+        "/simulate/agents/scan/",
+        { body: { kind: "github", repository: "example/agent" } },
+        withIdempotencyKey(undefined, "scan-key"),
+      ),
     ).rejects.toBeInstanceOf(RateLimitError);
 
     expect(calls).toHaveLength(1);
@@ -46,9 +50,12 @@ describe("Platform transport Retry-After wait budget", () => {
     };
 
     const client = new Client({ ...KEYS, maxRetries: 2, fetch });
-    const res = await client.request("POST", "/simulate/agents/scan/", {
-      body: { kind: "github", repository: "example/agent" },
-    });
+    const res = await client.request(
+      "POST",
+      "/simulate/agents/scan/",
+      { body: { kind: "github", repository: "example/agent" } },
+      withIdempotencyKey(undefined, "scan-key"),
+    );
     expect(res).toEqual({ ok: true });
     expect(calls).toHaveLength(2);
   });

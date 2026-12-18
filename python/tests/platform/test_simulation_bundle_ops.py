@@ -5,7 +5,8 @@ import json
 
 import httpx
 import pytest
-from fi.platform import APIError, AsyncClient, Client
+from fi.platform import APIError, AsyncClient, Client, RateLimitError
+from fi.platform._transport import with_idempotency_key
 from tests.platform.test_generator import CATALOG, CONTRACT
 
 from sdkgen import generator as generate
@@ -134,7 +135,7 @@ def test_open_bundle_file_is_replayed_in_full_after_429(asynchronous, tmp_path):
         return httpx.Response(201, json=BUNDLE)
 
     with archive.open("rb") as stream:
-        result = _call(asynchronous, handler, lambda c: c.simulation.jobs.upload_bundle(file=stream))
+        result = _call(asynchronous, handler, lambda c: c.simulation.jobs.upload_bundle(file=stream, options=with_idempotency_key(None, "bundle-key")))
     assert len(attempts) == 2
     assert result.bundle_artifact_id == BUNDLE["bundle_artifact_id"]
 
@@ -171,16 +172,14 @@ def test_compare_error_does_not_include_candidate_values(asynchronous, caplog, c
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_compare_retries_after_429(asynchronous):
+def test_compare_does_not_retry_after_429(asynchronous):
     attempts = []
 
     def handler(request):
         assert json.loads(request.content) == {"values": {"TOKEN": "synthetic"}}
         attempts.append(request)
-        if len(attempts) == 1:
-            return httpx.Response(429, json={"detail": "Throttled"}, headers={"Retry-After": "0"})
-        return httpx.Response(200, json={"TOKEN": "unchanged"})
+        return httpx.Response(429, json={"detail": "Throttled"}, headers={"Retry-After": "0"})
 
-    result = _call(asynchronous, handler, lambda c: c.simulation.environments.secrets.compare("env-1", values={"TOKEN": "synthetic"}))
-    assert result.model_dump() == {"TOKEN": "unchanged"}
-    assert len(attempts) == 2
+    with pytest.raises(RateLimitError):
+        _call(asynchronous, handler, lambda c: c.simulation.environments.secrets.compare("env-1", values={"TOKEN": "synthetic"}))
+    assert len(attempts) == 1
