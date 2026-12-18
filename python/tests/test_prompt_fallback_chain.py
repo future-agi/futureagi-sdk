@@ -6,7 +6,7 @@ import json
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any, Self
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -54,7 +54,7 @@ class _PromptStubServer:
         self.base_url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> _PromptStubServer:
         self._thread.start()
         return self
 
