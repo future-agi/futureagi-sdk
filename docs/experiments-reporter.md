@@ -31,10 +31,10 @@ Normal invocations (without `preview`, `dryRun`, or `noUpload`) retain the stand
 
 ## Python `pytest` Experiment Reporter
 
-Installing `futureagi` registers the `futureagi_experiments` `pytest11` plugin automatically. It is opt-in and activates only when `--fi-experiment-report` is passed:
+The `pytest` reporter plugin is strictly opt-in and is not auto-loaded when `futureagi` is installed. Enable it explicitly with `-p fi.experiments.reporter` (or add `pytest_plugins = ["fi.experiments.reporter"]` in your `conftest.py`), and pass `--fi-experiment-report` to write a report:
 
 ```bash
-pytest --fi-experiment-report=reports/experiment.json --fi-experiment-name="qa-suite"
+pytest -p fi.experiments.reporter --fi-experiment-report=reports/experiment.json --fi-experiment-name="qa-suite"
 ```
 
 Attach inputs, outputs, expected values, and scores from inside any test via the `experiment_record` fixture:

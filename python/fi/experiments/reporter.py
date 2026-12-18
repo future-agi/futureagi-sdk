@@ -42,7 +42,9 @@ def _normalize_score(raw: ScoreInput) -> dict[str, Any]:
     raise TypeError(f"Unsupported experiment score value: {type(raw).__name__}")
 
 
-def _normalize_scores(scores: Mapping[str, ScoreInput] | None) -> dict[str, dict[str, Any]]:
+def _normalize_scores(
+    scores: Mapping[str, ScoreInput] | None,
+) -> dict[str, dict[str, Any]]:
     if not scores:
         return {}
     return {str(name): _normalize_score(val) for name, val in scores.items()}
@@ -159,7 +161,9 @@ class ExperimentReport:
     def write_json(self, output_path: str | Path) -> Path:
         target = Path(output_path).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(self.to_dict(), indent=2, default=str) + "\n", encoding="utf-8")
+        target.write_text(
+            json.dumps(self.to_dict(), indent=2, default=str) + "\n", encoding="utf-8"
+        )
         return target
 
 
@@ -197,7 +201,9 @@ class ExperimentTestReporter:
         self._metadata = dict(metadata or {})
         self._on_report = on_report
         self._started_monotonic = time.monotonic()
-        self._started_at = str(self._extra_provenance.get("started_at") or _utc_now_iso())
+        self._started_at = str(
+            self._extra_provenance.get("started_at") or _utc_now_iso()
+        )
         self._records: list[ExperimentTestRecord] = []
         self._attachments: dict[str, dict[str, Any]] = {}
         self.last_report: ExperimentReport | None = None
@@ -260,8 +266,14 @@ class ExperimentTestReporter:
             raise ValueError("test_id must be a non-empty string.")
         attached = self._attachments.get(key, {})
         merged_inputs = {**dict(attached.get("inputs") or {}), **dict(inputs or {})}
-        merged_scores = {**dict(attached.get("scores") or {}), **_normalize_scores(scores)}
-        merged_metadata = {**dict(attached.get("metadata") or {}), **dict(metadata or {})}
+        merged_scores = {
+            **dict(attached.get("scores") or {}),
+            **_normalize_scores(scores),
+        }
+        merged_metadata = {
+            **dict(attached.get("metadata") or {}),
+            **dict(metadata or {}),
+        }
 
         rec_prov: dict[str, Any] = {
             "framework": self.framework,
@@ -334,7 +346,9 @@ class ExperimentTestReporter:
         if self.framework_version:
             run_provenance["framework_version"] = self.framework_version
         git_sha = self._extra_provenance.get("git_sha") or os.environ.get("GITHUB_SHA")
-        git_branch = self._extra_provenance.get("git_branch") or os.environ.get("GITHUB_REF_NAME")
+        git_branch = self._extra_provenance.get("git_branch") or os.environ.get(
+            "GITHUB_REF_NAME"
+        )
         if git_sha:
             run_provenance["git_sha"] = git_sha
         if git_branch:
@@ -376,7 +390,9 @@ class ExperimentTestReporter:
             }
         elif self.upload:
             if self.client is None or not self.dataset_id:
-                raise ValueError("ExperimentTestReporter upload requires both `client` and `dataset_id`.")
+                raise ValueError(
+                    "ExperimentTestReporter upload requires both `client` and `dataset_id`."
+                )
             report.upload_result = self.client.experiments.upload_results(
                 report.to_upload_items(),
                 dataset_id=self.dataset_id,
@@ -400,39 +416,94 @@ class PytestExperimentReporter(ExperimentTestReporter):
         super().__init__(framework="pytest", framework_version=framework_ver, **kwargs)
 
     def pytest_runtest_makereport(self, item: Any, call: Any) -> None:
-        # Record call phase, or setup/teardown failures/skips.
-        if call.when == "call" or (call.when == "setup" and call.excinfo is not None):
-            if call.excinfo is None:
-                status = "passed"
-                error = None
-            elif getattr(call.excinfo, "typename", "") == "Skipped":
-                status = "skipped"
-                error = None
-            else:
-                status = "failed" if call.when == "call" else "error"
-                error = str(call.excinfo.value)
+        # Record call phase, setup failures/skips, and teardown failures.
+        when = getattr(call, "when", None)
+        excinfo = getattr(call, "excinfo", None)
+        if when not in ("setup", "call", "teardown"):
+            return
+        if when in ("setup", "teardown") and excinfo is None:
+            return
 
-            file_path: str | None = None
-            line_no: int | None = None
-            loc = getattr(item, "location", None)
-            if isinstance(loc, tuple) and len(loc) >= 2:
-                file_path = str(loc[0])
-                line_no = (int(loc[1]) + 1) if isinstance(loc[1], int) else None
+        file_path: str | None = None
+        line_no: int | None = None
+        loc = getattr(item, "location", None)
+        if isinstance(loc, tuple) and len(loc) >= 2:
+            file_path = str(loc[0])
+            line_no = (int(loc[1]) + 1) if isinstance(loc[1], int) else None
 
-            parent = getattr(item, "parent", None)
-            suite = getattr(parent, "name", None) if parent is not None else None
-            duration_ms = max(0.0, float(getattr(call, "duration", 0.0) or 0.0) * 1000.0)
+        parent = getattr(item, "parent", None)
+        suite = getattr(parent, "name", None) if parent is not None else None
+        duration_ms = max(0.0, float(getattr(call, "duration", 0.0) or 0.0) * 1000.0)
 
-            self.record(
-                item.nodeid,
-                name=getattr(item, "name", item.nodeid),
-                status=status,
-                error=error,
-                duration_ms=duration_ms,
-                suite=suite,
-                file=file_path,
-                line=line_no,
+        if when == "teardown":
+            if excinfo is None or getattr(excinfo, "typename", "") == "Skipped":
+                return
+            teardown_error = f"teardown: {excinfo.value}"
+            existing = next(
+                (r for r in self._records if r.test_id == item.nodeid), None
             )
+            if existing is not None:
+                new_status = (
+                    existing.status
+                    if existing.status in ("failed", "error")
+                    else "failed"
+                )
+                combined_error = (
+                    f"{existing.error}\n{teardown_error}"
+                    if existing.error
+                    else teardown_error
+                )
+                self.record(
+                    item.nodeid,
+                    name=existing.name,
+                    status=new_status,
+                    row_id=existing.row_id,
+                    inputs=existing.inputs,
+                    output=existing.output,
+                    expected=existing.expected,
+                    scores=existing.scores,
+                    error=combined_error,
+                    duration_ms=existing.duration_ms + duration_ms,
+                    suite=suite,
+                    file=file_path,
+                    line=line_no,
+                    metadata=existing.metadata,
+                    provenance={**existing.provenance, "teardown_failed": True},
+                )
+            else:
+                self.record(
+                    item.nodeid,
+                    name=getattr(item, "name", item.nodeid),
+                    status="failed",
+                    error=teardown_error,
+                    duration_ms=duration_ms,
+                    suite=suite,
+                    file=file_path,
+                    line=line_no,
+                    provenance={"teardown_failed": True},
+                )
+            return
+
+        if excinfo is None:
+            status = "passed"
+            error = None
+        elif getattr(excinfo, "typename", "") == "Skipped":
+            status = "skipped"
+            error = None
+        else:
+            status = "failed" if when == "call" else "error"
+            error = str(excinfo.value)
+
+        self.record(
+            item.nodeid,
+            name=getattr(item, "name", item.nodeid),
+            status=status,
+            error=error,
+            duration_ms=duration_ms,
+            suite=suite,
+            file=file_path,
+            line=line_no,
+        )
 
     def pytest_sessionfinish(self, session: Any, exitstatus: int) -> None:
         del session
