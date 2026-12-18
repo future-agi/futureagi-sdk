@@ -111,6 +111,31 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel-check"
           "$RUNNER_TEMP/wheel-check/bin/pip" install --quiet python/dist/*.whl
           "$RUNNER_TEMP/wheel-check/bin/python" -I -c "import fi, fi.platform, fi.gateway, fi.skills, fi.context, fi.telemetry; print('futureagi', fi.__version__)"
+      - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          version="${TAG#python-v}"
+          bundle_dir="$RUNNER_TEMP/python-provenance"
+          mkdir -p "$bundle_dir"
+          python .github/scripts/release_provenance.py package-cli \
+            --repo-root . \
+            --out-dir "$bundle_dir" \
+            --version "$version" \
+            --tag "$TAG" \
+            --commit "${{ needs.verify.outputs.sha }}"
+          python .github/scripts/release_provenance.py generate \
+            --artifacts python/dist/*.whl python/dist/*.tar.gz "$bundle_dir"/futureagi-cli-*.tar.gz \
+            --out-dir "$bundle_dir" \
+            --tag "$TAG" \
+            --version "$version" \
+            --package futureagi \
+            --commit "${{ needs.verify.outputs.sha }}" \
+            --binaries futureagi \
+            --allow-ephemeral-key
+          python .github/scripts/release_provenance.py verify \
+            --artifacts python/dist/*.whl python/dist/*.tar.gz "$bundle_dir"/futureagi-cli-*.tar.gz \
+            --out-dir "$bundle_dir"
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: python/dist
@@ -185,6 +210,25 @@ jobs:
           mkdir "$RUNNER_TEMP/npm-dist"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-dist"
           python3 "$GITHUB_WORKSPACE/.github/scripts/check_package_contents.py" --npm-tarball "$RUNNER_TEMP"/npm-dist/*.tgz
+      - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+        run: |
+          version="${TAG#typescript-v}"
+          bundle_dir="$RUNNER_TEMP/npm-provenance"
+          mkdir -p "$bundle_dir"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/release_provenance.py" generate \
+            --artifacts "$RUNNER_TEMP"/npm-dist/*.tgz \
+            --out-dir "$bundle_dir" \
+            --tag "$TAG" \
+            --version "$version" \
+            --package @future-agi/sdk \
+            --commit "${{ needs.verify.outputs.sha }}" \
+            --binaries futureagi-telemetry \
+            --allow-ephemeral-key
+          python3 "$GITHUB_WORKSPACE/.github/scripts/release_provenance.py" verify \
+            --artifacts "$RUNNER_TEMP"/npm-dist/*.tgz \
+            --out-dir "$bundle_dir"
       - name: Publish through the npm trusted publisher
         run: |
           name=$(node -p "require('./package.json').name")

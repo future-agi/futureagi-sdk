@@ -917,6 +917,218 @@ def _parse_prompt_stats(data: Any, strict: bool) -> models.DatasetRunPromptStats
     )
 
 
+
+MAX_DATASET_EXAMPLES_LIMIT = 200
+
+
+def _validate_examples_params(
+    dataset_id: str,
+    *,
+    limit: int,
+    offset: int,
+    order: str,
+    max_field_chars: Optional[int],
+) -> Tuple[str, str]:
+    ds_id = str(dataset_id).strip()
+    if not ds_id:
+        raise ValueError("dataset_id must be a non-empty string.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > MAX_DATASET_EXAMPLES_LIMIT:
+        raise ValueError(
+            f"limit must be an integer between 1 and {MAX_DATASET_EXAMPLES_LIMIT} (got {limit!r})."
+        )
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError(f"offset must be a non-negative integer (got {offset!r}).")
+    norm_order = str(order or "asc").strip().lower()
+    if norm_order not in ("asc", "desc"):
+        raise ValueError(f"order must be 'asc' or 'desc' (got {order!r}).")
+    if max_field_chars is not None and (
+        isinstance(max_field_chars, bool) or not isinstance(max_field_chars, int) or max_field_chars < 1
+    ):
+        raise ValueError(f"max_field_chars must be a positive integer (got {max_field_chars!r}).")
+    return ds_id, norm_order
+
+
+def _extract_examples_from_table_payload(
+    dataset_id: str,
+    table_payload: Any,
+    *,
+    limit: int,
+    offset: int,
+    fields: Optional[Sequence[str]] = None,
+    row_ids: Optional[Sequence[str]] = None,
+    order_by: Optional[str] = None,
+    order: str = "asc",
+    max_field_chars: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Extract bounded, workspace-scoped dataset examples suitable for application prompts."""
+    data = _unwrap_result(table_payload)
+
+    resp_ds_cfg = data.get("dataset_config") if isinstance(data.get("dataset_config"), Mapping) else {}
+    resp_ds_id = str(data.get("dataset_id") or resp_ds_cfg.get("id") or "").strip()
+    if resp_ds_id and resp_ds_id != dataset_id:
+        raise ValueError(
+            f"Dataset scope mismatch: requested dataset {dataset_id!r} but received {resp_ds_id!r}."
+        )
+
+    col_entries = data.get("column_config") or data.get("columns") or []
+    id_to_name: Dict[str, str] = {}
+    ordered_col_names: List[str] = []
+    for col in col_entries:
+        if not isinstance(col, Mapping):
+            continue
+        cid = str(col.get("id") or "").strip()
+        cname = str(col.get("name") or cid).strip()
+        if cid:
+            id_to_name[cid] = cname
+        if cname and cname not in ordered_col_names:
+            ordered_col_names.append(cname)
+
+    field_allowlist: Optional[List[str]] = None
+    if fields is not None:
+        field_allowlist = [str(f).strip() for f in fields if str(f).strip()]
+        if not field_allowlist:
+            raise ValueError("fields, when provided, must contain at least one non-empty field name.")
+
+    requested_row_ids: Optional[List[str]] = None
+    requested_row_set: Optional[set[str]] = None
+    if row_ids is not None:
+        requested_row_ids = [str(r).strip() for r in row_ids if str(r).strip()]
+        requested_row_set = set(requested_row_ids)
+
+    raw_rows = _extract_table_rows(data)
+    parsed_rows: List[Dict[str, Any]] = []
+    truncated_any = False
+
+    def _maybe_truncate(val: Any) -> Any:
+        nonlocal truncated_any
+        if max_field_chars is not None and isinstance(val, str) and len(val) > max_field_chars:
+            truncated_any = True
+            return val[:max_field_chars]
+        return val
+
+    for idx, row in enumerate(raw_rows):
+        if not isinstance(row, Mapping):
+            continue
+        row_ds_id = str(row.get("dataset_id") or "").strip()
+        if row_ds_id and row_ds_id != dataset_id:
+            continue
+        rid = str(row.get("row_id") or row.get("rowId") or row.get("id") or "").strip()
+        if requested_row_set is not None and rid not in requested_row_set:
+            continue
+        row_order = row.get("order")
+        if not isinstance(row_order, int):
+            row_order = idx
+
+        values: Dict[str, Any] = {}
+        cells = row.get("cells")
+        if isinstance(cells, list):
+            for cell in cells:
+                if not isinstance(cell, Mapping):
+                    continue
+                cid = str(cell.get("column_id") or cell.get("columnId") or "").strip()
+                cname = str(
+                    cell.get("column_name")
+                    or cell.get("columnName")
+                    or id_to_name.get(cid)
+                    or cid
+                ).strip()
+                if not cname:
+                    continue
+                val = cell.get("value")
+                if val is None and "cell_value" in cell:
+                    val = cell.get("cell_value")
+                if val is None and "cellValue" in cell:
+                    val = cell.get("cellValue")
+                values[cname] = val
+                if cname not in ordered_col_names:
+                    ordered_col_names.append(cname)
+        else:
+            for key, raw_cell in row.items():
+                if key in ("row_id", "rowId", "id", "order", "dataset_id", "workspace_id"):
+                    continue
+                cname = id_to_name.get(str(key), str(key))
+                if isinstance(raw_cell, Mapping):
+                    if "cell_value" in raw_cell:
+                        val = raw_cell.get("cell_value")
+                    elif "cellValue" in raw_cell:
+                        val = raw_cell.get("cellValue")
+                    elif "value" in raw_cell:
+                        val = raw_cell.get("value")
+                    else:
+                        val = dict(raw_cell)
+                else:
+                    val = raw_cell
+                values[cname] = val
+                if cname not in ordered_col_names:
+                    ordered_col_names.append(cname)
+
+        if field_allowlist is not None:
+            filtered_values: Dict[str, Any] = {}
+            for req_field in field_allowlist:
+                resolved_name = id_to_name.get(req_field, req_field)
+                if resolved_name in values:
+                    filtered_values[resolved_name] = _maybe_truncate(values[resolved_name])
+                elif req_field in values:
+                    filtered_values[req_field] = _maybe_truncate(values[req_field])
+            values = filtered_values
+        else:
+            values = {k: _maybe_truncate(v) for k, v in values.items()}
+
+        parsed_rows.append(
+            {
+                "row_id": rid,
+                "order": row_order,
+                "values": values,
+            }
+        )
+
+    reverse = order == "desc"
+    if order_by:
+        target_col = id_to_name.get(order_by, order_by)
+
+        def _sort_key(item: Dict[str, Any]) -> Tuple[int, str]:
+            if target_col == "order":
+                return (0, f"{int(item['order']):020d}")
+            if target_col in ("row_id", "id"):
+                return (0, str(item["row_id"]))
+            val = item["values"].get(target_col)
+            if val is None:
+                return (1, "")
+            return (0, str(val))
+
+        parsed_rows.sort(key=_sort_key, reverse=reverse)
+    elif requested_row_ids is not None:
+        pos = {rid: i for i, rid in enumerate(requested_row_ids)}
+        parsed_rows.sort(key=lambda item: pos.get(item["row_id"], len(pos)), reverse=reverse)
+    else:
+        parsed_rows.sort(key=lambda item: int(item["order"]), reverse=reverse)
+
+    total_available = len(parsed_rows)
+    if offset > 0 and len(parsed_rows) > limit:
+        sliced = parsed_rows[offset : offset + limit]
+    else:
+        sliced = parsed_rows[:limit]
+
+    meta = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
+    has_more = bool(meta.get("has_more")) or (offset + len(sliced) < total_available)
+    out_columns = (
+        [id_to_name.get(f, f) for f in field_allowlist]
+        if field_allowlist is not None
+        else ordered_col_names
+    )
+
+    return {
+        "dataset_id": dataset_id,
+        "examples": sliced,
+        "columns": out_columns,
+        "total_returned": len(sliced),
+        "limit": limit,
+        "offset": offset,
+        "has_more": has_more,
+        "truncated_fields": truncated_any,
+    }
+
+
 class DatasetsPrompts(DatasetsPromptsResource):
     """`client.datasets.prompts`: accepts nullable `avg_time` when a dataset has no completed prompt runs."""
 
@@ -973,6 +1185,70 @@ class Datasets(DatasetsResource):
     """`client.datasets`: generated `datasets.*` methods plus native dataset-run options."""
 
     _children: Dict[str, type] = {**DatasetsResource._children, "prompts": DatasetsPrompts}
+
+    def get_examples(
+        self,
+        dataset_id: str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        fields: Optional[Sequence[str]] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        order_by: Optional[str] = None,
+        order: str = "asc",
+        search: Optional[str] = None,
+        filters: Optional[str] = None,
+        max_field_chars: Optional[int] = None,
+        exact_snapshot: Optional[bool] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Retrieve bounded, workspace-scoped dataset examples with cell payloads for application prompts.
+
+        Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
+        (``order_by``, ``order``), and per-field character caps (``max_field_chars``).
+        """
+        ds_id, norm_order = _validate_examples_params(
+            dataset_id,
+            limit=limit,
+            offset=offset,
+            order=order,
+            max_field_chars=max_field_chars,
+        )
+        page_size = (
+            min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
+            if row_ids is None
+            else MAX_DATASET_EXAMPLES_LIMIT
+        )
+        query: Dict[str, Any] = {
+            "page_size": page_size,
+            "current_page_index": 0,
+        }
+        if search is not None:
+            query["search"] = search
+        if filters is not None:
+            query["filters"] = filters
+        if order_by is not None:
+            query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
+        if exact_snapshot is not None:
+            query["exact_snapshot"] = "true" if exact_snapshot else "false"
+        raw = self._t.raw(
+            "GET",
+            f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+            query=query,
+            unwrap=None,
+            options=options,
+        )
+        return _extract_examples_from_table_payload(
+            ds_id,
+            raw,
+            limit=limit,
+            offset=offset,
+            fields=fields,
+            row_ids=row_ids,
+            order_by=order_by,
+            order=norm_order,
+            max_field_chars=max_field_chars,
+        )
 
     def _resolve_column_uuid(
         self,
@@ -2077,6 +2353,66 @@ class AsyncDatasets(AsyncDatasetsResource):
     """`client.datasets` for `AsyncClient`: async dataset-run methods."""
 
     _children: Dict[str, type] = {**AsyncDatasetsResource._children, "prompts": AsyncDatasetsPrompts}
+
+    async def get_examples(
+        self,
+        dataset_id: str,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        fields: Optional[Sequence[str]] = None,
+        row_ids: Optional[Sequence[str]] = None,
+        order_by: Optional[str] = None,
+        order: str = "asc",
+        search: Optional[str] = None,
+        filters: Optional[str] = None,
+        max_field_chars: Optional[int] = None,
+        exact_snapshot: Optional[bool] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Retrieve bounded, workspace-scoped dataset examples with cell payloads for application prompts."""
+        ds_id, norm_order = _validate_examples_params(
+            dataset_id,
+            limit=limit,
+            offset=offset,
+            order=order,
+            max_field_chars=max_field_chars,
+        )
+        page_size = (
+            min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
+            if row_ids is None
+            else MAX_DATASET_EXAMPLES_LIMIT
+        )
+        query: Dict[str, Any] = {
+            "page_size": page_size,
+            "current_page_index": 0,
+        }
+        if search is not None:
+            query["search"] = search
+        if filters is not None:
+            query["filters"] = filters
+        if order_by is not None:
+            query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
+        if exact_snapshot is not None:
+            query["exact_snapshot"] = "true" if exact_snapshot else "false"
+        raw = await self._t.raw(
+            "GET",
+            f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+            query=query,
+            unwrap=None,
+            options=options,
+        )
+        return _extract_examples_from_table_payload(
+            ds_id,
+            raw,
+            limit=limit,
+            offset=offset,
+            fields=fields,
+            row_ids=row_ids,
+            order_by=order_by,
+            order=norm_order,
+            max_field_chars=max_field_chars,
+        )
 
     async def _resolve_column_uuid(
         self,

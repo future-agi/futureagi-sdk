@@ -318,9 +318,9 @@ class Dataset(APIKeyAuth):
 
     # Instance methods for chaining
     def create(
-        self, source: Optional[Union[str, HuggingfaceDatasetConfig]] = None
+        self, source: Optional[Union[str, os.PathLike, HuggingfaceDatasetConfig, pd.DataFrame]] = None
     ) -> "Dataset":
-        """Create a dataset and return self for chaining"""
+        """Create a dataset from empty config, local file path, Hugging Face config, or pandas DataFrame."""
         if not self.dataset_config:
             raise DatasetError("dataset_config must be set before creating a dataset.")
 
@@ -830,19 +830,84 @@ class Dataset(APIKeyAuth):
     def _create_dataset(
         self,
         config: DatasetConfig,
-        source: Optional[Union[str, HuggingfaceDatasetConfig]],
+        source: Optional[Union[str, os.PathLike, HuggingfaceDatasetConfig, pd.DataFrame]],
     ) -> DatasetConfig:
         """Internal method for dataset creation logic"""
         if source is None:
             return self._create_empty_dataset(config)
-        elif isinstance(source, str):
-            if not os.path.exists(source):
-                raise DatasetValidationError(f"File not found at source path: {source}")
-            return self._create_from_file(config, source)
+        elif isinstance(source, (str, os.PathLike)):
+            source_path = os.fspath(source)
+            if not os.path.exists(source_path):
+                raise DatasetValidationError(f"File not found at source path: {source_path}")
+            return self._create_from_file(config, source_path)
+        elif isinstance(source, pd.DataFrame):
+            return self._create_from_dataframe(config, source)
         elif isinstance(source, HuggingfaceDatasetConfig):
             return self._create_from_huggingface(config, source)
         else:
-            raise DatasetValidationError(f"Unsupported source type for dataset creation: {type(source)}")
+            raise DatasetValidationError(
+                f"Unsupported source type for dataset creation: {type(source).__name__}. "
+                "Supported sources are None, a local file path (str/PathLike), "
+                "HuggingfaceDatasetConfig, or pandas.DataFrame."
+            )
+
+    def _create_from_dataframe(
+        self, config: DatasetConfig, dataframe: pd.DataFrame
+    ) -> DatasetConfig:
+        """Create a dataset by uploading a pandas DataFrame as UTF-8 JSONL."""
+        if not isinstance(dataframe, pd.DataFrame):
+            raise DatasetValidationError(
+                f"Expected a pandas.DataFrame, got {type(dataframe).__name__}."
+            )
+        if len(dataframe.columns) == 0:
+            raise DatasetValidationError(
+                "DataFrame source must contain at least one column."
+            )
+        if dataframe.empty:
+            raise DatasetValidationError(
+                "DataFrame source must contain at least one row."
+            )
+
+        df = dataframe.copy()
+        # Preserve a named index (e.g., row_id / id) if not already present as a column.
+        if df.index.name is not None:
+            idx_name = str(df.index.name).strip()
+            if idx_name and idx_name not in [str(c) for c in df.columns]:
+                df = df.reset_index()
+
+        seen_cols: set[str] = set()
+        normalized_cols: List[str] = []
+        for col in df.columns:
+            col_name = str(col).strip()
+            if not col_name:
+                raise DatasetValidationError(
+                    "DataFrame source contains an empty or whitespace-only column name."
+                )
+            if col_name in seen_cols:
+                raise DatasetValidationError(
+                    f"DataFrame source contains duplicate column name: {col_name!r}."
+                )
+            seen_cols.add(col_name)
+            normalized_cols.append(col_name)
+        df.columns = normalized_cols
+
+        jsonl_text = df.to_json(orient="records", lines=True, date_format="iso", force_ascii=False)
+        file_bytes = jsonl_text.encode("utf-8")
+        safe_base = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in config.name).strip("_") or "dataset"
+        files = {"file": (f"{safe_base}.jsonl", file_bytes, "application/x-ndjson")}
+        data = {"model_type": config.model_type.value, "new_dataset_name": config.name}
+        url = f"{self._base_url}/{Routes.dataset_local.value}"
+
+        return self.request_with_retry(
+            config=RequestConfig(
+                method=HttpMethod.POST,
+                url=url,
+                data=data,
+                files=files,
+                timeout=DEFAULT_API_TIMEOUT,
+            ),
+            response_handler=DatasetResponseHandler,
+        )
 
     def _create_empty_dataset(self, config: DatasetConfig) -> DatasetConfig:
         """Create an empty dataset"""
@@ -1167,7 +1232,7 @@ class Dataset(APIKeyAuth):
     def create_dataset(
         cls,
         dataset_config: DatasetConfig,
-        source: Optional[Union[str, HuggingfaceDatasetConfig]] = None,
+        source: Optional[Union[str, os.PathLike, HuggingfaceDatasetConfig, pd.DataFrame]] = None,
         **kwargs,
     ) -> "Dataset":
         """Class method for simple dataset creation"""
