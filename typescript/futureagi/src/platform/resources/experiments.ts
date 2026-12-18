@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 // Hand-written additions to `client.experiments`.
 //
@@ -476,6 +477,121 @@ function parseExperimentFields(
   };
 }
 
+
+export interface ExperimentTraceUrlOptions {
+  readonly traceId?: string;
+  readonly projectId?: string;
+  readonly baseUrl?: string;
+}
+
+export interface ExperimentOpenOptions extends ExperimentTraceUrlOptions {
+  readonly opener?: (url: string) => void | Promise<void>;
+}
+
+function validateHttpUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Refusing to open invalid URL: ${url}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Refusing to open non-http(s) URL: ${url}`);
+  }
+  return url;
+}
+
+function resolveUiBaseUrl(resource: unknown, baseUrl?: string): string {
+  const explicit = (baseUrl ?? "").trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const envApp = (typeof process !== "undefined" ? process.env?.FI_APP_URL : undefined)?.trim();
+  if (envApp) return envApp.replace(/\/+$/, "");
+  const transportBase = (
+    resource as { _t?: { config?: { baseUrl?: unknown } } } | null | undefined
+  )?._t?.config?.baseUrl;
+  if (typeof transportBase === "string" && transportBase.trim()) {
+    return transportBase.trim().replace(/\/+$/, "");
+  }
+  const envBase = (typeof process !== "undefined" ? process.env?.FI_BASE_URL : undefined)?.trim();
+  if (envBase) return envBase.replace(/\/+$/, "");
+  return "https://app.futureagi.com";
+}
+
+function buildExperimentTraceUrl(params: {
+  readonly experimentId: string;
+  readonly runId: string;
+  readonly datasetId: string;
+  readonly raw: Record<string, unknown>;
+  readonly baseUrl: string;
+  readonly traceId?: string;
+  readonly projectId?: string;
+  readonly explicitBaseUrl?: boolean;
+}): string | null {
+  const origin = params.baseUrl.trim().replace(/\/+$/, "");
+  if (params.traceId !== undefined) {
+    const tid = params.traceId.trim();
+    if (!tid) return null;
+    validateHttpUrl(origin);
+    const pid = String(params.projectId ?? params.raw.project_id ?? "").trim();
+    if (pid) {
+      return `${origin}/dashboard/observe/${encodeURIComponent(pid)}/trace/${encodeURIComponent(tid)}`;
+    }
+    return `${origin}/dashboard/observe/traces/${encodeURIComponent(tid)}`;
+  }
+
+  if (!params.explicitBaseUrl) {
+    const rawTraceUrl = params.raw.trace_url ?? params.raw.traces_url;
+    if (typeof rawTraceUrl === "string" && rawTraceUrl.trim()) {
+      return validateHttpUrl(rawTraceUrl.trim());
+    }
+  }
+
+  validateHttpUrl(origin);
+  if (params.experimentId && params.datasetId) {
+    const base = `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.experimentId)}/traces?datasetId=${encodeURIComponent(params.datasetId)}`;
+    return params.runId ? `${base}&run=${encodeURIComponent(params.runId)}` : base;
+  }
+  if (params.datasetId && params.runId) {
+    return `${origin}/dashboard/develop/${encodeURIComponent(params.datasetId)}?tab=experiments&run=${encodeURIComponent(params.runId)}`;
+  }
+  if (!params.explicitBaseUrl) {
+    const rawAppUrl = params.raw.app_url;
+    if (typeof rawAppUrl === "string" && rawAppUrl.trim()) {
+      return validateHttpUrl(rawAppUrl.trim());
+    }
+  }
+  if (params.experimentId) {
+    return `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.experimentId)}/traces`;
+  }
+  if (params.runId) {
+    return `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.runId)}/traces`;
+  }
+  return null;
+}
+
+function openExternalUrl(url: string): void {
+  const safeUrl = validateHttpUrl(url);
+  const platform = typeof process !== "undefined" ? process.platform : "linux";
+  let cmd: string;
+  let args: string[];
+  if (platform === "darwin") {
+    cmd = "open";
+    args = [safeUrl];
+  } else if (platform === "win32") {
+    cmd = "rundll32";
+    args = ["url.dll,FileProtocolHandler", safeUrl];
+  } else {
+    cmd = "xdg-open";
+    args = [safeUrl];
+  }
+  const child = spawn(cmd, args, {
+    detached: true,
+    stdio: "ignore",
+    shell: false,
+  });
+  child.unref();
+}
+
 function extractListItems(payload: unknown): Record<string, unknown>[] {
   const data = extractResult(payload);
   if (Array.isArray(data)) {
@@ -814,6 +930,73 @@ export class ExperimentRun {
 
   evalStats(evaluationId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
     return this._resource.evalStats(this.experimentId, evaluationId, options);
+  }
+
+  /** Fetch traces joined to this experiment run. */
+  async traces(
+    params: { readonly limit?: number; readonly offset?: number } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const targetId = this.runId || this.experimentId;
+    if (!targetId) {
+      throw new Error("ExperimentRun has no runId or experimentId.");
+    }
+    const query: Record<string, unknown> = {};
+    if (params.limit !== undefined) query.limit = params.limit;
+    if (params.offset !== undefined) query.offset = params.offset;
+    const res = await this._resource._raw(
+      "GET",
+      `/model-hub/experiment-runs/${encodeURIComponent(targetId)}/traces/`,
+      { query },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  /** Return the UI traces URL for this experiment run or a specific trace ID. */
+  traceUrl(traceIdOrOptions?: string | ExperimentTraceUrlOptions): string | null {
+    const opts: ExperimentTraceUrlOptions =
+      typeof traceIdOrOptions === "string"
+        ? { traceId: traceIdOrOptions }
+        : (traceIdOrOptions ?? {});
+    const resolvedBase = resolveUiBaseUrl(this._resource, opts.baseUrl);
+    return buildExperimentTraceUrl({
+      experimentId: this.experimentId,
+      runId: this.runId,
+      datasetId: this.datasetId,
+      raw: this.raw,
+      baseUrl: resolvedBase,
+      traceId: opts.traceId,
+      projectId: opts.projectId,
+      explicitBaseUrl: opts.baseUrl !== undefined,
+    });
+  }
+
+  /** Open this run's traces view (or a specific trace) in the browser and return the URL. */
+  async openTrace(traceIdOrOptions?: string | ExperimentOpenOptions): Promise<string> {
+    const opts: ExperimentOpenOptions =
+      typeof traceIdOrOptions === "string"
+        ? { traceId: traceIdOrOptions }
+        : (traceIdOrOptions ?? {});
+    const url = this.traceUrl(opts);
+    if (!url) {
+      throw new Error(
+        "Cannot build trace URL: ExperimentRun has no experimentId, runId, or traceId.",
+      );
+    }
+    const safeUrl = validateHttpUrl(url);
+    if (opts.opener) {
+      await opts.opener(safeUrl);
+    } else {
+      openExternalUrl(safeUrl);
+    }
+    return safeUrl;
+  }
+
+  /** Open this experiment run's traces view in the browser and return the URL. */
+  open(options?: ExperimentOpenOptions): Promise<string> {
+    return this.openTrace(options);
   }
 
   /** Download experiment results (the platform endpoint currently returns CSV only). */
@@ -1786,6 +1969,8 @@ export class Experiments extends ExperimentsResource {
         : !explicitRunId || params.datasetVersionId !== undefined || params.datasetId !== undefined;
     let targetRunId = explicitRunId || randomUuid();
     let targetExpId = (params.experimentId ?? "").trim();
+    let createdAppUrl: string | undefined;
+    let createdTraceUrl: string | undefined;
 
     if (shouldCreate) {
       if (!params.datasetVersionId && !params.datasetId) {
@@ -1819,6 +2004,13 @@ export class Experiments extends ExperimentsResource {
       if (isRecord(created)) {
         targetRunId = String(created.run_id ?? created.id ?? targetRunId).trim() || targetRunId;
         if (created.experiment_id) targetExpId = String(created.experiment_id).trim();
+        if (typeof created.app_url === "string" && created.app_url.trim()) {
+          createdAppUrl = created.app_url.trim();
+        }
+        const rawTurl = created.trace_url ?? created.traces_url;
+        if (typeof rawTurl === "string" && rawTurl.trim()) {
+          createdTraceUrl = rawTurl.trim();
+        }
       }
     }
 
@@ -1841,6 +2033,16 @@ export class Experiments extends ExperimentsResource {
       batch_count: batchCount,
     };
     if (targetExpId) out.experiment_id = targetExpId;
+    if (createdAppUrl) out.app_url = createdAppUrl;
+    if (createdTraceUrl) out.trace_url = createdTraceUrl;
+    const uploadedTraceIds = Array.from(
+      new Set(
+        normalizedRows
+          .map((r) => (r.trace_id !== undefined && r.trace_id !== null ? String(r.trace_id).trim() : ""))
+          .filter(Boolean),
+      ),
+    );
+    if (uploadedTraceIds.length > 0) out.trace_ids = uploadedTraceIds;
     if (params.wait) {
       const sleep = params.sleep ?? defaultSleep;
       if (targetExpId) {
