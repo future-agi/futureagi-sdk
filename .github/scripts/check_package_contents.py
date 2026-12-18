@@ -15,6 +15,8 @@ def check_wheel(path):
             name = f"fi/{module}/__init__.py"
             if name not in files:
                 raise ValueError(f"{path}: missing {name}")
+        if "fi/experiments/reporter.py" not in files:
+            raise ValueError(f"{path}: missing fi/experiments/reporter.py")
 
 
 def check_tarball(path):
@@ -23,7 +25,7 @@ def check_tarball(path):
         with archive.extractfile("package/package.json") as manifest:
             package = json.load(manifest)
 
-    for module in MODULES:
+    for module in (*MODULES, "experiments", "experiments/reporter"):
         export = package.get("exports", {}).get(f"./{module}", {})
         for condition in ("import", "require", "types"):
             target = export.get(condition) if isinstance(export, dict) else None

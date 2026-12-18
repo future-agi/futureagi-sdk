@@ -25,7 +25,7 @@ class PackageContentsTests(unittest.TestCase):
                     "require": f"./{name}.cjs",
                     "types": f"./{name}.d.ts",
                 }
-                for name in MODULES
+                for name in (*MODULES, "experiments", "experiments/reporter")
             },
             "bin": {"futureagi-telemetry": "doctor.js"},
             "peerDependencies": {"@opentelemetry/api": "^1.9.0"},
@@ -37,11 +37,12 @@ class PackageContentsTests(unittest.TestCase):
         with zipfile.ZipFile(path, "w") as archive:
             for module in modules:
                 archive.writestr(f"fi/{module}/__init__.py", "")
+            archive.writestr("fi/experiments/reporter.py", "")
         return path
 
     def tarball(self, omit=None):
         path = self.root / "sdk.tgz"
-        files = {f"{name}.{ext}": b"" for name in MODULES for ext in ("mjs", "cjs", "d.ts")}
+        files = {f"{name}.{ext}": b"" for name in (*MODULES, "experiments", "experiments/reporter") for ext in ("mjs", "cjs", "d.ts")}
         files.update({"doctor.js": b"", "package.json": json.dumps(self.manifest).encode()})
         with tarfile.open(path, "w:gz") as archive:
             for name, data in files.items():

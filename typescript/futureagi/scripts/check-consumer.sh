@@ -120,4 +120,70 @@ node --input-type=module -e '
     if (!fs.existsSync(path.join(pkgDir, lf))) throw new Error(`Packed npm tarball missing ${lf}`);
   }
 '
+echo "consumer: experiment test reporter flow (ESM and CommonJS)"
+node --input-type=module -e '
+  import fs from "node:fs";
+  import os from "node:os";
+  import path from "node:path";
+  import { createRequire } from "node:module";
+  import {
+    VitestExperimentReporter,
+    JestExperimentReporter,
+    recordExperimentResult,
+    clearExperimentAttachments,
+  } from "@future-agi/sdk/experiments/reporter";
+
+  clearExperimentAttachments();
+  const outFile = path.join(os.tmpdir(), `fi-consumer-reporter-${Date.now()}.json`);
+  try {
+    recordExperimentResult("suite.spec.ts::math > adds", {
+      inputs: { a: 2, b: 2 },
+      output: 4,
+      expected: 4,
+      scores: { exact: 1.0 },
+    });
+    const vitestRep = new VitestExperimentReporter({ name: "consumer-vitest", outputFile: outFile, dryRun: true });
+    const report = await vitestRep.onFinished([
+      {
+        name: "suite.spec.ts",
+        type: "suite",
+        file: { filepath: "suite.spec.ts" },
+        tasks: [
+          {
+            id: "suite.spec.ts::math > adds",
+            name: "adds",
+            fullName: "math > adds",
+            type: "test",
+            result: { state: "pass", duration: 5 },
+          },
+        ],
+      },
+    ]);
+    if (report.results.length !== 1 || report.results[0].inputs.a !== 2 || report.results[0].output !== 4) {
+      throw new Error("Vitest reporter failed to preserve test inputs/outputs");
+    }
+    if (report.results[0].scores.exact?.score !== 1.0 || report.provenance.framework !== "vitest") {
+      throw new Error("Vitest reporter failed to preserve scores/provenance");
+    }
+    const persisted = JSON.parse(fs.readFileSync(outFile, "utf8"));
+    if (persisted.runId !== report.runId || persisted.uploadResult?.uploaded !== false) {
+      throw new Error("Persisted reporter JSON mismatch");
+    }
+
+    const require = createRequire(import.meta.url);
+    const cjs = require("@future-agi/sdk/experiments/reporter");
+    const jestRep = new cjs.JestExperimentReporter({ name: "consumer-jest", dryRun: true });
+    jestRep.onTestResult({}, {
+      testFilePath: "suite.test.ts",
+      testResults: [{ fullName: "math adds", title: "adds", status: "passed", duration: 3 }],
+    });
+    const jestReport = await jestRep.onRunComplete();
+    if (jestReport.provenance.framework !== "jest" || jestReport.summary.passed !== 1) {
+      throw new Error("CJS Jest reporter smoke flow failed");
+    }
+  } finally {
+    clearExperimentAttachments();
+    if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
+  }
+'
 echo "consumer: ok"
