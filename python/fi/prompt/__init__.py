@@ -1,19 +1,20 @@
-from fi.prompt.client import Prompt
+from fi.prompt.client import Prompt, PromptFallbackSelector
 from fi.prompt.types import (
-    MessageBase,
-    SystemMessage,
     AssistantMessage,
-    UserMessage,
+    MessageBase,
     ModelConfig,
     PromptTemplate,
+    SystemMessage,
+    UserMessage,
 )
 
 __all__ = [
-    "Prompt",
-    "MessageBase",
-    "SystemMessage",
     "AssistantMessage",
-    "UserMessage",
+    "MessageBase",
     "ModelConfig",
+    "Prompt",
+    "PromptFallbackSelector",
     "PromptTemplate",
+    "SystemMessage",
+    "UserMessage",
 ]

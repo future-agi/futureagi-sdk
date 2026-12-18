@@ -5,15 +5,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from fi.platform import APIError, Client, EvalRunError, ScoreTracesError
+if TYPE_CHECKING:
+    from fi.platform import Client
 
 
 def _build_client(args: argparse.Namespace) -> Client:
     factory = getattr(args, "_platform_client_factory", None)
     if callable(factory):
         return factory()
+    from fi.platform import Client
+
     return Client()
 
 
@@ -32,6 +35,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.fail_under is not None and (not 0 <= args.fail_under <= 1 or args.no_wait):
         sys.stderr.write("error: --fail-under requires a value in [0, 1] and a completed run\n")
         return 2
+    from fi.platform import APIError, EvalRunError, ScoreTracesError
+
     client = _build_client(args)
     try:
         result = client.evals.run(

@@ -6,8 +6,17 @@ import argparse
 import sys
 from typing import Optional, Sequence
 
-from . import evals as evals_cmd
-from . import sandbox as sandbox_cmd
+if __package__ in (None, ""):
+    import pathlib
+
+    _pkg_root = str(pathlib.Path(__file__).resolve().parents[2])
+    if _pkg_root not in sys.path:
+        sys.path.insert(0, _pkg_root)
+    from fi._cli import evals as evals_cmd
+    from fi._cli import sandbox as sandbox_cmd
+else:
+    from . import evals as evals_cmd
+    from . import sandbox as sandbox_cmd
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,3 +49,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 1
         raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

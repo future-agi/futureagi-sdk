@@ -3,7 +3,9 @@ import json as _json
 import re
 import time
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
@@ -223,22 +225,124 @@ def _template_missing(exc: BaseException) -> bool:
     return isinstance(exc, TemplateNotFound) or _status_of(exc) == 404
 
 
+@dataclass(frozen=True)
+class PromptFallbackSelector:
+    """Single candidate selector for caller-defined prompt fallback chains.
+
+    Precedence within a selector:
+    1. ``default=True`` queries the server default endpoint (``get_template_by_name``).
+    2. Otherwise ``version`` and ``label`` (or ``environment`` mapped to ``label`` when ``label`` is unset)
+       are queried on ``prompt_label_get_by_name`` (``version`` > ``label`` > ``environment``).
+    """
+
+    version: Optional[str] = None
+    label: Optional[str] = None
+    environment: Optional[str] = None
+    default: bool = False
+
+
+FallbackSelectorInput = Union[PromptFallbackSelector, Mapping[str, Any]]
+
+
+def _normalize_fallback_selector(raw: FallbackSelectorInput) -> Tuple[Optional[str], Optional[str], bool, str]:
+    if isinstance(raw, PromptFallbackSelector):
+        ver = raw.version.strip() if isinstance(raw.version, str) and raw.version.strip() else None
+        lbl_raw = raw.label if (isinstance(raw.label, str) and raw.label.strip()) else raw.environment
+        lbl = lbl_raw.strip() if isinstance(lbl_raw, str) and lbl_raw.strip() else None
+        use_default = bool(raw.default)
+    elif isinstance(raw, Mapping):
+        ver_val = raw.get("version")
+        lbl_val = raw.get("label") or raw.get("environment")
+        ver = str(ver_val).strip() if ver_val is not None and str(ver_val).strip() else None
+        lbl = str(lbl_val).strip() if lbl_val is not None and str(lbl_val).strip() else None
+        use_default = bool(raw.get("default", False))
+    else:
+        raise ValueError(
+            f"Unsupported prompt fallback selector type: {type(raw).__name__}. "
+            "Expected PromptFallbackSelector or mapping."
+        )
+
+    if use_default:
+        return (None, None, True, "default")
+    if not ver and not lbl:
+        raise ValueError(
+            "Each prompt fallback selector must specify at least one of version, label, environment, or default=True."
+        )
+    parts: List[str] = []
+    if ver:
+        parts.append(f"version={ver}")
+    if lbl:
+        parts.append(f"label={lbl}")
+    return (ver, lbl, False, ",".join(parts))
+
+
+def _build_selector_chain(
+    *,
+    version: Optional[str],
+    label: Optional[str],
+    environment: Optional[str],
+    fallback_selector: Optional[FallbackSelectorInput],
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]],
+    allow_default_fallback: bool,
+) -> Tuple[List[Tuple[Optional[str], Optional[str], bool, str]], bool]:
+    has_custom = fallback_selector is not None or bool(fallback_chain)
+    primary_ver = version.strip() if isinstance(version, str) and version.strip() else None
+    primary_lbl_raw = label if (isinstance(label, str) and label.strip()) else environment
+    primary_lbl = primary_lbl_raw.strip() if isinstance(primary_lbl_raw, str) and primary_lbl_raw.strip() else None
+
+    raw_items: List[FallbackSelectorInput] = []
+    if primary_ver or primary_lbl:
+        raw_items.append(PromptFallbackSelector(version=primary_ver, label=primary_lbl))
+    else:
+        raw_items.append(PromptFallbackSelector(label="production"))
+
+    if fallback_selector is not None:
+        raw_items.append(fallback_selector)
+    if fallback_chain:
+        raw_items.extend(fallback_chain)
+    if allow_default_fallback:
+        raw_items.append(PromptFallbackSelector(default=True))
+
+    deduped: List[Tuple[Optional[str], Optional[str], bool, str]] = []
+    seen: set[Tuple[Optional[str], Optional[str], bool]] = set()
+    for item in raw_items:
+        norm = _normalize_fallback_selector(item)
+        key = (norm[0], norm[1], norm[2])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(norm)
+    return deduped, has_custom
+
+
 def _template_cache_key(
     client: APIKeyAuth,
     name: str,
     version: Optional[str],
     label: Optional[str],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
 ) -> str:
-    """The cache key of one ``Prompt.get_template_by_name`` lookup. A lookup that may be answered with the default
-    version has a key of its own, so a lookup that may not is never served that version from the cache.
-
-    The key is a JSON list of its parts, so no character in a name, version, label or base URL (such as ``|``)
-    can make two different lookups share a key."""
-    may_use_default = bool(allow_default_fallback and not (version or label))
-    # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
+    """The cache key of one ``Prompt.get_template_by_name`` lookup."""
+    resolved_label = label or environment
+    chain, has_custom = _build_selector_chain(
+        version=version,
+        label=label,
+        environment=environment,
+        fallback_selector=fallback_selector,
+        fallback_chain=fallback_chain,
+        allow_default_fallback=allow_default_fallback,
+    )
+    if not has_custom and environment is None:
+        may_use_default = bool(allow_default_fallback and not (version or label))
+        return _json.dumps(
+            ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+        )
+    serialized_chain = [[v, lbl, d] for (v, lbl, d, _desc) in chain]
     return _json.dumps(
-        ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+        ["prompt-template", name, version or None, resolved_label or None, serialized_chain, *_template_cache_scope(client)]
     )
 
 
@@ -248,13 +352,21 @@ def _fetch_template(
     version: Optional[str],
     label: Optional[str],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
 ) -> PromptTemplate:
     """Fetch, with ``client``, the template a ``Prompt.get_template_by_name`` lookup asks for.
 
-    With a version or a label, that version is fetched. With neither, the version labelled 'production' is
-    fetched. When the server answers that no version has that label, the error is raised; with
-    ``allow_default_fallback`` the server's default version is fetched instead and a warning is logged. Any
-    other failure (a denial, a bad request, a server error, no answer) is raised as it is.
+    Precedence:
+    1. Explicit primary selector (``version`` > ``label`` > ``environment``), or ``label='production'`` when unset.
+    2. Caller-provided ``fallback_selector`` and ordered ``fallback_chain`` candidates.
+    3. Server default version endpoint when ``allow_default_fallback=True``.
+
+    Without a custom chain, missing labels raise ``TemplateNotFound`` (unless ``allow_default_fallback`` is set) and
+    any denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+    through the chain and fail with an actionable error summarizing the exhausted chain if none succeed.
     """
 
     def get(route: Routes, params: Dict[str, str]) -> PromptTemplate:
@@ -267,25 +379,82 @@ def _fetch_template(
             response_handler=PromptResponseHandler,
         )
 
-    if version or label:
-        params = {"name": name}
-        if version:
-            params["version"] = version
-        if label:
-            params["label"] = label
-        return get(Routes.prompt_label_get_by_name, params)
-
-    try:
-        return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
-    except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
-        if not (allow_default_fallback and _template_missing(exc)):
-            raise
-    logger.warning(
-        "No version of prompt template '%s' has the 'production' label; using its default version "
-        "because allow_default_fallback is set.",
-        name,
+    selectors, has_custom = _build_selector_chain(
+        version=version,
+        label=label,
+        environment=environment,
+        fallback_selector=fallback_selector,
+        fallback_chain=fallback_chain,
+        allow_default_fallback=allow_default_fallback,
     )
-    return get(Routes.get_template_by_name, {"name": name})
+
+    if not has_custom:
+        resolved_label = label or environment
+        if version or resolved_label:
+            params = {"name": name}
+            if version:
+                params["version"] = version
+            if resolved_label:
+                params["label"] = resolved_label
+            return get(Routes.prompt_label_get_by_name, params)
+
+        try:
+            return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
+        except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
+            if not (allow_default_fallback and _template_missing(exc)):
+                raise
+        logger.warning(
+            "No version of prompt template '%s' has the 'production' label; using its default version "
+            "because allow_default_fallback is set.",
+            name,
+        )
+        return get(Routes.get_template_by_name, {"name": name})
+
+    attempts: List[str] = []
+    saw_auth_error: Optional[InvalidAuthError] = None
+    last_exc: Optional[BaseException] = None
+
+    for idx, (cand_ver, cand_lbl, use_default, desc) in enumerate(selectors):
+        try:
+            if use_default:
+                tpl = get(Routes.get_template_by_name, {"name": name})
+            else:
+                params = {"name": name}
+                if cand_ver:
+                    params["version"] = cand_ver
+                if cand_lbl:
+                    params["label"] = cand_lbl
+                tpl = get(Routes.prompt_label_get_by_name, params)
+            if idx > 0:
+                logger.warning(
+                    "Prompt template '%s' resolved via fallback selector '%s' after prior candidates failed (%s).",
+                    name,
+                    desc,
+                    "; ".join(attempts),
+                )
+            return tpl
+        except InvalidAuthError as exc:
+            saw_auth_error = exc
+            last_exc = exc
+            attempts.append(f"{desc}: unauthorized")
+            continue
+        except Exception as exc:  # noqa: BLE001 - advance chain only on missing candidates
+            if _template_missing(exc):
+                last_exc = exc
+                attempts.append(f"{desc}: not found")
+                continue
+            raise
+
+    summary = f"Tried selectors [{'; '.join(attempts)}] for prompt template '{name}'."
+    if saw_auth_error is not None:
+        raise InvalidAuthError(
+            f"Unauthorized while resolving prompt template '{name}' across configured fallback chain. {summary} "
+            "Verify API credentials/permissions or adjust fallback_chain selectors."
+        ) from saw_auth_error
+    raise TemplateNotFound(
+        f"Prompt template '{name}' could not be resolved across configured fallback chain. {summary} "
+        "Pass a valid version/label/environment, extend fallback_chain, or supply a fallback PromptTemplate."
+    ) from last_exc
 
 
 def _template_refresh(
@@ -297,17 +466,12 @@ def _template_refresh(
     label: Optional[str],
     allow_insecure_http: Optional[bool],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
 ) -> Callable[[], Optional[PromptTemplate]]:
-    """A function for the cache's refresh workers that fetches the template cached under ``cache_key`` again.
-
-    It reads ``client``'s keys and base URL now, and when called sends with a client of its own built from them
-    and ``allow_insecure_http``, which it closes before returning. When that client's cache scope is not the one
-    in ``cache_key`` (the plain http opt-in read from the environment changed), it sends nothing and returns
-    ``None``, so nothing is stored. A failure that is an answer (a denial, a missing template, a bad request)
-    removes the cached copy, so the next call fetches in the foreground and raises it; a connection error,
-    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy, or
-    stored a template it fetched itself, is not stored (see ``PromptCache.refresh_async``).
-    """
+    """A function for the cache's refresh workers that fetches the template cached under ``cache_key`` again."""
     api_key = client._fi_api_key
     secret_key = client._fi_secret_key
     base_url = client._base_url
@@ -320,9 +484,30 @@ def _template_refresh(
             allow_insecure_http=allow_insecure_http,
         )
         try:
-            if _template_cache_key(own, name, version, label, allow_default_fallback) != cache_key:
+            if (
+                _template_cache_key(
+                    own,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                )
+                != cache_key
+            ):
                 return None
-            return _fetch_template(own, name, version, label, allow_default_fallback)
+            return _fetch_template(
+                own,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+            )
         except Exception as exc:  # noqa: BLE001 - any answer drops the cached copy; the error is re-raised
             if not _template_fetch_transient(exc):
                 cache.discard(cache_key)
@@ -805,6 +990,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         *,
+        environment: Optional[str] = None,
+        fallback_selector: Optional[FallbackSelectorInput] = None,
+        fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
         allow_insecure_http: Optional[bool] = None,
         fallback: Optional[PromptTemplate] = None,
         allow_default_fallback: bool = False,
@@ -859,7 +1047,16 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             user_agent=handwritten_user_agent(),
         )
         cache = prompt_cache
-        cache_key = _template_cache_key(client, name, version, label, allow_default_fallback)
+        cache_key = _template_cache_key(
+            client,
+            name,
+            version,
+            label,
+            allow_default_fallback,
+            environment=environment,
+            fallback_selector=fallback_selector,
+            fallback_chain=fallback_chain,
+        )
 
         def prompt_for(template: PromptTemplate) -> "Prompt":
             return cls(
@@ -885,14 +1082,33 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             # worker. With no worker running in this process, or a copy expired for longer, fetch here instead; the
             # copy then only covers a fetch that gets no answer.
             refresh = _template_refresh(
-                cache, cache_key, client, name, version, label, allow_insecure_http, allow_default_fallback
+                cache,
+                cache_key,
+                client,
+                name,
+                version,
+                label,
+                allow_insecure_http,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
             )
             if cache.refresh_async(cache_key, refresh, ttl_sec=ttl_sec):
                 client.close()
                 return prompt_for(stale.model_copy(deep=True))
 
         try:
-            template = _fetch_template(client, name, version, label, allow_default_fallback)
+            template = _fetch_template(
+                client,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+            )
             if use_cache:
                 cache.set(cache_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
             return prompt_for(template)
@@ -931,6 +1147,44 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             raise
         finally:
             client.close()
+
+    def open(
+        self,
+        *,
+        label: Optional[str] = None,
+        version: Optional[str] = None,
+        environment: Optional[str] = None,
+        fallback_selector: Optional[FallbackSelectorInput] = None,
+        fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+        allow_default_fallback: Optional[bool] = None,
+    ) -> "Prompt":
+        """Open an existing prompt template by name using optional fallback selectors, or create it if absent."""
+        if not self.template:
+            raise ValueError("Template must be provided before calling open().")
+        has_explicit_lookup = any(
+            v is not None for v in (label, version, environment, fallback_selector)
+        ) or bool(fallback_chain)
+        if self.template.id and not has_explicit_lookup:
+            return self
+        name = self.template.name
+        has_custom = fallback_selector is not None or bool(fallback_chain)
+        resolved_default = (not has_custom) if allow_default_fallback is None else bool(allow_default_fallback)
+        if name:
+            try:
+                self.template = _fetch_template(
+                    self,
+                    name,
+                    version,
+                    label,
+                    resolved_default,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                )
+                return self
+            except TemplateNotFound:
+                pass
+        return self.create(label=label or environment)
 
     def commit_current_version(self, message: str = "", *, set_default: bool = False, label: Optional[str] = None) -> bool:
         """Commit the current draft version.
