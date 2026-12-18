@@ -6,6 +6,7 @@ import asyncio
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytest
+
 from fi.experiments import A2ASource, AsyncExperiments, EvalMetric, Experiments
 
 
@@ -110,7 +111,7 @@ def test_record_run_preserves_items_and_fields_sync_and_async() -> None:
     asyncio.run(_run_async())
 
 
-def test_pairwise_and_trace_run_preserve_row_ids_and_trace_ids_sync_and_async() -> None:
+def test_pairwise_strict_contract_and_trace_run_trace_ids_sync_and_async() -> None:
     def handler(method: str, path: str, query: Any, body: Any) -> Dict[str, Any]:
         if method == "GET" and path == "/model-hub/datasets/ds-1/versions/":
             return {"status": True, "result": {"versions": [{"id": "ver-1"}]}}
@@ -123,6 +124,7 @@ def test_pairwise_and_trace_run_preserve_row_ids_and_trace_ids_sync_and_async() 
     t_sync = _SyncFixtureTransport(handler)
     exps = Experiments(t_sync)
 
+    # Strict pairwise-judge contract accepts only run_a, run_b, and judge_version.
     pj = exps.pairwise_judge(
         "exp-1",
         candidate_a="run-a",
@@ -137,8 +139,6 @@ def test_pairwise_and_trace_run_preserve_row_ids_and_trace_ids_sync_and_async() 
         "run_a": "run-a",
         "run_b": "run-b",
         "judge_version": "judge-v1",
-        "row_ids": ["r-1", "r-2"],
-        "trace_ids": ["t-10", "t-11"],
     }
 
     tr = exps.create_trace_run("ds-1", trace_ids=["tr-a", "tr-b"])
@@ -159,8 +159,11 @@ def test_pairwise_and_trace_run_preserve_row_ids_and_trace_ids_sync_and_async() 
             trace_ids=["t-12"],
         )
         assert apj["job_id"] == "pj-1"
-        assert t_async.calls[0][3]["row_ids"] == ["r-3"]
-        assert t_async.calls[0][3]["trace_ids"] == ["t-12"]
+        assert t_async.calls[0][3] == {
+            "run_a": "run-a",
+            "run_b": "run-b",
+            "judge_version": "judge-v2",
+        }
 
         atr = await aexps.create_trace_run("ds-1", dataset_version_id="ver-9", trace_ids=["tr-c"])
         assert atr["trace_run_id"] == "tr-1"
@@ -217,7 +220,7 @@ def test_a2a_source_accepts_card_url_only_and_rejects_empty() -> None:
     }
 
 
-def test_schedule_threshold_preserves_fractional_floats_sync_and_async() -> None:
+def test_schedule_threshold_enforces_non_negative_integer_sync_and_async() -> None:
     seen: List[Dict[str, Any]] = []
 
     def handler(method: str, path: str, query: Any, body: Any) -> Dict[str, Any]:
@@ -227,20 +230,30 @@ def test_schedule_threshold_preserves_fractional_floats_sync_and_async() -> None
         return {"status": True, "result": body}
 
     exps = Experiments(_SyncFixtureTransport(handler))
-    out_float = exps.set_schedule("exp-sched", frequency="daily", threshold=0.75)
-    assert out_float["threshold"] == pytest.approx(0.75)
-    assert seen[0]["threshold"] == pytest.approx(0.75)
+    out_zero = exps.set_schedule("exp-sched", frequency="daily", threshold=0)
+    assert out_zero["threshold"] == 0
+    assert type(seen[0]["threshold"]) is int
 
     out_int = exps.set_schedule("exp-sched", frequency="weekly", weekday=2, threshold=80)
     assert out_int["threshold"] == 80
-    assert isinstance(seen[1]["threshold"], int)
+    assert type(seen[1]["threshold"]) is int
     assert seen[1]["weekday"] == 2
+
+    for bad in (0.75, 0.925, -1, True):
+        with pytest.raises(ValueError, match="non-negative integer"):
+            exps.set_schedule("exp-sched", frequency="daily", threshold=bad)  # type: ignore[arg-type]
+    assert len(seen) == 2
 
     async def _run_async() -> None:
         aexps = AsyncExperiments(_AsyncFixtureTransport(handler))
-        out = await aexps.set_schedule("exp-sched", frequency="daily", threshold=0.925)
-        assert out["threshold"] == pytest.approx(0.925)
-        assert seen[2]["threshold"] == pytest.approx(0.925)
+        out = await aexps.set_schedule("exp-sched", frequency="daily", threshold=90)
+        assert out["threshold"] == 90
+        assert type(seen[2]["threshold"]) is int
+
+        for bad in (0.75, 0.925, -1, False):
+            with pytest.raises(ValueError, match="non-negative integer"):
+                await aexps.set_schedule("exp-sched", frequency="daily", threshold=bad)  # type: ignore[arg-type]
+        assert len(seen) == 3
 
     asyncio.run(_run_async())
 

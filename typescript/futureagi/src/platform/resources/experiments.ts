@@ -1586,7 +1586,16 @@ export class Experiments extends ExperimentsResource {
     };
     if (params.time !== undefined) body.time = params.time;
     if (params.weekday !== undefined) body.weekday = Math.trunc(params.weekday);
-    if (params.threshold !== undefined) body.threshold = params.threshold;
+    if (params.threshold !== undefined) {
+      if (
+        typeof params.threshold !== "number" ||
+        !Number.isInteger(params.threshold) ||
+        params.threshold < 0
+      ) {
+        throw new RangeError("threshold must be a non-negative integer.");
+      }
+      body.threshold = params.threshold;
+    }
     if (params.notificationEmails !== undefined) body.notification_emails = [...params.notificationEmails];
     if (params.webhookUrl !== undefined) body.webhook_url = params.webhookUrl;
     const res = await this._raw(
@@ -1789,8 +1798,6 @@ export class Experiments extends ExperimentsResource {
       readonly candidateA?: string;
       readonly candidateB?: string;
       readonly judgeTemplateId?: string;
-      readonly rowIds?: ReadonlyArray<string>;
-      readonly traceIds?: ReadonlyArray<string>;
       readonly wait?: boolean;
       readonly timeoutMs?: number;
       readonly pollIntervalMs?: number;
@@ -1806,30 +1813,22 @@ export class Experiments extends ExperimentsResource {
       candidateA,
       candidateB,
       judgeTemplateId,
-      rowIds,
-      traceIds,
       wait,
       timeoutMs = 600_000,
       pollIntervalMs = 2_000,
       sleep = defaultSleep,
       ...rest
     } = params;
-    const body: Record<string, unknown> = { ...rest };
-    delete body.candidate_a;
-    delete body.candidate_b;
-    delete body.judge_template_id;
-    delete body.model;
-    delete body.criteria;
-    delete body.rowIds;
-    delete body.traceIds;
-    const resolvedA = runA ?? candidateA;
-    const resolvedB = runB ?? candidateB;
-    const resolvedJudge = judgeVersion ?? judgeTemplateId;
+    const body: Record<string, unknown> = {};
+    const resolvedA = runA ?? candidateA ?? (typeof rest.run_a === "string" ? rest.run_a : undefined);
+    const resolvedB = runB ?? candidateB ?? (typeof rest.run_b === "string" ? rest.run_b : undefined);
+    const resolvedJudge =
+      judgeVersion ??
+      judgeTemplateId ??
+      (typeof rest.judge_version === "string" ? rest.judge_version : undefined);
     if (resolvedA !== undefined) body.run_a = resolvedA;
     if (resolvedB !== undefined) body.run_b = resolvedB;
     if (resolvedJudge !== undefined) body.judge_version = resolvedJudge;
-    if (rowIds !== undefined) body.row_ids = [...rowIds];
-    if (traceIds !== undefined) body.trace_ids = [...traceIds];
 
     const res = await this._raw(
       "POST",

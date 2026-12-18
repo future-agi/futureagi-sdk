@@ -55,7 +55,7 @@ describe("Experiments contract-fixture regressions", () => {
     expect(calls[1]!.body).toEqual({});
   });
 
-  test("pairwiseJudge and createTraceRun preserve row_ids and trace_ids", async () => {
+  test("pairwiseJudge enforces strict run_a/run_b/judge_version contract while createTraceRun preserves trace_ids", async () => {
     const { calls, transport } = makeFixtureTransport((method, path) => {
       if (method === "GET" && path === "/model-hub/datasets/ds-1/versions/") {
         return { status: true, result: { versions: [{ id: "ver-1" }] } };
@@ -82,8 +82,6 @@ describe("Experiments contract-fixture regressions", () => {
       run_a: "run-a",
       run_b: "run-b",
       judge_version: "judge-v1",
-      row_ids: ["r-1", "r-2"],
-      trace_ids: ["t-10", "t-11"],
     });
 
     await exps.pairwiseJudge("exp-1", {
@@ -97,8 +95,6 @@ describe("Experiments contract-fixture regressions", () => {
       run_a: "run-a",
       run_b: "run-b",
       judge_version: "judge-v2",
-      row_ids: ["r-3"],
-      trace_ids: ["t-12"],
     });
 
     const tr = await exps.createTraceRun("ds-1", { traceIds: ["tr-a", "tr-b"] });
@@ -151,7 +147,7 @@ describe("Experiments contract-fixture regressions", () => {
     });
   });
 
-  test("setSchedule preserves fractional float thresholds without truncation", async () => {
+  test("setSchedule enforces non-negative integer thresholds", async () => {
     const { calls, transport } = makeFixtureTransport((method, path, opts) => {
       expect(method).toBe("PUT");
       expect(path).toBe("/model-hub/experiments/v2/exp-sched/schedule/");
@@ -159,16 +155,21 @@ describe("Experiments contract-fixture regressions", () => {
     });
 
     const exps = new Experiments(transport as never);
-    const outFloat = await exps.setSchedule("exp-sched", { frequency: "daily", threshold: 0.75 });
-    expect(outFloat.threshold).toBeCloseTo(0.75, 6);
-    expect(calls[0]!.body?.threshold).toBeCloseTo(0.75, 6);
+    const outZero = await exps.setSchedule("exp-sched", { frequency: "daily", threshold: 0 });
+    expect(outZero.threshold).toBe(0);
+    expect(calls[0]!.body?.threshold).toBe(0);
 
-    const outPrecise = await exps.setSchedule("exp-sched", { frequency: "weekly", weekday: 3, threshold: 0.925 });
-    expect(outPrecise.threshold).toBeCloseTo(0.925, 6);
-    expect(calls[1]!.body?.weekday).toBe(3);
-
-    const outInt = await exps.setSchedule("exp-sched", { frequency: "daily", threshold: 80 });
+    const outInt = await exps.setSchedule("exp-sched", { frequency: "weekly", weekday: 3, threshold: 80 });
     expect(outInt.threshold).toBe(80);
+    expect(calls[1]!.body?.weekday).toBe(3);
+    expect(calls[1]!.body?.threshold).toBe(80);
+
+    for (const bad of [0.75, 0.925, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        exps.setSchedule("exp-sched", { frequency: "daily", threshold: bad }),
+      ).rejects.toThrow(/non-negative integer/i);
+    }
+    expect(calls).toHaveLength(2);
   });
 
   test("start, wait, fetch (rows/stats), and open preserve experimentId and distinct runId", async () => {

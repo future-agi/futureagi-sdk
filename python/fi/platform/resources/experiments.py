@@ -1139,6 +1139,12 @@ def _build_iterate_body(
     return body
 
 
+def _validate_schedule_threshold(threshold: int) -> int:
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 0:
+        raise ValueError("threshold must be a non-negative integer.")
+    return threshold
+
+
 def _build_pairwise_judge_body(
     *,
     run_a: Optional[str],
@@ -1147,28 +1153,18 @@ def _build_pairwise_judge_body(
     candidate_a: Optional[str],
     candidate_b: Optional[str],
     judge_template_id: Optional[str],
-    row_ids: Optional[Sequence[str]] = None,
-    trace_ids: Optional[Sequence[str]] = None,
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    body: Dict[str, Any] = {
-        k: v
-        for k, v in extra.items()
-        if k not in ("candidate_a", "candidate_b", "judge_template_id", "model", "criteria")
-    }
-    resolved_a = run_a or candidate_a
-    resolved_b = run_b or candidate_b
-    resolved_judge = judge_version or judge_template_id
+    body: Dict[str, Any] = {}
+    resolved_a = run_a or candidate_a or extra.get("run_a")
+    resolved_b = run_b or candidate_b or extra.get("run_b")
+    resolved_judge = judge_version or judge_template_id or extra.get("judge_version")
     if resolved_a is not None:
         body["run_a"] = resolved_a
     if resolved_b is not None:
         body["run_b"] = resolved_b
     if resolved_judge is not None:
         body["judge_version"] = resolved_judge
-    if row_ids is not None:
-        body["row_ids"] = list(row_ids)
-    if trace_ids is not None:
-        body["trace_ids"] = list(trace_ids)
     return body
 
 
@@ -1937,7 +1933,7 @@ class Experiments(ExperimentsResource):
         time: Optional[str] = None,
         weekday: Optional[int] = None,
         timezone: str = "UTC",
-        threshold: Optional[Union[int, float]] = None,
+        threshold: Optional[int] = None,
         notification_emails: Optional[Sequence[str]] = None,
         webhook_url: Optional[str] = None,
         options: Optional[RequestOptions] = None,
@@ -1950,7 +1946,7 @@ class Experiments(ExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = threshold
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -2177,8 +2173,6 @@ class Experiments(ExperimentsResource):
         candidate_a: Optional[str] = None,
         candidate_b: Optional[str] = None,
         judge_template_id: Optional[str] = None,
-        row_ids: Optional[Sequence[str]] = None,
-        trace_ids: Optional[Sequence[str]] = None,
         wait: bool = False,
         timeout: float = 600.0,
         poll_interval: float = 2.0,
@@ -2194,8 +2188,6 @@ class Experiments(ExperimentsResource):
             candidate_a=candidate_a,
             candidate_b=candidate_b,
             judge_template_id=judge_template_id,
-            row_ids=row_ids,
-            trace_ids=trace_ids,
             extra=extra,
         )
         res = self._t.raw(
@@ -3073,7 +3065,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         time: Optional[str] = None,
         weekday: Optional[int] = None,
         timezone: str = "UTC",
-        threshold: Optional[Union[int, float]] = None,
+        threshold: Optional[int] = None,
         notification_emails: Optional[Sequence[str]] = None,
         webhook_url: Optional[str] = None,
         options: Optional[RequestOptions] = None,
@@ -3085,7 +3077,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = threshold
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -3308,8 +3300,6 @@ class AsyncExperiments(AsyncExperimentsResource):
         candidate_a: Optional[str] = None,
         candidate_b: Optional[str] = None,
         judge_template_id: Optional[str] = None,
-        row_ids: Optional[Sequence[str]] = None,
-        trace_ids: Optional[Sequence[str]] = None,
         wait: bool = False,
         timeout: float = 600.0,
         poll_interval: float = 2.0,
@@ -3324,8 +3314,6 @@ class AsyncExperiments(AsyncExperimentsResource):
             candidate_a=candidate_a,
             candidate_b=candidate_b,
             judge_template_id=judge_template_id,
-            row_ids=row_ids,
-            trace_ids=trace_ids,
             extra=extra,
         )
         res = await self._t.raw(
