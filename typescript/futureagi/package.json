@@ -46,6 +46,11 @@
       "types": "./dist/esm/experiments/index.d.ts",
       "import": "./dist/esm/experiments/index.js",
       "require": "./dist/src/experiments/index.js"
+    },
+    "./experiments/reporter": {
+      "types": "./dist/esm/experiments/reporter.d.ts",
+      "import": "./dist/esm/experiments/reporter.js",
+      "require": "./dist/src/experiments/reporter.js"
     }
   },
   "bin": {

@@ -41,6 +41,12 @@ export interface RunExperimentParams<TOutput = unknown> {
   client?: { experiments: Pick<Experiments, "uploadResults"> };
   /** Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local). */
   upload?: boolean;
+  /** Preview / dry-run mode: executes locally without uploading or issuing any POST requests. */
+  dryRun?: boolean;
+  /** Explicit no-upload flag that suppresses upload even if `upload: true` is set. */
+  noUpload?: boolean;
+  /** Alias for dryRun / noUpload preview mode. */
+  preview?: boolean;
   /** Optional concurrency limit (default: 4). */
   concurrency?: number;
   /** Minimum mean score required for `passed` to be true. */
@@ -202,8 +208,18 @@ export async function runExperiment<TOutput = unknown>(
     passed = false;
   }
 
+  const isDryRun = Boolean(params.dryRun || params.noUpload || params.preview);
   let uploadResult: Record<string, unknown> | undefined;
-  if (params.upload) {
+  if (isDryRun) {
+    uploadResult = {
+      preview: true,
+      dry_run: true,
+      uploaded: false,
+      dataset_id: params.datasetId ?? null,
+      name: params.name ?? "sdk-local-experiment",
+      item_count: results.length,
+    };
+  } else if (params.upload) {
     if (!params.client || !params.datasetId) {
       throw new Error("runExperiment upload requires both `client` and `datasetId`");
     }

@@ -156,6 +156,9 @@ export interface ExperimentRunParams {
   readonly startFromExperimentId?: string;
   readonly carryOverFromExperimentId?: string;
   readonly datasetVersionId?: string;
+  readonly preview?: boolean;
+  readonly dryRun?: boolean;
+  readonly noUpload?: boolean;
   readonly wait?: boolean;
   readonly timeoutMs?: number;
   readonly pollIntervalMs?: number;
@@ -867,6 +870,62 @@ export class ExperimentRun {
   }
 }
 
+function buildTraceRunPreview(
+  datasetId: string,
+  params: {
+    readonly datasetVersionId?: string;
+    readonly projectId?: string;
+    readonly matchKey?: string;
+    readonly window?: Record<string, unknown>;
+    readonly filters?: ReadonlyArray<Record<string, unknown>>;
+    readonly evaluatorMetricIds?: ReadonlyArray<string>;
+    readonly experimentId?: string;
+    readonly runId?: string;
+    readonly preview?: boolean;
+    readonly dryRun?: boolean;
+    readonly noUpload?: boolean;
+    readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
+    readonly name?: string;
+    readonly traceIds?: ReadonlyArray<string>;
+    readonly extra?: Record<string, unknown>;
+  },
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...(params.extra ?? {}) };
+  delete body.name;
+  delete body.user_eval_metrics;
+  if (params.datasetVersionId !== undefined) body.dataset_version_id = params.datasetVersionId;
+  if (params.projectId !== undefined) body.project_id = params.projectId;
+  body.match_key = params.matchKey ?? "example_id";
+  if (params.window !== undefined) body.window = { ...params.window };
+  if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
+  if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
+  const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
+  if (metricIds.length === 0 && params.evaluations?.length) {
+    for (const ev of params.evaluations) {
+      if (typeof ev === "string") {
+        metricIds.push(ev);
+      } else {
+        const serialized = serializeEval(ev);
+        const mid = serialized.evaluator_metric_id ?? serialized.id ?? serialized.template_id;
+        if (mid) metricIds.push(String(mid));
+      }
+    }
+  }
+  if (metricIds.length > 0) body.evaluator_metric_ids = metricIds;
+  if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
+  if (params.runId !== undefined) body.run_id = params.runId;
+  body.preview = true;
+  return {
+    preview: true,
+    dry_run: true,
+    uploaded: false,
+    dataset_id: datasetId,
+    endpoint: `/model-hub/datasets/${encodeURIComponent(datasetId)}/trace-runs/`,
+    method: "POST",
+    payload: body,
+  };
+}
+
 /** `client.experiments`: generated `experiments.*` methods plus `ExperimentRun` workflows. */
 export class Experiments extends ExperimentsResource {
   /** @internal */
@@ -928,6 +987,29 @@ export class Experiments extends ExperimentsResource {
       body.carry_over_from_experiment_id = params.carryOverFromExperimentId;
     }
     if (params.datasetVersionId !== undefined) body.dataset_version_id = params.datasetVersionId;
+
+    if (params.preview || params.dryRun || params.noUpload) {
+      return new ExperimentRun(this, {
+        id: "",
+        experimentId: "",
+        runId: "",
+        name: params.name,
+        status: "PREVIEW",
+        datasetId: params.datasetId,
+        snapshotDatasetId: null,
+        experimentType: params.experimentType ?? "llm",
+        workflowId: null,
+        message: "Dry-run preview: no experiment was created or uploaded.",
+        raw: {
+          preview: true,
+          dry_run: true,
+          uploaded: false,
+          endpoint: "/model-hub/experiments/v2/",
+          method: "POST",
+          payload: body,
+        },
+      });
+    }
 
     const raw = await this._raw("POST", "/model-hub/experiments/v2/", { body }, params.options);
     let fields = parseExperimentFields(raw, params.name, params.datasetId);
@@ -1255,6 +1337,8 @@ export class Experiments extends ExperimentsResource {
       readonly experimentId?: string;
       readonly runId?: string;
       readonly preview?: boolean;
+      readonly dryRun?: boolean;
+      readonly noUpload?: boolean;
       readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
       readonly name?: string;
       readonly traceIds?: ReadonlyArray<string>;
@@ -1262,6 +1346,9 @@ export class Experiments extends ExperimentsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    if (params.preview || params.dryRun || params.noUpload) {
+      return buildTraceRunPreview(datasetId, params);
+    }
     const resolvedVerId =
       params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(datasetId, options));
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };

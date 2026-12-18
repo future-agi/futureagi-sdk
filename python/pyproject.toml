@@ -94,6 +94,9 @@ Issues = "https://github.com/future-agi/futureagi-sdk/issues"
 [tool.poetry.scripts]
 futureagi = "fi._cli.main:main"
 
+[tool.poetry.plugins."pytest11"]
+futureagi_experiments = "fi.experiments.reporter"
+
 [tool.poetry.group.dev.dependencies]
 # These are floors for local development. CI installs the exact tool
 # versions pinned in .github/ci-requirements.txt, which may be newer.
