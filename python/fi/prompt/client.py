@@ -4,6 +4,7 @@ import json as _json
 import re
 import time
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 from collections.abc import Mapping, Sequence
 from typing import Union, Tuple, Any, Callable, Dict, List, Optional
@@ -225,14 +226,94 @@ def _template_fetch_transient(exc: BaseException) -> bool:
     return status is not None and (status == 429 or status >= 500)
 
 
-def _template_cache_scope(client: APIKeyAuth) -> List[str]:
+def _template_cache_scope(
+    client: APIKeyAuth,
+    *,
+    headers: Optional[Mapping[str, str]] = None,
+) -> List[str]:
     """The parts of a template cache key that tie it to one client: its base URL, its effective plain http opt-in
     and a digest of its effective auth and workspace headers (raw header values are not kept in the cache)."""
-    headers = dict(client._default_headers)
-    normalized = sorted((name.lower(), value) for name, value in headers.items())
+    effective = dict(client._default_headers if headers is None else headers)
+    normalized = sorted((name.lower(), value) for name, value in effective.items())
     opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
     digest = _hashlib.sha256(_json.dumps(normalized, separators=(",", ":")).encode("utf-8")).hexdigest()
     return [client._base_url, opted_in, digest]
+
+
+_active_cache_scope: ContextVar[Optional["_PromptRequestScope"]] = ContextVar(
+    "_prompt_active_cache_scope", default=None
+)
+
+
+class _PromptRequestScope:
+    def __init__(self, client: APIKeyAuth):
+        self.client = client
+        self.value: Optional[List[str]] = _template_cache_scope(client)
+        self.header_names = {name.lower() for name in client._default_headers}
+        self._token = _active_cache_scope.set(self)
+
+    def observe_response(self, response) -> None:
+        history = getattr(response, "history", None)
+        if not history:
+            return
+        initial_req = getattr(history[0], "request", None)
+        final_req = getattr(response, "request", None)
+        if initial_req is None or final_req is None:
+            return
+        initial = {name.lower(): value for name, value in initial_req.headers.items()}
+        final = {name.lower(): value for name, value in final_req.headers.items()}
+        # Keep explicitly configured headers and changes made by redirects, not
+        # unchanged transport defaults (User-Agent, Content-Length, etc.). This
+        # preserves the same key as a direct request under the final identity.
+        names = self.header_names | {
+            name for name, value in final.items() if initial.get(name) != value
+        }
+        self.value = _template_cache_scope(
+            self.client,
+            headers={name: value for name, value in final.items() if name in names},
+        )
+
+    def close(self) -> None:
+        _active_cache_scope.reset(self._token)
+
+
+def _scoped_request(client: APIKeyAuth, config: RequestConfig, response_handler=None):
+    scope = _active_cache_scope.get()
+    if scope is None or scope.client is not client:
+        return client.request(config, response_handler=response_handler)
+
+    received = False
+
+    class ScopedResponseHandler:
+        @staticmethod
+        def parse(response):
+            nonlocal received
+            # HttpClient invokes this back on the caller's thread, after
+            # Requests has followed every redirect and before HTTP errors
+            # or response parsing can trigger stale-cache fallback.
+            scope.observe_response(response)
+            received = True
+            return (
+                response_handler.parse(response=response)
+                if response_handler
+                else response
+            )
+
+    try:
+        return client.request(config, response_handler=ScopedResponseHandler)
+    except Exception as exc:
+        if (
+            not received
+            and isinstance(
+                exc,
+                (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout),
+            )
+            and getattr(exc, "request", None) is not None
+        ):
+            # A failed transport may have followed redirects without a final
+            # response. Do not fall back to an unconfirmed earlier identity.
+            scope.value = None
+        raise
 
 
 def _template_missing(exc: BaseException) -> bool:
@@ -339,9 +420,11 @@ def _template_cache_key(
     environment: Optional[str] = None,
     fallback_selector: Optional[FallbackSelectorInput] = None,
     fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+    scope: Optional[Sequence[str]] = None,
 ) -> str:
     """The cache key of one ``Prompt.get_template_by_name`` lookup."""
     resolved_label = label or environment
+    effective_scope = _template_cache_scope(client) if scope is None else list(scope)
     chain, has_custom = _build_selector_chain(
         version=version,
         label=label,
@@ -353,11 +436,11 @@ def _template_cache_key(
     if not has_custom and environment is None:
         may_use_default = bool(allow_default_fallback and not (version or label))
         return _json.dumps(
-            ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+            ["prompt-template", name, version or None, label or None, may_use_default, *effective_scope]
         )
     serialized_chain = [[v, lbl, d] for (v, lbl, d, _desc) in chain]
     return _json.dumps(
-        ["prompt-template", name, version or None, resolved_label or None, serialized_chain, *_template_cache_scope(client)]
+        ["prompt-template", name, version or None, resolved_label or None, serialized_chain, *effective_scope]
     )
 
 
@@ -385,8 +468,9 @@ def _fetch_template(
     """
 
     def get(route: Routes, params: Dict[str, str]) -> PromptTemplate:
-        return client.request(
-            config=RequestConfig(
+        return _scoped_request(
+            client,
+            RequestConfig(
                 method=HttpMethod.GET,
                 url=client._base_url + "/" + route.value,
                 params=params,
@@ -498,6 +582,7 @@ def _template_refresh(
             fi_base_url=base_url,
             allow_insecure_http=allow_insecure_http,
         )
+        request_scope = _PromptRequestScope(own)
         try:
             if (
                 _template_cache_key(
@@ -513,7 +598,7 @@ def _template_refresh(
                 != cache_key
             ):
                 return None
-            return _fetch_template(
+            template = _fetch_template(
                 own,
                 name,
                 version,
@@ -523,11 +608,40 @@ def _template_refresh(
                 fallback_selector=fallback_selector,
                 fallback_chain=fallback_chain,
             )
+            if request_scope.value is None:
+                return None
+            effective_key = _template_cache_key(
+                own,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+                scope=request_scope.value,
+            )
+            if effective_key != cache_key:
+                cache.set(effective_key, template.model_copy(deep=True))
+                return None
+            return template
         except Exception as exc:  # noqa: BLE001 - any answer drops the cached copy; the error is re-raised
-            if not _template_fetch_transient(exc):
-                cache.discard(cache_key)
+            if not _template_fetch_transient(exc) and request_scope.value is not None:
+                effective_key = _template_cache_key(
+                    own,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                cache.discard(effective_key)
             raise
         finally:
+            request_scope.close()
             own.close()
 
     return refresh
@@ -860,22 +974,27 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if not self.template or not self.template.id:
             raise ValueError("Template ID missing; cannot delete.")
 
-        scope = _template_cache_scope(self)
-        response = self.request(
-            config=RequestConfig(
-                method=HttpMethod.DELETE,
-                url=self._base_url
-                + "/"
-                + Routes.delete_template.value.format(template_id=self.template.id),
-            ),
-            response_handler=None,
-        )
+        request_scope = _PromptRequestScope(self)
+        try:
+            response = _scoped_request(
+                self,
+                RequestConfig(
+                    method=HttpMethod.DELETE,
+                    url=self._base_url
+                    + "/"
+                    + Routes.delete_template.value.format(template_id=self.template.id),
+                ),
+                response_handler=None,
+            )
 
-        response.raise_for_status()
-        if not 200 <= response.status_code < 300:
-            raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+            response.raise_for_status()
+            if not 200 <= response.status_code < 300:
+                raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+            scope = request_scope.value
+        finally:
+            request_scope.close()
 
-        if self.template.name:
+        if self.template.name and scope is not None:
             try:
                 prompt_cache.invalidate_scoped_template(self.template.name, scope=scope)
             except Exception:
@@ -907,7 +1026,6 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         )
 
         try:
-            scope = _template_cache_scope(client)
             tmpl: PromptTemplate = client.request(
                 config=RequestConfig(
                     method=HttpMethod.GET,
@@ -919,23 +1037,30 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             if not getattr(tmpl, "id", None):
                 raise SDKException(f"The server returned no id for template '{name}'; nothing was deleted.")
 
-            response = client.request(
-                config=RequestConfig(
-                    method=HttpMethod.DELETE,
-                    url=client._base_url
-                    + "/"
-                    + Routes.delete_template.value.format(template_id=tmpl.id),
-                ),
-                response_handler=None,
-            )
-            response.raise_for_status()
-            if not 200 <= response.status_code < 300:
-                raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
-
+            request_scope = _PromptRequestScope(client)
             try:
-                prompt_cache.invalidate_scoped_template(name, scope=scope)
-            except Exception:
-                logger.warning("Prompt cache invalidation failed after delete_template_by_name()", exc_info=True)
+                response = _scoped_request(
+                    client,
+                    RequestConfig(
+                        method=HttpMethod.DELETE,
+                        url=client._base_url
+                        + "/"
+                        + Routes.delete_template.value.format(template_id=tmpl.id),
+                    ),
+                    response_handler=None,
+                )
+                response.raise_for_status()
+                if not 200 <= response.status_code < 300:
+                    raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+                scope = request_scope.value
+            finally:
+                request_scope.close()
+
+            if scope is not None:
+                try:
+                    prompt_cache.invalidate_scoped_template(name, scope=scope)
+                except Exception:
+                    logger.warning("Prompt cache invalidation failed after delete_template_by_name()", exc_info=True)
 
             return True
         finally:
@@ -1144,6 +1269,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 client.close()
                 return prompt_for(stale.model_copy(deep=True))
 
+        request_scope = _PromptRequestScope(client)
         try:
             template = _fetch_template(
                 client,
@@ -1155,15 +1281,42 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 fallback_selector=fallback_selector,
                 fallback_chain=fallback_chain,
             )
-            if use_cache:
-                cache.set(cache_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
+            if use_cache and request_scope.value is not None:
+                effective_key = _template_cache_key(
+                    client,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                cache.set(effective_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
             return prompt_for(template)
 
         except Exception as exc:
+            effective_key = (
+                _template_cache_key(
+                    client,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                if request_scope.value is not None
+                else None
+            )
             if _template_access_denied(exc):
                 # 401/403: this caller lost access; 404: the template is gone.
                 # Drop the cached copy so no later call serves it either.
-                cache.discard(cache_key)
+                if effective_key is not None:
+                    cache.discard(effective_key)
                 if fallback is not None and _template_missing(exc):
                     logger.warning(
                         "Prompt template '%s' was not found (%s); using the fallback template passed by the caller.",
@@ -1182,16 +1335,22 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     return prompt
                 raise
             # A stale copy covers only a fetch that got no usable answer
-            # (connection error, timeout, 429, 5xx), never a refusal.
-            if stale is not None and _template_fetch_transient(exc):
-                logger.warning(
-                    "Using stale cached template '%s' due to fetch failure: %s",
-                    name,
-                    exc,
+            # under a confirmed identity, never a refusal or an unconfirmed
+            # transport failure.
+            if use_cache and effective_key is not None and _template_fetch_transient(exc):
+                effective_stale = (
+                    stale if effective_key == cache_key else cache.get_stale(effective_key)
                 )
-                return prompt_for(stale.model_copy(deep=True))
+                if effective_stale is not None:
+                    logger.warning(
+                        "Using stale cached template '%s' due to fetch failure: %s",
+                        name,
+                        exc,
+                    )
+                    return prompt_for(effective_stale.model_copy(deep=True))
             raise
         finally:
+            request_scope.close()
             client.close()
 
     def open(
