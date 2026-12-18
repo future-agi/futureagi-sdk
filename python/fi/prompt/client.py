@@ -1530,7 +1530,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         model_cfg = _model_config_to_wire(self.template.model_configuration)
 
         body = {
-            "is_run": "draft",  # purely save changes
+            "is_run": False,  # purely save changes
             "is_sdk": True,
             "version": self.template.version,
             "prompt_config": [
