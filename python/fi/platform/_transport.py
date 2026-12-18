@@ -36,6 +36,7 @@ from ._wire import WireResponse
 RETRY_ANY_METHOD = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
+BODY_RESENDING_METHODS = frozenset({"POST", "PATCH"})
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 
@@ -271,6 +272,10 @@ def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tu
         )
     if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
         method = "GET"  # the way browsers and httpx re-issue these
+    if method in BODY_RESENDING_METHODS:
+        raise APIConnectionError(
+            f"{response.status_code} redirect to {target} was not followed: it would re-send the {method} request body"
+        )
     return target, method
 
 

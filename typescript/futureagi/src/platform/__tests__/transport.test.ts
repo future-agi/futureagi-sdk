@@ -142,6 +142,54 @@ describe("redirects", () => {
     expect(calls).toHaveLength(1); // nothing was sent to the other host
   });
 
+  for (const [method, status] of [
+    ["POST", 307],
+    ["POST", 308],
+    ["PATCH", 301],
+    ["PATCH", 302],
+    ["PATCH", 307],
+    ["PATCH", 308],
+  ] as const) {
+    test(`refuses ${status} redirect that would re-send ${method} body`, async () => {
+      const { fetch, calls } = fake(new Response(null, { status, headers: { location: "/redirected/" } }));
+      const error = await client(fetch)
+        .request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(APIConnectionError);
+      if (!(error instanceof APIConnectionError)) throw error;
+      expect(error.message).toMatch(new RegExp(`${status} redirect.*re-send.*${method}`));
+      expect(calls).toHaveLength(1);
+    });
+  }
+
+  for (const status of [301, 302, 303] as const) {
+    test(`follows ${status} redirect on POST as GET without body`, async () => {
+      const { fetch, calls } = fake(
+        new Response(null, { status, headers: { location: "/redirected/" } }),
+        json(200, { status: true, result: { ok: true } }),
+      );
+      expect(await client(fetch).request("POST", "/x/", { body: { a: 1 } })).toEqual({ ok: true });
+      expect(calls.map((c) => [c.method, c.url])).toEqual([
+        ["POST", `${BASE}/x/`],
+        ["GET", `${BASE}/redirected/`],
+      ]);
+      expect(calls[1].body).toBeUndefined();
+    });
+  }
+
+  test("follows 303 redirect on PATCH as GET without body", async () => {
+    const { fetch, calls } = fake(
+      new Response(null, { status: 303, headers: { location: "/redirected/" } }),
+      json(200, { status: true, result: { ok: true } }),
+    );
+    expect(await client(fetch).request("PATCH", "/x/", { body: { a: 1 } })).toEqual({ ok: true });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([
+      ["PATCH", `${BASE}/x/`],
+      ["GET", `${BASE}/redirected/`],
+    ]);
+    expect(calls[1].body).toBeUndefined();
+  });
+
   test("a loop stops after five hops", async () => {
     const { fetch, calls } = fake(new Response(null, { status: 302, headers: { location: `${BASE}/again/` } }));
     await expect(client(fetch).datasets.list().firstPage()).rejects.toThrow(/more than 5 redirects/);
