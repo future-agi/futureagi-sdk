@@ -11,14 +11,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
 
 try:
     import pytest  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - pytest is an optional runtime dependency
     pytest = None  # type: ignore[assignment]
 
-ScoreInput = int | float | bool | Mapping[str, Any]
+ScoreInput = Union[int, float, bool, Mapping[str, Any]]  # noqa: UP007
 
 
 def _utc_now_iso() -> str:
