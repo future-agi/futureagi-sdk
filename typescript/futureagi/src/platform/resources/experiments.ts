@@ -69,11 +69,16 @@ export interface HttpSourceInput {
 export interface A2ASourceInput {
   readonly kind?: "a2a";
   readonly cardUrl?: string;
+  readonly card_url?: string;
   readonly card?: Record<string, unknown>;
   readonly skillId?: string;
+  readonly skill_id?: string;
   readonly textColumn?: string;
+  readonly text_column?: string;
   readonly dataColumns?: ReadonlyArray<string>;
+  readonly data_columns?: ReadonlyArray<string>;
   readonly contextColumn?: string;
+  readonly context_column?: string;
   readonly auth?: Record<string, unknown>;
   readonly name?: string;
 }
@@ -194,6 +199,12 @@ export function httpSource(input: HttpSourceInput): HttpSourceInput {
 }
 
 export function a2aSource(input: A2ASourceInput): A2ASourceInput {
+  const cardUrl = input.cardUrl ?? input.card_url;
+  const hasUrl = typeof cardUrl === "string" && cardUrl.trim().length > 0;
+  const hasCard = isRecord(input.card) && Object.keys(input.card).length > 0;
+  if (!hasUrl && !hasCard) {
+    throw new Error("a2aSource requires cardUrl (or card_url) or card.");
+  }
   return { ...input, kind: "a2a" };
 }
 
@@ -293,17 +304,28 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     if (voiceCol) out.voice_input_column_id = voiceCol;
     return out;
   }
-  if ("cardUrl" in source || source.kind === "a2a") {
+  if (
+    "cardUrl" in source ||
+    "card_url" in source ||
+    ("card" in source && isRecord(source.card)) ||
+    source.kind === "a2a"
+  ) {
+    const raw = source as Record<string, unknown>;
     const a2a: Record<string, unknown> = {};
-    if (source.cardUrl !== undefined) a2a.card_url = source.cardUrl;
-    if (source.card !== undefined) a2a.card = source.card;
-    if (source.skillId !== undefined) a2a.skill_id = source.skillId;
-    if (source.textColumn !== undefined) a2a.text_column = source.textColumn;
-    if (Array.isArray(source.dataColumns)) a2a.data_columns = [...source.dataColumns];
-    if (source.contextColumn !== undefined) a2a.context_column = source.contextColumn;
-    if (source.auth !== undefined) a2a.auth = source.auth;
+    const cardUrl = raw.cardUrl ?? raw.card_url;
+    if (cardUrl !== undefined) a2a.card_url = cardUrl;
+    if (raw.card !== undefined) a2a.card = raw.card;
+    const skillId = raw.skillId ?? raw.skill_id;
+    if (skillId !== undefined) a2a.skill_id = skillId;
+    const textColumn = raw.textColumn ?? raw.text_column;
+    if (textColumn !== undefined) a2a.text_column = textColumn;
+    const dataColumns = raw.dataColumns ?? raw.data_columns;
+    if (Array.isArray(dataColumns)) a2a.data_columns = [...dataColumns];
+    const contextColumn = raw.contextColumn ?? raw.context_column;
+    if (contextColumn !== undefined) a2a.context_column = contextColumn;
+    if (raw.auth !== undefined) a2a.auth = raw.auth;
     const out: Record<string, unknown> = { target_type: "a2a", a2a };
-    if (source.name) out.name = source.name;
+    if (raw.name) out.name = raw.name;
     return out;
   }
   if ("server" in source && "tool" in source) {
@@ -520,6 +542,12 @@ function normalizeQuickTestConfig(
       kind: "http",
       http: isRecord(first.http) ? { ...first.http } : {},
       variable_mapping: isRecord(first.variable_mapping) ? { ...first.variable_mapping } : {},
+    };
+  }
+  if (first.target_type === "a2a") {
+    return {
+      kind: "a2a",
+      a2a: isRecord(first.a2a) ? { ...first.a2a } : {},
     };
   }
   if (first.agent_id && first.agent_version) {
@@ -1266,9 +1294,9 @@ export class Experiments extends ExperimentsResource {
       params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(datasetId, options));
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
     delete body.name;
-    delete body.trace_ids;
     delete body.user_eval_metrics;
     body.dataset_version_id = resolvedVerId;
+    if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
     if (params.projectId !== undefined) body.project_id = params.projectId;
     body.match_key = params.matchKey ?? "example_id";
     if (params.window !== undefined) body.window = { ...params.window };
@@ -1558,7 +1586,16 @@ export class Experiments extends ExperimentsResource {
     };
     if (params.time !== undefined) body.time = params.time;
     if (params.weekday !== undefined) body.weekday = Math.trunc(params.weekday);
-    if (params.threshold !== undefined) body.threshold = Math.trunc(params.threshold);
+    if (params.threshold !== undefined) {
+      if (
+        typeof params.threshold !== "number" ||
+        !Number.isInteger(params.threshold) ||
+        params.threshold < 0
+      ) {
+        throw new RangeError("threshold must be a non-negative integer.");
+      }
+      body.threshold = params.threshold;
+    }
     if (params.notificationEmails !== undefined) body.notification_emails = [...params.notificationEmails];
     if (params.webhookUrl !== undefined) body.webhook_url = params.webhookUrl;
     const res = await this._raw(
@@ -1577,13 +1614,10 @@ export class Experiments extends ExperimentsResource {
     payload: Record<string, unknown> = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const body: Record<string, unknown> = { ...payload };
-    delete body.items;
-    delete body.outputs;
-    delete body.scores;
-    delete body.judgements;
-    delete body.status;
-    delete body.metadata;
+    const body: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (v !== undefined) body[k] = v;
+    }
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/${encodeURIComponent(runId)}/record/`,
@@ -1785,17 +1819,13 @@ export class Experiments extends ExperimentsResource {
       sleep = defaultSleep,
       ...rest
     } = params;
-    const body: Record<string, unknown> = { ...rest };
-    delete body.candidate_a;
-    delete body.candidate_b;
-    delete body.judge_template_id;
-    delete body.model;
-    delete body.criteria;
-    delete body.row_ids;
-    delete body.rowIds;
-    const resolvedA = runA ?? candidateA;
-    const resolvedB = runB ?? candidateB;
-    const resolvedJudge = judgeVersion ?? judgeTemplateId;
+    const body: Record<string, unknown> = {};
+    const resolvedA = runA ?? candidateA ?? (typeof rest.run_a === "string" ? rest.run_a : undefined);
+    const resolvedB = runB ?? candidateB ?? (typeof rest.run_b === "string" ? rest.run_b : undefined);
+    const resolvedJudge =
+      judgeVersion ??
+      judgeTemplateId ??
+      (typeof rest.judge_version === "string" ? rest.judge_version : undefined);
     if (resolvedA !== undefined) body.run_a = resolvedA;
     if (resolvedB !== undefined) body.run_b = resolvedB;
     if (resolvedJudge !== undefined) body.judge_version = resolvedJudge;

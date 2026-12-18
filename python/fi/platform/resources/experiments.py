@@ -234,6 +234,12 @@ class A2ASource:
     auth: Optional[Dict[str, Any]] = None
     name: Optional[str] = None
 
+    def __post_init__(self) -> None:
+        has_url = isinstance(self.card_url, str) and bool(self.card_url.strip())
+        has_card = isinstance(self.card, Mapping) and len(self.card) > 0
+        if not has_url and not has_card:
+            raise ValueError("A2ASource requires card_url or card.")
+
     def to_payload(self) -> Dict[str, Any]:
         a2a_cfg: Dict[str, Any] = {}
         if self.card_url is not None:
@@ -351,6 +357,33 @@ def _serialize_source(source: ExperimentSource) -> Dict[str, Any]:
     if hasattr(source, "to_payload"):
         return source.to_payload()  # type: ignore[union-attr]
     if isinstance(source, Mapping):
+        if "target_type" not in source and (
+            "card_url" in source or "cardUrl" in source or source.get("kind") == "a2a"
+        ):
+            a2a_cfg: Dict[str, Any] = {}
+            card_url = source.get("card_url") if "card_url" in source else source.get("cardUrl")
+            if card_url is not None:
+                a2a_cfg["card_url"] = card_url
+            if source.get("card") is not None:
+                a2a_cfg["card"] = dict(source["card"])
+            skill_id = source.get("skill_id") if "skill_id" in source else source.get("skillId")
+            if skill_id is not None:
+                a2a_cfg["skill_id"] = skill_id
+            text_col = source.get("text_column") if "text_column" in source else source.get("textColumn")
+            if text_col is not None:
+                a2a_cfg["text_column"] = text_col
+            data_cols = source.get("data_columns") if "data_columns" in source else source.get("dataColumns")
+            if data_cols is not None:
+                a2a_cfg["data_columns"] = list(data_cols)
+            ctx_col = source.get("context_column") if "context_column" in source else source.get("contextColumn")
+            if ctx_col is not None:
+                a2a_cfg["context_column"] = ctx_col
+            if source.get("auth") is not None:
+                a2a_cfg["auth"] = dict(source["auth"])
+            out: Dict[str, Any] = {"target_type": "a2a", "a2a": a2a_cfg}
+            if source.get("name"):
+                out["name"] = source["name"]
+            return out
         return dict(source)
     raise TypeError(f"Unsupported experiment source type: {type(source).__name__}")
 
@@ -966,6 +999,11 @@ def _normalize_quick_test_config(
             "http": dict(first.get("http") or {}),
             "variable_mapping": dict(first.get("variable_mapping") or {}),
         }
+    if target_type == "a2a":
+        return {
+            "kind": "a2a",
+            "a2a": dict(first.get("a2a") or {}),
+        }
     if first.get("agent_id") and first.get("agent_version"):
         return {
             "kind": "agent",
@@ -1101,6 +1139,12 @@ def _build_iterate_body(
     return body
 
 
+def _validate_schedule_threshold(threshold: int) -> int:
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 0:
+        raise ValueError("threshold must be a non-negative integer.")
+    return threshold
+
+
 def _build_pairwise_judge_body(
     *,
     run_a: Optional[str],
@@ -1111,14 +1155,10 @@ def _build_pairwise_judge_body(
     judge_template_id: Optional[str],
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    body: Dict[str, Any] = {
-        k: v
-        for k, v in extra.items()
-        if k not in ("candidate_a", "candidate_b", "judge_template_id", "model", "criteria", "row_ids")
-    }
-    resolved_a = run_a or candidate_a
-    resolved_b = run_b or candidate_b
-    resolved_judge = judge_version or judge_template_id
+    body: Dict[str, Any] = {}
+    resolved_a = run_a or candidate_a or extra.get("run_a")
+    resolved_b = run_b or candidate_b or extra.get("run_b")
+    resolved_judge = judge_version or judge_template_id or extra.get("judge_version")
     if resolved_a is not None:
         body["run_a"] = resolved_a
     if resolved_b is not None:
@@ -1598,6 +1638,7 @@ class Experiments(ExperimentsResource):
         match_key: str = "example_id",
         window: Optional[Mapping[str, Any]] = None,
         filters: Optional[Sequence[Mapping[str, Any]]] = None,
+        trace_ids: Optional[Sequence[str]] = None,
         evaluator_metric_ids: Optional[Sequence[str]] = None,
         experiment_id: Optional[str] = None,
         run_id: Optional[str] = None,
@@ -1613,8 +1654,10 @@ class Experiments(ExperimentsResource):
         body: Dict[str, Any] = {
             k: v
             for k, v in extra.items()
-            if k not in ("name", "trace_ids", "user_eval_metrics")
+            if k not in ("name", "user_eval_metrics")
         }
+        if trace_ids is not None:
+            body["trace_ids"] = list(trace_ids)
         body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
@@ -1903,7 +1946,7 @@ class Experiments(ExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = int(threshold)
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -1933,11 +1976,23 @@ class Experiments(ExperimentsResource):
         **payload: Any,
     ) -> Dict[str, Any]:
         """Mark a finished experiment run as recorded and listed (E8)."""
-        del items, outputs, scores, judgements, status, metadata  # strict endpoint accepts empty body {}.
+        body: Dict[str, Any] = dict(payload)
+        if items is not None:
+            body["items"] = [dict(i) for i in items]
+        if outputs is not None:
+            body["outputs"] = [dict(o) for o in outputs]
+        if scores is not None:
+            body["scores"] = [dict(s) for s in scores]
+        if judgements is not None:
+            body["judgements"] = [dict(j) for j in judgements]
+        if status is not None:
+            body["status"] = status
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
         res = self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=dict(payload),
+            body=body,
             unwrap=None,
             options=options,
         )
@@ -2728,6 +2783,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         match_key: str = "example_id",
         window: Optional[Mapping[str, Any]] = None,
         filters: Optional[Sequence[Mapping[str, Any]]] = None,
+        trace_ids: Optional[Sequence[str]] = None,
         evaluator_metric_ids: Optional[Sequence[str]] = None,
         experiment_id: Optional[str] = None,
         run_id: Optional[str] = None,
@@ -2742,8 +2798,10 @@ class AsyncExperiments(AsyncExperimentsResource):
         body: Dict[str, Any] = {
             k: v
             for k, v in extra.items()
-            if k not in ("name", "trace_ids", "user_eval_metrics")
+            if k not in ("name", "user_eval_metrics")
         }
+        if trace_ids is not None:
+            body["trace_ids"] = list(trace_ids)
         body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
@@ -3019,7 +3077,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = int(threshold)
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -3048,11 +3106,23 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         **payload: Any,
     ) -> Dict[str, Any]:
-        del items, outputs, scores, judgements, status, metadata
+        body: Dict[str, Any] = dict(payload)
+        if items is not None:
+            body["items"] = [dict(i) for i in items]
+        if outputs is not None:
+            body["outputs"] = [dict(o) for o in outputs]
+        if scores is not None:
+            body["scores"] = [dict(s) for s in scores]
+        if judgements is not None:
+            body["judgements"] = [dict(j) for j in judgements]
+        if status is not None:
+            body["status"] = status
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
         res = await self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=dict(payload),
+            body=body,
             unwrap=None,
             options=options,
         )
