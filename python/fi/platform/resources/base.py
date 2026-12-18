@@ -865,6 +865,8 @@ class SimulationEnvironmentsVersionsResource(Resource):
         path = {'id': id, 'piece': piece, 'version_id': version_id}
         query = {**(extra_query or {})}
         body = {'expected_default_id': expected_default_id, **(extra_body or {})}
+        if isinstance(body['expected_default_id'], NotGiven):
+            raise TypeError('expected_default_id is required; pass None explicitly to clear it')
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_SET_DEFAULT, path=path, query=query, body=body, model=models.HarnessVersions, options=options)
 
     def source_changes(self, id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSourceChanges:
@@ -1456,14 +1458,16 @@ class DatasetsCellsResource(Resource):
 
     _t: SyncTransport
 
-    def update(self, dataset_id: str, *, row_id: str, column_id: str, new_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
-        """Set the value of a single dataset cell. Use this to correct one value; add_dataset_rows only appends and cannot edit an existing row.
+    def update(self, dataset_id: str, *, row_id: str, column_id: str, new_value: str | None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+        """Set the value of a single dataset cell. Use this to correct one value; add_dataset_rows only appends and cannot edit an existing row. Pass new_value explicitly; omission is rejected. To clear a cell deliberately, pass None in Python or null in TypeScript; an explicit empty string also clears the cell.
 
         POST /model-hub/develops/{dataset_id}/update_cell_value/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
         body = {'row_id': row_id, 'column_id': column_id, 'new_value': new_value, **(extra_body or {})}
+        if isinstance(body['new_value'], NotGiven):
+            raise TypeError('new_value is required; pass None explicitly to clear it')
         return self._t.call(_ops.OP_DATASETS_CELLS_UPDATE, path=path, query=query, body=body, model=None, options=options)
 
 
@@ -4990,6 +4994,8 @@ class AsyncSimulationEnvironmentsVersionsResource(Resource):
         path = {'id': id, 'piece': piece, 'version_id': version_id}
         query = {**(extra_query or {})}
         body = {'expected_default_id': expected_default_id, **(extra_body or {})}
+        if isinstance(body['expected_default_id'], NotGiven):
+            raise TypeError('expected_default_id is required; pass None explicitly to clear it')
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_VERSIONS_SET_DEFAULT, path=path, query=query, body=body, model=models.HarnessVersions, options=options)
 
     async def source_changes(self, id: str, version_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessSourceChanges:
@@ -5581,14 +5587,16 @@ class AsyncDatasetsCellsResource(Resource):
 
     _t: AsyncTransport
 
-    async def update(self, dataset_id: str, *, row_id: str, column_id: str, new_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
-        """Set the value of a single dataset cell. Use this to correct one value; add_dataset_rows only appends and cannot edit an existing row.
+    async def update(self, dataset_id: str, *, row_id: str, column_id: str, new_value: str | None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+        """Set the value of a single dataset cell. Use this to correct one value; add_dataset_rows only appends and cannot edit an existing row. Pass new_value explicitly; omission is rejected. To clear a cell deliberately, pass None in Python or null in TypeScript; an explicit empty string also clears the cell.
 
         POST /model-hub/develops/{dataset_id}/update_cell_value/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
         body = {'row_id': row_id, 'column_id': column_id, 'new_value': new_value, **(extra_body or {})}
+        if isinstance(body['new_value'], NotGiven):
+            raise TypeError('new_value is required; pass None explicitly to clear it')
         return await self._t.acall(_ops.OP_DATASETS_CELLS_UPDATE, path=path, query=query, body=body, model=None, options=options)
 
 

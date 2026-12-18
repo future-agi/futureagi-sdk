@@ -242,6 +242,17 @@ def _method(op: Op, fields: list[Param]) -> str:
     lines.append(f"  {async_prefix}{ts_method(op)}({', '.join(args)}): {_return_type(op)} {{\n")
     if stability != "stable":
         lines.append(f"    warnStability({json.dumps(op.id)}, {json.dumps(stability)});\n")
+    # TypeScript types do not protect JavaScript callers from destructive omission.
+    required_nullable = [
+        p for p in fields
+        if p.location == "body" and p.required and (p.schema or {}).get("x-nullable") and not is_file(p.schema)
+    ]
+    for p in required_nullable:
+        access = f"params?.{p.name}" if _IDENTIFIER.match(p.name) else f"params?.[{json.dumps(p.name)}]"
+        message = json.dumps(f"{p.name} is required; pass null explicitly to clear it")
+        lines.append(f"    if ({access} === undefined) {{\n")
+        lines.append(f"      return Promise.reject(new TypeError({message}));\n")
+        lines.append("    }\n")
     if op.params_in("header"):
         headers = ", ".join(f"{prop_key(p.name)}: params.{param_key(p)}" for p in op.params_in("header"))
         required = [p.name for p in op.params_in("header") if p.required]
@@ -253,6 +264,17 @@ def _method(op: Op, fields: list[Param]) -> str:
         group = [p for p in fields if p.location == location and not (location == "body" and is_file(p.schema))]
         items = ", ".join(f"{prop_key(p.name)}: params.{prop_key(p.name)}" if _IDENTIFIER.match(p.name) else f"{prop_key(p.name)}: params[{prop_key(p.name)}]" for p in group)
         guarded = [p for p in nonnullable if p.location == location]
+        if location == "body" and required_nullable and not guarded:
+            # Validate the effective body once, then prevent the transport from reapplying overrides.
+            lines.append(f"    const body: Record<string, unknown> = {{ {items}, ...(options?.extraBody ?? {{}}) }};\n")
+            for p in required_nullable:
+                access = f"body.{p.name}" if _IDENTIFIER.match(p.name) else f"body[{json.dumps(p.name)}]"
+                message = json.dumps(f"{p.name} is required; pass null explicitly to clear it")
+                lines.append(f"    if ({access} === undefined) {{\n")
+                lines.append(f"      return Promise.reject(new TypeError({message}));\n")
+                lines.append("    }\n")
+            parts.append("body")
+            continue
         if not guarded:
             parts.append(f"{location}: {{ {items} }}" if items else f"{location}: {{}}")
             continue
@@ -270,7 +292,7 @@ def _method(op: Op, fields: list[Param]) -> str:
         parts.append(f"files: {{ {uploads} }}")
     call = "paginate" if op.pagination else "call"
     generic = _return_type(op)[len("Pager<") if op.pagination else len("Promise<") : -1]
-    options_arg = "options"
+    options_arg = "{ ...options, extraBody: undefined }" if required_nullable and not snapshots else "options"
     if snapshots:
         # Forward other options on the original receiver (including headers read again on retry).
         # The mapped type makes adding a public RequestOptions key a compile-time reminder.

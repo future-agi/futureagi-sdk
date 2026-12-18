@@ -288,6 +288,12 @@ def _method(op: Op, *, is_async: bool) -> str:
     if op.multipart:  # file params travel separately from the form fields
         uploads = ", ".join(f"{p.name!r}: {a}" for p, a in named if p.location == "body" and is_file(p.schema))
         lines.append(f"        {local['files']} = {{{uploads}}}\n")
+    # A required nullable body field must not become an omitted field on the wire.
+    for p in op.params_in("body"):
+        if p.required and (p.schema or {}).get("x-nullable") and not is_file(p.schema):
+            message = f"{p.name} is required; pass None explicitly to clear it"
+            lines.append(f"        if isinstance({local['body']}[{p.name!r}], NotGiven):\n")
+            lines.append(f"            raise TypeError({message!r})\n")
     model_arg = model or "None"
     if op.surfaces["sdk"].get("idempotency_key"):
         lines.append("        options = with_idempotency_key(options, idempotency_key)\n")
