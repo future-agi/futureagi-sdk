@@ -154,8 +154,9 @@ describe("redirects", () => {
       const { fetch, calls } = fake(new Response(null, { status, headers: { location: "/redirected/" } }));
       const error = await client(fetch)
         .request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 })
-        .catch((e) => e);
+        .catch((e: unknown) => e);
       expect(error).toBeInstanceOf(APIConnectionError);
+      if (!(error instanceof APIConnectionError)) throw error;
       expect(error.message).toMatch(new RegExp(`${status} redirect.*re-send.*${method}`));
       expect(calls).toHaveLength(1);
     });
