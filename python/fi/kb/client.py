@@ -120,7 +120,7 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e) or isinstance(e, InvalidAuthError):
+                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
                     raise
                 raise SDKException(
                     f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
@@ -150,7 +150,7 @@ class KnowledgeBase(APIKeyAuth):
                 try:
                     self.kb = self._get_kb_from_name(kb_name)
                 except Exception as e:
-                    if _refused(e) or isinstance(e, InvalidAuthError):
+                    if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
                         raise
                     raise SDKException(
                         f"Knowledge Base named '{kb_name}' not found when attempting to update."
@@ -246,14 +246,7 @@ class KnowledgeBase(APIKeyAuth):
         try:
             # If kb_name provided, resolve it; otherwise fallback to cached self.kb
             if kb_name is not None:
-                try:
-                    self.kb = self._get_kb_from_name(kb_name)
-                except SDKException as e:
-                    if isinstance(e, InvalidAuthError):
-                        raise
-                    raise SDKException(
-                        f"Knowledge Base named '{kb_name}' not found when attempting to delete files."
-                    )
+                self.kb = self._get_kb_from_name(kb_name)
 
             if not self.kb or not self.kb.id:
                 raise SDKException(
@@ -314,14 +307,8 @@ class KnowledgeBase(APIKeyAuth):
                     else kb_names  # assume list
                 )
                 for name in names_list:
-                    try:
-                        kb_conf = self._get_kb_from_name(name)
-                        resolved_ids.append(str(kb_conf.id))
-                    except SDKException as e:
-                        if isinstance(e, InvalidAuthError):
-                            raise
-                        # If a name isn't found we skip & warn later
-                        continue
+                    kb_conf = self._get_kb_from_name(name)
+                    resolved_ids.append(str(kb_conf.id))
 
                 if not resolved_ids:
                     raise SDKException(
@@ -527,15 +514,18 @@ class KnowledgeBase(APIKeyAuth):
         }
         return content_types.get(file_ext, "application/octet-stream")
 
-    def _get_kb_from_name(self, kb_name):
-        """
-        Validates the given file paths or directory path.
-        
+    def _get_kb_from_name(self, kb_name: str) -> KnowledgeBaseConfig:
+        """Resolve a Knowledge Base by exact name.
+
         Args:
-            kb_name (str): Name of the Knowledge Base
-        
+            kb_name (str): Exact name of the Knowledge Base.
+
         Returns:
-            Knowledge BaseConfig: Knowledge Base Config object 
+            KnowledgeBaseConfig: Matching Knowledge Base configuration.
+
+        Raises:
+            SDKException: If no Knowledge Base has the exact name, or if
+                multiple Knowledge Bases share the exact name.
         """
         response = self.request(
             config=RequestConfig(
@@ -545,7 +535,16 @@ class KnowledgeBase(APIKeyAuth):
             ),
             response_handler=KBResponseHandler,
         )
-        data = response["result"].get("table_data")
-        if not data:
+        data = response["result"].get("table_data") or []
+        exact_matches = [
+            item for item in data if isinstance(item, dict) and item.get("name") == kb_name
+        ]
+        if not exact_matches:
             raise SDKException(f"Knowledge Base with name '{kb_name}' not found.")
-        return KnowledgeBaseConfig(id=data[0].get("id"), name=data[0].get("name"))
+        if len(exact_matches) > 1:
+            raise SDKException(
+                f"Multiple Knowledge Bases found with name '{kb_name}' ({len(exact_matches)} matches). "
+                "Specify the Knowledge Base ID instead."
+            )
+        match = exact_matches[0]
+        return KnowledgeBaseConfig(id=match.get("id"), name=match.get("name"))

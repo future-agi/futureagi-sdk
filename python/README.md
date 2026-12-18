@@ -408,7 +408,7 @@ kb = kb_client.create_kb(
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.file_names)}")
+print(f"  Files uploaded: {len(kb.kb.files)}")
 
 # Update with more files
 updated_kb = kb_client.update_kb(
