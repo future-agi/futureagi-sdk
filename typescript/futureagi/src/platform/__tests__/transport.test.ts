@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError } from "../errors";
 import { OP_DATASETS_CREATE } from "../_operations";
-import type { FetchLike } from "../transport";
+import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
 const BASE = "https://backend.test";
 
@@ -244,10 +244,13 @@ describe("retries", () => {
     expect(read.calls).toHaveLength(2);
   });
 
-  test("429 is retried for any method, honouring retry-after", async () => {
-    const { fetch, calls } = fake(json(429, {}, { "retry-after": "0" }), dataset());
-    expect((await client(fetch, { maxRetries: 1 }).datasets.create({ new_dataset_name: "x" })).dataset_id).toBe("d1");
-    expect(calls).toHaveLength(2);
+  test("429 on a write is not retried, on a read it is", async () => {
+    const write = fake(json(429, {}, { "retry-after": "0" }), dataset());
+    await expect(client(write.fetch, { maxRetries: 2 }).datasets.create({ new_dataset_name: "x" })).rejects.toBeInstanceOf(RateLimitError);
+    expect(write.calls).toHaveLength(1);
+    const read = fake(json(429, {}, { "retry-after": "0" }), json(200, { status: true, result: { datasets: [], total_pages: 1 } }));
+    await client(read.fetch, { maxRetries: 2 }).datasets.list().firstPage();
+    expect(read.calls).toHaveLength(2);
   });
 
   test("a 429 that reports completed batch items is returned with its body, not resent", async () => {
@@ -259,7 +262,7 @@ describe("retries", () => {
     };
     const { fetch, calls } = fake(json(429, partial), json(200, { status: true, result: {} }));
     const failure = await client(fetch, { maxRetries: 2 })
-      .request("POST", "/sdk/api/v1/new-eval/", { body: { inputs: { input: ["a", "b"], output: ["A", "B"] }, is_async: false } })
+      .request("POST", "/sdk/api/v1/new-eval/", { body: { inputs: { input: ["a", "b"], output: ["A", "B"] }, is_async: false } }, withIdempotencyKey(undefined, "batch-key"))
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RateLimitError);
     expect((failure as RateLimitError).body).toEqual(partial);
@@ -272,7 +275,7 @@ describe("retries", () => {
   ])("a 429 with completed items and no failed_index is returned with its body, not resent: %j", async (partial) => {
     const { fetch, calls } = fake(json(429, partial), json(200, { status: true, result: {} }));
     const failure = await client(fetch, { maxRetries: 2 })
-      .request("POST", "/sdk/api/v1/new-eval/", { body: { inputs: { input: ["a", "b"], output: ["A", "B"] }, is_async: false } })
+      .request("POST", "/sdk/api/v1/new-eval/", { body: { inputs: { input: ["a", "b"], output: ["A", "B"] }, is_async: false } }, withIdempotencyKey(undefined, "batch-key"))
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(RateLimitError);
     expect((failure as RateLimitError).body).toEqual(partial);
@@ -287,14 +290,117 @@ describe("retries", () => {
     { result: { completed_results: [{ eval_id: "eval-0" }], failed_index: 1 } },
   ])("a 429 without completed batch items is still retried: %j", async (body) => {
     const { fetch, calls } = fake(json(429, body, { "retry-after": "0" }), json(200, { status: true, result: { ok: 1 } }));
-    expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} })).toEqual({ ok: 1 });
+    expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} }, withIdempotencyKey(undefined, "batch-key"))).toEqual({ ok: 1 });
     expect(calls).toHaveLength(2);
   });
 
   test("a 429 whose body is a list is still retried", async () => {
     const { fetch, calls } = fake(json(429, [1], { "retry-after": "0" }), json(200, { status: true, result: { ok: 1 } }));
-    expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} })).toEqual({ ok: 1 });
+    expect(await client(fetch, { maxRetries: 1 }).request("POST", "/sdk/api/v1/new-eval/", { body: {} }, withIdempotencyKey(undefined, "batch-key"))).toEqual({ ok: 1 });
     expect(calls).toHaveLength(2);
+  });
+
+  const ENV = "11111111-1111-4111-8111-11111111111a";
+  const ok = () => json(200, { status: true, result: { ok: true } });
+  const rateLimitedOnce = (retryAfter = "0") => fake(json(429, { detail: "slow down" }, { "retry-after": retryAfter }), ok);
+  const keyOf = (seen: Seen) => new Headers(seen.headers).get("idempotency-key");
+  const callerKeyed: Array<[string, RequestOptions | undefined]> = [
+    ["no options", undefined],
+    ["an Idempotency-Key header", { headers: { "Idempotency-Key": "caller-chosen-key" } }],
+    ["an idempotencyKey option", { idempotencyKey: "caller-chosen-key" }],
+  ];
+
+  test.each(["POST", "PATCH"].flatMap((method) => callerKeyed.map(([name, options]) => [method, name, options] as [string, string, RequestOptions | undefined])))(
+    "a %s answered 429 is sent once and raises (%s)",
+    async (method, _name, options) => {
+      const { fetch, calls } = rateLimitedOnce();
+      const error = (await client(fetch, { maxRetries: 2 }).request(method, "/x/", { body: { a: 1 } }, options).catch((e: unknown) => e)) as RateLimitError;
+      expect(error).toBeInstanceOf(RateLimitError);
+      expect(error.status).toBe(429);
+      expect(calls.map((c) => [c.method, c.url])).toEqual([[method, `${BASE}/x/`]]);
+    },
+  );
+
+  test.each(["GET", "PUT", "DELETE"])("a %s answered 429 is still retried", async (method) => {
+    const { fetch, calls } = rateLimitedOnce();
+    expect(await client(fetch, { maxRetries: 2 }).request(method, "/x/")).toEqual({ ok: true });
+    expect(calls.map((c) => c.method)).toEqual([method, method]);
+  });
+
+  test.each(["POST", "PATCH"])("options from the generated key helper retry a %s answered 429 with the same key", async (method) => {
+    const { fetch, calls } = rateLimitedOnce();
+    expect(await client(fetch, { maxRetries: 2 }).request(method, "/x/", { body: { a: 1 } }, withIdempotencyKey(undefined, "generated-key"))).toEqual({ ok: true });
+    expect(calls.map(keyOf)).toEqual(["generated-key", "generated-key"]);
+    expect(calls[0].body).toBe(calls[1].body);
+  });
+
+  test("a marked POST with a different sent key does not retry a 429", async () => {
+    const { fetch, calls } = rateLimitedOnce();
+    const marked = withIdempotencyKey(undefined, "generated-key");
+    marked.headers = { "Idempotency-Key": "caller-key" };
+    await expect(client(fetch, { maxRetries: 1 }).request("POST", "/x/", { body: { a: 1 } }, marked)).rejects.toBeInstanceOf(RateLimitError);
+    expect(calls.map((c) => [c.method, keyOf(c)])).toEqual([["POST", "caller-key"]]);
+  });
+
+  test.each([
+    { failure: "503", reply: () => json(503, { detail: "busy" }), error: InternalServerError },
+    { failure: "timeout", reply: () => Object.assign(new Error("timed out"), { name: "TimeoutError" }), error: APIConnectionError },
+  ])("a marked POST is not retried after a $failure", async ({ reply, error }) => {
+    const { fetch, calls } = fake(reply, ok);
+    const marked = withIdempotencyKey(undefined, "generated-key");
+    await expect(client(fetch, { maxRetries: 1 }).request("POST", "/x/", { body: { a: 1 } }, marked)).rejects.toBeInstanceOf(error);
+    expect(calls.map((c) => [c.method, keyOf(c)])).toEqual([["POST", "generated-key"]]);
+  });
+
+  test("simulation.jobs.create keeps its generated key when retrying a 429", async () => {
+    const { fetch, calls } = rateLimitedOnce();
+    const params = { agent: { kind: "existing" }, artifacts: { level: "standard" } };
+    await client(fetch, { maxRetries: 1 }).simulation.jobs.create(params);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "POST"]);
+    const key = keyOf(calls[0]);
+    expect(key).toBeTruthy();
+    expect(keyOf(calls[1])).toBe(key);
+    expect(JSON.parse(calls[0].body as string)).toEqual(params);
+    expect(calls[1].body).toBe(calls[0].body);
+  });
+
+  test("a keyed generated operation retries a 429 with the same key", async () => {
+    const given = rateLimitedOnce();
+    await client(given.fetch, { maxRetries: 2 }).simulation.environments.run(ENV, { scenario_ids: ["refund-flow"], idempotencyKey: "run-1" });
+    expect(given.calls.map(keyOf)).toEqual(["run-1", "run-1"]);
+    expect(given.calls[0].body).toBe(given.calls[1].body);
+    const made = rateLimitedOnce();
+    await client(made.fetch, { maxRetries: 2 }).simulation.environments.run(ENV, { scenario_ids: ["refund-flow"] });
+    expect(made.calls).toHaveLength(2);
+    expect(keyOf(made.calls[1])).toBe(keyOf(made.calls[0]));
+  });
+
+  test("a POST re-issued as a GET after a 303 retries that GET on 429", async () => {
+    const { fetch, calls } = fake(new Response(null, { status: 303, headers: { location: "/done/" } }), json(429, {}, { "retry-after": "0" }), ok);
+    expect(await client(fetch, { maxRetries: 2 }).request("POST", "/x/", { body: { a: 1 } })).toEqual({ ok: true });
+    expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/x/`], ["GET", `${BASE}/done/`], ["GET", `${BASE}/done/`]]);
+  });
+
+  test("a caller cannot make its own options replay-safe", async () => {
+    const marked = withIdempotencyKey(undefined, "generated-key");
+    expect(marked).toEqual({ headers: { "Idempotency-Key": "generated-key" } });
+    expect(Reflect.ownKeys(marked)).toEqual(["headers"]);
+    const notMarked: Array<RequestOptions | undefined> = [
+      { ...marked },
+      Object.assign({}, marked),
+      { ...marked, headers: { "Idempotency-Key": "other" } },
+      JSON.parse(JSON.stringify(marked)) as RequestOptions,
+      new Proxy(marked, {}),
+      operationOptions({ headers: { "Idempotency-Key": "caller-chosen-key" } }, { "X-Context-Resolution": "lease" }),
+    ];
+    for (const options of notMarked) {
+      const { fetch, calls } = rateLimitedOnce();
+      await expect(client(fetch, { maxRetries: 2 }).request("POST", "/x/", { body: { a: 1 } }, options)).rejects.toBeInstanceOf(RateLimitError);
+      expect(calls).toHaveLength(1);
+    }
+    const keyed = rateLimitedOnce();
+    await client(keyed.fetch, { maxRetries: 2 }).request("POST", "/x/", { body: { a: 1 } }, operationOptions(undefined, { "Idempotency-Key": "generated-key" }));
+    expect(keyed.calls.map(keyOf)).toEqual(["generated-key", "generated-key"]);
   });
 
   test("a retried response is released before the wait, and a body that fails mid-read is a transport error", async () => {

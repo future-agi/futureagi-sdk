@@ -1,6 +1,6 @@
 import { Client } from "../client";
-import { APIError } from "../errors";
-import type { FetchLike } from "../transport";
+import { APIError, RateLimitError } from "../errors";
+import { FetchLike, withIdempotencyKey } from "../transport";
 
 const bundle = {
   bundle_artifact_id: "11111111-1111-4111-8111-111111111111",
@@ -83,7 +83,7 @@ test("uploadBundle replays the complete file after a 429", async () => {
   };
   expect(await client(fetch).simulation.jobs.uploadBundle({
     file: { name: "authoring.tgz", data: new TextEncoder().encode("complete-archive-contents") },
-  })).toEqual(bundle);
+  }, withIdempotencyKey(undefined, "bundle-key"))).toEqual(bundle);
   expect(attempts).toBe(2);
 });
 
@@ -112,16 +112,13 @@ test("compare errors do not include candidate values", async () => {
   expect(JSON.stringify(error)).not.toContain(candidate);
 });
 
-test("secrets.compare retries after a 429", async () => {
+test("secrets.compare does not retry after a 429", async () => {
   let attempts = 0;
   const fetch: FetchLike = async (_url, init) => {
     expect(JSON.parse(init.body as string)).toEqual({ values: { TOKEN: "synthetic" } });
-    if (++attempts === 1) {
-      return new Response(JSON.stringify({ detail: "Throttled" }), { status: 429, headers: { "Retry-After": "0" } });
-    }
-    return new Response(JSON.stringify({ TOKEN: "unchanged" }), { status: 200 });
+    attempts++;
+    return new Response(JSON.stringify({ detail: "Throttled" }), { status: 429, headers: { "Retry-After": "0" } });
   };
-  const result = await client(fetch).simulation.environments.secrets.compare("env-1", { values: { TOKEN: "synthetic" } });
-  expect(result).toEqual({ TOKEN: "unchanged" });
-  expect(attempts).toBe(2);
+  await expect(client(fetch).simulation.environments.secrets.compare("env-1", { values: { TOKEN: "synthetic" } })).rejects.toBeInstanceOf(RateLimitError);
+  expect(attempts).toBe(1);
 });

@@ -24,7 +24,8 @@ export interface ClientOptions {
   workspaceId?: string;
   /** Per-request timeout in milliseconds (default 60 000). */
   timeout?: number;
-  /** Retries for 429 on every call and for timeouts/5xx on calls that are safe to repeat (default 2). */
+  /** Retries for 429, timeouts and 5xx on calls that are safe to repeat (default 2). A POST or PATCH answered 429 is
+   * retried only by generated methods whose Idempotency-Key the server deduplicates, never for a caller's own key. */
   maxRetries?: number;
   /** Sent with every request. */
   defaultHeaders?: Record<string, string>;

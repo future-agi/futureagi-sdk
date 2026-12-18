@@ -1,5 +1,5 @@
 import { Client, ClientConfig } from "../client";
-import { APIConnectionError, APIError } from "../errors";
+import { APIConnectionError, APIError, RateLimitError } from "../errors";
 import { Auth, FetchLike, operationOptions, RequestOptions } from "../transport";
 
 const BASE = "https://backend.test";
@@ -126,16 +126,31 @@ describe("immutable continuation", () => {
     expect(calls).toHaveLength(1);
   });
 
-  test("429 retries preserve the exact caller operation and lease", async () => {
+  test("429 retries preserve the exact lease", async () => {
     let attempts = 0;
     const { client, calls } = setup(() => ++attempts === 1 ? new Response(null, { status: 429, headers: { "retry-after": "0" } }) : ok());
-    await client.request("POST", "/model-hub/skills/contexts/bindings/b/receipts/", { body: { event_id: "event" } }, { resolutionId: "lease", idempotencyKey: "original-key" });
+    await client.request("GET", MANIFEST, {}, { resolutionId: "lease" });
+    expect(calls).toHaveLength(2);
+    for (const { headers } of calls) expect(headers.get("x-context-resolution")).toBe("lease");
+  });
+
+  test("a write with the caller's own key is not replayed on 429", async () => {
+    // The caller's Idempotency-Key does not make a 429 safe to retry: the endpoint may ignore it.
+    const { client, calls } = setup(() => new Response(null, { status: 429, headers: { "retry-after": "0" } }));
+    await expect(client.request("POST", "/model-hub/skills/contexts/bindings/b/receipts/", { body: { event_id: "event" } }, { resolutionId: "lease", idempotencyKey: "original-key" }))
+      .rejects.toBeInstanceOf(RateLimitError);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a keyed operation replays its exact key on 429", async () => {
+    // contextCredentials.issue declares an Idempotency-Key the server dedupes, so a 429 is retried with that key.
+    jest.spyOn(console, "warn").mockImplementation(() => undefined); // the beta notice
+    let attempts = 0;
+    const { client, calls } = setup(() => ++attempts === 1 ? new Response(null, { status: 429, headers: { "retry-after": "0" } }) : ok());
+    await client.contextCredentials.issue({ purpose: "consume", grants: [], binding_ids: [], expires_at: "2026-11-07T01:15:00Z", idempotency_key: "original-key" }, { maxRetries: 2 });
     expect(calls).toHaveLength(2);
     expect(calls[0].init.body).toBe(calls[1].init.body);
-    for (const { headers } of calls) {
-      expect(headers.get("idempotency-key")).toBe("original-key");
-      expect(headers.get("x-context-resolution")).toBe("lease");
-    }
+    for (const { headers } of calls) expect(headers.get("idempotency-key")).toBe("original-key");
   });
 
   test("unknown POST is never automatically replayed", async () => {
