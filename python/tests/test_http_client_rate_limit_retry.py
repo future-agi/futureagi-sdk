@@ -28,10 +28,8 @@ def test_http_client_honors_numeric_retry_after_on_429_and_retries_post():
     ]
     sleeps: list[float] = []
 
-    with (
-        patch.object(client, "_send", side_effect=responses) as send_mock,
-        patch("fi.api.auth.time.sleep", side_effect=sleeps.append),
-    ):
+    with patch.object(client, "_send", side_effect=responses) as send_mock, \
+        patch("fi.api.auth.time.sleep", side_effect=sleeps.append):
         resp = client.request(
             RequestConfig(
                 method=HttpMethod.POST,
@@ -56,10 +54,8 @@ def test_http_client_honors_http_date_retry_after_and_caps_at_max():
     ]
     sleeps: list[float] = []
 
-    with (
-        patch.object(client, "_send", side_effect=responses),
-        patch("fi.api.auth.time.sleep", side_effect=sleeps.append),
-    ):
+    with patch.object(client, "_send", side_effect=responses), \
+        patch("fi.api.auth.time.sleep", side_effect=sleeps.append):
         resp = client.request(
             RequestConfig(
                 method=HttpMethod.GET,
@@ -78,11 +74,9 @@ def test_http_client_uses_exponential_backoff_without_retry_after_and_stops_at_c
     responses = [_make_response(429) for _ in range(3)]
     sleeps: list[float] = []
 
-    with (
-        patch.object(client, "_send", side_effect=responses) as send_mock,
-        patch("fi.api.auth.time.sleep", side_effect=sleeps.append),
-        patch("fi.api.auth.random.uniform", return_value=0.05),
-    ):
+    with patch.object(client, "_send", side_effect=responses) as send_mock, \
+        patch("fi.api.auth.time.sleep", side_effect=sleeps.append), \
+        patch("fi.api.auth.random.uniform", return_value=0.05):
         resp = client.request(
             RequestConfig(
                 method=HttpMethod.POST,
@@ -101,10 +95,8 @@ def test_http_client_does_not_retry_non_429_http_errors():
     client = HttpClient(base_url="https://api.example.com")
     sleeps: list[float] = []
 
-    with (
-        patch.object(client, "_send", return_value=_make_response(400)) as send_mock,
-        patch("fi.api.auth.time.sleep", side_effect=sleeps.append),
-    ):
+    with patch.object(client, "_send", return_value=_make_response(400)) as send_mock, \
+        patch("fi.api.auth.time.sleep", side_effect=sleeps.append):
         resp = client.request(
             RequestConfig(
                 method=HttpMethod.POST,

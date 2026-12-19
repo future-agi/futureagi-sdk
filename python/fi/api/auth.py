@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import math
 import os
 import random
 import threading as _threading
-import math
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
