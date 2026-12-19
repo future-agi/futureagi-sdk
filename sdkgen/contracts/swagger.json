@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
-      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "backend_commit": "ac74ce2a10b1c4ca2620bab70292e6625b19c26d",
+      "openapi_sha256": "59001965f165a9e6c24c4ac3b09d3537c11f5b25b6ac7918b274f6b93b7f3dff",
+      "mcp_sha256": "97f6d98ff23ff30ebfb470bcf99b2ec5761c8552bb99a0e842b842f7bb10c6d3",
       "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
-      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "backend_commit": "ac74ce2a10b1c4ca2620bab70292e6625b19c26d",
+      "openapi_sha256": "59001965f165a9e6c24c4ac3b09d3537c11f5b25b6ac7918b274f6b93b7f3dff",
+      "mcp_sha256": "97f6d98ff23ff30ebfb470bcf99b2ec5761c8552bb99a0e842b842f7bb10c6d3",
       "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
-      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "backend_commit": "ac74ce2a10b1c4ca2620bab70292e6625b19c26d",
+      "openapi_sha256": "59001965f165a9e6c24c4ac3b09d3537c11f5b25b6ac7918b274f6b93b7f3dff",
+      "mcp_sha256": "97f6d98ff23ff30ebfb470bcf99b2ec5761c8552bb99a0e842b842f7bb10c6d3",
       "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "get_agent_context",
@@ -108,9 +108,9 @@
       ]
     },
     "rl": {
-      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
-      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "backend_commit": "ac74ce2a10b1c4ca2620bab70292e6625b19c26d",
+      "openapi_sha256": "59001965f165a9e6c24c4ac3b09d3537c11f5b25b6ac7918b274f6b93b7f3dff",
+      "mcp_sha256": "97f6d98ff23ff30ebfb470bcf99b2ec5761c8552bb99a0e842b842f7bb10c6d3",
       "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "create_rl_run",
@@ -7801,14 +7801,26 @@
           {
             "name": "tag",
             "in": "query",
+            "description": "One tag or several (repeated query key or a list); any matches.",
             "required": false,
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "collectionFormat": "multi"
           },
           {
             "name": "label",
             "in": "query",
+            "description": "One label or several (repeated query key or a list); any matches.",
             "required": false,
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "collectionFormat": "multi"
           },
           {
             "name": "sort",
@@ -8569,14 +8581,26 @@
           {
             "name": "tag",
             "in": "query",
+            "description": "One tag or several (repeated query key or a list); any matches.",
             "required": false,
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "collectionFormat": "multi"
           },
           {
             "name": "label",
             "in": "query",
+            "description": "One label or several (repeated query key or a list); any matches.",
             "required": false,
-            "type": "string"
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "collectionFormat": "multi"
           },
           {
             "name": "sort",
@@ -71983,6 +72007,15 @@
         "checkpoint": {
           "title": "Checkpoint",
           "type": "string",
+          "x-nullable": true
+        },
+        "max_credits": {
+          "title": "Max credits",
+          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "type": "number",
+          "format": "decimal",
+          "maximum": 2147483647.0,
+          "minimum": 0.01,
           "x-nullable": true
         }
       }

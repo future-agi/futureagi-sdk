@@ -556,8 +556,10 @@ export interface ContextsInspectSnapshotParams {
 export interface ContextsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
 }
@@ -2632,6 +2634,8 @@ export interface SimulationRlRunsCreateParams {
   round?: number | null;
   /** Checkpoint */
   checkpoint?: string | null;
+  /** Max credits */
+  max_credits?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -2802,8 +2806,10 @@ export interface SkillsLatestLoadParams {
 export interface SkillsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
   /** Literal text in eligible latest-version files. Narrow large searches with other filters. */
@@ -3940,7 +3946,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint, max_credits: params.max_credits } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**

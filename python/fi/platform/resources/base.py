@@ -1028,14 +1028,14 @@ class SimulationRlRunsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -3035,7 +3035,7 @@ class ContextsResource(Resource):
         body = None
         return self._t.call(_ops.OP_CONTEXTS_INSPECT_SNAPSHOT, path=path, query=query, body=body, model=models.SkillsContextVersionInspection, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsContextContextSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsContextContextSummary]:
         """
 
         GET /model-hub/skills/contexts/
@@ -3916,7 +3916,7 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillLibraryRow]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillLibraryRow]:
         """
 
         GET /model-hub/skills/
@@ -5153,14 +5153,14 @@ class AsyncSimulationRlRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -7160,7 +7160,7 @@ class AsyncContextsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_CONTEXTS_INSPECT_SNAPSHOT, path=path, query=query, body=body, model=models.SkillsContextVersionInspection, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsContextContextSummary]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsContextContextSummary]:
         """
 
         GET /model-hub/skills/contexts/
@@ -8041,7 +8041,7 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
-    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | None | NotGiven = NOT_GIVEN, label: str | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillLibraryRow]:
+    def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillLibraryRow]:
         """
 
         GET /model-hub/skills/
