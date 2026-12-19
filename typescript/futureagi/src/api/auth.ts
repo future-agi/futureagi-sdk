@@ -708,6 +708,43 @@ export interface HttpClientConfig {
 /**
  * Base HTTP client with improved request handling, connection pooling, and async execution
  */
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * Compute retry delay in milliseconds.
+ * Honors a valid Retry-After header (seconds or HTTP-date, capped at maxRetryAfterMs)
+ * when present; otherwise uses exponential backoff with bounded jitter ([0.75x, 1.25x]).
+ */
+export function computeRetryDelayMs(
+    attempt: number,
+    baseDelayMs: number,
+    retryAfterHeader?: unknown,
+    maxRetryAfterMs: number = MAX_RETRY_AFTER_MS,
+    randomFn: () => number = Math.random
+): number {
+    if (retryAfterHeader !== undefined && retryAfterHeader !== null) {
+        const raw = Array.isArray(retryAfterHeader) ? retryAfterHeader[0] : retryAfterHeader;
+        const text = String(raw).trim();
+        if (text.length > 0) {
+            if (/^\d+(\.\d+)?$/.test(text)) {
+                const seconds = Number(text);
+                if (Number.isFinite(seconds) && seconds >= 0) {
+                    return Math.min(Math.round(seconds * 1000), maxRetryAfterMs);
+                }
+            } else {
+                const parsedMs = Date.parse(text);
+                if (!Number.isNaN(parsedMs)) {
+                    const deltaMs = Math.max(0, parsedMs - Date.now());
+                    return Math.min(deltaMs, maxRetryAfterMs);
+                }
+            }
+        }
+    }
+    const expMs = baseDelayMs * Math.pow(2, attempt);
+    const jitterFactor = 0.75 + 0.5 * randomFn();
+    return Math.max(0, Math.round(expMs * jitterFactor));
+}
+
 export class HttpClient {
     protected readonly _baseUrl: string;
     protected readonly _axiosInstance: AxiosInstance;
@@ -870,8 +907,13 @@ export class HttpClient {
                         throw error;
                     }
 
-                    // Wait before retry
-                    await this._sleep(retryDelay * Math.pow(2, attempt)); // Exponential backoff
+                    // Wait before retry: honor Retry-After on 429/503, else exponential backoff with jitter
+                    const retryAfter =
+                        error instanceof AxiosError &&
+                        (error.response?.status === 429 || error.response?.status === 503)
+                            ? error.response.headers?.['retry-after']
+                            : undefined;
+                    await this._sleep(computeRetryDelayMs(attempt, retryDelay, retryAfter));
                     continue;
                 }
 
