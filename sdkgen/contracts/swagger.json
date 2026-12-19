@@ -108,9 +108,9 @@
       ]
     },
     "rl": {
-      "backend_commit": "737dc1902bb82607d7bcb109bfdfdde562f86a2a",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2",
-      "mcp_sha256": "550e2e1c8df7c6d2f6d3f3b3dfebe660d1c783aaa098b02810696678591f911a",
+      "backend_commit": "b04d3ed5af11d1e91e2b5cd8b46c87a7c1b03bef",
+      "openapi_sha256": "cf8af8e52c8df5357e168171ead07cf64b773170cfee5c987a52b5015a817031",
+      "mcp_sha256": "249fc9ad73a5ae02e8943da0c6376c167df33a857c37cc963c2e53550077d70d",
       "tools_yaml_sha256": "f52c911c306a9f77ecf3319e4a1c71484bd040b459ac26c3b48f112b117e7828",
       "tools": [
         "create_rl_run",
@@ -71983,6 +71983,15 @@
         "checkpoint": {
           "title": "Checkpoint",
           "type": "string",
+          "x-nullable": true
+        },
+        "max_credits": {
+          "title": "Max credits",
+          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "type": "number",
+          "format": "decimal",
+          "maximum": 2147483647.0,
+          "minimum": 0.01,
           "x-nullable": true
         }
       }

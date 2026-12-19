@@ -8573,6 +8573,7 @@ client.simulation.rl.runs.create(
     training_run: str | None | NotGiven = NOT_GIVEN,
     round: int | None | NotGiven = NOT_GIVEN,
     checkpoint: str | None | NotGiven = NOT_GIVEN,
+    max_credits: float | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -8594,6 +8595,7 @@ export interface SimulationRlRunsCreateParams {
   training_run?: string | null;
   round?: number | null;
   checkpoint?: string | null;
+  max_credits?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -8613,6 +8615,7 @@ export interface SimulationRlRunsCreateParams {
 <ParamField body="training_run" type="string" optional />
 <ParamField body="round" type="integer" optional />
 <ParamField body="checkpoint" type="string" optional />
+<ParamField body="max_credits" type="number" optional />
 
 #### Returns
 
