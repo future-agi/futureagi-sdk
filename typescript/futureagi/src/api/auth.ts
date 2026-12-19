@@ -711,6 +711,7 @@ export interface HttpClientConfig {
 const MAX_RETRY_AFTER_MS = 60_000;
 
 /**
+ * @internal
  * Compute retry delay in milliseconds.
  * Honors a valid Retry-After header (seconds or HTTP-date, capped at maxRetryAfterMs)
  * when present; otherwise uses exponential backoff with bounded jitter ([0.75x, 1.25x]).
@@ -743,6 +744,36 @@ export function computeRetryDelayMs(
     const expMs = baseDelayMs * Math.pow(2, attempt);
     const jitterFactor = 0.75 + 0.5 * randomFn();
     return Math.max(0, Math.round(expMs * jitterFactor));
+}
+
+function getHeaderCaseInsensitive(headers: unknown, name: string): unknown {
+    if (!headers || typeof headers !== 'object') {
+        return undefined;
+    }
+    if (typeof (headers as { get?: unknown }).get === 'function') {
+        const value = (headers as { get: (headerName: string) => unknown }).get(name);
+        if (value !== undefined && value !== null) {
+            return value;
+        }
+    }
+    const target = name.toLowerCase();
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+        if (key.toLowerCase() === target) {
+            return value;
+        }
+    }
+    return undefined;
+}
+
+function hasIdempotencyKeyHeader(headers: unknown): boolean {
+    const value = getHeaderCaseInsensitive(headers, 'idempotency-key');
+    if (typeof value === 'string') {
+        return value.trim().length > 0;
+    }
+    if (Array.isArray(value)) {
+        return value.some((v) => typeof v === 'string' && v.trim().length > 0);
+    }
+    return value !== undefined && value !== null;
 }
 
 export class HttpClient {
@@ -865,14 +896,18 @@ export class HttpClient {
         // A request whose method is not GET, HEAD, OPTIONS, PUT or DELETE (POST, PATCH) may start work that the server
         // finishes, and bills, after the client gave up on it: it is sent again only when it provably never reached a
         // server (see `provablyUnsent`). Idempotent methods are retried as before.
-        const idempotent = IDEMPOTENT_METHODS.has(String(requestConfig.method || 'GET').toUpperCase());
+        const idempotent =
+            IDEMPOTENT_METHODS.has(String(requestConfig.method || 'GET').toUpperCase()) ||
+            hasIdempotencyKeyHeader(requestConfig.headers);
 
         // Execute request with bounded concurrency
         return this._executor.submit(async () => {
             for (let attempt = 0; attempt < retryAttempts; attempt++) {
                 let response: AxiosResponse;
+                let lastResponse: AxiosResponse | undefined;
                 try {
                     response = await this._axiosInstance.request(requestConfig);
+                    lastResponse = response;
 
                     if (idempotent || explicitRetryOptIn) {
                         return this._settleResponse<T>(response, responseHandler);
@@ -907,11 +942,13 @@ export class HttpClient {
                         throw error;
                     }
 
-                    // Wait before retry: honor Retry-After on 429/503, else exponential backoff with jitter
+                    // Wait before retry: honor Retry-After on resolved or rejected 429/503, else exponential backoff with jitter
+                    const retryResponse =
+                        lastResponse ?? (error instanceof AxiosError ? error.response : undefined);
                     const retryAfter =
-                        error instanceof AxiosError &&
-                        (error.response?.status === 429 || error.response?.status === 503)
-                            ? error.response.headers?.['retry-after']
+                        retryResponse &&
+                        (retryResponse.status === 429 || retryResponse.status === 503)
+                            ? getHeaderCaseInsensitive(retryResponse.headers, 'retry-after')
                             : undefined;
                     await this._sleep(computeRetryDelayMs(attempt, retryDelay, retryAfter));
                     continue;
