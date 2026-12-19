@@ -1,10 +1,11 @@
 """Publish workflow gating tests. Run in cloud CI: python -m unittest discover -s .github/scripts.
 
 The PyPI and npm jobs in publish.yml must only wait on jobs that run on every
-release tag and build that tag's commit. A job-level `uses:` call into another
-workflow cannot be pinned to the tag's commit by this file, and a needed job
-that is missing or skipped stops the publish. Standard library only: the
-release-guards CI job installs no YAML parser.
+release tag, build that tag's commit, and do not depend on live external
+secrets. A job-level `uses:` call into another workflow cannot be pinned to the
+tag's commit by this file, a needed job that is missing or skipped stops the
+publish, and a live-secret staging check must stay non-blocking. Standard
+library only: the release-guards CI job installs no YAML parser.
 """
 import pathlib
 import re
@@ -17,10 +18,11 @@ _JOB = re.compile(r'^  ([A-Za-z0-9_-]+):\s*$')
 _KEY = re.compile(r'^    ([A-Za-z0-9_-]+):\s*(.*?)\s*$')
 _ITEM = re.compile(r'^      -\s*(\S+)\s*$')
 _STEP = re.compile(r'^      - ')
+_SECRET_REF = re.compile(r'\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
 def parse_jobs(text):
-    """Return {job_id: {'needs': [...], 'uses': str|None, 'checkouts': [has_ref, ...]}}."""
+    """Return {job_id: {'needs': [...], 'uses': str|None, 'checkouts': [has_ref, ...], 'continue_on_error': bool, 'secrets': set}}."""
     jobs, job, in_jobs, list_key, checkout = {}, None, False, None, None
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
@@ -33,11 +35,23 @@ def parse_jobs(text):
             continue
         match = _JOB.match(line)
         if match:
-            job = jobs.setdefault(match.group(1), {'needs': [], 'uses': None, 'checkouts': []})
+            job = jobs.setdefault(
+                match.group(1),
+                {
+                    'needs': [],
+                    'uses': None,
+                    'checkouts': [],
+                    'continue_on_error': False,
+                    'secrets': set(),
+                },
+            )
             list_key = checkout = None
             continue
         if job is None:
             continue
+        for secret_name in _SECRET_REF.findall(line):
+            if secret_name != 'GITHUB_TOKEN':
+                job['secrets'].add(secret_name)
         match = _KEY.match(line)
         if match:
             key, value = match.groups()
@@ -51,6 +65,8 @@ def parse_jobs(text):
                     list_key = 'needs'
             elif key == 'uses':
                 job['uses'] = value
+            elif key == 'continue-on-error':
+                job['continue_on_error'] = value.lower() == 'true'
             continue
         if list_key == 'needs':
             match = _ITEM.match(line)
@@ -93,6 +109,11 @@ def publish_gating_errors(text, publish_jobs=PUBLISH_JOBS):
                     'pinned to the tag commit or relied on to run for every release tag')
             if not all(job['checkouts']):
                 errors.append(f'{publish} needs {name!r}, which checks out code without a pinned ref')
+            if job['secrets']:
+                names = ', '.join(sorted(job['secrets']))
+                errors.append(
+                    f'{publish} needs {name!r}, which uses live secrets ({names}); '
+                    'publish jobs must not hard-depend on live-secret jobs')
             queue.extend(job['needs'])
     return errors
 
@@ -131,7 +152,7 @@ class PublishGatingTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn('verify', jobs[name]['needs'])
 
-    def test_live_publish_jobs_need_in_file_staging_dataset_gate(self):
+    def test_live_staging_dataset_gate_is_nonblocking_and_does_not_gate_publish(self):
         text = PUBLISH.read_text(encoding='utf-8')
         jobs = parse_jobs(text)
         self.assertIn('staging-dataset-gate', jobs)
@@ -139,29 +160,85 @@ class PublishGatingTests(unittest.TestCase):
         self.assertIsNone(gate['uses'])
         self.assertIn('verify', gate['needs'])
         self.assertTrue(gate['checkouts'] and all(gate['checkouts']))
+        self.assertTrue(gate['continue_on_error'])
+        self.assertTrue(gate['secrets'])
         self.assertIn('.github/scripts/staging_dataset_gate.py', text)
         for name in PUBLISH_JOBS:
             with self.subTest(job=name):
-                self.assertIn('staging-dataset-gate', jobs[name]['needs'])
+                self.assertNotIn('staging-dataset-gate', jobs[name]['needs'])
 
-    def test_allows_in_file_gate_pinned_to_verify_sha(self):
+    def test_allows_secret_free_in_file_gate_pinned_to_verify_sha(self):
         gated = (
             GOOD.replace(
                 '  python:\n    needs: verify',
-                '  staging-dataset-gate:\n'
+                '  wheel-check:\n'
                 '    needs: verify\n'
                 '    steps:\n'
                 '      - uses: actions/checkout@v4\n'
                 '        with:\n'
                 '          ref: ${{ needs.verify.outputs.sha }}\n'
                 '  python:\n'
-                '    needs: [verify, staging-dataset-gate]',
+                '    needs: [verify, wheel-check]',
             ).replace(
                 '  typescript:\n    needs:\n      - verify',
-                '  typescript:\n    needs:\n      - verify\n      - staging-dataset-gate',
+                '  typescript:\n    needs:\n      - verify\n      - wheel-check',
             )
         )
         self.assertEqual(publish_gating_errors(gated), [])
+
+    def test_allows_nonblocking_live_secret_job_outside_publish_needs(self):
+        advisory = GOOD.replace(
+            '  python:\n    needs: verify',
+            '  staging-dataset-gate:\n'
+            '    needs: verify\n'
+            '    continue-on-error: true\n'
+            '    steps:\n'
+            '      - uses: actions/checkout@v4\n'
+            '        with:\n'
+            '          ref: ${{ needs.verify.outputs.sha }}\n'
+            '      - env:\n'
+            '          FI_API_KEY: ${{ secrets.FI_STAGING_API_KEY }}\n'
+            '        run: true\n'
+            '  python:\n'
+            '    needs: verify',
+        )
+        self.assertEqual(publish_gating_errors(advisory), [])
+
+    def test_rejects_needed_job_using_live_secrets(self):
+        bad = GOOD.replace(
+            '  python:\n    needs: verify',
+            '  staging-dataset-gate:\n'
+            '    needs: verify\n'
+            '    steps:\n'
+            '      - uses: actions/checkout@v4\n'
+            '        with:\n'
+            '          ref: ${{ needs.verify.outputs.sha }}\n'
+            '      - env:\n'
+            '          FI_API_KEY: ${{ secrets.FI_STAGING_API_KEY }}\n'
+            '        run: true\n'
+            '  python:\n'
+            '    needs: [verify, staging-dataset-gate]',
+        )
+        errors = publish_gating_errors(bad)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'staging-dataset-gate'", errors[0])
+        self.assertIn('FI_STAGING_API_KEY', errors[0])
+
+    def test_rejects_transitive_needed_job_using_live_secrets(self):
+        bad = GOOD.replace(
+            '  verify:\n    if:',
+            '  staging-check:\n'
+            '    steps:\n'
+            '      - env:\n'
+            '          TOKEN: ${{ secrets.STAGING_TOKEN }}\n'
+            '        run: true\n'
+            '  verify:\n'
+            '    needs: staging-check\n'
+            '    if:',
+        )
+        errors = publish_gating_errors(bad)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(all('STAGING_TOKEN' in error for error in errors))
 
     def test_good_fixture_passes(self):
         self.assertEqual(publish_gating_errors(GOOD), [])
