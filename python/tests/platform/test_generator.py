@@ -626,6 +626,22 @@ def test_a_required_nullable_input_must_be_passed_and_may_be_null():
     assert "  expected_default_id: string | null;\n" in iface
 
 
+def test_a_repeated_key_query_array_takes_one_item_or_a_list():
+    """A query array with collectionFormat multi (?agent_type=voice&agent_type=text) takes one item
+    or a list in both SDKs; a query array without it keeps its list type."""
+    ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
+    args, _ = pygen._signature(ops["agents.list"])
+    assert "agent_type: Literal['voice', 'text'] | list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN" in args
+    iface, _ = tsgen._params_interface(ops["agents.list"])
+    assert '  agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;\n' in iface
+    readiness = ops["simulation.environments.readiness.get"]
+    assert "collectionFormat" not in next(p for p in readiness.params if p.name == "keys").schema
+    args, _ = pygen._signature(readiness)
+    assert "keys: list[str] | None | NotGiven = NOT_GIVEN" in args
+    iface, _ = tsgen._params_interface(readiness)
+    assert "  keys?: Array<string> | null;\n" in iface
+
+
 def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     """202 Accepted carries a schema like 200/201 (Jaya, #104); scenarios.create shipped in 0.7.0
     as a dict, so it stays untyped until a release may break."""

@@ -632,10 +632,10 @@ for await (const item of client.agents.list()) {
 client.agents.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
-    agent_type: list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
-    source: list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
-    environments: list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
-    observe: list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'text'] | list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
+    source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone'] | list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
+    environments: Literal['with', 'without'] | list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
+    observe: Literal['linked', 'not_linked'] | list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -648,10 +648,10 @@ client.agents.list(params: AgentsListParams = {}, options?: RequestOptions): Pag
 
 export interface AgentsListParams {
   search?: string | null;
-  agent_type?: Array<"voice" | "text"> | null;
-  source?: Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
-  environments?: Array<"with" | "without"> | null;
-  observe?: Array<"linked" | "not_linked"> | null;
+  agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;
+  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  environments?: "with" | "without" | Array<"with" | "without"> | null;
+  observe?: "linked" | "not_linked" | Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
   limit?: number | null;
 }
