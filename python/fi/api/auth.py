@@ -1,9 +1,12 @@
+from __future__ import annotations
+
 import os
 import random
 import threading as _threading
+import math
 import time
 from abc import ABC, abstractmethod
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Dict, Generic, Optional, TypeVar, Union
 
@@ -47,7 +50,7 @@ def _parse_retry_after_seconds(header_value: str | None) -> float | None:
         return None
     try:
         seconds = float(raw)
-        if seconds < 0:
+        if not math.isfinite(seconds) or seconds < 0:
             return None
         return min(seconds, _MAX_RETRY_AFTER_SECONDS)
     except ValueError:
@@ -55,8 +58,8 @@ def _parse_retry_after_seconds(header_value: str | None) -> float | None:
     try:
         target = parsedate_to_datetime(raw)
         if target.tzinfo is None:
-            target = target.replace(tzinfo=UTC)
-        delta = (target - datetime.now(UTC)).total_seconds()
+            target = target.replace(tzinfo=timezone.utc)
+        delta = (target - datetime.now(timezone.utc)).total_seconds()
         return min(max(delta, 0.0), _MAX_RETRY_AFTER_SECONDS)
     except (TypeError, ValueError, OverflowError):
         return None

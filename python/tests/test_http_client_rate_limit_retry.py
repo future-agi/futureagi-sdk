@@ -1,6 +1,8 @@
 """Tests for HttpClient 429 Retry-After and exponential backoff retry handling."""
 
-from datetime import UTC, datetime, timedelta
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest.mock import patch
 
@@ -47,7 +49,7 @@ def test_http_client_honors_numeric_retry_after_on_429_and_retries_post():
 
 def test_http_client_honors_http_date_retry_after_and_caps_at_max():
     client = HttpClient(base_url="https://api.example.com")
-    future_dt = datetime.now(UTC) + timedelta(seconds=300)
+    future_dt = datetime.now(timezone.utc) + timedelta(seconds=300)
     responses = [
         _make_response(429, {"Retry-After": format_datetime(future_dt, usegmt=True)}),
         _make_response(200),
@@ -114,3 +116,12 @@ def test_http_client_does_not_retry_non_429_http_errors():
     assert resp.status_code == 400
     assert send_mock.call_count == 1
     assert sleeps == []
+
+
+def test_retry_after_ignores_nan_and_inf():
+    from fi.api.auth import _parse_retry_after_seconds
+
+    assert _parse_retry_after_seconds("nan") is None
+    assert _parse_retry_after_seconds("NaN") is None
+    assert _parse_retry_after_seconds("inf") is None
+    assert _parse_retry_after_seconds("-inf") is None
