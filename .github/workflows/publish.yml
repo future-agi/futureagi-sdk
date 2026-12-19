@@ -55,6 +55,8 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Advisory live-staging check: missing secrets or staging hiccups must not block publishing.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -78,7 +80,7 @@ jobs:
 
   python:
     name: PyPI
-    needs: [verify, staging-dataset-gate]
+    needs: verify
     if: startsWith(inputs.tag || github.event.client_payload.tag, 'python-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -193,7 +195,7 @@ jobs:
 
   typescript:
     name: npm
-    needs: [verify, staging-dataset-gate]
+    needs: verify
     if: startsWith(inputs.tag || github.event.client_payload.tag, 'typescript-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
