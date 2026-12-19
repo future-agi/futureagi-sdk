@@ -451,16 +451,44 @@ describe('AnnotationQueue', () => {
             const config = mockRequest.mock.calls[0][0];
             expect(config.method).toBe('POST');
             expect(config.url).toContain('assign');
-            expect(config.json.user_id).toBe('u1');
+            expect(config.json).toEqual({
+                item_ids: ['i1', 'i2'],
+                user_ids: ['u1'],
+                action: 'set',
+            });
+            expect(config.json).not.toHaveProperty('user_id');
         });
 
         it('should unassign items with null userId', async () => {
-            mockRequest.mockResolvedValueOnce({ assigned: 1 });
+            mockRequest.mockResolvedValueOnce({ assigned: 0 });
 
             await client.assignItems('q1', ['i1'], null);
 
             const config = mockRequest.mock.calls[0][0];
-            expect(config.json.user_id).toBeNull();
+            expect(config.json).toEqual({
+                item_ids: ['i1'],
+                user_ids: [],
+                action: 'set',
+            });
+            expect(config.json).not.toHaveProperty('user_id');
+        });
+
+        it('should unassign items when userId is omitted', async () => {
+            mockRequest.mockResolvedValueOnce({ assigned: 0 });
+
+            await client.assignItems('q1', ['i1']);
+
+            const config = mockRequest.mock.calls[0][0];
+            expect(config.json).toEqual({
+                item_ids: ['i1'],
+                user_ids: [],
+                action: 'set',
+            });
+        });
+
+        it('should reject empty itemIds without sending a request', async () => {
+            await expect(client.assignItems('q1', [])).rejects.toThrow(SDKException);
+            expect(mockRequest).not.toHaveBeenCalled();
         });
     });
 

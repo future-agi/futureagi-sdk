@@ -80,8 +80,8 @@ Legacy packages superseded by the packages above:
 | `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
 | `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
 | `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
-| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
-| `simulate-sdk` | GitHub / Python | Retired | `pip install agent-learning-kit` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | TypeScript gateway client is not shipped in `@future-agi/sdk` yet (for Python, use `fi.gateway` in `futureagi`) |
+| `agent-simulate` | PyPI | Retired | `pip install agent-learning-kit` |
 
 Users running `futureagi` `0.5.x` releases should upgrade to `futureagi>=0.8.1` to receive current dependency constraints and evaluation APIs.
 
@@ -242,6 +242,10 @@ print(compiled)
 
 **A/B Testing Example:**
 
+Install the optional provider client with `pip install openai`; the base
+`futureagi` installation does not include it. Set `OPENAI_API_KEY` to your
+OpenAI API key, separately from `FI_API_KEY` and `FI_SECRET_KEY`.
+
 ```python
 import os
 import random
@@ -265,7 +269,10 @@ print(f"Response: {response.choices[0].message.content}")
 
 ### 📚 Knowledge Base (RAG)
 
-Manage documents for retrieval-augmented generation:
+Manage documents for retrieval-augmented generation. Supply existing local files
+in the supported formats: PDF, DOCX, TXT or RTF. The example expects `manual.pdf`,
+`faq.txt`, `guide.docx` and `updates.pdf` in the current directory; Markdown is not
+supported. It deletes the example knowledge base at the end.
 
 ```python
 from fi.kb import KnowledgeBase

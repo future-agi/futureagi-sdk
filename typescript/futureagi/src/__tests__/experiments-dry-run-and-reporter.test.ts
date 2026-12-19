@@ -1,0 +1,347 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  clearExperimentAttachments,
+  createJestExperimentReporter,
+  createVitestExperimentReporter,
+  evalMetric,
+  Experiments,
+  ExperimentTestReporter,
+  promptSource,
+  recordExperimentResult,
+  runExperiment,
+} from "../experiments";
+
+interface RecordedRequest {
+  method: string;
+  path: string;
+  body?: Record<string, unknown>;
+}
+
+function makeStubTransport(
+  handler: (method: string, reqPath: string, body?: Record<string, unknown>) => unknown,
+) {
+  const calls: RecordedRequest[] = [];
+  const transport = {
+    raw: async (
+      method: string,
+      reqPath: string,
+      opts: { query?: Record<string, unknown>; body?: Record<string, unknown> } = {},
+    ) => {
+      calls.push({ method, path: reqPath, body: opts.body });
+      return handler(method, reqPath, opts.body);
+    },
+  };
+  return { calls, transport };
+}
+
+describe("TypeScript dry-run / preview short-circuit", () => {
+  test("createTraceRun preview/dryRun/noUpload makes zero HTTP requests and returns preview payload", async () => {
+    const { calls, transport } = makeStubTransport((method, reqPath) => {
+      if (method === "GET" && reqPath === "/model-hub/datasets/ds-1/versions/") {
+        return { result: { versions: [{ id: "ver-latest" }] } };
+      }
+      if (method === "POST" && reqPath === "/model-hub/datasets/ds-1/trace-runs/") {
+        return { result: { trace_run_id: "tr-live-1", status: "started" } };
+      }
+      throw new Error(`Unexpected request: ${method} ${reqPath}`);
+    });
+
+    const exps = new Experiments(transport as never);
+
+    const previewRes = await exps.createTraceRun("ds-1", {
+      datasetVersionId: "ver-1",
+      projectId: "proj-1",
+      traceIds: ["tr-a", "tr-b"],
+      preview: true,
+    });
+    expect(calls).toHaveLength(0);
+    expect(previewRes).toMatchObject({
+      preview: true,
+      dry_run: true,
+      uploaded: false,
+      dataset_id: "ds-1",
+      endpoint: "/model-hub/datasets/ds-1/trace-runs/",
+      method: "POST",
+    });
+    expect(previewRes.payload).toMatchObject({
+      dataset_version_id: "ver-1",
+      project_id: "proj-1",
+      match_key: "example_id",
+      trace_ids: ["tr-a", "tr-b"],
+      preview: true,
+    });
+
+    // dryRun and noUpload without datasetVersionId also issue zero requests (no GET, no POST).
+    const dryRes = await exps.createTraceRun("ds-1", { dryRun: true });
+    expect(calls).toHaveLength(0);
+    expect(dryRes.uploaded).toBe(false);
+    expect(dryRes.preview).toBe(true);
+
+    const noUploadRes = await exps.runOnTraces("ds-1", { noUpload: true });
+    expect(calls).toHaveLength(0);
+    expect(noUploadRes.uploaded).toBe(false);
+
+    // Normal invocation retains version resolution + POST behavior.
+    const liveRes = await exps.createTraceRun("ds-1", { projectId: "proj-1" });
+    expect(liveRes.trace_run_id).toBe("tr-live-1");
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "GET /model-hub/datasets/ds-1/versions/",
+      "POST /model-hub/datasets/ds-1/trace-runs/",
+    ]);
+  });
+
+  test("Experiments.run dryRun/preview/noUpload makes zero POSTs while normal run POSTs", async () => {
+    const { calls, transport } = makeStubTransport((method, reqPath) => {
+      if (method === "POST" && reqPath === "/model-hub/experiments/v2/") {
+        return {
+          result: {
+            experiment_id: "exp-live-1",
+            run_id: "run-live-1",
+            status: "STARTED",
+          },
+        };
+      }
+      throw new Error(`Unexpected request: ${method} ${reqPath}`);
+    });
+
+    const exps = new Experiments(transport as never);
+    const common = {
+      name: "dry-run-exp",
+      datasetId: "ds-1",
+      sources: [promptSource({ promptId: "p-1", promptVersion: "v1", model: "gpt-4o-mini" })],
+      evaluations: [evalMetric({ templateId: "tpl-1", name: "accuracy" })],
+    };
+
+    const previewRun = await exps.run({ ...common, preview: true, wait: true });
+    expect(calls).toHaveLength(0);
+    expect(previewRun.status).toBe("PREVIEW");
+    expect(previewRun.experimentId).toBe("");
+    expect(previewRun.raw).toMatchObject({
+      preview: true,
+      dry_run: true,
+      uploaded: false,
+      endpoint: "/model-hub/experiments/v2/",
+      method: "POST",
+    });
+    expect((previewRun.raw.payload as Record<string, unknown>).dataset_id).toBe("ds-1");
+
+    const noUploadRun = await exps.run({ ...common, noUpload: true });
+    expect(calls).toHaveLength(0);
+    expect(noUploadRun.status).toBe("PREVIEW");
+
+    const liveRun = await exps.run(common);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.path).toBe("/model-hub/experiments/v2/");
+    expect(liveRun.experimentId).toBe("exp-live-1");
+    expect(liveRun.runId).toBe("run-live-1");
+  });
+
+  test("runExperiment suppresses uploadResults when dryRun/noUpload/preview is set", async () => {
+    let uploadCalls = 0;
+    const res = await runExperiment({
+      name: "local-preview",
+      datasetId: "ds-1",
+      dataset: [{ id: "r1", q: "hi" }],
+      task: (row) => `reply:${String(row.q)}`,
+      evaluators: { nonEmpty: ({ output }) => Boolean(output) },
+      upload: true,
+      dryRun: true,
+      client: {
+        experiments: {
+          uploadResults: async () => {
+            uploadCalls += 1;
+            return { run_id: "should-not-run" };
+          },
+        },
+      },
+    });
+
+    expect(uploadCalls).toBe(0);
+    expect(res.summary.passed).toBe(true);
+    expect(res.uploadResult).toEqual({
+      preview: true,
+      dry_run: true,
+      uploaded: false,
+      dataset_id: "ds-1",
+      name: "local-preview",
+      item_count: 1,
+    });
+  });
+});
+
+describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
+  afterEach(() => {
+    clearExperimentAttachments();
+  });
+
+  test("VitestExperimentReporter preserves test identity, inputs, outputs, scores, and run provenance", async () => {
+    const outFile = path.join(os.tmpdir(), `fi-vitest-rep-${Date.now()}.json`);
+    try {
+      recordExperimentResult("qa.spec.ts::qa > answers capital", {
+        rowId: "row-42",
+        inputs: { question: "Capital of France?" },
+        output: "Paris",
+        expected: "Paris",
+        scores: { exact: 1.0, concise: true },
+        metadata: { model: "gpt-4o-mini" },
+      });
+
+      const reporter = createVitestExperimentReporter({
+        name: "vitest-qa-suite",
+        runId: "run-vitest-1",
+        frameworkVersion: "2.1.0",
+        outputFile: outFile,
+        dryRun: true,
+        provenance: { gitSha: "abc1234", gitBranch: "dev" },
+      });
+
+      reporter.onInit({});
+      const report = await reporter.onFinished([
+        {
+          name: "qa.spec.ts",
+          type: "suite",
+          file: { filepath: "qa.spec.ts" },
+          tasks: [
+            {
+              id: "qa.spec.ts::qa > answers capital",
+              name: "answers capital",
+              fullName: "qa > answers capital",
+              type: "test",
+              suite: { name: "qa" },
+              location: { line: 12 },
+              result: { state: "pass", duration: 14 },
+            },
+            {
+              id: "qa.spec.ts::qa > handles failure",
+              name: "handles failure",
+              fullName: "qa > handles failure",
+              type: "test",
+              suite: { name: "qa" },
+              meta: {
+                futureagi: {
+                  inputs: { question: "Capital of Spain?" },
+                  output: "Lisbon",
+                  expected: "Madrid",
+                  scores: { exact: { score: 0.0, passed: false, reason: "mismatch" } },
+                },
+              },
+              result: { state: "fail", duration: 9, errors: [{ message: "expected Madrid" }] },
+            },
+          ],
+        },
+      ]);
+
+      expect(report.runId).toBe("run-vitest-1");
+      expect(report.framework).toBe("vitest");
+      expect(report.provenance.frameworkVersion).toBe("2.1.0");
+      expect(report.provenance.gitSha).toBe("abc1234");
+      expect(report.summary.total).toBe(2);
+      expect(report.summary.passed).toBe(1);
+      expect(report.summary.failed).toBe(1);
+      expect(report.summary.perEvaluator.exact).toEqual({ meanScore: 0.5, count: 2 });
+
+      const first = report.results[0]!;
+      expect(first.testId).toBe("qa.spec.ts::qa > answers capital");
+      expect(first.rowId).toBe("row-42");
+      expect(first.inputs).toEqual({ question: "Capital of France?" });
+      expect(first.output).toBe("Paris");
+      expect(first.scores.exact!.score).toBe(1.0);
+      expect(first.provenance).toMatchObject({ framework: "vitest", suite: "qa", file: "qa.spec.ts", line: 12 });
+
+      const second = report.results[1]!;
+      expect(second.status).toBe("failed");
+      expect(second.error).toBe("expected Madrid");
+      expect(second.output).toBe("Lisbon");
+
+      const written = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      expect(written.runId).toBe("run-vitest-1");
+      expect(written.results).toHaveLength(2);
+      expect(written.uploadResult.uploaded).toBe(false);
+
+      const uploadItems = reporter.reporter.toUploadItems();
+      expect(uploadItems[0]).toMatchObject({
+        example_id: "row-42",
+        status: "completed",
+        output: "Paris",
+      });
+    } finally {
+      if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
+    }
+  });
+
+  test("VitestExperimentReporter supports Vitest v3 onTestCaseResult + onTestRunEnd", async () => {
+    const reporter = createVitestExperimentReporter({ name: "vitest-v3" });
+    reporter.onTestCaseResult({
+      id: "case-1",
+      name: "checks greeting",
+      fullName: "greeting > checks greeting",
+      module: { moduleId: "greeting.test.ts" },
+      location: { line: 7 },
+      meta: () => ({ inputs: { name: "Ada" }, output: "Hello Ada", scores: { quality: 0.9 } }),
+      result: () => ({ state: "passed" }),
+      diagnostic: () => ({ duration: 11 }),
+    });
+    const report = await reporter.onTestRunEnd();
+    expect(report.results).toHaveLength(1);
+    expect(report.results[0]!.output).toBe("Hello Ada");
+    expect(report.results[0]!.scores.quality!.score).toBe(0.9);
+  });
+
+  test("JestExperimentReporter preserves identity, attachments, and supports upload", async () => {
+    const uploaded: unknown[] = [];
+    recordExperimentResult("math.test.ts::math adds", {
+      rowId: "row-add",
+      inputs: { a: 3, b: 4 },
+      output: 7,
+      scores: { accuracy: 1.0 },
+    });
+
+    const reporter = createJestExperimentReporter({
+      name: "jest-math-suite",
+      datasetId: "ds-math",
+      upload: true,
+      client: {
+        experiments: {
+          uploadResults: async (items, opts) => {
+            uploaded.push({ items, opts });
+            return { run_id: "ext-jest-1", count: items.length };
+          },
+        },
+      },
+    });
+
+    reporter.onRunStart();
+    reporter.onTestResult(
+      {},
+      {
+        testFilePath: "math.test.ts",
+        testResults: [
+          {
+            fullName: "math adds",
+            title: "adds",
+            ancestorTitles: ["math"],
+            status: "passed",
+            duration: 6,
+            location: { line: 5 },
+          },
+        ],
+      },
+    );
+    const report = await reporter.onRunComplete();
+    expect(report.framework).toBe("jest");
+    expect(report.results[0]!.rowId).toBe("row-add");
+    expect(report.results[0]!.inputs).toEqual({ a: 3, b: 4 });
+    expect(report.results[0]!.output).toBe(7);
+    expect(report.uploadResult).toEqual({ run_id: "ext-jest-1", count: 1 });
+    expect(uploaded).toHaveLength(1);
+  });
+
+  test("ExperimentTestReporter validates non-empty testId", () => {
+    const rep = new ExperimentTestReporter();
+    expect(() => rep.record({ testId: "   " })).toThrow(/non-empty testId/i);
+    expect(() => recordExperimentResult(" ", {})).toThrow(/non-empty testId/i);
+  });
+});

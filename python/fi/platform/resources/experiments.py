@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 import uuid
+import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -30,7 +32,7 @@ from typing import (
     Sequence,
     Union,
 )
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from .._transport import RequestOptions
 from .base import AsyncExperimentsResource, ExperimentsResource
@@ -234,6 +236,12 @@ class A2ASource:
     auth: Optional[Dict[str, Any]] = None
     name: Optional[str] = None
 
+    def __post_init__(self) -> None:
+        has_url = isinstance(self.card_url, str) and bool(self.card_url.strip())
+        has_card = isinstance(self.card, Mapping) and len(self.card) > 0
+        if not has_url and not has_card:
+            raise ValueError("A2ASource requires card_url or card.")
+
     def to_payload(self) -> Dict[str, Any]:
         a2a_cfg: Dict[str, Any] = {}
         if self.card_url is not None:
@@ -351,6 +359,33 @@ def _serialize_source(source: ExperimentSource) -> Dict[str, Any]:
     if hasattr(source, "to_payload"):
         return source.to_payload()  # type: ignore[union-attr]
     if isinstance(source, Mapping):
+        if "target_type" not in source and (
+            "card_url" in source or "cardUrl" in source or source.get("kind") == "a2a"
+        ):
+            a2a_cfg: Dict[str, Any] = {}
+            card_url = source.get("card_url") if "card_url" in source else source.get("cardUrl")
+            if card_url is not None:
+                a2a_cfg["card_url"] = card_url
+            if source.get("card") is not None:
+                a2a_cfg["card"] = dict(source["card"])
+            skill_id = source.get("skill_id") if "skill_id" in source else source.get("skillId")
+            if skill_id is not None:
+                a2a_cfg["skill_id"] = skill_id
+            text_col = source.get("text_column") if "text_column" in source else source.get("textColumn")
+            if text_col is not None:
+                a2a_cfg["text_column"] = text_col
+            data_cols = source.get("data_columns") if "data_columns" in source else source.get("dataColumns")
+            if data_cols is not None:
+                a2a_cfg["data_columns"] = list(data_cols)
+            ctx_col = source.get("context_column") if "context_column" in source else source.get("contextColumn")
+            if ctx_col is not None:
+                a2a_cfg["context_column"] = ctx_col
+            if source.get("auth") is not None:
+                a2a_cfg["auth"] = dict(source["auth"])
+            out: Dict[str, Any] = {"target_type": "a2a", "a2a": a2a_cfg}
+            if source.get("name"):
+                out["name"] = source["name"]
+            return out
         return dict(source)
     raise TypeError(f"Unsupported experiment source type: {type(source).__name__}")
 
@@ -439,6 +474,87 @@ def _extract_list_items(payload: Any) -> List[Dict[str, Any]]:
             if isinstance(val, list):
                 return [dict(item) for item in val if isinstance(item, Mapping)]
     return []
+
+
+
+def _validate_http_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Refusing to open non-http(s) URL: {url!r}")
+    return url
+
+
+def _resolve_experiment_ui_base_url(
+    resource: Any,
+    base_url: str | None = None,
+) -> str:
+    candidate = (base_url or "").strip()
+    if not candidate:
+        candidate = (os.environ.get("FI_APP_URL") or "").strip()
+    if not candidate:
+        transport = getattr(resource, "_t", None)
+        cfg = getattr(transport, "_config", None) or getattr(transport, "config", None)
+        cfg_base = getattr(cfg, "base_url", None) if cfg is not None else None
+        if isinstance(cfg_base, str) and cfg_base.strip():
+            candidate = cfg_base.strip()
+    if not candidate:
+        candidate = (os.environ.get("FI_BASE_URL") or "https://app.futureagi.com").strip()
+    return candidate.rstrip("/")
+
+
+def _build_experiment_trace_url(
+    *,
+    experiment_id: str,
+    run_id: str,
+    dataset_id: str,
+    raw: Mapping[str, Any],
+    base_url: str,
+    trace_id: str | None = None,
+    project_id: str | None = None,
+    explicit_base_url: bool = False,
+) -> str | None:
+    origin = base_url.strip().rstrip("/")
+    if trace_id is not None:
+        tid = trace_id.strip()
+        if not tid:
+            return None
+        _validate_http_url(origin)
+        pid = (project_id or str(raw.get("project_id") or "")).strip()
+        if pid:
+            return (
+                f"{origin}/dashboard/observe/{quote(pid, safe='')}"
+                f"/trace/{quote(tid, safe='')}"
+            )
+        return f"{origin}/dashboard/observe/traces/{quote(tid, safe='')}"
+
+    if not explicit_base_url:
+        raw_trace_url = raw.get("trace_url") or raw.get("traces_url")
+        if isinstance(raw_trace_url, str) and raw_trace_url.strip():
+            return _validate_http_url(raw_trace_url.strip())
+
+    _validate_http_url(origin)
+    if experiment_id and dataset_id:
+        url = (
+            f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
+            f"?datasetId={quote(dataset_id, safe='')}"
+        )
+        if run_id:
+            url += f"&run={quote(run_id, safe='')}"
+        return url
+    if dataset_id and run_id:
+        return (
+            f"{origin}/dashboard/develop/{quote(dataset_id, safe='')}"
+            f"?tab=experiments&run={quote(run_id, safe='')}"
+        )
+    if not explicit_base_url:
+        raw_app_url = raw.get("app_url")
+        if isinstance(raw_app_url, str) and raw_app_url.strip():
+            return _validate_http_url(raw_app_url.strip())
+    if experiment_id:
+        return f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
+    if run_id:
+        return f"{origin}/dashboard/develop/experiment/{quote(run_id, safe='')}/traces"
+    return None
 
 
 class ExperimentRun:
@@ -533,14 +649,95 @@ class ExperimentRun:
     ) -> Dict[str, Any]:
         return self._resource.eval_stats(self.experiment_id, evaluation_id, options=options)
 
-    def download(
+    def traces(
         self,
         *,
+        limit: int = 50,
+        offset: int = 0,
+        options: RequestOptions | None = None,
+    ) -> dict[str, Any]:
+        """Fetch traces joined to this experiment run."""
+        target_id = self.run_id or self.experiment_id
+        if not target_id:
+            raise ValueError("ExperimentRun has no run_id or experiment_id.")
+        res = self._resource._t.raw(
+            "GET",
+            f"/model-hub/experiment-runs/{quote(target_id, safe='')}/traces/",
+            query={"limit": limit, "offset": offset},
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def trace_url(
+        self,
+        trace_id: str | None = None,
+        *,
+        project_id: str | None = None,
+        base_url: str | None = None,
+    ) -> str | None:
+        """Return the UI traces URL for this experiment run or a specific trace ID."""
+        resolved_base = _resolve_experiment_ui_base_url(self._resource, base_url=base_url)
+        return _build_experiment_trace_url(
+            experiment_id=self.experiment_id,
+            run_id=self.run_id,
+            dataset_id=self.dataset_id,
+            raw=self.raw,
+            base_url=resolved_base,
+            trace_id=trace_id,
+            project_id=project_id,
+            explicit_base_url=base_url is not None,
+        )
+
+    def open_trace(
+        self,
+        trace_id: str | None = None,
+        *,
+        project_id: str | None = None,
+        base_url: str | None = None,
+        opener: Callable[[str], Any] | None = None,
+    ) -> str:
+        """Open this run's traces page (or a specific trace) in the browser and return the URL."""
+        url = self.trace_url(trace_id, project_id=project_id, base_url=base_url)
+        if not url:
+            raise ValueError(
+                "Cannot build trace URL: ExperimentRun has no experiment_id, run_id, or trace_id."
+            )
+        _validate_http_url(url)
+        if opener is not None:
+            opener(url)
+        else:
+            webbrowser.open(url)
+        return url
+
+    def open(
+        self,
+        *,
+        trace_id: str | None = None,
+        project_id: str | None = None,
+        base_url: str | None = None,
+        opener: Callable[[str], Any] | None = None,
+    ) -> str:
+        """Open this experiment run's traces view in the browser and return the URL."""
+        return self.open_trace(
+            trace_id, project_id=project_id, base_url=base_url, opener=opener
+        )
+
+    def download(
+        self,
+        path: Optional[Union[str, Path]] = None,
+        *,
+        format: Optional[str] = None,
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         return self._resource.download(
-            self.experiment_id, file_path=file_path, options=options
+            self.experiment_id,
+            file_path=file_path if file_path is not None else path,
+            format=format,
+            options=options,
         )
 
     def stop(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
@@ -626,6 +823,21 @@ class ExperimentRun:
             evaluation_ids=evaluation_ids,
             options=options,
         )
+
+    def rescore(
+        self,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return self.run_evaluations(
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
 
 class AsyncExperimentRun:
     """Async handle for a dataset experiment run (wait, rows, stats, download, cancel)."""
@@ -721,14 +933,97 @@ class AsyncExperimentRun:
             self.experiment_id, evaluation_id, options=options
         )
 
-    async def download(
+    async def traces(
         self,
         *,
+        limit: int = 50,
+        offset: int = 0,
+        options: RequestOptions | None = None,
+    ) -> dict[str, Any]:
+        """Fetch traces joined to this experiment run."""
+        target_id = self.run_id or self.experiment_id
+        if not target_id:
+            raise ValueError("AsyncExperimentRun has no run_id or experiment_id.")
+        res = await self._resource._t.raw(
+            "GET",
+            f"/model-hub/experiment-runs/{quote(target_id, safe='')}/traces/",
+            query={"limit": limit, "offset": offset},
+            unwrap=None,
+            options=options,
+        )
+        data = _extract_result(res)
+        return dict(data) if isinstance(data, Mapping) else {"result": data}
+
+    def trace_url(
+        self,
+        trace_id: str | None = None,
+        *,
+        project_id: str | None = None,
+        base_url: str | None = None,
+    ) -> str | None:
+        """Return the UI traces URL for this experiment run or a specific trace ID."""
+        resolved_base = _resolve_experiment_ui_base_url(self._resource, base_url=base_url)
+        return _build_experiment_trace_url(
+            experiment_id=self.experiment_id,
+            run_id=self.run_id,
+            dataset_id=self.dataset_id,
+            raw=self.raw,
+            base_url=resolved_base,
+            trace_id=trace_id,
+            project_id=project_id,
+            explicit_base_url=base_url is not None,
+        )
+
+    async def open_trace(
+        self,
+        trace_id: str | None = None,
+        *,
+        project_id: str | None = None,
+        base_url: str | None = None,
+        opener: Callable[[str], Any] | None = None,
+    ) -> str:
+        """Open this run's traces page (or a specific trace) in the browser and return the URL."""
+        url = self.trace_url(trace_id, project_id=project_id, base_url=base_url)
+        if not url:
+            raise ValueError(
+                "Cannot build trace URL: AsyncExperimentRun has no experiment_id, run_id, or trace_id."
+            )
+        _validate_http_url(url)
+        if opener is not None:
+            res = opener(url)
+            if asyncio.iscoroutine(res):
+                await res
+        else:
+            webbrowser.open(url)
+        return url
+
+    async def open(
+        self,
+        *,
+        trace_id: str | None = None,
+        project_id: str | None = None,
+        base_url: str | None = None,
+        opener: Callable[[str], Any] | None = None,
+    ) -> str:
+        """Open this experiment run's traces view in the browser and return the URL."""
+        return await self.open_trace(
+            trace_id, project_id=project_id, base_url=base_url, opener=opener
+        )
+
+    async def download(
+        self,
+        path: Optional[Union[str, Path]] = None,
+        *,
+        format: Optional[str] = None,
         file_path: Optional[Union[str, Path]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
         return await self._resource.download(
-            self.experiment_id, file_path=file_path, options=options
+            self.experiment_id,
+            file_path=file_path if file_path is not None else path,
+            format=format,
+            options=options,
         )
 
     async def stop(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
@@ -814,6 +1109,21 @@ class AsyncExperimentRun:
             evaluation_ids=evaluation_ids,
             options=options,
         )
+
+    async def rescore(
+        self,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return await self.run_evaluations(
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
 
 def _build_create_body(
     *,
@@ -923,6 +1233,11 @@ def _normalize_quick_test_config(
             "kind": "http",
             "http": dict(first.get("http") or {}),
             "variable_mapping": dict(first.get("variable_mapping") or {}),
+        }
+    if target_type == "a2a":
+        return {
+            "kind": "a2a",
+            "a2a": dict(first.get("a2a") or {}),
         }
     if first.get("agent_id") and first.get("agent_version"):
         return {
@@ -1059,6 +1374,12 @@ def _build_iterate_body(
     return body
 
 
+def _validate_schedule_threshold(threshold: int) -> int:
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 0:
+        raise ValueError("threshold must be a non-negative integer.")
+    return threshold
+
+
 def _build_pairwise_judge_body(
     *,
     run_a: Optional[str],
@@ -1069,14 +1390,10 @@ def _build_pairwise_judge_body(
     judge_template_id: Optional[str],
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    body: Dict[str, Any] = {
-        k: v
-        for k, v in extra.items()
-        if k not in ("candidate_a", "candidate_b", "judge_template_id", "model", "criteria", "row_ids")
-    }
-    resolved_a = run_a or candidate_a
-    resolved_b = run_b or candidate_b
-    resolved_judge = judge_version or judge_template_id
+    body: Dict[str, Any] = {}
+    resolved_a = run_a or candidate_a or extra.get("run_a")
+    resolved_b = run_b or candidate_b or extra.get("run_b")
+    resolved_judge = judge_version or judge_template_id or extra.get("judge_version")
     if resolved_a is not None:
         body["run_a"] = resolved_a
     if resolved_b is not None:
@@ -1322,11 +1639,15 @@ class Experiments(ExperimentsResource):
         experiment_id: str,
         *,
         file_path: Optional[Union[str, Path]] = None,
+        format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
+        query = {"format": format} if format else None
         res = self._t.raw(
             "GET",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/download/",
+            query=query,
             decode="bytes",
             unwrap=None,
             options=options,
@@ -1523,6 +1844,26 @@ class Experiments(ExperimentsResource):
 
     # --- W6 / W7 / W11 / W12 / E3 / E4 / E5 / E7 / E8 ---
 
+    def rescore(
+        self,
+        experiment_id: str,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return self.run_evaluations(
+            experiment_id,
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
+    def run_on_traces(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias for `create_trace_run()`."""
+        return self.create_trace_run(*args, **kwargs)
+
     def create_trace_run(
         self,
         dataset_id: str,
@@ -1532,6 +1873,7 @@ class Experiments(ExperimentsResource):
         match_key: str = "example_id",
         window: Optional[Mapping[str, Any]] = None,
         filters: Optional[Sequence[Mapping[str, Any]]] = None,
+        trace_ids: Optional[Sequence[str]] = None,
         evaluator_metric_ids: Optional[Sequence[str]] = None,
         experiment_id: Optional[str] = None,
         run_id: Optional[str] = None,
@@ -1547,8 +1889,10 @@ class Experiments(ExperimentsResource):
         body: Dict[str, Any] = {
             k: v
             for k, v in extra.items()
-            if k not in ("name", "trace_ids", "user_eval_metrics")
+            if k not in ("name", "user_eval_metrics")
         }
+        if trace_ids is not None:
+            body["trace_ids"] = list(trace_ids)
         body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
@@ -1837,7 +2181,7 @@ class Experiments(ExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = int(threshold)
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -1867,11 +2211,23 @@ class Experiments(ExperimentsResource):
         **payload: Any,
     ) -> Dict[str, Any]:
         """Mark a finished experiment run as recorded and listed (E8)."""
-        del items, outputs, scores, judgements, status, metadata  # strict endpoint accepts empty body {}.
+        body: Dict[str, Any] = dict(payload)
+        if items is not None:
+            body["items"] = [dict(i) for i in items]
+        if outputs is not None:
+            body["outputs"] = [dict(o) for o in outputs]
+        if scores is not None:
+            body["scores"] = [dict(s) for s in scores]
+        if judgements is not None:
+            body["judgements"] = [dict(j) for j in judgements]
+        if status is not None:
+            body["status"] = status
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
         res = self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=dict(payload),
+            body=body,
             unwrap=None,
             options=options,
         )
@@ -1956,6 +2312,8 @@ class Experiments(ExperimentsResource):
         )
         target_run_id = explicit_run_id or str(uuid.uuid4())
         target_exp_id = str(experiment_id or "").strip()
+        created_app_url: str | None = None
+        created_trace_url: str | None = None
         if should_create:
             if not dataset_version_id and not dataset_id:
                 raise ValueError(
@@ -1994,6 +2352,11 @@ class Experiments(ExperimentsResource):
                 ).strip()
                 if created.get("experiment_id"):
                     target_exp_id = str(created["experiment_id"]).strip()
+                if isinstance(created.get("app_url"), str) and created["app_url"].strip():
+                    created_app_url = created["app_url"].strip()
+                raw_turl = created.get("trace_url") or created.get("traces_url")
+                if isinstance(raw_turl, str) and raw_turl.strip():
+                    created_trace_url = raw_turl.strip()
         normalized_rows = [
             _normalize_external_run_result_item(target_run_id, row) for row in rows
         ]
@@ -2015,6 +2378,19 @@ class Experiments(ExperimentsResource):
         }
         if target_exp_id:
             out["experiment_id"] = target_exp_id
+        if created_app_url:
+            out["app_url"] = created_app_url
+        if created_trace_url:
+            out["trace_url"] = created_trace_url
+        uploaded_trace_ids = list(
+            dict.fromkeys(
+                str(r["trace_id"]).strip()
+                for r in normalized_rows
+                if r.get("trace_id") is not None and str(r["trace_id"]).strip()
+            )
+        )
+        if uploaded_trace_ids:
+            out["trace_ids"] = uploaded_trace_ids
         if wait:
             if target_exp_id:
                 handle = self.open(target_exp_id, options=options)
@@ -2431,11 +2807,15 @@ class AsyncExperiments(AsyncExperimentsResource):
         experiment_id: str,
         *,
         file_path: Optional[Union[str, Path]] = None,
+        format: Optional[str] = None,
         options: Optional[RequestOptions] = None,
     ) -> Union[bytes, Path]:
+        """Download experiment results (the platform endpoint currently returns CSV only)."""
+        query = {"format": format} if format else None
         res = await self._t.raw(
             "GET",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/download/",
+            query=query,
             decode="bytes",
             unwrap=None,
             options=options,
@@ -2629,6 +3009,26 @@ class AsyncExperiments(AsyncExperimentsResource):
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
+    async def rescore(
+        self,
+        experiment_id: str,
+        *,
+        eval_template_ids: Optional[Sequence[str]] = None,
+        evaluation_ids: Optional[Sequence[str]] = None,
+        options: Optional[RequestOptions] = None,
+    ) -> Dict[str, Any]:
+        """Alias for `run_evaluations()`."""
+        return await self.run_evaluations(
+            experiment_id,
+            eval_template_ids=eval_template_ids,
+            evaluation_ids=evaluation_ids,
+            options=options,
+        )
+
+    async def run_on_traces(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Alias for `create_trace_run()`."""
+        return await self.create_trace_run(*args, **kwargs)
+
     async def create_trace_run(
         self,
         dataset_id: str,
@@ -2638,6 +3038,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         match_key: str = "example_id",
         window: Optional[Mapping[str, Any]] = None,
         filters: Optional[Sequence[Mapping[str, Any]]] = None,
+        trace_ids: Optional[Sequence[str]] = None,
         evaluator_metric_ids: Optional[Sequence[str]] = None,
         experiment_id: Optional[str] = None,
         run_id: Optional[str] = None,
@@ -2652,8 +3053,10 @@ class AsyncExperiments(AsyncExperimentsResource):
         body: Dict[str, Any] = {
             k: v
             for k, v in extra.items()
-            if k not in ("name", "trace_ids", "user_eval_metrics")
+            if k not in ("name", "user_eval_metrics")
         }
+        if trace_ids is not None:
+            body["trace_ids"] = list(trace_ids)
         body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
@@ -2929,7 +3332,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if weekday is not None:
             body["weekday"] = int(weekday)
         if threshold is not None:
-            body["threshold"] = int(threshold)
+            body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
             body["notification_emails"] = list(notification_emails)
         if webhook_url is not None:
@@ -2958,11 +3361,23 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         **payload: Any,
     ) -> Dict[str, Any]:
-        del items, outputs, scores, judgements, status, metadata
+        body: Dict[str, Any] = dict(payload)
+        if items is not None:
+            body["items"] = [dict(i) for i in items]
+        if outputs is not None:
+            body["outputs"] = [dict(o) for o in outputs]
+        if scores is not None:
+            body["scores"] = [dict(s) for s in scores]
+        if judgements is not None:
+            body["judgements"] = [dict(j) for j in judgements]
+        if status is not None:
+            body["status"] = status
+        if metadata is not None:
+            body["metadata"] = dict(metadata)
         res = await self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=dict(payload),
+            body=body,
             unwrap=None,
             options=options,
         )
@@ -3044,6 +3459,8 @@ class AsyncExperiments(AsyncExperimentsResource):
         )
         target_run_id = explicit_run_id or str(uuid.uuid4())
         target_exp_id = str(experiment_id or "").strip()
+        created_app_url: str | None = None
+        created_trace_url: str | None = None
         if should_create:
             if not dataset_version_id and not dataset_id:
                 raise ValueError(
@@ -3082,6 +3499,11 @@ class AsyncExperiments(AsyncExperimentsResource):
                 ).strip()
                 if created.get("experiment_id"):
                     target_exp_id = str(created["experiment_id"]).strip()
+                if isinstance(created.get("app_url"), str) and created["app_url"].strip():
+                    created_app_url = created["app_url"].strip()
+                raw_turl = created.get("trace_url") or created.get("traces_url")
+                if isinstance(raw_turl, str) and raw_turl.strip():
+                    created_trace_url = raw_turl.strip()
         normalized_rows = [
             _normalize_external_run_result_item(target_run_id, row) for row in rows
         ]
@@ -3103,6 +3525,19 @@ class AsyncExperiments(AsyncExperimentsResource):
         }
         if target_exp_id:
             out["experiment_id"] = target_exp_id
+        if created_app_url:
+            out["app_url"] = created_app_url
+        if created_trace_url:
+            out["trace_url"] = created_trace_url
+        uploaded_trace_ids = list(
+            dict.fromkeys(
+                str(r["trace_id"]).strip()
+                for r in normalized_rows
+                if r.get("trace_id") is not None and str(r["trace_id"]).strip()
+            )
+        )
+        if uploaded_trace_ids:
+            out["trace_ids"] = uploaded_trace_ids
         if wait:
             if target_exp_id:
                 handle = await self.open(target_exp_id, options=options)

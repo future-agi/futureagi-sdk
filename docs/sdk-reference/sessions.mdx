@@ -122,6 +122,7 @@ client.sessions.list(
     cursor_mode: bool | None | NotGiven = NOT_GIVEN,
     interval: str | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
+    topic: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceSessionListResult
@@ -145,6 +146,8 @@ export interface SessionsListParams {
   interval?: string | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  topic?: string | null;
 }
 ```
 
@@ -168,6 +171,9 @@ export interface SessionsListParams {
 <ParamField query="interval" type="string" optional />
 <ParamField query="allow_sampled" type="boolean" optional>
   Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
+</ParamField>
+<ParamField query="topic" type="string" optional>
+  A topic from Insights › Topics as \<lens>:\<topic id>: the list shows that topic's newest 10,000 units in its window.
 </ParamField>
 
 #### Returns

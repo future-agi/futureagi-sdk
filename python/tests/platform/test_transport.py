@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import subprocess
 import sys
@@ -83,15 +84,21 @@ def test_write_is_not_retried_on_5xx_but_read_is():
     assert calls == ["POST", "GET", "GET"]
 
 
-def test_429_is_retried_for_any_method():
-    calls: list[int] = []
+def test_429_on_a_write_is_not_retried_but_on_a_read_it_is():
+    calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(1)
-        return httpx.Response(429, headers={"retry-after": "0"}) if len(calls) == 1 else _dataset_response()
+        calls.append(request.method)
+        if len([c for c in calls if c == request.method]) == 1:
+            return httpx.Response(429, headers={"retry-after": "0"})
+        return _dataset_response() if request.method == "POST" else httpx.Response(200, json={"status": True, "result": {"datasets": [], "total_pages": 1}})
 
-    assert _client(handler, max_retries=1).datasets.create(new_dataset_name="x").dataset_id == "d1"
-    assert len(calls) == 2
+    client = _client(handler, max_retries=2)
+    with pytest.raises(fp.RateLimitError):
+        client.datasets.create(new_dataset_name="x")
+    assert calls == ["POST"]
+    client.datasets.list().first_page()
+    assert calls == ["POST", "GET", "GET"]
 
 
 _PARTIAL_BATCH_BODY = {
@@ -111,7 +118,7 @@ def test_429_with_completed_batch_items_is_not_resent():
         return httpx.Response(429, json=_PARTIAL_BATCH_BODY) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
 
     with pytest.raises(fp.RateLimitError) as exc:
-        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST, options=_transport.with_idempotency_key(None, "batch-key"))
     assert len(calls) == 1
     assert exc.value.body == _PARTIAL_BATCH_BODY
     assert exc.value.body["completed_results"][0]["eval_id"] == "eval-0"
@@ -129,7 +136,7 @@ def test_async_429_with_completed_batch_items_is_not_resent():
         http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
             with pytest.raises(fp.RateLimitError) as exc:
-                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST, options=_transport.with_idempotency_key(None, "batch-key"))
         assert exc.value.body == _PARTIAL_BATCH_BODY
 
     asyncio.run(scenario())
@@ -151,7 +158,7 @@ def test_429_with_completed_items_and_no_failed_index_is_not_resent(body):
         return httpx.Response(429, json=body) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {}})
 
     with pytest.raises(fp.RateLimitError) as exc:
-        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+        _client(handler, max_retries=2).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST, options=_transport.with_idempotency_key(None, "batch-key"))
     assert len(calls) == 1
     assert exc.value.body == body
 
@@ -168,7 +175,7 @@ def test_async_429_with_completed_items_and_no_failed_index_is_not_resent():
         http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
             with pytest.raises(fp.RateLimitError) as exc:
-                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST)
+                await client.request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST, options=_transport.with_idempotency_key(None, "batch-key"))
         assert exc.value.body == body
 
     asyncio.run(scenario())
@@ -193,7 +200,7 @@ def test_429_without_completed_batch_items_is_still_retried(body):
         calls.append(1)
         return httpx.Response(429, json=body, headers={"retry-after": "0"}) if len(calls) == 1 else httpx.Response(200, json={"status": True, "result": {"ok": 1}})
 
-    assert _client(handler, max_retries=1).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST) == {"ok": 1}
+    assert _client(handler, max_retries=1).request("POST", "/sdk/api/v1/new-eval/", body=_BATCH_REQUEST, options=_transport.with_idempotency_key(None, "batch-key")) == {"ok": 1}
     assert len(calls) == 2
 
 
@@ -597,3 +604,252 @@ def test_async_client_request_and_options():
             assert await client.request("GET", "/x/", options=fp.RequestOptions(headers={"X-Trace": "b"})) == {"ids": ["b"]}
 
     asyncio.run(scenario())  # plain pytest, no asyncio plugin needed
+
+
+def _redirect_once(seen: list, status: int):
+    # Answers the first request with a same-origin redirect, and every later one with 200.
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        request.read()
+        if len(seen) == 1:
+            return httpx.Response(status, headers={"location": "/redirected/"})
+        return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+
+    return handler
+
+
+async def _request_async(handler, method: str, options: fp.RequestOptions) -> object:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = fp.AsyncClient(
+            api_key="k",
+            secret_key="s",
+            base_url="http://backend.test",
+            http_client=http,
+            allow_insecure_http=True,
+        )
+        return await client.request(method, "/x/", body={"a": 1}, options=options)
+
+
+@pytest.mark.parametrize("method,status", [
+    ("POST", 307), ("POST", 308),
+    ("PATCH", 301), ("PATCH", 302), ("PATCH", 307), ("PATCH", 308),
+])
+@pytest.mark.parametrize("options", [
+    fp.RequestOptions(max_retries=0),
+    fp.RequestOptions(idempotency_key="caller-key"),
+    _transport.with_idempotency_key(fp.RequestOptions(), "generated-key"),
+])
+def test_redirect_that_would_resend_a_write_body_is_refused(method, status, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.APIConnectionError, match=f"{status} redirect.*re-send.*{method}"):
+        _client(_redirect_once(seen, status)).request(method, "/x/", body={"a": 1}, options=options)
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("method,status", [
+    ("POST", 307), ("POST", 308),
+    ("PATCH", 301), ("PATCH", 302), ("PATCH", 307), ("PATCH", 308),
+])
+@pytest.mark.parametrize("options", [
+    fp.RequestOptions(max_retries=0),
+    fp.RequestOptions(idempotency_key="caller-key"),
+    _transport.with_idempotency_key(fp.RequestOptions(), "generated-key"),
+])
+def test_redirect_that_would_resend_a_write_body_is_refused_async(method, status, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.APIConnectionError, match=f"{status} redirect.*re-send.*{method}"):
+        asyncio.run(_request_async(_redirect_once(seen, status), method, options))
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_post_redirect_that_becomes_a_get_is_still_followed(status):
+    seen: list[httpx.Request] = []
+    assert _client(_redirect_once(seen, status)).request("POST", "/x/", body={"a": 1}) == {"ok": True}
+    assert [(r.method, r.url.path, r.content) for r in seen] == [
+        ("POST", "/x/", b'{"a":1}'),
+        ("GET", "/redirected/", b""),
+    ]
+
+
+def test_patch_answered_303_is_followed_as_a_get_without_the_body():
+    seen: list[httpx.Request] = []
+    assert _client(_redirect_once(seen, 303)).request("PATCH", "/x/", body={"a": 1}) == {"ok": True}
+    assert [(r.method, r.url.path, r.content) for r in seen] == [
+        ("PATCH", "/x/", b'{"a":1}'),
+        ("GET", "/redirected/", b""),
+    ]
+
+
+# A caller's own key does not make a 429 safe to retry: most endpoints ignore Idempotency-Key.
+CALLER_KEYED_OPTIONS = {
+    "no options": None,
+    "Idempotency-Key header": fp.RequestOptions(headers={"Idempotency-Key": "caller-chosen-key"}),
+    "idempotency_key option": fp.RequestOptions(idempotency_key="caller-chosen-key"),
+}
+ENV = "11111111-1111-4111-8111-11111111111a"
+
+
+def _rate_limited_once(seen: list, retry_after: str = "0"):
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        request.read()
+        if len(seen) == 1:
+            return httpx.Response(429, headers={"retry-after": retry_after}, json={"detail": "slow down"})
+        return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+
+    return handler
+
+
+@pytest.fixture(params=["sync", "async"])
+def send_with_body(request):
+    def send(handler, method, options):
+        if request.param == "async":
+            return asyncio.run(_request_async(handler, method, options))
+        return _client(handler).request(method, "/x/", body={"a": 1}, options=options)
+
+    return send
+
+
+@pytest.mark.parametrize("options", list(CALLER_KEYED_OPTIONS))
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_a_write_answered_429_is_sent_once_and_raises(method, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.RateLimitError) as exc:
+        _client(_rate_limited_once(seen, "7"), max_retries=2).request(method, "/x/", body={"a": 1}, options=CALLER_KEYED_OPTIONS[options])
+    assert [(r.method, str(r.url)) for r in seen] == [(method, f"{BASE}/x/")]
+    assert exc.value.status_code == 429 and exc.value.response.headers["retry-after"] == "7"
+
+
+@pytest.mark.parametrize("options", list(CALLER_KEYED_OPTIONS))
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_a_write_answered_429_is_sent_once_and_raises_async(method, options):
+    seen: list[httpx.Request] = []
+    with pytest.raises(fp.RateLimitError):
+        asyncio.run(_request_async(_rate_limited_once(seen, "7"), method, CALLER_KEYED_OPTIONS[options]))
+    assert [r.method for r in seen] == [method]
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+def test_429_is_still_retried_for_methods_safe_to_repeat(method):
+    seen: list[httpx.Request] = []
+    assert _client(_rate_limited_once(seen), max_retries=2).request(method, "/x/") == {"ok": True}
+    assert [r.method for r in seen] == [method, method]
+
+    seen.clear()
+    assert asyncio.run(_request_async(_rate_limited_once(seen), method, None)) == {"ok": True}
+    assert [r.method for r in seen] == [method, method]
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_options_from_the_generated_key_helper_retry_a_429_with_the_same_key(monkeypatch, method):
+    waits: list[float] = []
+    monkeypatch.setattr(_transport.time, "sleep", waits.append)
+    seen: list[httpx.Request] = []
+    options = _transport.with_idempotency_key(None, "generated-key")
+    assert _client(_rate_limited_once(seen, "2"), max_retries=2).request(method, "/x/", body={"a": 1}, options=options) == {"ok": True}
+    assert [r.method for r in seen] == [method, method]
+    assert [r.headers["idempotency-key"] for r in seen] == ["generated-key", "generated-key"]
+    assert seen[0].content == seen[1].content
+    assert waits == [2.0]
+
+    seen.clear()
+    assert asyncio.run(_request_async(_rate_limited_once(seen), method, _transport.with_idempotency_key(None, "generated-key"))) == {"ok": True}
+    assert [r.headers["idempotency-key"] for r in seen] == ["generated-key", "generated-key"]
+
+
+def test_marked_post_with_a_different_sent_key_does_not_retry_429(send_with_body):
+    seen: list[httpx.Request] = []
+    options = _transport.with_idempotency_key(fp.RequestOptions(max_retries=1), "generated-key")
+    assert isinstance(options.headers, dict)
+    options.headers["Idempotency-Key"] = "caller-key"
+    with pytest.raises(fp.RateLimitError):
+        send_with_body(_rate_limited_once(seen), "POST", options)
+    assert [(r.method, r.headers["Idempotency-Key"]) for r in seen] == [("POST", "caller-key")]
+
+
+@pytest.mark.parametrize("failure,error", [("503", fp.InternalServerError), ("timeout", fp.APIConnectionError)])
+def test_marked_post_is_not_retried_on_server_error_or_timeout(send_with_body, failure, error):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(503, json={"detail": "busy"}, headers={"retry-after": "0"})
+
+    options = _transport.with_idempotency_key(fp.RequestOptions(max_retries=1), "generated-key")
+    with pytest.raises(error):
+        send_with_body(handler, "POST", options)
+    assert [(r.method, r.headers["Idempotency-Key"]) for r in seen] == [("POST", "generated-key")]
+
+
+def test_a_keyed_generated_operation_retries_a_429_with_the_same_key():
+    seen: list[httpx.Request] = []
+    client = _client(_rate_limited_once(seen), max_retries=2)
+    client.simulation.environments.run(ENV, scenario_ids=["refund-flow"], idempotency_key="run-1")
+    assert [r.headers["idempotency-key"] for r in seen] == ["run-1", "run-1"] and seen[0].content == seen[1].content
+
+    seen.clear()
+    client.simulation.environments.run(ENV, scenario_ids=["refund-flow"])
+    assert len(seen) == 2 and seen[0].headers["idempotency-key"] == seen[1].headers["idempotency-key"]
+
+    async def scenario() -> None:
+        answer = _rate_limited_once(seen)
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            return answer(request)
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as aclient:
+            await aclient.simulation.jobs.create(agent={"kind": "existing"}, artifacts={"level": "standard"}, idempotency_key="job-1")
+
+    seen.clear()
+    asyncio.run(scenario())
+    assert [r.headers["idempotency-key"] for r in seen] == ["job-1", "job-1"]
+
+
+def test_a_post_re_issued_as_a_get_after_a_303_retries_that_get_on_429():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        request.read()
+        if len(seen) == 1:
+            return httpx.Response(303, headers={"location": "/done/"})
+        if len(seen) == 2:
+            return httpx.Response(429, headers={"retry-after": "0"})
+        return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+
+    assert _client(handler, max_retries=2).request("POST", "/x/", body={"a": 1}) == {"ok": True}
+    assert [(r.method, r.url.path) for r in seen] == [("POST", "/x/"), ("GET", "/done/"), ("GET", "/done/")]
+
+    seen.clear()
+
+    async def handler_async(request: httpx.Request) -> httpx.Response:
+        return handler(request)
+
+    async def scenario() -> object:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler_async))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http, max_retries=2) as client:
+            return await client.request("POST", "/x/", body={"a": 1})
+
+    assert asyncio.run(scenario()) == {"ok": True}
+    assert [(r.method, r.url.path) for r in seen] == [("POST", "/x/"), ("GET", "/done/"), ("GET", "/done/")]
+
+
+def test_a_caller_cannot_make_its_own_options_replay_safe():
+    with pytest.raises(TypeError):
+        fp.RequestOptions(_replay_key="forged")
+    marked = _transport.with_idempotency_key(None, "generated-key")
+    assert marked == fp.RequestOptions(headers={"Idempotency-Key": "generated-key"}) and "_replay_key" not in repr(marked)
+    for copy in (dataclasses.replace(marked, timeout=5), dataclasses.replace(marked, headers={"Idempotency-Key": "other"})):
+        seen: list[httpx.Request] = []
+        with pytest.raises(fp.RateLimitError):
+            _client(_rate_limited_once(seen), max_retries=2).request("POST", "/x/", body={"a": 1}, options=copy)
+        assert len(seen) == 1
+    assert _transport._replay_safe(marked, {"Idempotency-Key": "generated-key"})
+    assert not _transport._replay_safe(marked, {"Idempotency-Key": "other"}) and not _transport._replay_safe(marked, {})
+    caller = fp.RequestOptions(headers={"Idempotency-Key": "caller-chosen-key"})
+    assert not _transport._replay_safe(_transport.operation_options(caller, {"X-Context-Resolution": "lease"}), {"Idempotency-Key": "caller-chosen-key"})
+    assert _transport._replay_safe(_transport.operation_options(None, {"Idempotency-Key": "generated-key"}), {"Idempotency-Key": "generated-key"})

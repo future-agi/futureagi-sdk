@@ -122,16 +122,21 @@ client.skills.list(
     label: str | None | NotGiven = NOT_GIVEN,
     sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN,
     order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
+    content_search: str | None | NotGiven = NOT_GIVEN,
+    latest_test_failed: bool | None | NotGiven = NOT_GIVEN,
+    no_runtime_load_days: int | None | NotGiven = NOT_GIVEN,
+    regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN,
+    used_by_agent_id: str | None | NotGiven = NOT_GIVEN,
     frontmatter_key: str | None | NotGiven = NOT_GIVEN,
-    frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN,
+    frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN,
     frontmatter_value: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> SyncPager[models.SkillsHubSkillSummary]
+) -> SyncPager[models.SkillsHubSkillLibraryRow]
 ```
 
 ```typescript TypeScript
-client.skills.list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillSummary>
+client.skills.list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillLibraryRow>
 
 export interface SkillsListParams {
   page_size?: number | null;
@@ -140,11 +145,18 @@ export interface SkillsListParams {
   label?: string | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** Literal text in eligible latest-version files. Narrow large searches with other filters. */
+  content_search?: string | null;
+  latest_test_failed?: boolean | null;
+  /** Recording-capable published skills with no verified load in the preceding N days. */
+  no_runtime_load_days?: number | null;
+  regressed_after_last_label_move?: boolean | null;
+  used_by_agent_id?: string | null;
   /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
   frontmatter_key?: string | null;
-  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
-  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
-  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "starts_with" | "ends_with" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
   frontmatter_value?: string | null;
 }
 ```
@@ -159,21 +171,30 @@ export interface SkillsListParams {
 <ParamField query="label" type="string" optional />
 <ParamField query="sort" type="string" optional enum={["updated", "name", "created"]} />
 <ParamField query="order" type="string" optional enum={["asc", "desc"]} />
+<ParamField query="content_search" type="string" optional>
+  Literal text in eligible latest-version files. Narrow large searches with other filters.
+</ParamField>
+<ParamField query="latest_test_failed" type="boolean" optional />
+<ParamField query="no_runtime_load_days" type="integer" optional>
+  Recording-capable published skills with no verified load in the preceding N days.
+</ParamField>
+<ParamField query="regressed_after_last_label_move" type="boolean" optional />
+<ParamField query="used_by_agent_id" type="string" optional />
 <ParamField query="frontmatter_key" type="string" optional>
   SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
 </ParamField>
-<ParamField query="frontmatter_op" type="string" optional enum={["equals", "contains", "is_set", "not_equals", "not_contains", "is_not_set"]}>
-  How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+<ParamField query="frontmatter_op" type="string" optional enum={["equals", "contains", "starts_with", "ends_with", "is_set", "not_equals", "not_contains", "is_not_set"]}>
+  How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
 </ParamField>
 <ParamField query="frontmatter_value" type="string" optional>
-  Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+  Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
 </ParamField>
 
 The pager sends `page` itself; pass `page_size` to change the page size.
 
 #### Returns
 
-A pager of [`SkillsHubSkillSummary`](/docs/sdk/reference/skills-models#skillshubskillsummary) items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
+A pager of [`SkillsHubSkillLibraryRow`](/docs/sdk/reference/skills-models#skillshubskilllibraryrow) items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
 
 ### skills.list_versions
 
@@ -235,7 +256,7 @@ A pager of `object` items: iterate it, or call `to_list()` (Python) / `toArray()
 
 ### skills.publish
 
-Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as \{path, sha256\} instead of \{path, content\} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
 
 <ApiEndpoint method="POST" path="/model-hub/skills/publish/" />
 

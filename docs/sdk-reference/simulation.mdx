@@ -432,8 +432,8 @@ client.simulation.environments.list(
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    status: Literal['reading', 'awaiting_approval', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
-    agent_type: Literal['voice', 'chat'] | None | NotGiven = NOT_GIVEN,
+    status: Literal['reading', 'reading_sources', 'applying_sources', 'source_failed', 'needs_review', 'awaiting_approval', 'needs_input', 'building', 'running', 'completed', 'failed'] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'chat', 'browser', 'computer'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.HarnessEnvironment]
@@ -448,8 +448,8 @@ export interface SimulationEnvironmentsListParams {
   /** Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project. */
   project_id?: string | null;
   search?: string | null;
-  status?: "reading" | "awaiting_approval" | "building" | "running" | "completed" | "failed" | null;
-  agent_type?: "voice" | "chat" | null;
+  status?: "reading" | "reading_sources" | "applying_sources" | "source_failed" | "needs_review" | "awaiting_approval" | "needs_input" | "building" | "running" | "completed" | "failed" | null;
+  agent_type?: "voice" | "chat" | "browser" | "computer" | null;
 }
 ```
 
@@ -463,8 +463,8 @@ export interface SimulationEnvironmentsListParams {
   Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project.
 </ParamField>
 <ParamField query="search" type="string" optional />
-<ParamField query="status" type="string" optional enum={["reading", "awaiting_approval", "building", "running", "completed", "failed"]} />
-<ParamField query="agent_type" type="string" optional enum={["voice", "chat"]} />
+<ParamField query="status" type="string" optional enum={["reading", "reading_sources", "applying_sources", "source_failed", "needs_review", "awaiting_approval", "needs_input", "building", "running", "completed", "failed"]} />
+<ParamField query="agent_type" type="string" optional enum={["voice", "chat", "browser", "computer"]} />
 
 The pager sends `page` itself; pass `limit` to change the page size.
 
@@ -550,6 +550,7 @@ const result = await client.simulation.environments.retryBuild("your-id");
 client.simulation.environments.retry_build(
     id: str,
     *,
+    start_over: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -557,7 +558,11 @@ client.simulation.environments.retry_build(
 ```
 
 ```typescript TypeScript
-client.simulation.environments.retryBuild(id: string, options?: RequestOptions): Promise<models.HarnessEnvironmentBuildRetry>
+client.simulation.environments.retryBuild(id: string, params: SimulationEnvironmentsRetryBuildParams = {}, options?: RequestOptions): Promise<models.HarnessEnvironmentBuildRetry>
+
+export interface SimulationEnvironmentsRetryBuildParams {
+  start_over?: boolean | null;
+}
 ```
 
 </Expandable>
@@ -567,6 +572,7 @@ client.simulation.environments.retryBuild(id: string, options?: RequestOptions):
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
+<ParamField body="start_over" type="boolean" optional />
 
 #### Returns
 
@@ -606,9 +612,10 @@ client.simulation.environments.run(
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
-    max_credits: int | None | NotGiven = NOT_GIVEN,
+    max_credits: float | None | NotGiven = NOT_GIVEN,
     source_run_id: str | None | NotGiven = NOT_GIVEN,
     only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN,
+    persona_id: str | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -631,6 +638,7 @@ export interface SimulationEnvironmentsRunParams {
   max_credits?: number | null;
   source_run_id?: string | null;
   only?: "failed" | "flaky" | null;
+  persona_id?: string | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -651,9 +659,10 @@ export interface SimulationEnvironmentsRunParams {
 <ParamField body="agent_version_id" type="string" optional />
 <ParamField body="environment_version_id" type="string" optional />
 <ParamField body="suite_version_id" type="string" optional />
-<ParamField body="max_credits" type="integer" optional />
+<ParamField body="max_credits" type="number" optional />
 <ParamField body="source_run_id" type="string" optional />
 <ParamField body="only" type="string" optional enum={["failed", "flaky"]} />
+<ParamField body="persona_id" type="string" optional />
 
 #### Returns
 
@@ -6120,7 +6129,7 @@ client.simulation.executions.rerun_calls(
     call_execution_ids: list[str] | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
     unfinished_only: bool | None | NotGiven = NOT_GIVEN,
-    max_credits: int | None | NotGiven = NOT_GIVEN,
+    max_credits: float | None | NotGiven = NOT_GIVEN,
     environment_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -6152,7 +6161,7 @@ export interface SimulationExecutionsRerunCallsParams {
 <ParamField body="call_execution_ids" type="string[]" optional />
 <ParamField body="select_all" type="boolean" optional />
 <ParamField body="unfinished_only" type="boolean" optional />
-<ParamField body="max_credits" type="integer" optional />
+<ParamField body="max_credits" type="number" optional />
 <ParamField body="environment_values" type="object" optional />
 
 #### Returns
@@ -6904,6 +6913,7 @@ client.simulation.jobs.create(
     artifacts: dict[str, Any],
     test_focus: str | None | NotGiven = NOT_GIVEN,
     source_selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    hold_until_checked: bool | None | NotGiven = NOT_GIVEN,
     schema_version: Literal['futureagi.harness-job.v1'] | None | NotGiven = NOT_GIVEN,
     run_id: str | None | NotGiven = NOT_GIVEN,
     source: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -6911,10 +6921,13 @@ client.simulation.jobs.create(
     seed: int | None | NotGiven = NOT_GIVEN,
     runtime: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     security: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    browser: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     retry: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     platform_run_id: str | None | NotGiven = NOT_GIVEN,
     metadata: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     credential_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    required_env_names: list[str] | None | NotGiven = NOT_GIVEN,
+    required_env_choices: list[list[str]] | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -6930,6 +6943,7 @@ export interface SimulationJobsCreateParams {
   artifacts: Record<string, unknown>;
   test_focus?: string | null;
   source_selection?: Record<string, unknown> | null;
+  hold_until_checked?: boolean | null;
   schema_version?: "futureagi.harness-job.v1" | null;
   run_id?: string | null;
   source?: Record<string, unknown> | null;
@@ -6937,10 +6951,13 @@ export interface SimulationJobsCreateParams {
   seed?: number | null;
   runtime?: Record<string, unknown> | null;
   security?: Record<string, unknown> | null;
+  browser?: Record<string, unknown> | null;
   retry?: Record<string, unknown> | null;
   platform_run_id?: string | null;
   metadata?: Record<string, unknown> | null;
   credential_values?: Record<string, unknown> | null;
+  required_env_names?: Array<string> | null;
+  required_env_choices?: Array<Array<string>> | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -6954,6 +6971,7 @@ export interface SimulationJobsCreateParams {
 <ParamField body="artifacts" type="object" required />
 <ParamField body="test_focus" type="string" optional />
 <ParamField body="source_selection" type="object" optional />
+<ParamField body="hold_until_checked" type="boolean" optional />
 <ParamField body="schema_version" type="string" optional enum={["futureagi.harness-job.v1"]} />
 <ParamField body="run_id" type="string" optional />
 <ParamField body="source" type="object" optional />
@@ -6961,10 +6979,13 @@ export interface SimulationJobsCreateParams {
 <ParamField body="seed" type="integer" optional />
 <ParamField body="runtime" type="object" optional />
 <ParamField body="security" type="object" optional />
+<ParamField body="browser" type="object" optional />
 <ParamField body="retry" type="object" optional />
 <ParamField body="platform_run_id" type="string" optional />
 <ParamField body="metadata" type="object" optional />
 <ParamField body="credential_values" type="object" optional />
+<ParamField body="required_env_names" type="string[]" optional />
+<ParamField body="required_env_choices" type="string[][]" optional />
 
 #### Returns
 
@@ -7123,10 +7144,13 @@ client.simulation.jobs.preflight(
     seed: int | None | NotGiven = NOT_GIVEN,
     runtime: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     security: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    browser: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     retry: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     platform_run_id: str | None | NotGiven = NOT_GIVEN,
     metadata: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     credential_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    required_env_names: list[str] | None | NotGiven = NOT_GIVEN,
+    required_env_choices: list[list[str]] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -7148,10 +7172,13 @@ export interface SimulationJobsPreflightParams {
   seed?: number | null;
   runtime?: Record<string, unknown> | null;
   security?: Record<string, unknown> | null;
+  browser?: Record<string, unknown> | null;
   retry?: Record<string, unknown> | null;
   platform_run_id?: string | null;
   metadata?: Record<string, unknown> | null;
   credential_values?: Record<string, unknown> | null;
+  required_env_names?: Array<string> | null;
+  required_env_choices?: Array<Array<string>> | null;
 }
 ```
 
@@ -7170,10 +7197,13 @@ export interface SimulationJobsPreflightParams {
 <ParamField body="seed" type="integer" optional />
 <ParamField body="runtime" type="object" optional />
 <ParamField body="security" type="object" optional />
+<ParamField body="browser" type="object" optional />
 <ParamField body="retry" type="object" optional />
 <ParamField body="platform_run_id" type="string" optional />
 <ParamField body="metadata" type="object" optional />
 <ParamField body="credential_values" type="object" optional />
+<ParamField body="required_env_names" type="string[]" optional />
+<ParamField body="required_env_choices" type="string[][]" optional />
 
 #### Returns
 
@@ -8543,6 +8573,7 @@ client.simulation.rl.runs.create(
     training_run: str | None | NotGiven = NOT_GIVEN,
     round: int | None | NotGiven = NOT_GIVEN,
     checkpoint: str | None | NotGiven = NOT_GIVEN,
+    max_credits: float | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -8564,6 +8595,7 @@ export interface SimulationRlRunsCreateParams {
   training_run?: string | null;
   round?: number | null;
   checkpoint?: string | null;
+  max_credits?: number | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -8583,6 +8615,7 @@ export interface SimulationRlRunsCreateParams {
 <ParamField body="training_run" type="string" optional />
 <ParamField body="round" type="integer" optional />
 <ParamField body="checkpoint" type="string" optional />
+<ParamField body="max_credits" type="number" optional />
 
 #### Returns
 
@@ -9171,6 +9204,7 @@ client.simulation.tests.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
     simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN,
     prompt_template_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     summary: bool | None | NotGiven = NOT_GIVEN,
@@ -9185,6 +9219,8 @@ client.simulation.tests.list(params: SimulationTestsListParams = {}, options?: R
 export interface SimulationTestsListParams {
   search?: string | null;
   simulation_type?: "" | "agent_definition" | "prompt" | null;
+  /** Filter by agent type. Text includes prompt simulations. */
+  agent_type?: "voice" | "text" | null;
   prompt_template_id?: string | null;
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
@@ -9198,6 +9234,9 @@ export interface SimulationTestsListParams {
 
 <ParamField query="search" type="string" optional />
 <ParamField query="simulation_type" type="string" optional enum={["", "agent_definition", "prompt"]} />
+<ParamField query="agent_type" type="string" optional enum={["voice", "text"]}>
+  Filter by agent type. Text includes prompt simulations.
+</ParamField>
 <ParamField query="prompt_template_id" type="string" optional />
 <ParamField query="limit" type="integer" optional />
 <ParamField query="summary" type="boolean" optional>
@@ -9301,7 +9340,7 @@ client.simulation.tests.run(
     scenario_ids: list[str] | None | NotGiven = NOT_GIVEN,
     simulator_id: str | None | NotGiven = NOT_GIVEN,
     select_all: bool | None | NotGiven = NOT_GIVEN,
-    max_credits: int | None | NotGiven = NOT_GIVEN,
+    max_credits: float | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -9329,7 +9368,7 @@ export interface SimulationTestsRunParams {
 <ParamField body="scenario_ids" type="string[]" optional />
 <ParamField body="simulator_id" type="string" optional />
 <ParamField body="select_all" type="boolean" optional />
-<ParamField body="max_credits" type="integer" optional />
+<ParamField body="max_credits" type="number" optional />
 
 #### Returns
 

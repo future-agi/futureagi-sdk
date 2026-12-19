@@ -170,7 +170,7 @@ class CampaignClient:
         idempotency_key: str,
         parent_campaign_id: str | None = None,
     ) -> object:
-        from fi.platform import RequestOptions
+        from fi.platform._transport import with_idempotency_key
 
         return self.client.request(
             "POST",
@@ -180,7 +180,7 @@ class CampaignClient:
                 "targets": targets,
                 "parent_campaign_id": parent_campaign_id,
             },
-            options=RequestOptions(idempotency_key=str(UUID(idempotency_key))),
+            options=with_idempotency_key(None, str(UUID(idempotency_key))),
         )
 
     def get(self, campaign_id: str) -> object:
@@ -226,13 +226,13 @@ class CampaignClient:
         plan_digest: str,
         idempotency_key: str,
     ) -> object:
-        from fi.platform import RequestOptions
+        from fi.platform._transport import with_idempotency_key
 
         return self.client.request(
             "POST",
             self._path(campaign_id, binding_id) + "claim/",
             body={"plan_digest": plan_digest},
-            options=RequestOptions(idempotency_key=str(UUID(idempotency_key))),
+            options=with_idempotency_key(None, str(UUID(idempotency_key))),
         )
 
     def record_attempt(

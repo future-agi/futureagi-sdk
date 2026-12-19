@@ -41,6 +41,21 @@ const VERSION_NOT_FOUND = /No version '[^']*' found for (?:this template|templat
 /** The label a lookup by name asks for when it is given neither a version nor a label. */
 const PRODUCTION_LABEL = 'production';
 
+/** Serialize the configuration consistently for every prompt persistence endpoint. */
+function serializeModelConfig(config?: ModelConfig) {
+  return {
+    model: config?.model_name ?? 'gpt-4o-mini',
+    temperature: config?.temperature,
+    max_tokens: config?.max_tokens,
+    top_p: config?.top_p,
+    frequency_penalty: config?.frequency_penalty,
+    presence_penalty: config?.presence_penalty,
+    ...(config?.response_format !== undefined ? { response_format: config.response_format } : {}),
+    ...(config?.tool_choice !== undefined ? { tool_choice: config.tool_choice } : {}),
+    ...(config?.tools !== undefined ? { tools: config.tools } : {}),
+  };
+}
+
 /**
  * Simple JSON handler – returns parsed JSON on success, handles common auth/not-found errors.
  */
@@ -81,7 +96,7 @@ class PromptResponseHandler extends ResponseHandler<
       top_p: cfgSrc.top_p ?? 0,
       response_format: cfgSrc.response_format,
       tool_choice: cfgSrc.tool_choice,
-      tools: cfgSrc.tools ?? null,
+      tools: cfgSrc.tools,
     });
   }
 
@@ -228,31 +243,133 @@ function templateMissing(err: unknown): boolean {
   return err.message.includes(LABEL_NOT_FOUND_TEXT) || VERSION_NOT_FOUND.test(err.message);
 }
 
-/** The options of a lookup by name. */
-interface TemplateLookupOptions {
-  /** The label of the version to fetch. */
-  label?: string;
-  /** The version to fetch. */
+/**
+ * A single candidate selector in a prompt lookup or fallback chain.
+ *
+ * Precedence within a selector:
+ * 1. `default: true` fetches the server's default version endpoint (`get_template_by_name`).
+ * 2. Otherwise `version` and `label` (or `environment` mapped to `label` when `label` is omitted)
+ *    are queried on `prompt_label_get_by_name` (`version` > `label` > `environment`).
+ */
+export interface PromptFallbackSelector {
+  /** Specific version to fetch (highest precedence within a selector). */
   version?: string;
-  /** With neither a version nor a label: fetch the server's default version when no version has the 'production'
-   * label (or the label route answers that the template does not exist), with a warning, instead of raising
-   * `TemplateNotFound`. */
+  /** Label to fetch (takes precedence over `environment`). */
+  label?: string;
+  /** Environment selector (mapped to `label` when `label` is not set). */
+  environment?: string;
+  /** Fetch the server's default version endpoint (`get_template_by_name`). */
+  default?: boolean;
+}
+
+/** Options accepted by `Prompt.open()` and `Prompt.getTemplateByName()` for lookup & fallback chains. */
+export interface PromptOpenOptions {
+  /** Primary label of the version to fetch. */
+  label?: string;
+  /** Primary version to fetch. */
+  version?: string;
+  /** Primary environment selector (mapped to `label` when `label` is not set). */
+  environment?: string;
+  /** Single fallback selector to try if the primary selector is missing or unauthorized. */
+  fallbackSelector?: PromptFallbackSelector;
+  /** Ordered fallback chain evaluated strictly in order after the primary selector fails. */
+  fallbackChain?: ReadonlyArray<PromptFallbackSelector>;
+  /** With neither a version nor a label (or at the end of a chain): fetch the server's default version when prior
+   * candidates are missing, with a warning, instead of raising `TemplateNotFound`. */
   allowDefaultFallback?: boolean;
+}
+
+/** The options of a lookup by name. */
+type TemplateLookupOptions = PromptOpenOptions;
+
+interface NormalizedSelector {
+  version?: string;
+  label?: string;
+  useDefault: boolean;
+  describe: string;
+  key: string;
+}
+
+function normalizeSelector(selector: PromptFallbackSelector): NormalizedSelector {
+  const version = selector.version?.trim() || undefined;
+  const label = selector.label?.trim() || selector.environment?.trim() || undefined;
+  const useDefault = Boolean(selector.default);
+  if (useDefault) {
+    return { useDefault: true, describe: 'default', key: 'default' };
+  }
+  if (!version && !label) {
+    throw new SDKException(
+      'Each prompt fallback selector must specify at least one of version, label, environment, or default: true.',
+    );
+  }
+  const parts: string[] = [];
+  if (version) parts.push(`version=${version}`);
+  if (label) parts.push(`label=${label}`);
+  return {
+    version,
+    label,
+    useDefault: false,
+    describe: parts.join(','),
+    key: `v:${version ?? ''}|l:${label ?? ''}`,
+  };
+}
+
+function buildSelectorChain(options: TemplateLookupOptions): {
+  selectors: NormalizedSelector[];
+  hasCustomChain: boolean;
+} {
+  const hasExplicitChain =
+    Boolean(options.fallbackSelector) ||
+    Boolean(options.fallbackChain && options.fallbackChain.length > 0);
+  const primaryLabel = options.label?.trim() || options.environment?.trim() || undefined;
+  const primaryVersion = options.version?.trim() || undefined;
+
+  const rawList: PromptFallbackSelector[] = [];
+  if (primaryVersion || primaryLabel) {
+    rawList.push({ version: primaryVersion, label: primaryLabel });
+  } else {
+    rawList.push({ label: PRODUCTION_LABEL });
+  }
+  if (options.fallbackSelector) {
+    rawList.push(options.fallbackSelector);
+  }
+  if (options.fallbackChain) {
+    rawList.push(...options.fallbackChain);
+  }
+  if (options.allowDefaultFallback) {
+    rawList.push({ default: true });
+  }
+
+  const deduped: NormalizedSelector[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    const norm = normalizeSelector(item);
+    if (!seen.has(norm.key)) {
+      seen.add(norm.key);
+      deduped.push(norm);
+    }
+  }
+  return { selectors: deduped, hasCustomChain: hasExplicitChain };
 }
 
 /**
  * The lookup of `getTemplateByName` and `Prompt.open`, sent with `client` (its keys, base URL and options).
  *
- * With a version or a label, that version is fetched. With neither, the version labelled 'production' is fetched.
- * When the server answers that no version has that label, or that the template does not exist, `TemplateNotFound` is
- * raised; with `allowDefaultFallback` the server's default version is fetched instead and a warning is written. Any
- * other failure (a denial, another bad request, a server error, no answer) is raised as it is.
+ * Precedence:
+ * 1. Explicit primary selector (`version` > `label` > `environment`), or `label: 'production'` when none is set.
+ * 2. Caller-provided `fallbackSelector` and ordered `fallbackChain` candidates.
+ * 3. Server default endpoint (`get_template_by_name`) when `allowDefaultFallback` is true.
+ *
+ * Without a custom chain, missing labels raise `TemplateNotFound` (unless `allowDefaultFallback` is set) and any
+ * auth denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+ * to the next selector and fail with an actionable error summarizing the exhausted chain if none succeed.
  */
 async function lookupTemplateByName(
   client: APIKeyAuth,
   name: string,
-  { label, version, allowDefaultFallback = false }: TemplateLookupOptions = {},
+  options: TemplateLookupOptions = {},
 ): Promise<PromptTemplate> {
+  const { label, version, environment, allowDefaultFallback = false } = options;
   const get = async (route: string, params: Record<string, any>): Promise<PromptTemplate> =>
     (await client.request(
       {
@@ -263,38 +380,94 @@ async function lookupTemplateByName(
       PromptResponseHandler,
     )) as PromptTemplate;
 
-  // If a specific version or label is provided, use the direct endpoint. No fallback.
-  if (version || label) {
-    const params: Record<string, any> = { name };
-    if (version) params.version = version;
-    if (label) params.label = label;
-    return get(Routes.prompt_label_get_by_name, params);
+  const { selectors, hasCustomChain } = buildSelectorChain(options);
+
+  // Fast backward-compatible path when no custom fallback selector/chain was supplied.
+  if (!hasCustomChain) {
+    const resolvedLabel = label?.trim() || environment?.trim() || undefined;
+    const resolvedVersion = version?.trim() || undefined;
+    if (resolvedVersion || resolvedLabel) {
+      const params: Record<string, any> = { name };
+      if (resolvedVersion) params.version = resolvedVersion;
+      if (resolvedLabel) params.label = resolvedLabel;
+      return get(Routes.prompt_label_get_by_name, params);
+    }
+
+    try {
+      return await get(Routes.prompt_label_get_by_name, { name, label: PRODUCTION_LABEL });
+    } catch (err) {
+      if (!templateMissing(err)) {
+        throw err;
+      }
+      if (!allowDefaultFallback) {
+        throw new TemplateNotFound(
+          name,
+          `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
+            `version or a label, a fallbackChain, a fallback template, or allowDefaultFallback: true to use its default version.`,
+          err instanceof Error ? err : undefined,
+        );
+      }
+    }
+
+    const template = await get(Routes.get_template_by_name, { name });
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
+    );
+    return template;
   }
 
-  try {
-    return await get(Routes.prompt_label_get_by_name, { name, label: PRODUCTION_LABEL });
-  } catch (err) {
-    // Only an answer that the label or the template does not exist is a "not found"; anything else is raised as it is.
-    if (!templateMissing(err)) {
+  const attempts: string[] = [];
+  let sawAuthError: InvalidAuthError | undefined;
+  let lastError: unknown;
+
+  for (let idx = 0; idx < selectors.length; idx += 1) {
+    const candidate = selectors[idx]!;
+    try {
+      const result = candidate.useDefault
+        ? await get(Routes.get_template_by_name, { name })
+        : await get(Routes.prompt_label_get_by_name, {
+            name,
+            ...(candidate.version ? { version: candidate.version } : {}),
+            ...(candidate.label ? { label: candidate.label } : {}),
+          });
+      if (idx > 0) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[futureagi] Prompt template '${name}' resolved via fallback selector '${candidate.describe}' ` +
+            `after prior candidates failed (${attempts.join('; ')}).`,
+        );
+      }
+      return result;
+    } catch (err) {
+      if (err instanceof InvalidAuthError) {
+        sawAuthError = err;
+        lastError = err;
+        attempts.push(`${candidate.describe}: unauthorized`);
+        continue;
+      }
+      if (templateMissing(err)) {
+        lastError = err;
+        attempts.push(`${candidate.describe}: not found`);
+        continue;
+      }
       throw err;
     }
-    if (!allowDefaultFallback) {
-      throw new TemplateNotFound(
-        name,
-        `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
-          `version or a label, a fallback template, or allowDefaultFallback: true to use its default version.`,
-        err instanceof Error ? err : undefined,
-      );
-    }
   }
 
-  // The caller allowed the server's default version in place of the missing label.
-  const template = await get(Routes.get_template_by_name, { name });
-  // eslint-disable-next-line no-console
-  console.warn(
-    `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
+  const summary = `Tried selectors [${attempts.join('; ')}] for prompt template '${name}'.`;
+  if (sawAuthError) {
+    throw new InvalidAuthError(
+      `Unauthorized while resolving prompt template '${name}' across configured fallback chain. ${summary} ` +
+        'Verify API credentials/permissions or adjust fallbackChain selectors.',
+    );
+  }
+  throw new TemplateNotFound(
+    name,
+    `Prompt template '${name}' could not be resolved across configured fallback chain. ${summary} ` +
+      'Pass a valid version/label/environment, extend fallbackChain, or supply a fallback PromptTemplate.',
+    lastError instanceof Error ? lastError : undefined,
   );
-  return template;
 }
 
 /**
@@ -339,19 +512,27 @@ export class Prompt extends APIKeyAuth {
     {
       label,
       version,
+      environment,
+      fallbackSelector,
+      fallbackChain,
       fallback,
       allowDefaultFallback,
       ...options
-    }: APIKeyAuthConfig & {
-      label?: string;
-      version?: string;
-      fallback?: PromptTemplate;
-      allowDefaultFallback?: boolean;
-    } = {},
+    }: APIKeyAuthConfig &
+      PromptOpenOptions & {
+        fallback?: PromptTemplate;
+      } = {},
   ): Promise<PromptTemplate> {
     const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
-      return await lookupTemplateByName(client, name, { label, version, allowDefaultFallback });
+      return await lookupTemplateByName(client, name, {
+        label,
+        version,
+        environment,
+        fallbackSelector,
+        fallbackChain,
+        allowDefaultFallback,
+      });
     } catch (err) {
       if (fallback && templateMissing(err)) {
         // eslint-disable-next-line no-console
@@ -451,7 +632,7 @@ export class Prompt extends APIKeyAuth {
   /**
    * Create a new draft prompt template.
    */
-  async open(): Promise<Prompt> {
+  async open(options: PromptOpenOptions = {}): Promise<Prompt> {
     if (!this.template) {
       throw new SDKException('template must be set');
     }
@@ -467,10 +648,17 @@ export class Prompt extends APIKeyAuth {
     const name = this.template.name;
     if (name) {
       try {
-        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. A template
-        // that exists without a 'production' version is adopted at its default version (with a warning) rather than
-        // read as "not found": creating it would only be refused as a duplicate name.
-        const remote = await lookupTemplateByName(this, name, { allowDefaultFallback: true });
+        const hasCustomChain =
+          Boolean(options.fallbackSelector) ||
+          Boolean(options.fallbackChain && options.fallbackChain.length > 0);
+        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. Without a
+        // custom chain, default to `allowDefaultFallback: true` so existing templates without a 'production' label
+        // are adopted instead of failing as a duplicate name.
+        const remote = await lookupTemplateByName(this, name, {
+          ...options,
+          allowDefaultFallback:
+            options.allowDefaultFallback !== undefined ? options.allowDefaultFallback : !hasCustomChain,
+        });
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
@@ -499,14 +687,7 @@ export class Prompt extends APIKeyAuth {
       prompt_config: [
         {
           messages,
-          configuration: {
-            model: this.template.model_configuration?.model_name ?? 'gpt-4o-mini',
-            temperature: this.template.model_configuration?.temperature,
-            max_tokens: this.template.model_configuration?.max_tokens,
-            top_p: this.template.model_configuration?.top_p,
-            frequency_penalty: this.template.model_configuration?.frequency_penalty,
-            presence_penalty: this.template.model_configuration?.presence_penalty,
-          },
+          configuration: serializeModelConfig(this.template.model_configuration),
           placeholders: Object.keys(placeholders),
         },
       ],
@@ -560,14 +741,7 @@ export class Prompt extends APIKeyAuth {
 
     const { messages, placeholders } = this._prepareMessagesAndPlaceholders();
 
-    const modelConfig = {
-      model: this.template.model_configuration?.model_name ?? 'gpt-4o-mini',
-      temperature: this.template.model_configuration?.temperature,
-      max_tokens: this.template.model_configuration?.max_tokens,
-      top_p: this.template.model_configuration?.top_p,
-      frequency_penalty: this.template.model_configuration?.frequency_penalty,
-      presence_penalty: this.template.model_configuration?.presence_penalty,
-    };
+    const modelConfig = serializeModelConfig(this.template.model_configuration);
 
     const body = {
       new_prompts: [
@@ -682,17 +856,10 @@ export class Prompt extends APIKeyAuth {
     }
 
     const { messages, placeholders } = this._prepareMessagesAndPlaceholders();
-    const modelCfg = {
-      model: this.template.model_configuration?.model_name ?? 'gpt-4o-mini',
-      temperature: this.template.model_configuration?.temperature,
-      max_tokens: this.template.model_configuration?.max_tokens,
-      top_p: this.template.model_configuration?.top_p,
-      frequency_penalty: this.template.model_configuration?.frequency_penalty,
-      presence_penalty: this.template.model_configuration?.presence_penalty,
-    };
+    const modelCfg = serializeModelConfig(this.template.model_configuration);
 
     const body = {
-      is_run: 'draft',
+      is_run: false,
       is_sdk: true,
       version: this.template.version,
       prompt_config: [
