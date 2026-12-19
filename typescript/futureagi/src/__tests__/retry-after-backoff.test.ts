@@ -165,7 +165,39 @@ describe('HttpClient Retry-After handling', () => {
         await client.close();
     });
 
-    it('retries POST with an Idempotency-Key header and honors Retry-After on resolved 429', async () => {
+    it('does not retry POST even with an Idempotency-Key header unless retry_attempts > 1 is explicitly set', async () => {
+        const client = new HttpClient({
+            baseUrl: 'https://example.test',
+            retryAttempts: 3,
+            retryDelay: 100,
+        });
+
+        const sleepSpy = jest.spyOn(client as any, '_sleep').mockResolvedValue(undefined);
+        const axiosRequestSpy = jest
+            .spyOn((client as any)._axiosInstance, 'request')
+            .mockResolvedValueOnce({
+                status: 503,
+                statusText: 'Service Unavailable',
+                headers: { 'retry-after': '2' },
+                config: { headers: new AxiosHeaders() } as any,
+                data: { message: 'temporarily unavailable' },
+            } as AxiosResponse);
+
+        await expect(
+            client.request({
+                method: HttpMethod.POST,
+                url: '/v1/items',
+                headers: { 'Idempotency-Key': 'idem-123' },
+                json: { name: 'a' },
+            })
+        ).rejects.toThrow();
+        expect(axiosRequestSpy).toHaveBeenCalledTimes(1);
+        expect(sleepSpy).not.toHaveBeenCalled();
+
+        await client.close();
+    });
+
+    it('retries POST with explicit retry_attempts > 1 and honors Retry-After on resolved 429', async () => {
         const client = new HttpClient({
             baseUrl: 'https://example.test',
             retryAttempts: 2,
@@ -193,7 +225,7 @@ describe('HttpClient Retry-After handling', () => {
         const res = await client.request({
             method: HttpMethod.POST,
             url: '/v1/items',
-            headers: { 'Idempotency-Key': 'idem-123' },
+            retry_attempts: 2,
             json: { name: 'a' },
         });
         expect((res as AxiosResponse).status).toBe(201);
