@@ -134,10 +134,10 @@ export interface AgentsFindConnectedParams {
 
 export interface AgentsListParams {
   search?: string | null;
-  agent_type?: Array<"voice" | "text"> | null;
-  source?: Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
-  environments?: Array<"with" | "without"> | null;
-  observe?: Array<"linked" | "not_linked"> | null;
+  agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;
+  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  environments?: "with" | "without" | Array<"with" | "without"> | null;
+  observe?: "linked" | "not_linked" | Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
   limit?: number | null;
 }
@@ -556,8 +556,10 @@ export interface ContextsInspectSnapshotParams {
 export interface ContextsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
 }
@@ -2804,8 +2806,10 @@ export interface SkillsLatestLoadParams {
 export interface SkillsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
   /** Literal text in eligible latest-version files. Narrow large searches with other filters. */
@@ -2894,7 +2898,7 @@ export interface SkillsUsageParams {
   limit?: number | null;
   resource_id?: string | null;
   kind?: "skill" | "agent_context" | null;
-  group_by?: "skill" | "version" | "agent" | "context" | null;
+  group_by?: "skill" | "version" | "agent" | "context" | "file" | null;
   project_ids?: string | null;
   project_id?: string | null;
   version_ids?: string | null;

@@ -363,6 +363,24 @@ def test_query_and_form_fields_drop_none_since_they_cannot_carry_null():
     assert b'name="source"' not in seen[-1].content and b'name="new_dataset_name"\r\n\r\nx' in seen[-1].content
 
 
+def test_a_repeated_key_query_filter_takes_one_value_or_a_list():
+    """agents.list's filters are query arrays sent as repeated keys (collectionFormat multi): a list
+    goes as one key per item and one value as one key, never as `key[]` or a comma-joined value."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": True, "result": {"results": [], "next": None}})
+
+    client = _client(handler)
+    client.agents.list(agent_type=["voice", "text"], source="github").first_page()
+    params = seen[0].url.params
+    assert params.get_list("agent_type") == ["voice", "text"]
+    assert params.get_list("source") == ["github"]
+    url = str(seen[0].url)
+    assert not any(part in url for part in ("agent_type[", "agent_type%5B", ",", "%2C"))
+
+
 def test_text_and_auto_decoding_return_the_body_as_text():
     csv = _client(lambda r: httpx.Response(200, text="id,score\n1,0.5\n", headers={"content-type": "text/csv"}))
     assert csv.annotation_queues.export("q1", export_format="csv") == "id,score\n1,0.5\n"

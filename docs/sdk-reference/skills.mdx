@@ -118,8 +118,8 @@ client.skills.list(
     *,
     page_size: int | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    tag: str | None | NotGiven = NOT_GIVEN,
-    label: str | None | NotGiven = NOT_GIVEN,
+    tag: str | list[str] | None | NotGiven = NOT_GIVEN,
+    label: str | list[str] | None | NotGiven = NOT_GIVEN,
     sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN,
     order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
     content_search: str | None | NotGiven = NOT_GIVEN,
@@ -141,8 +141,10 @@ client.skills.list(params: SkillsListParams = {}, options?: RequestOptions): Pag
 export interface SkillsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
   /** Literal text in eligible latest-version files. Narrow large searches with other filters. */
@@ -167,8 +169,12 @@ export interface SkillsListParams {
 
 <ParamField query="page_size" type="integer" optional />
 <ParamField query="search" type="string" optional />
-<ParamField query="tag" type="string" optional />
-<ParamField query="label" type="string" optional />
+<ParamField query="tag" type="string[]" optional>
+  One tag or several (repeated query key or a list); any matches.
+</ParamField>
+<ParamField query="label" type="string[]" optional>
+  One label or several (repeated query key or a list); any matches.
+</ParamField>
 <ParamField query="sort" type="string" optional enum={["updated", "name", "created"]} />
 <ParamField query="order" type="string" optional enum={["asc", "desc"]} />
 <ParamField query="content_search" type="string" optional>
@@ -639,7 +645,7 @@ client.skills.usage(
     limit: int | None | NotGiven = NOT_GIVEN,
     resource_id: str | None | NotGiven = NOT_GIVEN,
     kind: Literal['skill', 'agent_context'] | None | NotGiven = NOT_GIVEN,
-    group_by: Literal['skill', 'version', 'agent', 'context'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['skill', 'version', 'agent', 'context', 'file'] | None | NotGiven = NOT_GIVEN,
     project_ids: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
     version_ids: str | None | NotGiven = NOT_GIVEN,
@@ -666,7 +672,7 @@ export interface SkillsUsageParams {
   limit?: number | null;
   resource_id?: string | null;
   kind?: "skill" | "agent_context" | null;
-  group_by?: "skill" | "version" | "agent" | "context" | null;
+  group_by?: "skill" | "version" | "agent" | "context" | "file" | null;
   project_ids?: string | null;
   project_id?: string | null;
   version_ids?: string | null;
@@ -691,7 +697,7 @@ export interface SkillsUsageParams {
 <ParamField query="limit" type="integer" optional />
 <ParamField query="resource_id" type="string" optional />
 <ParamField query="kind" type="string" optional enum={["skill", "agent_context"]} />
-<ParamField query="group_by" type="string" optional enum={["skill", "version", "agent", "context"]} />
+<ParamField query="group_by" type="string" optional enum={["skill", "version", "agent", "context", "file"]} />
 <ParamField query="project_ids" type="string" optional />
 <ParamField query="project_id" type="string" optional />
 <ParamField query="version_ids" type="string" optional />

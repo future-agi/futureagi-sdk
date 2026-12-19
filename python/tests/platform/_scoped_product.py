@@ -43,8 +43,11 @@ def mcp_name(entry: dict) -> str | None:
 
 
 def mcp_input(schema: dict) -> dict:
-    """An OpenAPI input as the product's MCP generator writes it: x-nullable becomes a null union."""
+    """An OpenAPI input as the product's MCP generator writes it: x-nullable becomes a null union,
+    and a query array sent as repeated keys (collectionFormat multi) takes one value or several."""
     schema = {key: value for key, value in schema.items() if key != "description"}
+    if schema.get("type") == "array" and schema.get("collectionFormat") == "multi":
+        return {"anyOf": [schema["items"], {"type": "array", "items": schema["items"]}, {"type": "null"}]}
     if schema.pop("x-nullable", False):
         return {"anyOf": [schema, {"type": "null"}]}
     return schema
