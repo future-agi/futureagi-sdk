@@ -2898,7 +2898,7 @@ export interface SkillsUsageParams {
   limit?: number | null;
   resource_id?: string | null;
   kind?: "skill" | "agent_context" | null;
-  group_by?: "skill" | "version" | "agent" | "context" | null;
+  group_by?: "skill" | "version" | "agent" | "context" | "file" | null;
   project_ids?: string | null;
   project_id?: string | null;
   version_ids?: string | null;
