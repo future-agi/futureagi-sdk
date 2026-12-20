@@ -8296,6 +8296,18 @@ class SkillsHubTokens(_Model):
     total: Optional[int] = Field(default=None)
 
 
+class SkillsHubVersionLabelSetResult(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'changed', 'labels', 'moved', 'release_revision', 'removed', 'unchanged', 'version'])
+    version: Optional[Dict[str, Any]] = Field(default=None)
+    labels: Optional[List[Optional[str]]] = Field(default=None)
+    added: Optional[List[Optional[str]]] = Field(default=None)
+    moved: Optional[List[Optional[Dict[str, Any]]]] = Field(default=None)
+    removed: Optional[List[Optional[str]]] = Field(default=None)
+    unchanged: Optional[List[Optional[str]]] = Field(default=None)
+    release_revision: Optional[int] = Field(default=None)
+    changed: Optional[bool] = Field(default=None)
+
+
 class SourceBranch(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['is_default', 'name'])
     name: Optional[str] = Field(default=None)
@@ -9897,6 +9909,7 @@ SkillsHubSkillLibraryRow.model_rebuild()
 SkillsHubSkillPermissions.model_rebuild()
 SkillsHubSkillSummary.model_rebuild()
 SkillsHubTokens.model_rebuild()
+SkillsHubVersionLabelSetResult.model_rebuild()
 SourceBranch.model_rebuild()
 SourceBranchesResult.model_rebuild()
 SourceRepositoriesResult.model_rebuild()
@@ -10727,6 +10740,7 @@ __all__ = [
     'SkillsHubSkillPermissions',
     'SkillsHubSkillSummary',
     'SkillsHubTokens',
+    'SkillsHubVersionLabelSetResult',
     'SourceBranch',
     'SourceBranchesResult',
     'SourceRepositoriesResult',

@@ -7629,6 +7629,17 @@ export interface SkillsHubTokens {
   total?: number | null;
 }
 
+export interface SkillsHubVersionLabelSetResult {
+  version?: Record<string, unknown> | null;
+  labels?: Array<string | null> | null;
+  added?: Array<string | null> | null;
+  moved?: Array<Record<string, unknown> | null> | null;
+  removed?: Array<string | null> | null;
+  unchanged?: Array<string | null> | null;
+  release_revision?: number | null;
+  changed?: boolean | null;
+}
+
 export interface SourceBranch {
   name?: string | null;
   is_default?: boolean | null;

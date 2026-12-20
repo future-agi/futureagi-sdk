@@ -3954,6 +3954,16 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_READ_FILE, path=_path, query=query, body=body, model=models.SkillsHubFileChunk, options=options)
 
+    def replace_version_labels(self, skill_id: str, number: int, *, labels: List[str], expected_release_revision: int, expected_digest: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubVersionLabelSetResult:
+        """Make the labels on one version exactly the supplied list, atomically.
+
+        PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+        """
+        path = {'skill_id': skill_id, 'number': number}
+        query = {**(extra_query or {})}
+        body = {'labels': labels, 'expected_release_revision': expected_release_revision, 'expected_digest': expected_digest, 'note': note, **(extra_body or {})}
+        return self._t.call(_ops.OP_SKILLS_REPLACE_VERSION_LABELS, path=path, query=query, body=body, model=models.SkillsHubVersionLabelSetResult, options=options)
+
     def resolve(self, *, name: str, label: str | None | NotGiven = NOT_GIVEN, version: int | None | NotGiven = NOT_GIVEN, include_content: bool | None | NotGiven = NOT_GIVEN, file_offset: int | None | NotGiven = NOT_GIVEN, file_limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubManifest:
         """Resolve an immutable skill manifest. Returns ETag: "<digest>". Send If-None-Match with that value for HTTP 304; a missing label never falls back. Optional file_offset/file_limit page the file inventory; follow next_file_offset with the returned version pinned. MCP defaults to 25 files per page and omits frontmatter and file contents; read SKILL.md in chunks for the original metadata.
 
@@ -8078,6 +8088,16 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'path': path, 'offset': offset, 'max_bytes': max_bytes, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SKILLS_READ_FILE, path=_path, query=query, body=body, model=models.SkillsHubFileChunk, options=options)
+
+    async def replace_version_labels(self, skill_id: str, number: int, *, labels: List[str], expected_release_revision: int, expected_digest: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubVersionLabelSetResult:
+        """Make the labels on one version exactly the supplied list, atomically.
+
+        PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+        """
+        path = {'skill_id': skill_id, 'number': number}
+        query = {**(extra_query or {})}
+        body = {'labels': labels, 'expected_release_revision': expected_release_revision, 'expected_digest': expected_digest, 'note': note, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SKILLS_REPLACE_VERSION_LABELS, path=path, query=query, body=body, model=models.SkillsHubVersionLabelSetResult, options=options)
 
     async def resolve(self, *, name: str, label: str | None | NotGiven = NOT_GIVEN, version: int | None | NotGiven = NOT_GIVEN, include_content: bool | None | NotGiven = NOT_GIVEN, file_offset: int | None | NotGiven = NOT_GIVEN, file_limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubManifest:
         """Resolve an immutable skill manifest. Returns ETag: "<digest>". Send If-None-Match with that value for HTTP 304; a missing label never falls back. Optional file_offset/file_limit page the file inventory; follow next_file_offset with the returned version pinned. MCP defaults to 25 files per page and omits frontmatter and file contents; read SKILL.md in chunks for the original metadata.

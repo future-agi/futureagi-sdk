@@ -1,6 +1,6 @@
 ---
 title: "Skills"
-description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.publish, skills.read_file, skills.resolve and 3 more."
+description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.publish, skills.read_file, skills.replace_version_labels and 4 more."
 ---
 
 `client.skills` on `fi.Client` (Python) and `client.skills` on `Client` from `@future-agi/sdk` (TypeScript). The models these methods return are on [Skills response models](/docs/sdk/reference/skills-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -16,6 +16,7 @@ description: "Reference for client.skills in the Future AGI Python and TypeScrip
 | [`skills.list_versions`](#skillslist_versions) |  |
 | [`skills.publish`](#skillspublish) | Publish files by SKILL.md name; files are stored exactly as sent. |
 | [`skills.read_file`](#skillsread_file) |  |
+| [`skills.replace_version_labels`](#skillsreplace_version_labels) | Make the labels on one version exactly the supplied list, atomically. |
 | [`skills.resolve`](#skillsresolve) | Resolve an immutable skill manifest. |
 | [`skills.set_label`](#skillsset_label) |  |
 | [`skills.update_tags`](#skillsupdate_tags) |  |
@@ -406,6 +407,81 @@ export interface SkillsReadFileParams {
 #### Returns
 
 [`SkillsHubFileChunk`](/docs/sdk/reference/skills-models#skillshubfilechunk).
+
+### skills.replace_version_labels
+
+Make the labels on one version exactly the supplied list, atomically.
+
+<ApiEndpoint method="PUT" path="/model-hub/skills/{skill_id}/versions/{number}/labels/" />
+
+**MCP tool**: `replace_skill_version_labels`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.replace_version_labels(
+    "your-skill-id",
+    1,
+    labels=[],
+    expected_release_revision=1,
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.replaceVersionLabels("your-skill-id", 1, {
+  labels: [],
+  expected_release_revision: 1,
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.replace_version_labels(
+    skill_id: str,
+    number: int,
+    *,
+    labels: list[str],
+    expected_release_revision: int,
+    expected_digest: str | None | NotGiven = NOT_GIVEN,
+    note: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsHubVersionLabelSetResult
+```
+
+```typescript TypeScript
+client.skills.replaceVersionLabels(skillId: string, number: number, params: SkillsReplaceVersionLabelsParams, options?: RequestOptions): Promise<models.SkillsHubVersionLabelSetResult>
+
+export interface SkillsReplaceVersionLabelsParams {
+  labels: Array<string>;
+  expected_release_revision: number;
+  expected_digest?: string | null;
+  note?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="skill_id" type="string" required>
+  Positional argument `skill_id`.
+</ParamField>
+<ParamField path="number" type="integer" required>
+  Positional argument `number`.
+</ParamField>
+<ParamField body="labels" type="string[]" required />
+<ParamField body="expected_release_revision" type="integer" required />
+<ParamField body="expected_digest" type="string" optional />
+<ParamField body="note" type="string" optional />
+
+#### Returns
+
+[`SkillsHubVersionLabelSetResult`](/docs/sdk/reference/skills-models#skillshubversionlabelsetresult).
 
 ### skills.resolve
 
