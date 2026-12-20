@@ -7985,6 +7985,7 @@ export interface TestExecutionDebugAnalysisResponse {
   summary?: DebugAnalysisSummary | null;
   goals?: Array<DebugAnalysisGoal | null> | null;
   one_offs?: Array<DebugAnalysisWay | null> | null;
+  eval_disagreements?: Array<DebugAnalysisWay | null> | null;
   scoring_warning?: DebugAnalysisScoringWarning | null;
 }
 
