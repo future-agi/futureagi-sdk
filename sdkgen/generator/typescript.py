@@ -118,7 +118,13 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
     wire = wire_models(ops)
     out = [HEADER, "// Response models. Strict wire contracts distinguish required keys from nullable values.\n\n"]
     for name in names:
-        props = spec["definitions"][name].get("properties", {})
+        definition = spec["definitions"][name]
+        props = definition.get("properties", {})
+        additional = definition.get("additionalProperties")
+        if not props and isinstance(additional, dict):
+            val_ts = ts_type(additional, for_input=False).replace("models.", "")
+            out.append(f"export type {name} = Record<string, {val_ts}>;\n\n")
+            continue
         out.append(f"export interface {name} {{\n")
         for prop_name, prop in props.items():
             ts = ("unknown[]" if prop.get("type") == "array" else "unknown") if is_method_field(prop) else ts_type(prop, for_input=False).replace("models.", "")

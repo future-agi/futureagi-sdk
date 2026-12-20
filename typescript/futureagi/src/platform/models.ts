@@ -5214,8 +5214,7 @@ export interface HarnessScenarioValidationStatus {
   total?: number | null;
 }
 
-export interface HarnessSecretCompareResponse {
-}
+export type HarnessSecretCompareResponse = Record<string, string>;
 
 export interface HarnessSecretFileUploadResponse {
   environment_name?: string | null;

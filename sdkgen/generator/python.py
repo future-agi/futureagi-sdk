@@ -125,11 +125,18 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
         "                raise ValueError(f\"missing required field(s): {', '.join(missing)}\")\n",
         "        return self\n\n\n",
     ]
+    rebuild_names: list[str] = []
     for name in names:
         definition = spec["definitions"][name]
+        props = definition.get("properties", {})
+        additional = definition.get("additionalProperties")
+        if not props and isinstance(additional, dict):
+            val_py = py39(py_type(additional, for_input=False))
+            out.append(f"{name} = Dict[str, {val_py}]\n\n\n")
+            continue
+        rebuild_names.append(name)
         base = "WireResponse" if name in wire else "_Model"
         out.append(f"class {name}({base}):\n")
-        props = definition.get("properties", {})
         if not props:
             out.append("    pass\n\n\n")
             continue
@@ -165,7 +172,7 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
                     '        return self\n',
                 ])
         out.append("\n\n")
-    out.append("\n".join(f"{n}.model_rebuild()" for n in names) + "\n")
+    out.append("\n".join(f"{n}.model_rebuild()" for n in rebuild_names) + "\n")
     out.append("\n__all__ = [\n" + "".join(f"    {n!r},\n" for n in names) + "]\n")
     return "".join(out)
 

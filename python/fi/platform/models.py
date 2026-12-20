@@ -5658,8 +5658,7 @@ class HarnessScenarioValidationStatus(_Model):
     total: Optional[int] = Field(default=None)
 
 
-class HarnessSecretCompareResponse(_Model):
-    pass
+HarnessSecretCompareResponse = Dict[str, str]
 
 
 class HarnessSecretFileUploadResponse(_Model):
@@ -9655,7 +9654,6 @@ HarnessScenarioTagsChangeResult.model_rebuild()
 HarnessScenarioTagsResult.model_rebuild()
 HarnessScenarioValidateResponse.model_rebuild()
 HarnessScenarioValidationStatus.model_rebuild()
-HarnessSecretCompareResponse.model_rebuild()
 HarnessSecretFileUploadResponse.model_rebuild()
 HarnessSeededRowChoice.model_rebuild()
 HarnessSourceChange.model_rebuild()

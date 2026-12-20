@@ -777,3 +777,21 @@ def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
     )
     with pytest.raises(ValueError, match="datasets.frobnicate"):
         docsgen.emit_pages(spec, ops)
+
+
+def test_additional_properties_only_models_emit_typed_maps():
+    """An additionalProperties-only definition emits a typed map instead of an empty model."""
+    from sdkgen.generator import python as pygen
+    from sdkgen.generator import typescript as tsgen
+
+    spec, ops, _ = generate.load_ops()
+    py_models = pygen.emit_models(spec, ops)
+    ts_models = tsgen.emit_models(spec, ops)
+
+    assert "HarnessSecretCompareResponse = Dict[str, str]\n" in py_models
+    assert "class HarnessSecretCompareResponse(" not in py_models
+    assert "HarnessSecretCompareResponse.model_rebuild()" not in py_models
+    assert "'HarnessSecretCompareResponse'," in py_models
+
+    assert "export type HarnessSecretCompareResponse = Record<string, string>;\n" in ts_models
+    assert "export interface HarnessSecretCompareResponse" not in ts_models
