@@ -78,6 +78,7 @@ def _sha256(raw: bytes) -> str:
 
 
 _SCHEMA_KEYS = ("type", "format", "enum", "minimum", "maximum", "minLength", "maxLength", "default")
+_NULL = {"type": "null"}
 
 
 def _wire_schema(schema: dict) -> dict:
@@ -85,17 +86,43 @@ def _wire_schema(schema: dict) -> dict:
 
     OpenAPI marks a nullable input `x-nullable: true`; the product's MCP generator writes the
     same input as `anyOf: [schema, {type: null}]` (mcp_server/tool_generation.py _json_schema).
-    Both read as the inner schema plus `nullable: true`."""
+    Both read as the inner schema plus `nullable: true`.
+
+    A query input that takes one value or several is an OpenAPI array sent as repeated keys
+    (`type: array, items: X, collectionFormat: multi`, so ?tag=a&tag=b); the MCP generator writes
+    it as `anyOf: [X, {type: array, items: X}]`, in any order, with a `{type: null}` member when
+    the input is optional. Both read as `{type: array, items: X, collectionFormat: multi}`. That
+    null member only says the key may be left out, so it adds no `nullable`. An OpenAPI array sent
+    any other way keeps no collectionFormat, so it never equals a one-or-many MCP input, and a
+    plain MCP array never equals a repeated-key OpenAPI array."""
     any_of = schema.get("anyOf")
-    if isinstance(any_of, list) and len(any_of) == 2 and {"type": "null"} in any_of:
-        inner = next(child for child in any_of if child != {"type": "null"})
+    if isinstance(any_of, list) and len(any_of) == 2 and _NULL in any_of:
+        inner = next(child for child in any_of if child != _NULL)
         return {**_wire_schema(inner), "nullable": True}
+    if isinstance(any_of, list) and (one_or_many := _one_or_many(any_of)) is not None:
+        return one_or_many
     result = {key: schema[key] for key in _SCHEMA_KEYS if key in schema}
     if "items" in schema:
         result["items"] = _wire_schema(schema["items"])
+    if schema.get("type") == "array" and schema.get("collectionFormat") == "multi":
+        result["collectionFormat"] = "multi"
     if schema.get("x-nullable"):
         result["nullable"] = True
     return result
+
+
+def _one_or_many(any_of: list) -> dict | None:
+    """The wire schema of MCP's `anyOf: [X, {type: array, items: X}]` (at most one `{type: null}`
+    member, any order), or None for any other union. The array member may carry only what the
+    wire comparison drops (a description, maxItems), never a constraint of its own."""
+    members = [child for child in any_of if child != _NULL]
+    if len(any_of) - len(members) > 1 or len(members) != 2 or not all(isinstance(m, dict) for m in members):
+        return None
+    for one, many in (members, members[::-1]):
+        item = _wire_schema(one)
+        if _wire_schema(many) == {"type": "array", "items": item}:
+            return {"type": "array", "items": item, "collectionFormat": "multi"}
+    return None
 
 
 _IDEMPOTENCY_HEADER_SCHEMA = {"type": "string", "minLength": 1, "maxLength": 255}

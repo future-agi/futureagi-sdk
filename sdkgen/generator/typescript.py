@@ -27,6 +27,7 @@ from .catalog import (
     is_file,
     is_json_value,
     is_method_field,
+    is_repeated_query,
     model_refs,
     namespace_tree,
     sdk_ops,
@@ -196,6 +197,8 @@ def _params_interface(op: Op) -> tuple[str, list[Param]]:
     for p in fields:
         desc = f"  /** {p.description} */\n" if p.description else ""
         ts = ts_type(p.schema, for_input=True)
+        if is_repeated_query(p):  # one item or an array; the transport sends an array as one key per item
+            ts = f"{ts_type(p.schema.get('items'), for_input=True)} | {ts}"
         # Optional: left out when undefined, sent as null when null (clears a nullable field). A file
         # field has no null form: it is either uploaded or left out.
         # Required but nullable (x-nullable): must be passed, and null is a valid answer. An opted-in

@@ -26,6 +26,7 @@ from .catalog import (
     is_file,
     is_json_value,
     is_method_field,
+    is_repeated_query,
     model_refs,
     namespace_tree,
     sdk_ops,
@@ -230,6 +231,8 @@ def _signature(op: Op) -> tuple[list[str], list[tuple[Param, str]]]:
     args.append("*")
     for p in rest:
         py = py_type(p.schema, for_input=True)
+        if is_repeated_query(p):  # one item or a list; httpx sends a list as one key per item
+            py = f"{py_type(p.schema.get('items'), for_input=True)} | {py}"
         # Optional: NOT_GIVEN is left out of the request, an explicit None is sent as null, unless
         # the operation opts into declared_optional_nullability and the field is not x-nullable.
         # Required but nullable (x-nullable): must be passed, and None is a valid answer.
