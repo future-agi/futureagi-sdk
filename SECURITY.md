@@ -35,3 +35,7 @@ Include as much of the following as you can:
 - Prompts, datasets, or knowledge base content users feed into the SDK (user-controlled input)
 
 For vulnerabilities that affect the broader Future AGI platform, see the [main repo's SECURITY.md](https://github.com/future-agi/future-agi/blob/main/SECURITY.md).
+
+## Encrypted communication
+
+If you prefer encrypted communication, email **security@futureagi.com** first to request an encrypted channel and verify its key fingerprint before sending sensitive details.
