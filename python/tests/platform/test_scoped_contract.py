@@ -202,7 +202,7 @@ def test_scoped_groups_come_from_one_commit_and_the_rest_from_the_baseline(scope
     assert set(sources) == {"sql", "epoch", "skills", "rl", "other"}
     assert sources["sql"]["tools"] == sorted(SQL_PROJECTIONS) and sources["epoch"]["tools"] == sorted(EPOCH_TOOLS)
     assert {k: v for k, v in sources["sql"].items() if k != "tools"} == {k: v for k, v in sources["epoch"].items() if k != "tools"}
-    assert len(sources["skills"]["tools"]) == 13
+    assert len(sources["skills"]["tools"]) == 14
     assert sources["epoch"]["backend_commit"] == "0" * 40 and sources["other"]["sdk_commit"] == "1" * 40
     assert sources["other"]["openapi_sha256"] == state["baseline"]["x-source-sha256"]
 
