@@ -708,6 +708,63 @@ export interface HttpClientConfig {
 /**
  * Base HTTP client with improved request handling, connection pooling, and async execution
  */
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * @internal
+ * Compute retry delay in milliseconds.
+ * Honors a valid Retry-After header (seconds or HTTP-date, capped at maxRetryAfterMs)
+ * when present; otherwise uses exponential backoff with bounded jitter ([0.75x, 1.25x]).
+ */
+export function computeRetryDelayMs(
+    attempt: number,
+    baseDelayMs: number,
+    retryAfterHeader?: unknown,
+    maxRetryAfterMs: number = MAX_RETRY_AFTER_MS,
+    randomFn: () => number = Math.random
+): number {
+    if (retryAfterHeader !== undefined && retryAfterHeader !== null) {
+        const raw = Array.isArray(retryAfterHeader) ? retryAfterHeader[0] : retryAfterHeader;
+        const text = String(raw).trim();
+        if (text.length > 0) {
+            if (/^\d+(\.\d+)?$/.test(text)) {
+                const seconds = Number(text);
+                if (Number.isFinite(seconds) && seconds >= 0) {
+                    return Math.min(Math.round(seconds * 1000), maxRetryAfterMs);
+                }
+            } else {
+                const parsedMs = Date.parse(text);
+                if (!Number.isNaN(parsedMs)) {
+                    const deltaMs = Math.max(0, parsedMs - Date.now());
+                    return Math.min(deltaMs, maxRetryAfterMs);
+                }
+            }
+        }
+    }
+    const expMs = baseDelayMs * Math.pow(2, attempt);
+    const jitterFactor = 0.75 + 0.5 * randomFn();
+    return Math.max(0, Math.round(expMs * jitterFactor));
+}
+
+function getHeaderCaseInsensitive(headers: unknown, name: string): unknown {
+    if (!headers || typeof headers !== 'object') {
+        return undefined;
+    }
+    if (typeof (headers as { get?: unknown }).get === 'function') {
+        const value = (headers as { get: (headerName: string) => unknown }).get(name);
+        if (value !== undefined && value !== null) {
+            return value;
+        }
+    }
+    const target = name.toLowerCase();
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+        if (key.toLowerCase() === target) {
+            return value;
+        }
+    }
+    return undefined;
+}
+
 export class HttpClient {
     protected readonly _baseUrl: string;
     protected readonly _axiosInstance: AxiosInstance;
@@ -834,8 +891,10 @@ export class HttpClient {
         return this._executor.submit(async () => {
             for (let attempt = 0; attempt < retryAttempts; attempt++) {
                 let response: AxiosResponse;
+                let lastResponse: AxiosResponse | undefined;
                 try {
                     response = await this._axiosInstance.request(requestConfig);
+                    lastResponse = response;
 
                     if (idempotent || explicitRetryOptIn) {
                         return this._settleResponse<T>(response, responseHandler);
@@ -870,8 +929,15 @@ export class HttpClient {
                         throw error;
                     }
 
-                    // Wait before retry
-                    await this._sleep(retryDelay * Math.pow(2, attempt)); // Exponential backoff
+                    // Wait before retry: honor Retry-After on resolved or rejected 429/503, else exponential backoff with jitter
+                    const retryResponse =
+                        lastResponse ?? (error instanceof AxiosError ? error.response : undefined);
+                    const retryAfter =
+                        retryResponse &&
+                        (retryResponse.status === 429 || retryResponse.status === 503)
+                            ? getHeaderCaseInsensitive(retryResponse.headers, 'retry-after')
+                            : undefined;
+                    await this._sleep(computeRetryDelayMs(attempt, retryDelay, retryAfter));
                     continue;
                 }
 

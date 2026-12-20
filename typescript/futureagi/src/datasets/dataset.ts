@@ -924,7 +924,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: {
-                    new_dataset_name: config.name,
+                    name: config.name,
                     model_type: config.model_type,
                     huggingface_dataset_name: hfConfig.name,
                     huggingface_dataset_config: hfConfig.subset,
