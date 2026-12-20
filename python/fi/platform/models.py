@@ -7959,6 +7959,39 @@ class SkillsContextDetail(WireResponse):
     context: Optional[SkillsContextContextSummary] = Field(default=None)
 
 
+class SkillsContextEvidenceConfiguration(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['digest', 'schema_'])
+    schema_: Optional[int] = Field(default=None, alias='schema')
+    digest: Optional[str] = Field(default=None)
+    native: Optional[SkillsContextNativeConfiguration] = Field(default=None)
+    text: Optional[SkillsContextTextConfiguration] = Field(default=None)
+
+
+class SkillsContextEvidenceRef(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['annotation_revision', 'candidate_digest', 'execution_fingerprint', 'payload_expires_at', 'schema_', 'source', 'source_id', 'status', 'subject_id', 'subject_kind', 'visibility'])
+    schema_: Optional[int] = Field(default=None, alias='schema')
+    source_id: Optional[str] = Field(default=None)
+    subject_kind: Optional[str] = Field(default=None)  # one of: skill, agent_context
+    subject_id: Optional[str] = Field(default=None)
+    candidate_digest: Optional[str] = Field(default=None)
+    execution_fingerprint: Optional[str] = Field(default=None)
+    status: Optional[str] = Field(default=None)  # one of: completed, failed, cancelled, timed_out, interrupted
+    visibility: Optional[str] = Field(default=None)  # one of: private, workspace
+    payload_expires_at: Optional[str] = Field(default=None)
+    configuration: Optional[SkillsContextEvidenceConfiguration] = Field(default=None)
+    annotation_revision: Optional[int] = Field(default=None)
+    source: Optional[str] = Field(default=None)  # one of: skills_text, simulation_native
+
+
+class SkillsContextExternalPipelineReference(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['configuration_identity', 'decision', 'recorded_by', 'trust', 'url'])
+    url: Optional[str] = Field(default=None)
+    configuration_identity: Optional[str] = Field(default=None)
+    decision: Optional[str] = Field(default=None)
+    trust: Optional[str] = Field(default=None)  # one of: operator_recorded_unimported
+    recorded_by: Optional[str] = Field(default=None)
+
+
 class SkillsContextFileMeta(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['path', 'sha256', 'size_bytes'])
     path: Optional[str] = Field(default=None)
@@ -8004,10 +8037,75 @@ class SkillsContextLockedLink(_Model):
     digest: Optional[str] = Field(default=None)
 
 
+class SkillsContextNativeConfiguration(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['checkpoint_digest', 'code_commit', 'code_digest', 'connection_id', 'connection_revision', 'context_mount', 'entrypoint', 'image_digest', 'observable_boundaries', 'package_lock_digest', 'packages', 'reset_entrypoint', 'retrieval_fixture_digest', 'runtime_version', 'side_effect_policy', 'state_schema', 'tools_digest'])
+    code_commit: Optional[str] = Field(default=None)
+    code_digest: Optional[str] = Field(default=None)
+    entrypoint: Optional[str] = Field(default=None)
+    image_digest: Optional[str] = Field(default=None)
+    runtime_version: Optional[str] = Field(default=None)
+    packages: Optional[List[Optional[SkillsContextPackagePin]]] = Field(default=None)
+    package_lock_digest: Optional[str] = Field(default=None)
+    model: Optional[SkillsHubV11ModelConfig] = Field(default=None)
+    connection_id: Optional[str] = Field(default=None)
+    connection_revision: Optional[str] = Field(default=None)
+    tools_digest: Optional[str] = Field(default=None)
+    retrieval_fixture_digest: Optional[str] = Field(default=None)
+    state_schema: Optional[str] = Field(default=None)
+    checkpoint_digest: Optional[str] = Field(default=None)
+    side_effect_policy: Optional[str] = Field(default=None)  # one of: read_only, fixture_only, idempotent_approved
+    reset_entrypoint: Optional[str] = Field(default=None)
+    context_mount: Optional[str] = Field(default=None)  # one of: /fi_context/
+    observable_boundaries: Optional[List[Optional[str]]] = Field(default=None)
+
+
 class SkillsContextOwnDraft(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['revision'])
     revision: Optional[int] = Field(default=None)
     base_version: Optional[int] = Field(default=None)
+
+
+class SkillsContextPackagePin(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['name', 'sha256', 'version'])
+    name: Optional[str] = Field(default=None)
+    version: Optional[str] = Field(default=None)
+    sha256: Optional[str] = Field(default=None)
+
+
+class SkillsContextPacket(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['fingerprint'])
+    packet: Optional[SkillsContextReleasePacket] = Field(default=None)
+    fingerprint: Optional[str] = Field(default=None)
+
+
+class SkillsContextPointerTransition(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['expected_impact_fingerprint', 'expected_release_revision', 'expected_security_revision', 'label', 'version'])
+    expected_version: Optional[int] = Field(default=None)
+    version: Optional[int] = Field(default=None)
+    expected_release_revision: Optional[int] = Field(default=None)
+    expected_security_revision: Optional[int] = Field(default=None)
+    expected_impact_fingerprint: Optional[str] = Field(default=None)
+    label: Optional[str] = Field(default=None)
+
+
+class SkillsContextReleasePacket(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['candidate_digest', 'candidate_version_id', 'evidence', 'schema_', 'subject_id', 'subject_kind'])
+    schema_: Optional[int] = Field(default=None, alias='schema')
+    subject_kind: Optional[str] = Field(default=None)  # one of: skill, agent_context
+    subject_id: Optional[str] = Field(default=None)
+    candidate_version_id: Optional[str] = Field(default=None)
+    candidate_digest: Optional[str] = Field(default=None)
+    transition: Optional[SkillsContextPointerTransition] = Field(default=None)
+    target: Optional[SkillsContextTargetConfiguration] = Field(default=None)
+    evidence: Optional[List[Optional[SkillsContextEvidenceRef]]] = Field(default=None)
+    external_pipeline: Optional[SkillsContextExternalPipelineReference] = Field(default=None)
+
+
+class SkillsContextRequestReceipt(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['id', 'revision', 'status'])
+    revision: Optional[int] = Field(default=None)
+    id: Optional[str] = Field(default=None)
+    status: Optional[str] = Field(default=None)
 
 
 class SkillsContextSelector(_Model):
@@ -8025,6 +8123,23 @@ class SkillsContextSnapshotDescriptor(_Model):
     descriptor_path: Optional[str] = Field(default=None)
     owned_paths: Optional[List[Optional[str]]] = Field(default=None)
     links: Optional[List[Optional[SkillsContextLockedLink]]] = Field(default=None)
+
+
+class SkillsContextTargetConfiguration(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['configuration_digest', 'revision'])
+    binding_id: Optional[str] = Field(default=None)
+    environment_id: Optional[str] = Field(default=None)
+    revision: Optional[int] = Field(default=None)
+    configuration_digest: Optional[str] = Field(default=None)
+
+
+class SkillsContextTextConfiguration(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['adapter_version', 'evaluator_version', 'harness_version'])
+    model: Optional[SkillsHubV11ModelConfig] = Field(default=None)
+    judge: Optional[Dict[str, Any]] = Field(default=None)
+    harness_version: Optional[str] = Field(default=None)
+    adapter_version: Optional[str] = Field(default=None)
+    evaluator_version: Optional[str] = Field(default=None)
 
 
 class SkillsContextVersionInspection(_Model):
@@ -8294,6 +8409,13 @@ class SkillsHubTokens(_Model):
     metadata: Optional[int] = Field(default=None)
     skill_md: Optional[int] = Field(default=None)
     total: Optional[int] = Field(default=None)
+
+
+class SkillsHubV11ModelConfig(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['max_output_tokens', 'model_id', 'temperature'])
+    model_id: Optional[str] = Field(default=None)
+    temperature: Optional[float] = Field(default=None)
+    max_output_tokens: Optional[int] = Field(default=None)
 
 
 class SkillsHubVersionLabelSetResult(_Model):
@@ -9879,13 +10001,24 @@ SkillsContextContextSummary.model_rebuild()
 SkillsContextCredentialIssued.model_rebuild()
 SkillsContextCredentialMetadata.model_rebuild()
 SkillsContextDetail.model_rebuild()
+SkillsContextEvidenceConfiguration.model_rebuild()
+SkillsContextEvidenceRef.model_rebuild()
+SkillsContextExternalPipelineReference.model_rebuild()
 SkillsContextFileMeta.model_rebuild()
 SkillsContextFileOrigin.model_rebuild()
 SkillsContextImmutableManifest.model_rebuild()
 SkillsContextLockedLink.model_rebuild()
+SkillsContextNativeConfiguration.model_rebuild()
 SkillsContextOwnDraft.model_rebuild()
+SkillsContextPackagePin.model_rebuild()
+SkillsContextPacket.model_rebuild()
+SkillsContextPointerTransition.model_rebuild()
+SkillsContextReleasePacket.model_rebuild()
+SkillsContextRequestReceipt.model_rebuild()
 SkillsContextSelector.model_rebuild()
 SkillsContextSnapshotDescriptor.model_rebuild()
+SkillsContextTargetConfiguration.model_rebuild()
+SkillsContextTextConfiguration.model_rebuild()
 SkillsContextVersionInspection.model_rebuild()
 SkillsHubCheck.model_rebuild()
 SkillsHubCheckSummary.model_rebuild()
@@ -9909,6 +10042,7 @@ SkillsHubSkillLibraryRow.model_rebuild()
 SkillsHubSkillPermissions.model_rebuild()
 SkillsHubSkillSummary.model_rebuild()
 SkillsHubTokens.model_rebuild()
+SkillsHubV11ModelConfig.model_rebuild()
 SkillsHubVersionLabelSetResult.model_rebuild()
 SourceBranch.model_rebuild()
 SourceBranchesResult.model_rebuild()
@@ -10710,13 +10844,24 @@ __all__ = [
     'SkillsContextCredentialIssued',
     'SkillsContextCredentialMetadata',
     'SkillsContextDetail',
+    'SkillsContextEvidenceConfiguration',
+    'SkillsContextEvidenceRef',
+    'SkillsContextExternalPipelineReference',
     'SkillsContextFileMeta',
     'SkillsContextFileOrigin',
     'SkillsContextImmutableManifest',
     'SkillsContextLockedLink',
+    'SkillsContextNativeConfiguration',
     'SkillsContextOwnDraft',
+    'SkillsContextPackagePin',
+    'SkillsContextPacket',
+    'SkillsContextPointerTransition',
+    'SkillsContextReleasePacket',
+    'SkillsContextRequestReceipt',
     'SkillsContextSelector',
     'SkillsContextSnapshotDescriptor',
+    'SkillsContextTargetConfiguration',
+    'SkillsContextTextConfiguration',
     'SkillsContextVersionInspection',
     'SkillsHubCheck',
     'SkillsHubCheckSummary',
@@ -10740,6 +10885,7 @@ __all__ = [
     'SkillsHubSkillPermissions',
     'SkillsHubSkillSummary',
     'SkillsHubTokens',
+    'SkillsHubV11ModelConfig',
     'SkillsHubVersionLabelSetResult',
     'SourceBranch',
     'SourceBranchesResult',
