@@ -1,6 +1,6 @@
 ---
 title: "Skills"
-description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.publish, skills.read_file, skills.replace_version_labels and 4 more."
+description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.preview_release_request, skills.publish, skills.read_file and 6 more."
 ---
 
 `client.skills` on `fi.Client` (Python) and `client.skills` on `Client` from `@future-agi/sdk` (TypeScript). The models these methods return are on [Skills response models](/docs/sdk/reference/skills-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -14,11 +14,13 @@ description: "Reference for client.skills in the Future AGI Python and TypeScrip
 | [`skills.latest_load`](#skillslatest_load) | A recorded load is client-reported delivery, never proof of skill use. |
 | [`skills.list`](#skillslist) |  |
 | [`skills.list_versions`](#skillslist_versions) |  |
+| [`skills.preview_release_request`](#skillspreview_release_request) |  |
 | [`skills.publish`](#skillspublish) | Publish files by SKILL.md name; files are stored exactly as sent. |
 | [`skills.read_file`](#skillsread_file) |  |
 | [`skills.replace_version_labels`](#skillsreplace_version_labels) | Make the labels on one version exactly the supplied list, atomically. |
 | [`skills.resolve`](#skillsresolve) | Resolve an immutable skill manifest. |
 | [`skills.set_label`](#skillsset_label) |  |
+| [`skills.submit_release_request`](#skillssubmit_release_request) |  |
 | [`skills.update_tags`](#skillsupdate_tags) |  |
 | [`skills.usage`](#skillsusage) | Shared, cursor-paged runtime cohorts; loads never imply use. |
 
@@ -260,6 +262,84 @@ The pager sends `page` itself; pass `page_size` to change the page size.
 #### Returns
 
 A pager of `object` items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
+
+### skills.preview_release_request
+
+
+
+<ApiEndpoint method="POST" path="/model-hub/skills/release-requests/preview/" />
+
+**MCP tool**: `preview_skill_release_request`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.preview_release_request(
+    resource_id="your-resource-id",
+    kind="skill",
+    candidate_version_id="your-candidate-version-id",
+    label="your-label",
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.previewReleaseRequest({
+  resource_id: "your-resource-id",
+  kind: "skill",
+  candidate_version_id: "your-candidate-version-id",
+  label: "your-label",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.preview_release_request(
+    *,
+    resource_id: str,
+    kind: Literal['skill', 'agent_context'],
+    candidate_version_id: str,
+    label: str,
+    target: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    evidence: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    external_pipeline: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsContextPacket
+```
+
+```typescript TypeScript
+client.skills.previewReleaseRequest(params: SkillsPreviewReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextPacket>
+
+export interface SkillsPreviewReleaseRequestParams {
+  resource_id: string;
+  kind: "skill" | "agent_context";
+  candidate_version_id: string;
+  label: string;
+  target?: Record<string, unknown> | null;
+  evidence?: Array<Record<string, unknown>> | null;
+  external_pipeline?: Record<string, unknown> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="resource_id" type="string" required />
+<ParamField body="kind" type="string" required enum={["skill", "agent_context"]} />
+<ParamField body="candidate_version_id" type="string" required />
+<ParamField body="label" type="string" required />
+<ParamField body="target" type="object" optional />
+<ParamField body="evidence" type="object[]" optional />
+<ParamField body="external_pipeline" type="object" optional />
+
+#### Returns
+
+[`SkillsContextPacket`](/docs/sdk/reference/skills-models#skillscontextpacket).
 
 ### skills.publish
 
@@ -632,6 +712,79 @@ export interface SkillsSetLabelParams {
 #### Returns
 
 [`SkillsHubLabelOut`](/docs/sdk/reference/skills-models#skillshublabelout).
+
+### skills.submit_release_request
+
+
+
+<ApiEndpoint method="POST" path="/model-hub/skills/release-requests/" />
+
+**MCP tool**: `submit_skill_release_request`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.submit_release_request(
+    packet={"schema": 1, "subject_kind": "skill", "subject_id": "your-subject-id", "candidate_version_id": "your-candidate-version-id", "candidate_digest": "your-candidate-digest", "transition": {"expected_version": 1, "version": 1, "expected_release_revision": 1, "expected_security_revision": 1, "expected_impact_fingerprint": "your-expected-impact-fingerprint", "label": "your-label"}, "target": {"binding_id": "your-binding-id", "environment_id": "your-environment-id", "revision": 1, "configuration_digest": "your-configuration-digest"}, "evidence": [], "external_pipeline": {"url": "your-url", "configuration_identity": "your-configuration-identity", "decision": "your-decision", "trust": "operator_recorded_unimported", "recorded_by": "your-recorded-by"}},
+    expected_fingerprint="your-expected-fingerprint",
+    recipient_ids=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.submitReleaseRequest({
+  packet: { schema: 1, subject_kind: "skill", subject_id: "your-subject-id", candidate_version_id: "your-candidate-version-id", candidate_digest: "your-candidate-digest", transition: { expected_version: 1, version: 1, expected_release_revision: 1, expected_security_revision: 1, expected_impact_fingerprint: "your-expected-impact-fingerprint", label: "your-label" }, target: { binding_id: "your-binding-id", environment_id: "your-environment-id", revision: 1, configuration_digest: "your-configuration-digest" }, evidence: [], external_pipeline: { url: "your-url", configuration_identity: "your-configuration-identity", decision: "your-decision", trust: "operator_recorded_unimported", recorded_by: "your-recorded-by" } },
+  expected_fingerprint: "your-expected-fingerprint",
+  recipient_ids: [],
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.submit_release_request(
+    *,
+    packet: dict[str, Any],
+    expected_fingerprint: str,
+    recipient_ids: list[str],
+    request_id: str | None | NotGiven = NOT_GIVEN,
+    revision: int | None | NotGiven = NOT_GIVEN,
+    idempotency_key: str | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsContextRequestReceipt
+```
+
+```typescript TypeScript
+client.skills.submitReleaseRequest(params: SkillsSubmitReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextRequestReceipt>
+
+export interface SkillsSubmitReleaseRequestParams {
+  packet: Record<string, unknown>;
+  expected_fingerprint: string;
+  recipient_ids: Array<string>;
+  request_id?: string | null;
+  revision?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="packet" type="object" required />
+<ParamField body="expected_fingerprint" type="string" required />
+<ParamField body="recipient_ids" type="string[]" required />
+<ParamField body="request_id" type="string" optional />
+<ParamField body="revision" type="integer" optional />
+
+#### Returns
+
+[`SkillsContextRequestReceipt`](/docs/sdk/reference/skills-models#skillscontextrequestreceipt).
 
 ### skills.update_tags
 

@@ -105,6 +105,12 @@ operations:
 - id: skills.replace_version_labels
   operation: {method: PUT, path: '/model-hub/skills/{skill_id}/versions/{number}/labels/'}
   surfaces: {sdk: {}, mcp: {name: replace_skill_version_labels, group: skills, access: write}}
+- id: skills.preview_release_request
+  operation: {method: POST, path: /model-hub/skills/release-requests/preview/}
+  surfaces: {sdk: {}, mcp: {name: preview_skill_release_request, group: skills, access: read}}
+- id: skills.submit_release_request
+  operation: {method: POST, path: /model-hub/skills/release-requests/}
+  surfaces: {sdk: {idempotency_key: true}, mcp: {name: submit_skill_release_request, group: skills, access: destructive}}
 - id: skills.update_tags
   operation: {method: PATCH, path: '/model-hub/skills/{skill_id}/'}
   surfaces: {sdk: {}, mcp: {name: update_skill_tags, group: skills, access: write}}

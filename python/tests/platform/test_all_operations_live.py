@@ -1639,6 +1639,19 @@ def test_skills_catalog_lifecycle(client, requires_skills):
     assert sorted(replaced.labels) == ["sdk-live", "sdk-replaced"]
     assert (replaced.added, replaced.unchanged, replaced.removed) == (["sdk-replaced"], ["sdk-live"], [])
     assert replaced.changed is True and replaced.release_revision >= label.release_revision
+    # Preview a protected production move to this version: nothing is submitted or moved.
+    preview = client.skills.preview_release_request(
+        resource_id=skill_id, kind="skill", candidate_version_id=version["id"], label="production",
+    )
+    assert preview.fingerprint and preview.packet
+    # Submitting needs one to twenty eligible reviewers other than the author, and this stack's
+    # only user is the caller, so the server refuses the caller as its own reviewer (400). The
+    # fingerprint is checked first (409 review_stale), so this 400 also proves the packet round-trips.
+    me = client.account.whoami()
+    refused_with(lambda: client.skills.submit_release_request(
+        packet=preview.packet.model_dump(mode="json", by_alias=True, exclude_unset=True),
+        expected_fingerprint=preview.fingerprint, recipient_ids=[me.id],
+    ), 400, code="invalid_release_request")
     resolved = client.skills.resolve(name=name, label="sdk-live")
     assert (resolved.skill_id, resolved.version_id, resolved.digest) == (skill_id, version["id"], version["digest"])
     assert client.skills.read_file(skill_id, resolved.version, path="SKILL.md").text == text
@@ -1812,6 +1825,12 @@ def _operation_in_group(operation_id, prefixes, ids):
     return operation_id.startswith(prefixes) or operation_id in ids
 
 
+# Operations whose one live call is a documented refusal, with the status it must have answered:
+# a release request needs another eligible reviewer, which this single-user stack does not have
+# (test_skills_catalog_lifecycle).
+REFUSAL_PROVEN_OPERATIONS = {"skills.submit_release_request": "400"}
+
+
 def test_context_catalog_operations_succeeded(client, record_calls, skills_config):
     """The required lifecycle slices need success, not just recorded HTTP errors."""
     groups = []
@@ -1824,7 +1843,9 @@ def test_context_catalog_operations_succeeded(client, record_calls, skills_confi
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
                   if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
                   and entry["surfaces"].get("sdk") is not False]
-    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
+    missing = [operation for operation in operations
+               if "ok" not in record_calls.get(operation, [])
+               and REFUSAL_PROVEN_OPERATIONS.get(operation) not in record_calls.get(operation, [])]
     assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
 
 
