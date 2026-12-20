@@ -2859,6 +2859,16 @@ export interface SkillsReadFileParams {
   max_bytes?: number | null;
 }
 
+export interface SkillsReplaceVersionLabelsParams {
+  labels: Array<string>;
+  /** Expected release revision */
+  expected_release_revision: number;
+  /** Expected digest */
+  expected_digest?: string | null;
+  /** Note */
+  note?: string | null;
+}
+
 export interface SkillsResolveParams {
   name: string;
   label?: string | null;
@@ -6746,6 +6756,15 @@ Both resource kinds share this read and the caller's workspace scope.
    */
   readFile(skillId: string, number: number, params: SkillsReadFileParams, options?: RequestOptions): Promise<models.SkillsHubFileChunk> {
     return this._t.call<models.SkillsHubFileChunk>(ops.OP_SKILLS_READ_FILE, { path: { skill_id: skillId, number: number }, query: { path: params.path, offset: params.offset, max_bytes: params.max_bytes } }, options);
+  }
+
+  /**
+   * Make the labels on one version exactly the supplied list, atomically.
+   *
+   * PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+   */
+  replaceVersionLabels(skillId: string, number: number, params: SkillsReplaceVersionLabelsParams, options?: RequestOptions): Promise<models.SkillsHubVersionLabelSetResult> {
+    return this._t.call<models.SkillsHubVersionLabelSetResult>(ops.OP_SKILLS_REPLACE_VERSION_LABELS, { path: { skill_id: skillId, number: number }, query: {}, body: { labels: params.labels, expected_release_revision: params.expected_release_revision, expected_digest: params.expected_digest, note: params.note } }, options);
   }
 
   /**

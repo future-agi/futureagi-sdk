@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "11de9c50a8ec1a6395b88fc4d0bc068a8f1dff95",
-      "openapi_sha256": "c9baadd63b99dd4b4b9388abb4178d4626d7a1358f8619b69248e73fc2a87955",
-      "mcp_sha256": "f2223f4e02f0719a366efe144f85b9cdb0480a2ef07ec50f5184695327f1092c",
-      "tools_yaml_sha256": "9fca9a7a72ef35c65c04873fe9c82422046b469d3814ac65d96c5a66f36a5c14",
+      "backend_commit": "4c79cf82408939b544f8a86e84f9a68aea661496",
+      "openapi_sha256": "bb0cf217e95e712758e4da98a19ee4b4c2162d0da63e7444a6ea8ea90ea4d7fc",
+      "mcp_sha256": "20da7d7950134ed685afea86ca26c8547fcd7cd914ddc903ec5c22ae59bb3c89",
+      "tools_yaml_sha256": "33cd98b4a278c38857a41a5658ea8c053061b4c5b759cc5d1a0e84385a093aa5",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "11de9c50a8ec1a6395b88fc4d0bc068a8f1dff95",
-      "openapi_sha256": "c9baadd63b99dd4b4b9388abb4178d4626d7a1358f8619b69248e73fc2a87955",
-      "mcp_sha256": "f2223f4e02f0719a366efe144f85b9cdb0480a2ef07ec50f5184695327f1092c",
-      "tools_yaml_sha256": "9fca9a7a72ef35c65c04873fe9c82422046b469d3814ac65d96c5a66f36a5c14",
+      "backend_commit": "4c79cf82408939b544f8a86e84f9a68aea661496",
+      "openapi_sha256": "bb0cf217e95e712758e4da98a19ee4b4c2162d0da63e7444a6ea8ea90ea4d7fc",
+      "mcp_sha256": "20da7d7950134ed685afea86ca26c8547fcd7cd914ddc903ec5c22ae59bb3c89",
+      "tools_yaml_sha256": "33cd98b4a278c38857a41a5658ea8c053061b4c5b759cc5d1a0e84385a093aa5",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "11de9c50a8ec1a6395b88fc4d0bc068a8f1dff95",
-      "openapi_sha256": "c9baadd63b99dd4b4b9388abb4178d4626d7a1358f8619b69248e73fc2a87955",
-      "mcp_sha256": "f2223f4e02f0719a366efe144f85b9cdb0480a2ef07ec50f5184695327f1092c",
-      "tools_yaml_sha256": "9fca9a7a72ef35c65c04873fe9c82422046b469d3814ac65d96c5a66f36a5c14",
+      "backend_commit": "4c79cf82408939b544f8a86e84f9a68aea661496",
+      "openapi_sha256": "bb0cf217e95e712758e4da98a19ee4b4c2162d0da63e7444a6ea8ea90ea4d7fc",
+      "mcp_sha256": "20da7d7950134ed685afea86ca26c8547fcd7cd914ddc903ec5c22ae59bb3c89",
+      "tools_yaml_sha256": "33cd98b4a278c38857a41a5658ea8c053061b4c5b759cc5d1a0e84385a093aa5",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -103,23 +103,24 @@
         "list_skills",
         "publish_skill",
         "read_skill_file",
+        "replace_skill_version_labels",
         "set_skill_label",
         "update_skill_tags"
       ]
     },
     "rl": {
-      "backend_commit": "11de9c50a8ec1a6395b88fc4d0bc068a8f1dff95",
-      "openapi_sha256": "c9baadd63b99dd4b4b9388abb4178d4626d7a1358f8619b69248e73fc2a87955",
-      "mcp_sha256": "f2223f4e02f0719a366efe144f85b9cdb0480a2ef07ec50f5184695327f1092c",
-      "tools_yaml_sha256": "9fca9a7a72ef35c65c04873fe9c82422046b469d3814ac65d96c5a66f36a5c14",
+      "backend_commit": "4c79cf82408939b544f8a86e84f9a68aea661496",
+      "openapi_sha256": "bb0cf217e95e712758e4da98a19ee4b4c2162d0da63e7444a6ea8ea90ea4d7fc",
+      "mcp_sha256": "20da7d7950134ed685afea86ca26c8547fcd7cd914ddc903ec5c22ae59bb3c89",
+      "tools_yaml_sha256": "33cd98b4a278c38857a41a5658ea8c053061b4c5b759cc5d1a0e84385a093aa5",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "1cc22382c4d1cd27842b12c7f2409f1022ae4da6",
-      "slice_sha256": "6d5f045603f2b290c1cfecdd1504a670b2b736d1e515361b15e7adf610838b99",
+      "sdk_commit": "a4d4e7c9d4d9914811134fdf0e3ecc8141d9e5d1",
+      "slice_sha256": "3a985d56e6ebddd662b90fc6b422b2cc635c32150ea9df8dc4b14a770c503ff4",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -10953,6 +10954,123 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/SkillsFileChunkResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "Skills"
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/model-hub/skills/{skill_id}/versions/{number}/labels/": {
+      "parameters": [
+        {
+          "name": "skill_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "number",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "put": {
+        "operationId": "model-hub_skills_versions_labels_update",
+        "description": "Make the labels on one version exactly the supplied list, atomically.",
+        "parameters": [
+          {
+            "name": "data",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/SkillsHubSetVersionLabelsRequest"
+            }
+          },
+          {
+            "name": "skill_id",
+            "in": "path",
+            "required": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "type": "integer",
+            "minimum": 1
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "410": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "413": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "428": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsConflictError"
+            }
+          },
+          "422": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsChecksError"
+            }
+          },
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsVersionLabelSetResultResponse"
             }
           },
           "default": {
@@ -80076,6 +80194,13 @@
           "title": "Release revision",
           "type": "integer"
         },
+        "protected_labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "retry_at": {
           "title": "Retry at",
           "type": "string",
@@ -81113,6 +81238,42 @@
         }
       }
     },
+    "SkillsHubSetVersionLabelsRequest": {
+      "required": [
+        "labels",
+        "expected_release_revision"
+      ],
+      "type": "object",
+      "properties": {
+        "labels": {
+          "description": "The complete list of labels this version should have.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+            "minLength": 1
+          },
+          "maxItems": 20
+        },
+        "expected_release_revision": {
+          "title": "Expected release revision",
+          "type": "integer",
+          "minimum": 0
+        },
+        "expected_digest": {
+          "title": "Expected digest",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "minLength": 1
+        },
+        "note": {
+          "title": "Note",
+          "type": "string",
+          "default": "",
+          "maxLength": 500
+        }
+      }
+    },
     "SkillsHubSkillAttachedAgent": {
       "required": [
         "agent_id",
@@ -81889,6 +82050,102 @@
         }
       ]
     },
+    "SkillsHubVersionLabelSetResult": {
+      "required": [
+        "version",
+        "labels",
+        "added",
+        "moved",
+        "removed",
+        "unchanged",
+        "release_revision",
+        "changed"
+      ],
+      "type": "object",
+      "properties": {
+        "version": {
+          "required": [
+            "id",
+            "number",
+            "digest"
+          ],
+          "type": "object",
+          "properties": {
+            "id": {
+              "title": "Id",
+              "type": "string",
+              "format": "uuid"
+            },
+            "number": {
+              "title": "Number",
+              "type": "integer"
+            },
+            "digest": {
+              "title": "Digest",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "moved": {
+          "type": "array",
+          "items": {
+            "required": [
+              "label",
+              "from_version"
+            ],
+            "type": "object",
+            "properties": {
+              "label": {
+                "title": "Label",
+                "type": "string",
+                "minLength": 1
+              },
+              "from_version": {
+                "title": "From version",
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "unchanged": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "release_revision": {
+          "title": "Release revision",
+          "type": "integer"
+        },
+        "changed": {
+          "title": "Changed",
+          "type": "boolean"
+        }
+      }
+    },
     "SkillsHubVersionPage": {
       "required": [
         "count",
@@ -82211,6 +82468,22 @@
         },
         "result": {
           "$ref": "#/definitions/SkillsContextVersionInspection"
+        }
+      }
+    },
+    "SkillsVersionLabelSetResultResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/SkillsHubVersionLabelSetResult"
         }
       }
     },
