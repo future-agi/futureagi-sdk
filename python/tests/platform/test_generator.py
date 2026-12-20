@@ -780,7 +780,9 @@ def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
 
 
 def test_additional_properties_only_models_emit_typed_maps():
-    """An additionalProperties-only definition emits a typed map instead of an empty model."""
+    """An additionalProperties-only definition emits a typed RootModel/Record instead of an empty model."""
+    from fi.platform.models import HarnessSecretCompareResponse
+    from sdkgen.generator import catalog
     from sdkgen.generator import python as pygen
     from sdkgen.generator import typescript as tsgen
 
@@ -788,10 +790,58 @@ def test_additional_properties_only_models_emit_typed_maps():
     py_models = pygen.emit_models(spec, ops)
     ts_models = tsgen.emit_models(spec, ops)
 
-    assert "HarnessSecretCompareResponse = Dict[str, str]\n" in py_models
-    assert "class HarnessSecretCompareResponse(" not in py_models
-    assert "HarnessSecretCompareResponse.model_rebuild()" not in py_models
+    assert "class HarnessSecretCompareResponse(RootModel[Dict[str, str]]):\n" in py_models
+    assert "HarnessSecretCompareResponse.model_rebuild()" in py_models
     assert "'HarnessSecretCompareResponse'," in py_models
+
+    parsed = HarnessSecretCompareResponse.model_validate({"API_KEY": "new"})
+    assert parsed.model_dump() == {"API_KEY": "new"}
+    assert parsed["API_KEY"] == "new"
+    assert parsed.get("API_KEY") == "new"
+    assert "API_KEY" in parsed
+    assert len(parsed) == 1
 
     assert "export type HarnessSecretCompareResponse = Record<string, string>;\n" in ts_models
     assert "export interface HarnessSecretCompareResponse" not in ts_models
+
+    synthetic_spec = {
+        "definitions": {
+            "Item": {"type": "object", "properties": {"id": {"type": "string"}}},
+            "ItemMap": {"type": "object", "additionalProperties": {"$ref": "#/definitions/Item"}},
+            "CountMap": {"type": "object", "additionalProperties": {"type": "integer"}},
+        }
+    }
+    synthetic_ops = [
+        catalog.Op(
+            id="demo.items",
+            method="GET",
+            path="/demo/items/",
+            description="Items map",
+            params=[],
+            returns={"$ref": "#/definitions/ItemMap"},
+            unwrap=None,
+            pagination=None,
+            surfaces={"sdk": {"stability": "stable"}},
+        ),
+        catalog.Op(
+            id="demo.counts",
+            method="GET",
+            path="/demo/counts/",
+            description="Counts map",
+            params=[],
+            returns={"$ref": "#/definitions/CountMap"},
+            unwrap=None,
+            pagination=None,
+            surfaces={"sdk": {"stability": "stable"}},
+        ),
+    ]
+    syn_py = pygen.emit_models(synthetic_spec, synthetic_ops)
+    syn_ts = tsgen.emit_models(synthetic_spec, synthetic_ops)
+
+    assert "class ItemMap(RootModel[Dict[str, Item]]):\n" in syn_py
+    assert "class CountMap(RootModel[Dict[str, int]]):\n" in syn_py
+    assert "ItemMap.model_rebuild()" in syn_py
+    assert "CountMap.model_rebuild()" in syn_py
+
+    assert "export type ItemMap = Record<string, Item>;\n" in syn_ts
+    assert "export type CountMap = Record<string, number>;\n" in syn_ts

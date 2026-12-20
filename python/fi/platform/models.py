@@ -9,9 +9,9 @@ keys); other models enforce non-null required fields, excluding unverified neste
 from __future__ import annotations
 
 # typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9
-from typing import Any, ClassVar, Dict, FrozenSet, List, Optional
+from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional
 
-from pydantic import BaseModel, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator
 
 from ._wire import RESPONSE_CONFIG, WireResponse
 
@@ -5658,7 +5658,30 @@ class HarnessScenarioValidationStatus(_Model):
     total: Optional[int] = Field(default=None)
 
 
-HarnessSecretCompareResponse = Dict[str, str]
+class HarnessSecretCompareResponse(RootModel[Dict[str, str]]):
+    def __getitem__(self, key: str) -> str:
+        return self.root[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.root)
+
+    def __len__(self) -> int:
+        return len(self.root)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.root
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.root.get(key, default)
+
+    def keys(self):
+        return self.root.keys()
+
+    def values(self):
+        return self.root.values()
+
+    def items(self):
+        return self.root.items()
 
 
 class HarnessSecretFileUploadResponse(_Model):
@@ -9654,6 +9677,7 @@ HarnessScenarioTagsChangeResult.model_rebuild()
 HarnessScenarioTagsResult.model_rebuild()
 HarnessScenarioValidateResponse.model_rebuild()
 HarnessScenarioValidationStatus.model_rebuild()
+HarnessSecretCompareResponse.model_rebuild()
 HarnessSecretFileUploadResponse.model_rebuild()
 HarnessSeededRowChoice.model_rebuild()
 HarnessSourceChange.model_rebuild()
