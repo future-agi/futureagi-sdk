@@ -8677,7 +8677,7 @@ class TestExecutionAnalytics(_Model):
 
 
 class TestExecutionDebugAnalysisResponse(_Model):
-    __required__: ClassVar[FrozenSet[str]] = frozenset(['findings', 'goals', 'one_offs', 'status', 'test_execution_id'])
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['eval_disagreements', 'findings', 'goals', 'one_offs', 'status', 'test_execution_id'])
     test_execution_id: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: not_requested, pending, running, completed, failed
     generation: Optional[int] = Field(default=None)
@@ -8689,6 +8689,7 @@ class TestExecutionDebugAnalysisResponse(_Model):
     summary: Optional[DebugAnalysisSummary] = Field(default=None)
     goals: Optional[List[Optional[DebugAnalysisGoal]]] = Field(default=None)
     one_offs: Optional[List[Optional[DebugAnalysisWay]]] = Field(default=None)
+    eval_disagreements: Optional[List[Optional[DebugAnalysisWay]]] = Field(default=None)
     scoring_warning: Optional[DebugAnalysisScoringWarning] = Field(default=None)
 
 
