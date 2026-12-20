@@ -1631,6 +1631,14 @@ def test_skills_catalog_lifecycle(client, requires_skills):
         skill_id, "sdk-live", version=version["number"], expected_release_revision=published.release_revision,
     )
     assert label.version_id == version["id"]
+    # Replace the version's whole label set in one call: keep sdk-live, add sdk-replaced.
+    replaced = client.skills.replace_version_labels(
+        skill_id, version["number"], labels=["sdk-live", "sdk-replaced"],
+        expected_release_revision=label.release_revision,
+    )
+    assert sorted(replaced.labels) == ["sdk-live", "sdk-replaced"]
+    assert (replaced.added, replaced.unchanged, replaced.removed) == (["sdk-replaced"], ["sdk-live"], [])
+    assert replaced.changed is True and replaced.release_revision >= label.release_revision
     resolved = client.skills.resolve(name=name, label="sdk-live")
     assert (resolved.skill_id, resolved.version_id, resolved.digest) == (skill_id, version["id"], version["digest"])
     assert client.skills.read_file(skill_id, resolved.version, path="SKILL.md").text == text
