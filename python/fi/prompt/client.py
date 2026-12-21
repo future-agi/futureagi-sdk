@@ -1679,7 +1679,6 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         stamp_current_span(
             self.template,
             label=self._resolved_label,
-            variables=kwargs or None,
         )
         return compiled
 

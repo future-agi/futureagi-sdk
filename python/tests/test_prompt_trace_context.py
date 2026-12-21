@@ -162,9 +162,7 @@ def test_compile_stamps_active_recording_span_and_skips_non_recording(monkeypatc
     assert recording_span.attributes[GEN_AI_PROMPT_TEMPLATE_NAME] == "support-reply"
     assert recording_span.attributes[GEN_AI_PROMPT_TEMPLATE_VERSION] == "v4"
     assert recording_span.attributes[GEN_AI_PROMPT_TEMPLATE_LABEL] == "production"
-    assert json.loads(recording_span.attributes[GEN_AI_PROMPT_TEMPLATE_VARIABLES]) == {
-        "name": "Grace"
-    }
+    assert GEN_AI_PROMPT_TEMPLATE_VARIABLES not in recording_span.attributes
 
     idle_span = _FakeSpan(recording=False)
     monkeypatch.setitem(
@@ -185,3 +183,60 @@ def test_uninstrumented_paths_are_clean_no_ops(monkeypatch):
         messages = prompt.compile(name="Lin")
 
     assert messages == [{"role": "user", "content": "Hello Lin"}]
+
+
+def test_compile_does_not_stamp_variables_on_plain_span(monkeypatch):
+    plain_span = _FakeSpan(recording=True)
+    monkeypatch.setitem(
+        sys.modules, "opentelemetry.trace", _FakeOtelTraceModule(plain_span)
+    )
+    prompt = _make_prompt(version="v3", label="production")
+
+    messages = prompt.compile(name="alice@example.com")
+    assert messages == [{"role": "user", "content": "Hello alice@example.com"}]
+    assert plain_span.attributes == {
+        GEN_AI_PROMPT_TEMPLATE_NAME: "support-reply",
+        GEN_AI_PROMPT_TEMPLATE_VERSION: "v3",
+        GEN_AI_PROMPT_TEMPLATE_LABEL: "production",
+    }
+    assert GEN_AI_PROMPT_TEMPLATE_VARIABLES not in plain_span.attributes
+
+
+def test_compile_and_trace_context_never_raise_on_unserializable_variables(monkeypatch):
+    from fi.prompt._tracing import stamp_current_span
+
+    recording_span = _FakeSpan(recording=True)
+    monkeypatch.setitem(
+        sys.modules, "opentelemetry.trace", _FakeOtelTraceModule(recording_span)
+    )
+    fake_ctx = _FakeOtelContextModule()
+    monkeypatch.setitem(sys.modules, "opentelemetry.context", fake_ctx)
+    prompt = _make_prompt(version="v6", label="production")
+
+    mixed_keys = {1: "a", "b": 2}
+    messages = prompt.compile(name=mixed_keys)
+    assert messages == [{"role": "user", "content": f"Hello {mixed_keys}"}]
+    assert GEN_AI_PROMPT_TEMPLATE_VARIABLES not in recording_span.attributes
+
+    circular: dict[str, object] = {}
+    circular["self"] = circular
+
+    assert stamp_current_span(prompt.template, label="production", variables=mixed_keys)
+    assert stamp_current_span(prompt.template, label="production", variables=circular)
+
+    idle_span = _FakeSpan(recording=False)
+    monkeypatch.setitem(
+        sys.modules, "opentelemetry.trace", _FakeOtelTraceModule(idle_span)
+    )
+    assert not stamp_current_span(prompt.template, label="production", variables=circular)
+    assert idle_span.attributes == {}
+
+    with prompt.trace_context(variables=mixed_keys):
+        assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VERSION) == "v6"
+        assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VARIABLES) is not None
+    assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VERSION) is None
+
+    with prompt.trace_context(variables=circular):
+        assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VERSION) == "v6"
+        assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VARIABLES) is None
+    assert fake_ctx.get_value(GEN_AI_PROMPT_TEMPLATE_VERSION) is None

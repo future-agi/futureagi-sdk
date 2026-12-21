@@ -50,9 +50,19 @@ def prompt_trace_attributes(
     if resolved_label:
         attrs[GEN_AI_PROMPT_TEMPLATE_LABEL] = resolved_label
     if variables:
-        attrs[GEN_AI_PROMPT_TEMPLATE_VARIABLES] = json.dumps(
-            dict(variables), sort_keys=True, default=str
-        )
+        try:
+            attrs[GEN_AI_PROMPT_TEMPLATE_VARIABLES] = json.dumps(
+                dict(variables), sort_keys=True, default=str
+            )
+        except TypeError:
+            try:
+                attrs[GEN_AI_PROMPT_TEMPLATE_VARIABLES] = json.dumps(
+                    dict(variables), default=str
+                )
+            except (TypeError, ValueError):
+                pass
+        except ValueError:
+            pass
     return attrs
 
 
@@ -66,12 +76,12 @@ def stamp_current_span(
     otel_trace = sys.modules.get("opentelemetry.trace")
     if otel_trace is None:
         return False
-    attrs = prompt_trace_attributes(template, label=label, variables=variables)
-    if not attrs:
-        return False
     try:
         span = otel_trace.get_current_span()
         if span is None or not span.is_recording():
+            return False
+        attrs = prompt_trace_attributes(template, label=label, variables=variables)
+        if not attrs:
             return False
         for key, value in attrs.items():
             span.set_attribute(key, value)
@@ -120,18 +130,18 @@ class PromptTraceContext:
     def __enter__(self) -> Any:
         self._token = None
         self._otel_context = None
-        template = getattr(self._prompt, "template", None)
-        attrs = prompt_trace_attributes(
-            template,
-            label=self._effective_label(),
-            variables=self._variables,
-        )
-        if not attrs:
-            return self._prompt
         otel_context = _load_otel_context()
         if otel_context is None:
             return self._prompt
         try:
+            template = getattr(self._prompt, "template", None)
+            attrs = prompt_trace_attributes(
+                template,
+                label=self._effective_label(),
+                variables=self._variables,
+            )
+            if not attrs:
+                return self._prompt
             ctx = otel_context.get_current()
             for key, value in attrs.items():
                 ctx = otel_context.set_value(key, value, ctx)
