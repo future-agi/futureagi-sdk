@@ -784,6 +784,7 @@ def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
 def test_additional_properties_only_models_emit_typed_maps():
     """An additionalProperties-only definition emits a typed RootModel/Record instead of an empty model."""
     from fi.platform.models import HarnessSecretCompareResponse
+
     from sdkgen.generator import catalog
     from sdkgen.generator import python as pygen
     from sdkgen.generator import typescript as tsgen
