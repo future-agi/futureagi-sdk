@@ -429,7 +429,7 @@
       "parameters": [],
       "get": {
         "operationId": "agentcc_gateways_list",
-        "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+        "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
         "parameters": [],
         "responses": {
           "200": {
@@ -467,7 +467,7 @@
       ],
       "get": {
         "operationId": "agentcc_gateways_config",
-        "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model \u2014 returns a virtual singleton gateway with live health.",
+        "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
         "parameters": [],
         "responses": {
           "200": {
@@ -746,7 +746,7 @@
       "parameters": [],
       "get": {
         "operationId": "agentcc_sessions_list",
-        "description": "Session management \u2014 create, list, retrieve sessions with stats.",
+        "description": "Session management — create, list, retrieve sessions with stats.",
         "parameters": [
           {
             "name": "page",
@@ -10383,7 +10383,7 @@
           {
             "name": "file_limit",
             "in": "query",
-            "description": "Files per manifest page (1\u201325). REST defaults to all files; MCP defaults to 25.",
+            "description": "Files per manifest page (1–25). REST defaults to all files; MCP defaults to 25.",
             "required": false,
             "type": "integer",
             "maximum": 25,
@@ -22152,7 +22152,7 @@
       "parameters": [],
       "get": {
         "operationId": "tracer_feed_issues_list",
-        "description": "GET /tracer/feed/issues/ \u2014 paginated cluster list with filters/sort.",
+        "description": "GET /tracer/feed/issues/ — paginated cluster list with filters/sort.",
         "parameters": [
           {
             "name": "project_id",
@@ -23256,7 +23256,7 @@
           {
             "name": "topic",
             "in": "query",
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
             "required": false,
             "type": "string",
             "maxLength": 128
@@ -23512,7 +23512,7 @@
           {
             "name": "topic",
             "in": "query",
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "description": "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
             "required": false,
             "type": "string",
             "maxLength": 128
@@ -23575,7 +23575,7 @@
       "get": {
         "operationId": "tracer_trace_read",
         "summary": "Retrieve a trace by its ID.",
-        "description": "Query params:\n- project_id (optional) \u2014 the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) \u2014 a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
+        "description": "Query params:\n- project_id (optional) — the project the trace was opened from.\n- test_execution_id or call_execution_id (optional) — a run the caller\n  can read; the hidden simulation project of that run's agent is read\n  in place of the caller's projects.",
         "parameters": [
           {
             "name": "test_execution_id",
@@ -27148,7 +27148,7 @@
         },
         "budget_credits": {
           "title": "Budget credits",
-          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+          "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
           "type": "integer",
           "maximum": 500,
           "minimum": 1
@@ -42096,7 +42096,7 @@
                 "12m",
                 "custom"
               ],
-              "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+              "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
             },
             "created_at": {
               "type": "string",
@@ -42624,7 +42624,7 @@
                 "12m",
                 "custom"
               ],
-              "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query \u2014 date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
+              "description": "Which time-window preset the user chose. The frontend resolves it to date_range at save time; this records the intent so a relative window can be re-anchored on the next save. Never read when building a query — date_range remains authoritative. Absent on tasks predating this field. The enum documents the accepted values; it is not enforced."
             },
             "created_at": {
               "type": "string",
@@ -44254,7 +44254,7 @@
         },
         "name": {
           "title": "Name",
-          "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
+          "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
           "type": "string"
         },
         "status": {
@@ -61342,7 +61342,7 @@
         },
         "calls": {
           "title": "Calls",
-          "description": "The calls the run would make: selected scenarios \u00d7 trials.",
+          "description": "The calls the run would make: selected scenarios × trials.",
           "type": "integer"
         },
         "max_executions": {
@@ -71618,6 +71618,23 @@
           "title": "Policy calls",
           "type": "integer",
           "x-nullable": true
+        },
+        "harness": {
+          "title": "Harness",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "tool_calls": {
+          "title": "Tool calls",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "stop_reason": {
+          "title": "Stop reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -71799,6 +71816,27 @@
           },
           "x-nullable": true
         },
+        "mean_reward": {
+          "title": "Mean reward",
+          "type": "number",
+          "x-nullable": true
+        },
+        "harnesses": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "per_harness": {
+          "title": "Per harness",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/RlEvaluationPerHarness"
+          },
+          "x-nullable": true
+        },
         "coverage_too_low": {
           "title": "Coverage too low",
           "type": "boolean"
@@ -71829,6 +71867,53 @@
           "title": "Ended at",
           "type": "string",
           "format": "date-time",
+          "x-nullable": true
+        }
+      }
+    },
+    "RlEvaluationPerHarness": {
+      "required": [
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "mean_tool_calls"
+      ],
+      "type": "object",
+      "properties": {
+        "graded": {
+          "title": "Graded",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "ungraded": {
+          "title": "Ungraded",
+          "type": "integer"
+        },
+        "pass_rate": {
+          "title": "Pass rate",
+          "type": "number",
+          "x-nullable": true
+        },
+        "pass_rate_wilson_95": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "x-nullable": true
+        },
+        "mean_tool_calls": {
+          "title": "Mean tool calls",
+          "type": "number",
           "x-nullable": true
         }
       }
@@ -71946,8 +72031,53 @@
           "title": "Agent prompt",
           "type": "string",
           "maxLength": 8000
+        },
+        "harness": {
+          "$ref": "#/definitions/RlHarness"
         }
       }
+    },
+    "RlHarness": {
+      "required": [
+        "names"
+      ],
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "opencode",
+              "claude-code",
+              "codex",
+              "mini-swe-agent"
+            ]
+          }
+        },
+        "max_calls": {
+          "title": "Max calls",
+          "type": "integer",
+          "default": 17,
+          "maximum": 100,
+          "minimum": 1
+        },
+        "timeout_seconds": {
+          "title": "Timeout seconds",
+          "type": "integer",
+          "default": 600,
+          "maximum": 1800,
+          "minimum": 60
+        },
+        "context_tokens": {
+          "title": "Context tokens",
+          "type": "integer",
+          "default": 131072,
+          "maximum": 1048576,
+          "minimum": 8192
+        }
+      },
+      "x-nullable": true
     },
     "RlObservations": {
       "required": [
@@ -72319,6 +72449,9 @@
         },
         "policy": {
           "$ref": "#/definitions/RlPolicy"
+        },
+        "harness": {
+          "$ref": "#/definitions/RlHarness"
         },
         "training_run": {
           "title": "Training run",
