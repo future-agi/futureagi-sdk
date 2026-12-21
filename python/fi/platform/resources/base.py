@@ -1001,14 +1001,14 @@ class SimulationRlEvaluationsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+    def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
         """Start a blind evaluation of a checkpoint on the environment's whole test split.
 
         POST /simulate/api/rl/v1/evaluations/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, **(extra_body or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
 
@@ -1028,14 +1028,14 @@ class SimulationRlRunsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'harness': harness, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 
@@ -5157,14 +5157,14 @@ class AsyncSimulationRlEvaluationsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+    async def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
         """Start a blind evaluation of a checkpoint on the environment's whole test split.
 
         POST /simulate/api/rl/v1/evaluations/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, **(extra_body or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
 
@@ -5184,14 +5184,14 @@ class AsyncSimulationRlRunsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
+    async def create(self, *, policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, task_specs: List[str] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, lock_id: str | None | NotGiven = NOT_GIVEN, release_digest: str | None | NotGiven = NOT_GIVEN, parallelism: int | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, round: int | None | NotGiven = NOT_GIVEN, checkpoint: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlRun:
         """Start a train-split RL run whose agent calls the trainer's model.
 
         POST /simulate/api/rl/v1/runs/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
+        body = {'policy': policy, 'env_name': env_name, 'task_specs': task_specs, 'trials': trials, 'lock_id': lock_id, 'release_digest': release_digest, 'parallelism': parallelism, 'harness': harness, 'training_run': training_run, 'round': round, 'checkpoint': checkpoint, 'max_credits': max_credits, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_RUNS_CREATE, path=path, query=query, body=body, model=models.RlRun, options=options)
 

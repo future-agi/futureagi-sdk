@@ -6232,6 +6232,9 @@ export interface RlEpisode {
   grading?: RlEpisodeGrading | null;
   transcript?: Array<RlTranscriptLine | null> | null;
   policy_calls?: number | null;
+  harness?: string | null;
+  tool_calls?: number | null;
+  stop_reason?: string | null;
 }
 
 export interface RlEpisodeGrading {
@@ -6265,6 +6268,9 @@ export interface RlEvaluation {
   per_task?: Array<RlEvaluationPerTask | null> | null;
   pass_rate?: number | null;
   pass_rate_wilson_95?: Array<number | null> | null;
+  mean_reward?: number | null;
+  harnesses?: Array<string | null> | null;
+  per_harness?: unknown | null;
   coverage_too_low?: boolean | null;
   limited_validation?: boolean | null;
   test_exposures?: number | null;
@@ -6272,6 +6278,16 @@ export interface RlEvaluation {
   provenance?: RlEvaluationProvenance | null;
   created_at?: string | null;
   ended_at?: string | null;
+}
+
+export interface RlEvaluationPerHarness {
+  graded?: number | null;
+  passed?: number | null;
+  failed?: number | null;
+  ungraded?: number | null;
+  pass_rate?: number | null;
+  pass_rate_wilson_95?: Array<number | null> | null;
+  mean_tool_calls?: number | null;
 }
 
 export interface RlEvaluationPerTask {

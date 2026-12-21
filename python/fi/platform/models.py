@@ -6796,6 +6796,9 @@ class RlEpisode(_Model):
     grading: Optional[RlEpisodeGrading] = Field(default=None)
     transcript: Optional[List[Optional[RlTranscriptLine]]] = Field(default=None)
     policy_calls: Optional[int] = Field(default=None)
+    harness: Optional[str] = Field(default=None)
+    tool_calls: Optional[int] = Field(default=None)
+    stop_reason: Optional[str] = Field(default=None)
 
 
 class RlEpisodeGrading(_Model):
@@ -6831,6 +6834,9 @@ class RlEvaluation(_Model):
     per_task: Optional[List[Optional[RlEvaluationPerTask]]] = Field(default=None)
     pass_rate: Optional[float] = Field(default=None)
     pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
+    mean_reward: Optional[float] = Field(default=None)
+    harnesses: Optional[List[Optional[str]]] = Field(default=None)
+    per_harness: Optional[Any] = Field(default=None)
     coverage_too_low: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
     test_exposures: Optional[int] = Field(default=None)
@@ -6838,6 +6844,17 @@ class RlEvaluation(_Model):
     provenance: Optional[RlEvaluationProvenance] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     ended_at: Optional[str] = Field(default=None)
+
+
+class RlEvaluationPerHarness(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['failed', 'graded', 'passed', 'ungraded'])
+    graded: Optional[int] = Field(default=None)
+    passed: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+    ungraded: Optional[int] = Field(default=None)
+    pass_rate: Optional[float] = Field(default=None)
+    pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
+    mean_tool_calls: Optional[float] = Field(default=None)
 
 
 class RlEvaluationPerTask(_Model):
@@ -9921,6 +9938,7 @@ Risk.model_rebuild()
 RlEpisode.model_rebuild()
 RlEpisodeGrading.model_rebuild()
 RlEvaluation.model_rebuild()
+RlEvaluationPerHarness.model_rebuild()
 RlEvaluationPerTask.model_rebuild()
 RlEvaluationProvenance.model_rebuild()
 RlObservations.model_rebuild()
@@ -10764,6 +10782,7 @@ __all__ = [
     'RlEpisode',
     'RlEpisodeGrading',
     'RlEvaluation',
+    'RlEvaluationPerHarness',
     'RlEvaluationPerTask',
     'RlEvaluationProvenance',
     'RlObservations',

@@ -8452,6 +8452,7 @@ client.simulation.rl.evaluations.create(
     env_name: str | None | NotGiven = NOT_GIVEN,
     trials: int | None | NotGiven = NOT_GIVEN,
     agent_prompt: str | None | NotGiven = NOT_GIVEN,
+    harness: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -8469,6 +8470,7 @@ export interface SimulationRlEvaluationsCreateParams {
   env_name?: string | null;
   trials?: number | null;
   agent_prompt?: string | null;
+  harness?: Record<string, unknown> | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -8484,6 +8486,7 @@ export interface SimulationRlEvaluationsCreateParams {
 <ParamField body="env_name" type="string" optional />
 <ParamField body="trials" type="integer" optional />
 <ParamField body="agent_prompt" type="string" optional />
+<ParamField body="harness" type="object" optional />
 
 #### Returns
 
@@ -8570,6 +8573,7 @@ client.simulation.rl.runs.create(
     lock_id: str | None | NotGiven = NOT_GIVEN,
     release_digest: str | None | NotGiven = NOT_GIVEN,
     parallelism: int | None | NotGiven = NOT_GIVEN,
+    harness: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     training_run: str | None | NotGiven = NOT_GIVEN,
     round: int | None | NotGiven = NOT_GIVEN,
     checkpoint: str | None | NotGiven = NOT_GIVEN,
@@ -8592,6 +8596,7 @@ export interface SimulationRlRunsCreateParams {
   lock_id?: string | null;
   release_digest?: string | null;
   parallelism?: number | null;
+  harness?: Record<string, unknown> | null;
   training_run?: string | null;
   round?: number | null;
   checkpoint?: string | null;
@@ -8612,6 +8617,7 @@ export interface SimulationRlRunsCreateParams {
 <ParamField body="lock_id" type="string" optional />
 <ParamField body="release_digest" type="string" optional />
 <ParamField body="parallelism" type="integer" optional />
+<ParamField body="harness" type="object" optional />
 <ParamField body="training_run" type="string" optional />
 <ParamField body="round" type="integer" optional />
 <ParamField body="checkpoint" type="string" optional />
