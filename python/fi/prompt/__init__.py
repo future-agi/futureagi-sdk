@@ -1,3 +1,4 @@
+from fi.prompt._tracing import PromptTraceContext
 from fi.prompt.client import Prompt, PromptFallbackSelector
 from fi.prompt.types import (
     AssistantMessage,
@@ -15,6 +16,7 @@ __all__ = [
     "Prompt",
     "PromptFallbackSelector",
     "PromptTemplate",
+    "PromptTraceContext",
     "SystemMessage",
     "UserMessage",
 ]
