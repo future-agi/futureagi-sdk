@@ -2611,6 +2611,7 @@ export interface SimulationRlEvaluationsCreateParams {
   trials?: number | null;
   /** Agent prompt */
   agent_prompt?: string | null;
+  harness?: Record<string, unknown> | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -2628,6 +2629,7 @@ export interface SimulationRlRunsCreateParams {
   release_digest?: string | null;
   /** Parallelism */
   parallelism?: number | null;
+  harness?: Record<string, unknown> | null;
   /** Training run */
   training_run?: string | null;
   /** Round */
@@ -3959,7 +3961,7 @@ export class SimulationRlEvaluationsResource extends Resource {
    * POST /simulate/api/rl/v1/evaluations/
    */
   create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation> {
-    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt, harness: params.harness } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -3983,7 +3985,7 @@ export class SimulationRlRunsResource extends Resource {
    * POST /simulate/api/rl/v1/runs/
    */
   create(params: SimulationRlRunsCreateParams, options?: RequestOptions): Promise<models.RlRun> {
-    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint, max_credits: params.max_credits } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlRun>(ops.OP_SIMULATION_RL_RUNS_CREATE, { path: {}, query: {}, body: { policy: params.policy, env_name: params.env_name, task_specs: params.task_specs, trials: params.trials, lock_id: params.lock_id, release_digest: params.release_digest, parallelism: params.parallelism, harness: params.harness, training_run: params.training_run, round: params.round, checkpoint: params.checkpoint, max_credits: params.max_credits } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
