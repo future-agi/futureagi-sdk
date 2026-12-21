@@ -7317,6 +7317,36 @@ export interface SkillsContextDetail {
   context: SkillsContextContextSummary;
 }
 
+export interface SkillsContextEvidenceConfiguration {
+  schema?: number | null;
+  digest?: string | null;
+  native?: SkillsContextNativeConfiguration | null;
+  text?: SkillsContextTextConfiguration | null;
+}
+
+export interface SkillsContextEvidenceRef {
+  schema?: number | null;
+  source_id?: string | null;
+  subject_kind?: string | null; // one of: skill, agent_context
+  subject_id?: string | null;
+  candidate_digest?: string | null;
+  execution_fingerprint?: string | null;
+  status?: string | null; // one of: completed, failed, cancelled, timed_out, interrupted
+  visibility?: string | null; // one of: private, workspace
+  payload_expires_at?: string | null;
+  configuration?: SkillsContextEvidenceConfiguration | null;
+  annotation_revision?: number | null;
+  source?: string | null; // one of: skills_text, simulation_native
+}
+
+export interface SkillsContextExternalPipelineReference {
+  url?: string | null;
+  configuration_identity?: string | null;
+  decision?: string | null;
+  trust?: string | null; // one of: operator_recorded_unimported
+  recorded_by?: string | null;
+}
+
 export interface SkillsContextFileMeta {
   path?: string | null;
   sha256?: string | null;
@@ -7358,9 +7388,68 @@ export interface SkillsContextLockedLink {
   digest?: string | null;
 }
 
+export interface SkillsContextNativeConfiguration {
+  code_commit?: string | null;
+  code_digest?: string | null;
+  entrypoint?: string | null;
+  image_digest?: string | null;
+  runtime_version?: string | null;
+  packages?: Array<SkillsContextPackagePin | null> | null;
+  package_lock_digest?: string | null;
+  model?: SkillsHubV11ModelConfig | null;
+  connection_id?: string | null;
+  connection_revision?: string | null;
+  tools_digest?: string | null;
+  retrieval_fixture_digest?: string | null;
+  state_schema?: string | null;
+  checkpoint_digest?: string | null;
+  side_effect_policy?: string | null; // one of: read_only, fixture_only, idempotent_approved
+  reset_entrypoint?: string | null;
+  context_mount?: string | null; // one of: /fi_context/
+  observable_boundaries?: Array<string | null> | null;
+}
+
 export interface SkillsContextOwnDraft {
   revision?: number | null;
   base_version?: number | null;
+}
+
+export interface SkillsContextPackagePin {
+  name?: string | null;
+  version?: string | null;
+  sha256?: string | null;
+}
+
+export interface SkillsContextPacket {
+  packet?: SkillsContextReleasePacket | null;
+  fingerprint?: string | null;
+}
+
+export interface SkillsContextPointerTransition {
+  expected_version?: number | null;
+  version?: number | null;
+  expected_release_revision?: number | null;
+  expected_security_revision?: number | null;
+  expected_impact_fingerprint?: string | null;
+  label?: string | null;
+}
+
+export interface SkillsContextReleasePacket {
+  schema?: number | null;
+  subject_kind?: string | null; // one of: skill, agent_context
+  subject_id?: string | null;
+  candidate_version_id?: string | null;
+  candidate_digest?: string | null;
+  transition?: SkillsContextPointerTransition | null;
+  target?: SkillsContextTargetConfiguration | null;
+  evidence?: Array<SkillsContextEvidenceRef | null> | null;
+  external_pipeline?: SkillsContextExternalPipelineReference | null;
+}
+
+export interface SkillsContextRequestReceipt {
+  revision?: number | null;
+  id?: string | null;
+  status?: string | null;
 }
 
 export interface SkillsContextSelector {
@@ -7377,6 +7466,21 @@ export interface SkillsContextSnapshotDescriptor {
   descriptor_path?: string | null;
   owned_paths?: Array<string | null> | null;
   links?: Array<SkillsContextLockedLink | null> | null;
+}
+
+export interface SkillsContextTargetConfiguration {
+  binding_id?: string | null;
+  environment_id?: string | null;
+  revision?: number | null;
+  configuration_digest?: string | null;
+}
+
+export interface SkillsContextTextConfiguration {
+  model?: SkillsHubV11ModelConfig | null;
+  judge?: Record<string, unknown> | null;
+  harness_version?: string | null;
+  adapter_version?: string | null;
+  evaluator_version?: string | null;
 }
 
 export interface SkillsContextVersionInspection {
@@ -7628,6 +7732,23 @@ export interface SkillsHubTokens {
   total?: number | null;
 }
 
+export interface SkillsHubV11ModelConfig {
+  model_id?: string | null;
+  temperature?: number | null;
+  max_output_tokens?: number | null;
+}
+
+export interface SkillsHubVersionLabelSetResult {
+  version?: Record<string, unknown> | null;
+  labels?: Array<string | null> | null;
+  added?: Array<string | null> | null;
+  moved?: Array<Record<string, unknown> | null> | null;
+  removed?: Array<string | null> | null;
+  unchanged?: Array<string | null> | null;
+  release_revision?: number | null;
+  changed?: boolean | null;
+}
+
 export interface SourceBranch {
   name?: string | null;
   is_default?: boolean | null;
@@ -7863,6 +7984,7 @@ export interface TestExecutionDebugAnalysisResponse {
   summary?: DebugAnalysisSummary | null;
   goals?: Array<DebugAnalysisGoal | null> | null;
   one_offs?: Array<DebugAnalysisWay | null> | null;
+  eval_disagreements?: Array<DebugAnalysisWay | null> | null;
   scoring_warning?: DebugAnalysisScoringWarning | null;
 }
 

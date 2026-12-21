@@ -3934,6 +3934,16 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'page_size': page_size, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SKILLS_LIST_VERSIONS, path=path, query=query, model=None, options=options)
 
+    def preview_release_request(self, *, resource_id: str, kind: Literal['skill', 'agent_context'], candidate_version_id: str, label: str, target: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evidence: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, external_pipeline: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsContextPacket:
+        """
+
+        POST /model-hub/skills/release-requests/preview/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'resource_id': resource_id, 'kind': kind, 'candidate_version_id': candidate_version_id, 'label': label, 'target': target, 'evidence': evidence, 'external_pipeline': external_pipeline, **(extra_body or {})}
+        return self._t.call(_ops.OP_SKILLS_PREVIEW_RELEASE_REQUEST, path=path, query=query, body=body, model=models.SkillsContextPacket, options=options)
+
     def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, expected_head_version: int | None | NotGiven = NOT_GIVEN, expected_head_digest: str | None | NotGiven = NOT_GIVEN, dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushOutcome:
         """Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
 
@@ -3954,6 +3964,16 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_READ_FILE, path=_path, query=query, body=body, model=models.SkillsHubFileChunk, options=options)
 
+    def replace_version_labels(self, skill_id: str, number: int, *, labels: List[str], expected_release_revision: int, expected_digest: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubVersionLabelSetResult:
+        """Make the labels on one version exactly the supplied list, atomically.
+
+        PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+        """
+        path = {'skill_id': skill_id, 'number': number}
+        query = {**(extra_query or {})}
+        body = {'labels': labels, 'expected_release_revision': expected_release_revision, 'expected_digest': expected_digest, 'note': note, **(extra_body or {})}
+        return self._t.call(_ops.OP_SKILLS_REPLACE_VERSION_LABELS, path=path, query=query, body=body, model=models.SkillsHubVersionLabelSetResult, options=options)
+
     def resolve(self, *, name: str, label: str | None | NotGiven = NOT_GIVEN, version: int | None | NotGiven = NOT_GIVEN, include_content: bool | None | NotGiven = NOT_GIVEN, file_offset: int | None | NotGiven = NOT_GIVEN, file_limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubManifest:
         """Resolve an immutable skill manifest. Returns ETag: "<digest>". Send If-None-Match with that value for HTTP 304; a missing label never falls back. Optional file_offset/file_limit page the file inventory; follow next_file_offset with the returned version pinned. MCP defaults to 25 files per page and omits frontmatter and file contents; read SKILL.md in chunks for the original metadata.
 
@@ -3973,6 +3993,17 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {**(extra_query or {})}
         body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return self._t.call(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
+
+    def submit_release_request(self, *, packet: Dict[str, Any], expected_fingerprint: str, recipient_ids: List[str], request_id: str | None | NotGiven = NOT_GIVEN, revision: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsContextRequestReceipt:
+        """
+
+        POST /model-hub/skills/release-requests/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'packet': packet, 'expected_fingerprint': expected_fingerprint, 'recipient_ids': recipient_ids, 'request_id': request_id, 'revision': revision, **(extra_body or {})}
+        options = with_idempotency_key(options, idempotency_key)
+        return self._t.call(_ops.OP_SKILLS_SUBMIT_RELEASE_REQUEST, path=path, query=query, body=body, model=models.SkillsContextRequestReceipt, options=options)
 
     def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:
         """
@@ -8059,6 +8090,16 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'page_size': page_size, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SKILLS_LIST_VERSIONS, path=path, query=query, model=None, options=options)
 
+    async def preview_release_request(self, *, resource_id: str, kind: Literal['skill', 'agent_context'], candidate_version_id: str, label: str, target: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evidence: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, external_pipeline: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsContextPacket:
+        """
+
+        POST /model-hub/skills/release-requests/preview/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'resource_id': resource_id, 'kind': kind, 'candidate_version_id': candidate_version_id, 'label': label, 'target': target, 'evidence': evidence, 'external_pipeline': external_pipeline, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SKILLS_PREVIEW_RELEASE_REQUEST, path=path, query=query, body=body, model=models.SkillsContextPacket, options=options)
+
     async def publish(self, *, files: List[Dict[str, Any]], expected_digest: str | None | NotGiven = NOT_GIVEN, expected_release_revision: int | None | NotGiven = NOT_GIVEN, evidence_run_id: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, labels: List[str] | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, acknowledge_warnings: bool | None | NotGiven = NOT_GIVEN, expected_head_version: int | None | NotGiven = NOT_GIVEN, expected_head_digest: str | None | NotGiven = NOT_GIVEN, dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubPushOutcome:
         """Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
 
@@ -8079,6 +8120,16 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return await self._t.acall(_ops.OP_SKILLS_READ_FILE, path=_path, query=query, body=body, model=models.SkillsHubFileChunk, options=options)
 
+    async def replace_version_labels(self, skill_id: str, number: int, *, labels: List[str], expected_release_revision: int, expected_digest: str | None | NotGiven = NOT_GIVEN, note: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubVersionLabelSetResult:
+        """Make the labels on one version exactly the supplied list, atomically.
+
+        PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+        """
+        path = {'skill_id': skill_id, 'number': number}
+        query = {**(extra_query or {})}
+        body = {'labels': labels, 'expected_release_revision': expected_release_revision, 'expected_digest': expected_digest, 'note': note, **(extra_body or {})}
+        return await self._t.acall(_ops.OP_SKILLS_REPLACE_VERSION_LABELS, path=path, query=query, body=body, model=models.SkillsHubVersionLabelSetResult, options=options)
+
     async def resolve(self, *, name: str, label: str | None | NotGiven = NOT_GIVEN, version: int | None | NotGiven = NOT_GIVEN, include_content: bool | None | NotGiven = NOT_GIVEN, file_offset: int | None | NotGiven = NOT_GIVEN, file_limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubManifest:
         """Resolve an immutable skill manifest. Returns ETag: "<digest>". Send If-None-Match with that value for HTTP 304; a missing label never falls back. Optional file_offset/file_limit page the file inventory; follow next_file_offset with the returned version pinned. MCP defaults to 25 files per page and omits frontmatter and file contents; read SKILL.md in chunks for the original metadata.
 
@@ -8098,6 +8149,17 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {**(extra_query or {})}
         body = {'version': version, 'expected_release_revision': expected_release_revision, 'expected_version': expected_version, 'expected_digest': expected_digest, 'evidence_run_id': evidence_run_id, 'note': note, 'require_note_without_evidence': require_note_without_evidence, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SKILLS_SET_LABEL, path=path, query=query, body=body, model=models.SkillsHubLabelOut, options=options)
+
+    async def submit_release_request(self, *, packet: Dict[str, Any], expected_fingerprint: str, recipient_ids: List[str], request_id: str | None | NotGiven = NOT_GIVEN, revision: int | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsContextRequestReceipt:
+        """
+
+        POST /model-hub/skills/release-requests/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = {'packet': packet, 'expected_fingerprint': expected_fingerprint, 'recipient_ids': recipient_ids, 'request_id': request_id, 'revision': revision, **(extra_body or {})}
+        options = with_idempotency_key(options, idempotency_key)
+        return await self._t.acall(_ops.OP_SKILLS_SUBMIT_RELEASE_REQUEST, path=path, query=query, body=body, model=models.SkillsContextRequestReceipt, options=options)
 
     async def update_tags(self, skill_id: str, *, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubSkillDetail:
         """

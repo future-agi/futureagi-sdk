@@ -2831,6 +2831,20 @@ export interface SkillsListVersionsParams {
   page_size?: number | null;
 }
 
+export interface SkillsPreviewReleaseRequestParams {
+  /** Resource id */
+  resource_id: string;
+  /** Kind */
+  kind: "skill" | "agent_context";
+  /** Candidate version id */
+  candidate_version_id: string;
+  /** Label */
+  label: string;
+  target?: Record<string, unknown> | null;
+  evidence?: Array<Record<string, unknown>> | null;
+  external_pipeline?: Record<string, unknown> | null;
+}
+
 export interface SkillsPublishParams {
   files: Array<Record<string, unknown>>;
   /** Expected digest */
@@ -2859,6 +2873,16 @@ export interface SkillsReadFileParams {
   max_bytes?: number | null;
 }
 
+export interface SkillsReplaceVersionLabelsParams {
+  labels: Array<string>;
+  /** Expected release revision */
+  expected_release_revision: number;
+  /** Expected digest */
+  expected_digest?: string | null;
+  /** Note */
+  note?: string | null;
+}
+
 export interface SkillsResolveParams {
   name: string;
   label?: string | null;
@@ -2885,6 +2909,19 @@ export interface SkillsSetLabelParams {
   note?: string | null;
   /** Require note without evidence */
   require_note_without_evidence?: boolean | null;
+}
+
+export interface SkillsSubmitReleaseRequestParams {
+  packet: Record<string, unknown>;
+  /** Expected fingerprint */
+  expected_fingerprint: string;
+  recipient_ids: Array<string>;
+  /** Request id */
+  request_id?: string | null;
+  /** Revision */
+  revision?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
 }
 
 export interface SkillsUpdateTagsParams {
@@ -6731,6 +6768,15 @@ Both resource kinds share this read and the caller's workspace scope.
   }
 
   /**
+   *
+   *
+   * POST /model-hub/skills/release-requests/preview/
+   */
+  previewReleaseRequest(params: SkillsPreviewReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextPacket> {
+    return this._t.call<models.SkillsContextPacket>(ops.OP_SKILLS_PREVIEW_RELEASE_REQUEST, { path: {}, query: {}, body: { resource_id: params.resource_id, kind: params.kind, candidate_version_id: params.candidate_version_id, label: params.label, target: params.target, evidence: params.evidence, external_pipeline: params.external_pipeline } }, options);
+  }
+
+  /**
    * Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as {path, sha256} instead of {path, content} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
    *
    * POST /model-hub/skills/publish/
@@ -6749,6 +6795,15 @@ Both resource kinds share this read and the caller's workspace scope.
   }
 
   /**
+   * Make the labels on one version exactly the supplied list, atomically.
+   *
+   * PUT /model-hub/skills/{skill_id}/versions/{number}/labels/
+   */
+  replaceVersionLabels(skillId: string, number: number, params: SkillsReplaceVersionLabelsParams, options?: RequestOptions): Promise<models.SkillsHubVersionLabelSetResult> {
+    return this._t.call<models.SkillsHubVersionLabelSetResult>(ops.OP_SKILLS_REPLACE_VERSION_LABELS, { path: { skill_id: skillId, number: number }, query: {}, body: { labels: params.labels, expected_release_revision: params.expected_release_revision, expected_digest: params.expected_digest, note: params.note } }, options);
+  }
+
+  /**
    * Resolve an immutable skill manifest. Returns ETag: "<digest>". Send If-None-Match with that value for HTTP 304; a missing label never falls back. Optional file_offset/file_limit page the file inventory; follow next_file_offset with the returned version pinned. MCP defaults to 25 files per page and omits frontmatter and file contents; read SKILL.md in chunks for the original metadata.
    *
    * GET /model-hub/skills/resolve/
@@ -6764,6 +6819,15 @@ Both resource kinds share this read and the caller's workspace scope.
    */
   setLabel(skillId: string, label: string, params: SkillsSetLabelParams, options?: RequestOptions): Promise<models.SkillsHubLabelOut> {
     return this._t.call<models.SkillsHubLabelOut>(ops.OP_SKILLS_SET_LABEL, { path: { skill_id: skillId, label: label }, query: {}, body: { version: params.version, expected_release_revision: params.expected_release_revision, expected_version: params.expected_version, expected_digest: params.expected_digest, evidence_run_id: params.evidence_run_id, note: params.note, require_note_without_evidence: params.require_note_without_evidence } }, options);
+  }
+
+  /**
+   *
+   *
+   * POST /model-hub/skills/release-requests/
+   */
+  submitReleaseRequest(params: SkillsSubmitReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextRequestReceipt> {
+    return this._t.call<models.SkillsContextRequestReceipt>(ops.OP_SKILLS_SUBMIT_RELEASE_REQUEST, { path: {}, query: {}, body: { packet: params.packet, expected_fingerprint: params.expected_fingerprint, recipient_ids: params.recipient_ids, request_id: params.request_id, revision: params.revision } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
