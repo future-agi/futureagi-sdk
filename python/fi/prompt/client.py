@@ -756,6 +756,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Label requested during draft create; will be assigned on commit
         self._pending_label: Optional[str] = None
+        self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
 
         if template and not template.id:
@@ -1230,13 +1231,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         )
 
         def prompt_for(template: PromptTemplate) -> "Prompt":
-            return cls(
+            instance = cls(
                 template=template,
                 fi_api_key=fi_api_key,
                 fi_secret_key=fi_secret_key,
                 fi_base_url=fi_base_url,
                 allow_insecure_http=allow_insecure_http,
             )
+            instance._resolved_label = label
+            return instance
 
         # The cache keeps the templates it is given and returns them as they are. A Prompt changes its template in
         # place, so each call is handed a deep copy of a cached template, and a template this call fetched is
@@ -1671,7 +1674,29 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 if rendered is not None:
                     compiled.append(rendered)
 
+        from fi.prompt._tracing import stamp_current_span
+
+        stamp_current_span(
+            self.template,
+            label=self._resolved_label,
+        )
         return compiled
+
+    def trace_context(
+        self,
+        *,
+        variables: Optional[dict[str, Any]] = None,
+        label: Optional[str] = None,
+    ):
+        """Return a scoped OTel context manager/decorator for this prompt version.
+
+        Propagates ``gen_ai.prompt.template.*`` attributes into OpenTelemetry
+        context for child LLM spans without leaking across calls. Acts as a
+        no-op when OpenTelemetry is not installed.
+        """
+        from fi.prompt._tracing import PromptTraceContext
+
+        return PromptTraceContext(self, variables=variables, label=label)
 
     def _prepare_messages_and_placeholders(self) -> tuple[list[dict], dict]:
         """Extract placeholder entries from messages and return (messages, placeholders)."""
