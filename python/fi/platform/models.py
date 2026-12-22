@@ -9,9 +9,9 @@ keys); other models enforce non-null required fields, excluding unverified neste
 from __future__ import annotations
 
 # typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9
-from typing import Any, ClassVar, Dict, FrozenSet, List, Optional
+from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional
 
-from pydantic import BaseModel, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator
 
 from ._wire import RESPONSE_CONFIG, WireResponse
 
@@ -5658,8 +5658,30 @@ class HarnessScenarioValidationStatus(_Model):
     total: Optional[int] = Field(default=None)
 
 
-class HarnessSecretCompareResponse(_Model):
-    pass
+class HarnessSecretCompareResponse(RootModel[Dict[str, str]]):
+    def __getitem__(self, key: str) -> str:
+        return self.root[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.root)
+
+    def __len__(self) -> int:
+        return len(self.root)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.root
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.root.get(key, default)
+
+    def keys(self):
+        return self.root.keys()
+
+    def values(self):
+        return self.root.values()
+
+    def items(self):
+        return self.root.items()
 
 
 class HarnessSecretFileUploadResponse(_Model):
@@ -6774,6 +6796,9 @@ class RlEpisode(_Model):
     grading: Optional[RlEpisodeGrading] = Field(default=None)
     transcript: Optional[List[Optional[RlTranscriptLine]]] = Field(default=None)
     policy_calls: Optional[int] = Field(default=None)
+    harness: Optional[str] = Field(default=None)
+    tool_calls: Optional[int] = Field(default=None)
+    stop_reason: Optional[str] = Field(default=None)
 
 
 class RlEpisodeGrading(_Model):
@@ -6809,6 +6834,9 @@ class RlEvaluation(_Model):
     per_task: Optional[List[Optional[RlEvaluationPerTask]]] = Field(default=None)
     pass_rate: Optional[float] = Field(default=None)
     pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
+    mean_reward: Optional[float] = Field(default=None)
+    harnesses: Optional[List[Optional[str]]] = Field(default=None)
+    per_harness: Optional[Any] = Field(default=None)
     coverage_too_low: Optional[bool] = Field(default=None)
     limited_validation: Optional[bool] = Field(default=None)
     test_exposures: Optional[int] = Field(default=None)
@@ -6816,6 +6844,17 @@ class RlEvaluation(_Model):
     provenance: Optional[RlEvaluationProvenance] = Field(default=None)
     created_at: Optional[str] = Field(default=None)
     ended_at: Optional[str] = Field(default=None)
+
+
+class RlEvaluationPerHarness(_Model):
+    __required__: ClassVar[FrozenSet[str]] = frozenset(['failed', 'graded', 'passed', 'ungraded'])
+    graded: Optional[int] = Field(default=None)
+    passed: Optional[int] = Field(default=None)
+    failed: Optional[int] = Field(default=None)
+    ungraded: Optional[int] = Field(default=None)
+    pass_rate: Optional[float] = Field(default=None)
+    pass_rate_wilson_95: Optional[List[Optional[float]]] = Field(default=None)
+    mean_tool_calls: Optional[float] = Field(default=None)
 
 
 class RlEvaluationPerTask(_Model):
@@ -9899,6 +9938,7 @@ Risk.model_rebuild()
 RlEpisode.model_rebuild()
 RlEpisodeGrading.model_rebuild()
 RlEvaluation.model_rebuild()
+RlEvaluationPerHarness.model_rebuild()
 RlEvaluationPerTask.model_rebuild()
 RlEvaluationProvenance.model_rebuild()
 RlObservations.model_rebuild()
@@ -10742,6 +10782,7 @@ __all__ = [
     'RlEpisode',
     'RlEpisodeGrading',
     'RlEvaluation',
+    'RlEvaluationPerHarness',
     'RlEvaluationPerTask',
     'RlEvaluationProvenance',
     'RlObservations',

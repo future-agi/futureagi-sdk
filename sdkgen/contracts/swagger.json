@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "cff2648700595f463f4c7a3c9b55571c53de4ae6",
-      "openapi_sha256": "99525f701e390042f75ca39b24bb28cd870f94bc9278e33a7457300a527b2bd2",
-      "mcp_sha256": "a29d304fd5934c7c7c53740996bf306cf43c93622e579346af46f4cc026f6ea6",
+      "backend_commit": "946d2ae97e5d59a4935e0e5dafbb29213271727f",
+      "openapi_sha256": "210706a6b171328a3359ffe25b45dc990779aac0b02e16b2571586dacbe9b78c",
+      "mcp_sha256": "f024b2bc5da369e4f57eb21e0787267f6171948138d0b08519940b7323465472",
       "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "cff2648700595f463f4c7a3c9b55571c53de4ae6",
-      "openapi_sha256": "99525f701e390042f75ca39b24bb28cd870f94bc9278e33a7457300a527b2bd2",
-      "mcp_sha256": "a29d304fd5934c7c7c53740996bf306cf43c93622e579346af46f4cc026f6ea6",
+      "backend_commit": "946d2ae97e5d59a4935e0e5dafbb29213271727f",
+      "openapi_sha256": "210706a6b171328a3359ffe25b45dc990779aac0b02e16b2571586dacbe9b78c",
+      "mcp_sha256": "f024b2bc5da369e4f57eb21e0787267f6171948138d0b08519940b7323465472",
       "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "cff2648700595f463f4c7a3c9b55571c53de4ae6",
-      "openapi_sha256": "99525f701e390042f75ca39b24bb28cd870f94bc9278e33a7457300a527b2bd2",
-      "mcp_sha256": "a29d304fd5934c7c7c53740996bf306cf43c93622e579346af46f4cc026f6ea6",
+      "backend_commit": "946d2ae97e5d59a4935e0e5dafbb29213271727f",
+      "openapi_sha256": "210706a6b171328a3359ffe25b45dc990779aac0b02e16b2571586dacbe9b78c",
+      "mcp_sha256": "f024b2bc5da369e4f57eb21e0787267f6171948138d0b08519940b7323465472",
       "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
       "tools": [
         "get_agent_context",
@@ -111,9 +111,9 @@
       ]
     },
     "rl": {
-      "backend_commit": "cff2648700595f463f4c7a3c9b55571c53de4ae6",
-      "openapi_sha256": "99525f701e390042f75ca39b24bb28cd870f94bc9278e33a7457300a527b2bd2",
-      "mcp_sha256": "a29d304fd5934c7c7c53740996bf306cf43c93622e579346af46f4cc026f6ea6",
+      "backend_commit": "946d2ae97e5d59a4935e0e5dafbb29213271727f",
+      "openapi_sha256": "210706a6b171328a3359ffe25b45dc990779aac0b02e16b2571586dacbe9b78c",
+      "mcp_sha256": "f024b2bc5da369e4f57eb21e0787267f6171948138d0b08519940b7323465472",
       "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
       "tools": [
         "create_rl_run",
@@ -121,8 +121,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "f1a79aae011814778891cb39edc613ad5c6e82cd",
-      "slice_sha256": "5c6209e9a7356fa78574f70927870d455080d3feecc419148eaa92b482f621fb",
+      "sdk_commit": "320f08cf09a2d9f342d3af452cd947b06b26b6a5",
+      "slice_sha256": "59eaef4b6a8c7f1d2bdf7536e9e3fbeaad18590e4ff4ba92992b1ff43758152e",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -71618,6 +71618,23 @@
           "title": "Policy calls",
           "type": "integer",
           "x-nullable": true
+        },
+        "harness": {
+          "title": "Harness",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "tool_calls": {
+          "title": "Tool calls",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "stop_reason": {
+          "title": "Stop reason",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -71799,6 +71816,27 @@
           },
           "x-nullable": true
         },
+        "mean_reward": {
+          "title": "Mean reward",
+          "type": "number",
+          "x-nullable": true
+        },
+        "harnesses": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "per_harness": {
+          "title": "Per harness",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/RlEvaluationPerHarness"
+          },
+          "x-nullable": true
+        },
         "coverage_too_low": {
           "title": "Coverage too low",
           "type": "boolean"
@@ -71829,6 +71867,53 @@
           "title": "Ended at",
           "type": "string",
           "format": "date-time",
+          "x-nullable": true
+        }
+      }
+    },
+    "RlEvaluationPerHarness": {
+      "required": [
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "mean_tool_calls"
+      ],
+      "type": "object",
+      "properties": {
+        "graded": {
+          "title": "Graded",
+          "type": "integer"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "integer"
+        },
+        "failed": {
+          "title": "Failed",
+          "type": "integer"
+        },
+        "ungraded": {
+          "title": "Ungraded",
+          "type": "integer"
+        },
+        "pass_rate": {
+          "title": "Pass rate",
+          "type": "number",
+          "x-nullable": true
+        },
+        "pass_rate_wilson_95": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "x-nullable": true
+        },
+        "mean_tool_calls": {
+          "title": "Mean tool calls",
+          "type": "number",
           "x-nullable": true
         }
       }
@@ -71946,8 +72031,53 @@
           "title": "Agent prompt",
           "type": "string",
           "maxLength": 8000
+        },
+        "harness": {
+          "$ref": "#/definitions/RlHarness"
         }
       }
+    },
+    "RlHarness": {
+      "required": [
+        "names"
+      ],
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "opencode",
+              "claude-code",
+              "codex",
+              "mini-swe-agent"
+            ]
+          }
+        },
+        "max_calls": {
+          "title": "Max calls",
+          "type": "integer",
+          "default": 17,
+          "maximum": 100,
+          "minimum": 1
+        },
+        "timeout_seconds": {
+          "title": "Timeout seconds",
+          "type": "integer",
+          "default": 600,
+          "maximum": 1800,
+          "minimum": 60
+        },
+        "context_tokens": {
+          "title": "Context tokens",
+          "type": "integer",
+          "default": 131072,
+          "maximum": 1048576,
+          "minimum": 8192
+        }
+      },
+      "x-nullable": true
     },
     "RlObservations": {
       "required": [
@@ -72319,6 +72449,9 @@
         },
         "policy": {
           "$ref": "#/definitions/RlPolicy"
+        },
+        "harness": {
+          "$ref": "#/definitions/RlHarness"
         },
         "training_run": {
           "title": "Training run",
@@ -81138,6 +81271,36 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "request_id": {
+          "title": "Request id",
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "subject_id": {
+          "title": "Subject id",
+          "type": "string",
+          "minLength": 1
+        },
+        "subject_kind": {
+          "title": "Subject kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "author_id": {
+          "title": "Author id",
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false
