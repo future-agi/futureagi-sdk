@@ -9,6 +9,7 @@
 import { API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url } from "../utils/constants";
 import { markRuntimeFetch } from "../utils/plain-http";
 import { createResources, ResourceClasses, Resources } from "./resources";
+import { Insights } from "./resources/insights";
 import { Auth, FetchLike, Operation, RequestArgs, RequestOptions, ResolvedConfig, Transport } from "./transport";
 
 /** Explicit auth is exclusive; legacy top-level pairs keep their environment defaults. */
@@ -83,9 +84,12 @@ function resolveConfig(config: ClientConfig): ResolvedConfig {
 export class Client {
   /** The HTTP layer, for hand-written resource methods and tests. */
   readonly transport: Transport;
+  /** Read-only Insights resource for saved configs, runs, and analysed units. */
+  readonly insights: Insights;
 
   constructor(config: ClientConfig = {}) {
     this.transport = new Transport(resolveConfig(config));
+    this.insights = new Insights(this.transport);
     Object.assign(this, createResources(this.transport, config.resources));
   }
 

@@ -30,6 +30,7 @@ export { Auth, FileInput, JsonValue, Operation, RequestArgs, RequestOptions, Tra
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
 export { UsageOverviewUnavailableError } from "./resources/usage";
+export { Insights, type InsightListRunUnitsParams } from "./resources/insights";
 export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.
 export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
