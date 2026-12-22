@@ -2797,6 +2797,7 @@ class EvidenceImportCase(_Model):
     name: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
     reason: Optional[str] = Field(default=None)
+    simulated: Optional[bool] = Field(default=None)
     source_available: Optional[bool] = Field(default=None)
     scenario_key: Optional[str] = Field(default=None)
     scenario_name: Optional[str] = Field(default=None)
