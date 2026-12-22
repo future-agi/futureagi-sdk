@@ -36,6 +36,10 @@ Include as much of the following as you can:
 
 For vulnerabilities that affect the broader Future AGI platform, see the [main repo's SECURITY.md](https://github.com/future-agi/future-agi/blob/main/SECURITY.md).
 
+## Encrypted communication
+
+If you prefer encrypted communication, email **security@futureagi.com** first to request an encrypted channel and verify its key fingerprint before sending sensitive details.
+
 ## Supported Versions & Retired Packages
 
 - **Active & supported:** `futureagi >= 0.8.1` (PyPI) and `@future-agi/sdk >= 0.4.0` (npm). Users running `futureagi 0.5.x` should upgrade to `futureagi >= 0.8.1`.
