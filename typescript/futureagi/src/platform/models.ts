@@ -2585,6 +2585,7 @@ export interface EvidenceImportCase {
   name?: string | null;
   status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
   reason?: string | null;
+  simulated?: boolean | null;
   source_available?: boolean | null;
   scenario_key?: string | null;
   scenario_name?: string | null;
@@ -7575,6 +7576,17 @@ export interface SkillsHubLabelOut {
 export interface SkillsHubLabelSummary {
   name?: string | null;
   version?: number | null;
+}
+
+export interface SkillsHubLimits {
+  max_tags?: number | null;
+  max_files?: number | null;
+  max_file_bytes?: number | null;
+  max_version_bytes?: number | null;
+  max_zip_bytes?: number | null;
+  max_unzipped_bytes?: number | null;
+  max_import_skills?: number | null;
+  max_loose_files?: number | null;
 }
 
 export interface SkillsHubManifest {
