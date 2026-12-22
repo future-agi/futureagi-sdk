@@ -13,9 +13,11 @@ if __package__ in (None, ""):
     if _pkg_root not in sys.path:
         sys.path.insert(0, _pkg_root)
     from fi._cli import evals as evals_cmd
+    from fi._cli import experiments as experiments_cmd
     from fi._cli import sandbox as sandbox_cmd
 else:
     from . import evals as evals_cmd
+    from . import experiments as experiments_cmd
     from . import sandbox as sandbox_cmd
 
 
@@ -31,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     sandbox_cmd.register(subparsers)
     evals_cmd.register(subparsers)
+    experiments_cmd.register(subparsers)
     return parser
 
 
