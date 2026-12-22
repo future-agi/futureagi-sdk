@@ -2585,6 +2585,7 @@ export interface EvidenceImportCase {
   name?: string | null;
   status?: string | null; // one of: pending, queued, rejected, merged, unavailable, drafted, blocked, added, discarded, duplicate
   reason?: string | null;
+  simulated?: boolean | null;
   source_available?: boolean | null;
   scenario_key?: string | null;
   scenario_name?: string | null;
