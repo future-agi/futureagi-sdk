@@ -7,7 +7,6 @@ import json
 
 import httpx
 import pytest
-
 from fi.platform import AsyncClient, AsyncInsights, Client, Insights, NotFoundError
 
 

@@ -10,8 +10,7 @@ function makeClient(
     secretKey: "test-secret",
     baseUrl: "https://api.futureagi.com",
     fetch: async (input, init) => {
-      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      return responder(new URL(rawUrl), init?.method ?? "GET");
+      return responder(new URL(input), init?.method ?? "GET");
     },
   });
 }

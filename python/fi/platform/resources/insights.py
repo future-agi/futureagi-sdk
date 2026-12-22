@@ -55,7 +55,7 @@ def _units_query(
     elif isinstance(unit_ids, str):
         formatted_unit_ids = unit_ids
     else:
-        formatted_unit_ids = ",".join(str(u) for u in unit_ids if str(u).strip())
+        formatted_unit_ids = ",".join(s for u in unit_ids if (s := str(u).strip()))
     formatted_include_content: str | None = None
     if include_content is not None:
         formatted_include_content = "true" if include_content else "false"
