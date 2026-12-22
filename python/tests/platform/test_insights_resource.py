@@ -126,14 +126,15 @@ def test_async_insights_reads_configs_runs_and_units():
     seen: list[tuple[str, str, dict[str, str]]] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        seen.append((request.method, request.url.path, dict(request.url.params)))
-        if request.url.path == "/tracer/insights/configs/":
+        raw_path = request.url.raw_path.decode("ascii").split("?", 1)[0]
+        seen.append((request.method, raw_path, dict(request.url.params)))
+        if raw_path == "/tracer/insights/configs/":
             return httpx.Response(200, json={"status": True, "result": {"configs": []}})
-        if request.url.path == "/tracer/insights/configs/cfg%2F1/":
+        if raw_path == "/tracer/insights/configs/cfg%2F1/":
             return httpx.Response(200, json={"status": True, "result": {"id": "cfg/1", "runs": [{"id": "r-9"}]}})
-        if request.url.path == "/tracer/insights/runs/r-9/":
+        if raw_path == "/tracer/insights/runs/r-9/":
             return httpx.Response(200, json={"status": True, "result": {"id": "r-9", "status": "running"}})
-        if request.url.path == "/tracer/insights/runs/r-9/units/":
+        if raw_path == "/tracer/insights/runs/r-9/units/":
             return httpx.Response(200, json={"status": True, "result": {"units": [], "total": 0}})
         return httpx.Response(404, json={"detail": "Not found"})
 
