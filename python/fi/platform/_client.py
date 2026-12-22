@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     import httpx
 
     from .resources import AsyncResources, Resources
+    from .resources.insights import AsyncInsights, Insights
 
     class _SyncClientBase(Resources):
         pass
@@ -154,7 +155,17 @@ class Client(_SyncClientBase):
             _config(api_key, secret_key, base_url, timeout, max_retries, workspace_id, strict_responses, default_headers, auth, allow_insecure_http), http_client
         )
         self._fleet_client: Any = None
+        self._insights_resource: Any = None
         self._init_resources(self._transport)
+
+    @property
+    def insights(self) -> Insights:
+        """Read-only Insights resource (`fi.platform.resources.insights.Insights`)."""
+        if self._insights_resource is None:
+            from .resources.insights import Insights
+
+            self._insights_resource = Insights(self._transport)
+        return self._insights_resource
 
     @property
     def fleet(self) -> Any:
@@ -243,7 +254,17 @@ class AsyncClient(_AsyncClientBase):
             _config(api_key, secret_key, base_url, timeout, max_retries, workspace_id, strict_responses, default_headers, auth, allow_insecure_http), http_client
         )
         self._fleet_client: Any = None
+        self._insights_resource: Any = None
         self._init_resources(self._transport)
+
+    @property
+    def insights(self) -> AsyncInsights:
+        """Read-only async Insights resource (`fi.platform.resources.insights.AsyncInsights`)."""
+        if self._insights_resource is None:
+            from .resources.insights import AsyncInsights
+
+            self._insights_resource = AsyncInsights(self._transport)
+        return self._insights_resource
 
     @property
     def fleet(self) -> Any:
