@@ -121,8 +121,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "320f08cf09a2d9f342d3af452cd947b06b26b6a5",
-      "slice_sha256": "59eaef4b6a8c7f1d2bdf7536e9e3fbeaad18590e4ff4ba92992b1ff43758152e",
+      "sdk_commit": "a86cfaa4a583591a10c59c576d77566f356f3ade",
+      "slice_sha256": "db2c6b0fb1fbfdd8c80f783e51ea7e1fd61251e6b78da2061dc72d7c8b6b20e9",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
