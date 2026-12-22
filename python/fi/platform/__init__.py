@@ -56,6 +56,8 @@ if TYPE_CHECKING:
     from .resources.evals import ScoreTracesError as ScoreTracesError
     from .resources.evals import ScoreTracesTask as ScoreTracesTask
     from .resources.evals import TraceScore as TraceScore
+    from .resources.insights import AsyncInsights as AsyncInsights
+    from .resources.insights import Insights as Insights
 
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "models": (".models", None),
@@ -71,7 +73,9 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "FileInput": ("._transport", "FileInput"),
     "NotGiven": ("._transport", "NotGiven"),
     "RequestOptions": ("._transport", "RequestOptions"),
+    "AsyncInsights": (".resources.insights", "AsyncInsights"),
     "AsyncScoreTracesTask": (".resources.evals", "AsyncScoreTracesTask"),
+    "Insights": (".resources.insights", "Insights"),
     "EvalRowScore": (".resources.evals", "EvalRowScore"),
     "EvalRunError": (".resources.evals", "EvalRunError"),
     "EvalRunResult": (".resources.evals", "EvalRunResult"),
@@ -111,6 +115,8 @@ __all__ = [
     "ConflictError",
     "FileInput",
     "FutureAGIError",
+    "AsyncInsights",
+    "Insights",
     "InternalServerError",
     "NOT_GIVEN",
     "NotGiven",
