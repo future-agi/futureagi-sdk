@@ -23,6 +23,7 @@ from .._transport import NOT_GIVEN, NotGiven, RequestOptions
 from .base import AsyncUsageResource, UsageResource
 
 _VALID_FORMATS = frozenset({"json", "csv"})
+_DOT_SEGMENTS = frozenset({".", "..", "%2e", "%2e%2e", ".%2e", "%2e."})
 
 
 class UsageEndpointUnavailableError(NotFoundError):
@@ -105,7 +106,10 @@ def _require_non_empty(value: str, label: str) -> str:
 
 
 def _seg(value: str, label: str) -> str:
-    return quote(_require_non_empty(value, label), safe="")
+    text = _require_non_empty(value, label)
+    if text.lower() in _DOT_SEGMENTS:
+        raise ValueError(f"{label} cannot be a dot path segment ({text!r})")
+    return quote(text, safe="")
 
 
 def _csv_param(value: str | Sequence[str] | None) -> str | None:

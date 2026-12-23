@@ -135,8 +135,14 @@ function requireNonEmpty(value: string, label: string): string {
   return text;
 }
 
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
+
 function seg(value: string, label: string): string {
-  return encodeURIComponent(requireNonEmpty(value, label));
+  const text = requireNonEmpty(value, label);
+  if (DOT_SEGMENT.test(text)) {
+    throw new Error(`${label} cannot be a dot path segment (${JSON.stringify(text)})`);
+  }
+  return encodeURIComponent(text);
 }
 
 function csvParam(value?: string | readonly string[]): string | undefined {

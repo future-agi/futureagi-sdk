@@ -181,6 +181,13 @@ def test_sync_usage_validation_and_error_mapping():
             client.usage.workspace_usage("")
         with pytest.raises(ValueError, match="workspace_id"):
             client.usage.workspace_entries("  ")
+        for bad_seg in (".", "..", "%2e", "%2e%2e", ".%2e", "%2E."):
+            with pytest.raises(ValueError, match="dot path segment"):
+                client.usage.workspace_usage(bad_seg)
+            with pytest.raises(ValueError, match="dot path segment"):
+                client.usage.workspace_entries(bad_seg)
+            with pytest.raises(ValueError, match="dot path segment"):
+                client.usage.get_invoice(bad_seg)
         with pytest.raises(ValueError, match="format"):
             client.usage.ledger_usage(format="xml")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="limit"):

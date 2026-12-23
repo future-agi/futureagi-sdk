@@ -238,6 +238,11 @@ describe("client.usage billing and ledger reads", () => {
     await expect(client.usage.getInvoice("")).rejects.toThrow("invoiceId is required");
     await expect(client.usage.workspaceUsage(" ")).rejects.toThrow("workspaceId is required");
     await expect(client.usage.workspaceEntries("")).rejects.toThrow("workspaceId is required");
+    for (const badSeg of [".", "..", "%2e", "%2e%2e", ".%2e", "%2E."]) {
+      await expect(client.usage.workspaceUsage(badSeg)).rejects.toThrow("dot path segment");
+      await expect(client.usage.workspaceEntries(badSeg)).rejects.toThrow("dot path segment");
+      await expect(client.usage.getInvoice(badSeg)).rejects.toThrow("dot path segment");
+    }
     await expect(client.usage.ledgerEntries({ limit: 0 })).rejects.toThrow("limit must be a positive integer");
     await expect(client.usage.ledgerUsage({ format: "xml" as "json" })).rejects.toThrow(
       "format must be 'json' or 'csv'",
