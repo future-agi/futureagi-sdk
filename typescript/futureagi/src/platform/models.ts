@@ -7578,6 +7578,17 @@ export interface SkillsHubLabelSummary {
   version?: number | null;
 }
 
+export interface SkillsHubLimits {
+  max_tags?: number | null;
+  max_files?: number | null;
+  max_file_bytes?: number | null;
+  max_version_bytes?: number | null;
+  max_zip_bytes?: number | null;
+  max_unzipped_bytes?: number | null;
+  max_import_skills?: number | null;
+  max_loose_files?: number | null;
+}
+
 export interface SkillsHubManifest {
   skill_id?: string | null;
   name?: string | null;

@@ -6754,6 +6754,15 @@ Both resource kinds share this read and the caller's workspace scope.
   /**
    *
    *
+   * GET /model-hub/skills/limits/
+   */
+  limits(options?: RequestOptions): Promise<models.SkillsHubLimits> {
+    return this._t.call<models.SkillsHubLimits>(ops.OP_SKILLS_LIMITS, { path: {}, query: {} }, options);
+  }
+
+  /**
+   *
+   *
    * GET /model-hub/skills/
    */
   list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillLibraryRow> {

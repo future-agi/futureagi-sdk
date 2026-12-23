@@ -3916,6 +3916,16 @@ Both resource kinds share this read and the caller's workspace scope.
         body = None
         return self._t.call(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
 
+    def limits(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLimits:
+        """
+
+        GET /model-hub/skills/limits/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = None
+        return self._t.call(_ops.OP_SKILLS_LIMITS, path=path, query=query, body=body, model=models.SkillsHubLimits, options=options)
+
     def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.SkillsHubSkillLibraryRow]:
         """
 
@@ -8071,6 +8081,16 @@ Both resource kinds share this read and the caller's workspace scope.
         query = {'resource_id': resource_id, 'kind': kind, 'since': since, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SKILLS_LATEST_LOAD, path=path, query=query, body=body, model=models.LatestLoadResult, options=options)
+
+    async def limits(self, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SkillsHubLimits:
+        """
+
+        GET /model-hub/skills/limits/
+        """
+        path = None
+        query = {**(extra_query or {})}
+        body = None
+        return await self._t.acall(_ops.OP_SKILLS_LIMITS, path=path, query=query, body=body, model=models.SkillsHubLimits, options=options)
 
     def list(self, *, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, tag: str | List[str] | None | NotGiven = NOT_GIVEN, label: str | List[str] | None | NotGiven = NOT_GIVEN, sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN, order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, content_search: str | None | NotGiven = NOT_GIVEN, latest_test_failed: bool | None | NotGiven = NOT_GIVEN, no_runtime_load_days: int | None | NotGiven = NOT_GIVEN, regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN, used_by_agent_id: str | None | NotGiven = NOT_GIVEN, frontmatter_key: str | None | NotGiven = NOT_GIVEN, frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN, frontmatter_value: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.SkillsHubSkillLibraryRow]:
         """
