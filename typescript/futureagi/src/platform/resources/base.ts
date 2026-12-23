@@ -6928,6 +6928,7 @@ export class SqlResource extends Resource {
       get resolutionId() { return options?.resolutionId; },
       get idempotencyKey() { return options?.idempotencyKey; },
       get strictResponse() { return options?.strictResponse; },
+      get followRedirects() { return options?.followRedirects; },
       extraQuery,
       get extraBody() { return options?.extraBody; },
     } satisfies Record<keyof RequestOptions, unknown>;
@@ -6952,6 +6953,7 @@ export class SqlResource extends Resource {
       get resolutionId() { return options?.resolutionId; },
       get idempotencyKey() { return options?.idempotencyKey; },
       get strictResponse() { return options?.strictResponse; },
+      get followRedirects() { return options?.followRedirects; },
       get extraQuery() { return options?.extraQuery; },
       extraBody,
     } satisfies Record<keyof RequestOptions, unknown>;

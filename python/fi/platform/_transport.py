@@ -114,6 +114,9 @@ class Operation:
     # is removed whenever present even when `unwrap` names no key. `client.request(unwrap=None)`
     # turns that off: the caller gets the body exactly as sent.
     auto_unwrap: bool = True
+    # True: NaN, Infinity and -Infinity (which Python's json reads but JSON does not allow)
+    # make the body a non-JSON response, as JavaScript's JSON.parse does.
+    strict_json: bool = False
 
 
 def _header_token(value: str, name: str) -> str:
@@ -161,6 +164,9 @@ class RequestOptions:
     A resolution ID is a credential-bound lease, not bearer authority. Keep it
     on every immutable page/chunk/download/access check for the same snapshot.
     Never renew a lease by silently re-resolving a moving label.
+
+    `follow_redirects=False` makes a redirect answer (even one to the client's own
+    origin) an `APIError` with its 3xx status instead of a second request.
     """
 
     headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
@@ -168,6 +174,7 @@ class RequestOptions:
     max_retries: Optional[int] = None
     resolution_id: Optional[str] = field(default=None, repr=False)
     idempotency_key: Optional[str] = None
+    follow_redirects: bool = True
     # The Idempotency-Key that generated code put on these options for an operation the server
     # dedupes; only then may a POST/PATCH answered 429 be sent again. Set by _mark_replay_safe alone:
     # not a constructor argument (init=False), and dataclasses.replace() leaves it unset on the copy,
@@ -311,6 +318,12 @@ def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tu
     return target, method
 
 
+def _follows(options: RequestOptions | None) -> bool:
+    """Whether a redirect is followed for this call; `follow_redirects=False` turns the 3xx
+    into an `APIError` instead."""
+    return options is None or options.follow_redirects
+
+
 @dataclass
 class Config:
     api_key: str | None = field(repr=False)
@@ -446,6 +459,11 @@ def _payload(op: Operation, body: Any, files: Dict[str, Any] | None) -> Dict[str
     return {"json": _clean(body, keep_none=True)}
 
 
+def _not_json(token: str) -> Any:
+    """`parse_constant` for `Operation.strict_json`: NaN and the infinities are not JSON."""
+    raise ValueError(f"{token} is not a JSON value")
+
+
 def _decode(op: Operation, response: httpx.Response) -> Any:
     if op.decode == "bytes" and response.status_code != 204:
         return response.content
@@ -455,7 +473,7 @@ def _decode(op: Operation, response: httpx.Response) -> Any:
     if op.decode == "text" or (op.decode == "auto" and "json" not in content_type):
         return response.text  # e.g. a CSV export: the body is the result
     try:
-        data = response.json()
+        data = response.json(parse_constant=_not_json) if op.strict_json else response.json()
     except ValueError:
         content_type = response.headers.get("content-type", "unknown")
         raise APIError(
@@ -561,8 +579,12 @@ class SyncTransport:
         self._http = http_client or httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
         config.validate_http_client(self._http)
 
-    def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
-        """One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Returns decoded JSON."""
+    def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        """One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Returns decoded JSON.
+
+        `before_send`, when given, is called with every built request (each attempt and
+        redirect) immediately before it is sent; an exception it raises stops the call.
+        """
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
@@ -573,6 +595,8 @@ class SyncTransport:
             _check_send(self.config, url, headers, self._http, self._owns_http)
             request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
+            if before_send is not None:
+                before_send(request)
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
@@ -589,7 +613,7 @@ class SyncTransport:
                 raise APIConnectionError(str(exc)) from exc
             if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
-            if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
+            if response.status_code in REDIRECT_STATUSES and response.headers.get("location") and _follows(options):
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
@@ -608,15 +632,15 @@ class SyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:  # a redirect without a target is not a result
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json)
             return _decode(op, response)
 
     def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
         """Call an endpoint the catalog does not describe; the usual auth, retries and errors apply."""
         return self.request(raw_operation(method, path, unwrap=unwrap, multipart=multipart, decode=decode), query=query, body=body, files=files, options=options)
 
-    def call(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None) -> Any:
-        data = self.request(op, path=path, query=query, body=body, files=files, options=options)
+    def call(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        data = self.request(op, path=path, query=query, body=body, files=files, options=options, before_send=before_send)
         return _parse(op, model, data, self.config.strict_responses)
 
     def paginate(self, op: Operation, *, path=None, query=None, model=None, options: RequestOptions | None = None) -> SyncPager:
@@ -640,7 +664,7 @@ class AsyncTransport:
         self._http = http_client or httpx.AsyncClient(follow_redirects=False, mounts=_guard.direct_async_mounts())
         config.validate_http_client(self._http)
 
-    async def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
+    async def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None, before_send=None) -> Any:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
@@ -651,6 +675,8 @@ class AsyncTransport:
             _check_send(self.config, url, headers, self._http, self._owns_http)
             request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
+            if before_send is not None:
+                before_send(request)
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
@@ -667,7 +693,7 @@ class AsyncTransport:
                 raise APIConnectionError(str(exc)) from exc
             if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
-            if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
+            if response.status_code in REDIRECT_STATUSES and response.headers.get("location") and _follows(options):
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
@@ -686,14 +712,14 @@ class AsyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json)
             return _decode(op, response)
 
     async def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
         return await self.request(raw_operation(method, path, unwrap=unwrap, multipart=multipart, decode=decode), query=query, body=body, files=files, options=options)
 
-    async def acall(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None) -> Any:
-        data = await self.request(op, path=path, query=query, body=body, files=files, options=options)
+    async def acall(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        data = await self.request(op, path=path, query=query, body=body, files=files, options=options, before_send=before_send)
         return _parse(op, model, data, self.config.strict_responses)
 
     def apaginate(self, op: Operation, *, path=None, query=None, model=None, options: RequestOptions | None = None) -> AsyncPager:
