@@ -1,6 +1,6 @@
-"""`AsyncSandbox.create(...)` / `.connect(...)` work both awaited and as `async with` targets (OME-1684).
+"""`AsyncSandbox.create(...)` / `.connect(...)` work both awaited and as `async with` targets.
 
-The README and docs show `async with AsyncSandbox.create(...) as sbx:`; before OME-1684 `create` was a coroutine
+The README and docs show `async with AsyncSandbox.create(...) as sbx:`; previously `create` was a coroutine
 function, so that form raised `TypeError: 'coroutine' object does not support the asynchronous context manager
 protocol`. Both forms must work, with the same delete/close semantics as `async with await AsyncSandbox.create(...)`.
 """

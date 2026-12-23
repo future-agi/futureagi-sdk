@@ -112,11 +112,16 @@ def test_public_pr_jobs_stay_on_github_hosted_isolated_runners():
 
 
 @pytest.mark.parametrize(
-    ("project", "transport_status", "allowed"),
-    [("fagi-omega-staging", 0, True), ("other-project", 0, False), ("", 7, False)],
+    ("expected_project", "project", "transport_status", "allowed"),
+    [
+        ("example-sdk-test-project", "example-sdk-test-project", 0, True),
+        ("example-sdk-test-project", "other-project", 0, False),
+        ("example-sdk-test-project", "", 7, False),
+        ("", "example-sdk-test-project", 0, False),
+    ],
 )
 def test_cloud_guard_checks_metadata_and_fails_closed(
-    tmp_path, project, transport_status, allowed
+    tmp_path, expected_project, project, transport_status, allowed
 ):
     action = yaml.safe_load(
         (ROOT / ".github/actions/require-sdk-test-vm/action.yml").read_text()
@@ -132,6 +137,7 @@ def test_cloud_guard_checks_metadata_and_fails_closed(
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "SDK_TEST_GCP_PROJECT": expected_project,
             "SYNTHETIC_PROJECT": project,
             "SYNTHETIC_STATUS": str(transport_status),
         },
