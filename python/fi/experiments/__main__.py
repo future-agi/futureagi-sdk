@@ -14,6 +14,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 
@@ -220,6 +221,122 @@ def _invoke_target(fn: Callable[..., Any], row: Dict[str, Any]) -> Any:
     return result
 
 
+
+def _normalize_trace_field(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _build_runner_trace_url(
+    base_ui: str,
+    *,
+    trace_id: str | None = None,
+    dataset_id: str | None = None,
+    experiment_id: str | None = None,
+    run_id: str | None = None,
+    project_id: str | None = None,
+) -> str | None:
+    origin = (base_ui or "").strip().rstrip("/")
+    if not origin:
+        return None
+    parsed = urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    if trace_id:
+        if project_id:
+            return (
+                f"{origin}/dashboard/observe/{quote(project_id, safe='')}"
+                f"/trace/{quote(trace_id, safe='')}"
+            )
+        return f"{origin}/dashboard/observe/traces/{quote(trace_id, safe='')}"
+    if experiment_id and dataset_id:
+        url = (
+            f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
+            f"?datasetId={quote(dataset_id, safe='')}"
+        )
+        if run_id:
+            url += f"&run={quote(run_id, safe='')}"
+        return url
+    if dataset_id and run_id:
+        return (
+            f"{origin}/dashboard/develop/{quote(dataset_id, safe='')}"
+            f"?tab=experiments&run={quote(run_id, safe='')}"
+        )
+    if experiment_id:
+        return f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
+    if run_id:
+        return f"{origin}/dashboard/develop/experiment/{quote(run_id, safe='')}/traces"
+    return None
+
+
+def _invoke_with_trace(
+    fn: Callable[..., Any],
+    row: dict[str, Any],
+    *,
+    run_id: str,
+    row_id: str,
+    label: str,
+    enable_trace: bool,
+) -> tuple[Any, str | None, str | None, Exception | None]:
+    """Run one target row, capturing OTel or runner trace_id and root_span_id."""
+    if not enable_trace:
+        try:
+            return _invoke_target(fn, row), None, None, None
+        except Exception as err:  # noqa: BLE001
+            return None, None, None, err
+
+    trace_id: str | None = None
+    root_span_id: str | None = None
+    out: Any = None
+    caught: Exception | None = None
+
+    otel_trace: Any = None
+    try:
+        otel_trace = importlib.import_module("opentelemetry.trace")
+    except ImportError:
+        otel_trace = None
+
+    if otel_trace is not None:
+        tracer = otel_trace.get_tracer("fi.experiments.runner")
+        with tracer.start_as_current_span("fi.experiment.trial") as span:
+            if hasattr(span, "set_attribute"):
+                span.set_attribute("fi.experiment.run_id", run_id)
+                span.set_attribute("fi.experiment.row_id", row_id)
+                span.set_attribute("fi.experiment.label", label)
+            ctx = span.get_span_context() if hasattr(span, "get_span_context") else None
+            if ctx is not None and getattr(ctx, "is_valid", False) and getattr(ctx, "trace_id", 0):
+                trace_id = f"{int(ctx.trace_id):032x}"
+                if getattr(ctx, "span_id", 0):
+                    root_span_id = f"{int(ctx.span_id):016x}"
+            try:
+                out = _invoke_target(fn, row)
+            except Exception as err:  # noqa: BLE001
+                caught = err
+                if hasattr(span, "record_exception"):
+                    span.record_exception(err)
+    else:
+        try:
+            out = _invoke_target(fn, row)
+        except Exception as err:  # noqa: BLE001
+            caught = err
+
+    if isinstance(out, dict):
+        explicit_tid = _normalize_trace_field(out.get("trace_id"))
+        explicit_sid = _normalize_trace_field(out.get("root_span_id") or out.get("span_id"))
+        if explicit_tid:
+            trace_id = explicit_tid
+        if explicit_sid:
+            root_span_id = explicit_sid
+
+    if not trace_id:
+        trace_id = uuid.uuid4().hex
+    if not root_span_id:
+        root_span_id = uuid.uuid4().hex[:16]
+    return out, trace_id, root_span_id, caught
+
+
 def _emit_error(code: str, message: str, exit_code: int) -> int:
     payload = {"error": {"code": code, "message": message, "exit_code": exit_code}}
     sys.stdout.write(json.dumps(payload) + "\n")
@@ -266,6 +383,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         failed = 0
         scores: List[float] = []
         row_results: List[Dict[str, Any]] = []
+        enable_trace = not bool(args.no_trace)
         for idx, row in enumerate(rows):
             started = time.perf_counter()
             row_entry: Dict[str, Any] = {
@@ -275,9 +393,21 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 row_entry["row_index"] = idx
             if "row_id" not in row_entry and "example_id" not in row_entry:
                 row_entry["row_id"] = str(row_entry.get("id") or f"row-{idx}")
-            try:
-                out = _invoke_target(fn, row)
-                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            row_id_str = str(row_entry.get("row_id") or row_entry.get("example_id") or f"row-{idx}")
+            out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
+                fn,
+                row,
+                run_id=run_id,
+                row_id=row_id_str,
+                label=label,
+                enable_trace=enable_trace,
+            )
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            if row_trace_id:
+                row_entry["trace_id"] = row_trace_id
+            if row_span_id:
+                row_entry["root_span_id"] = row_span_id
+            if row_exc is None:
                 score = _coerce_score(out)
                 if score is not None:
                     scores.append(score)
@@ -302,11 +432,10 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 if "passed" not in row_entry and score is not None:
                     threshold = args.fail_under if args.fail_under is not None else 0.5
                     row_entry["passed"] = score >= threshold
-            except Exception as exc:
-                latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            else:
                 failed += 1
                 row_entry["status"] = "failed"
-                row_entry["error"] = f"{type(exc).__name__}: {exc}"
+                row_entry["error"] = f"{type(row_exc).__name__}: {row_exc}"
                 row_entry["latency_ms"] = latency_ms
             row_results.append(row_entry)
 
@@ -326,6 +455,10 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             worst = gate_code
 
         url: Optional[str] = None
+        trace_url: str | None = None
+        uploaded_experiment_id: str | None = None
+        uploaded_project_id: str | None = os.environ.get("FI_PROJECT_ID") or None
+        ui_origin_for_traces: str | None = None
         url_note: Optional[str] = "local run" if args.no_upload else None
         if args.upload and not args.no_upload:
             if not args.dataset_name:
@@ -344,11 +477,62 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     )
                     if uploaded.get("run_id"):
                         run_id = str(uploaded["run_id"])
+                    if uploaded.get("experiment_id"):
+                        uploaded_experiment_id = str(uploaded["experiment_id"]).strip() or None
+                    if uploaded.get("project_id"):
+                        uploaded_project_id = (
+                            str(uploaded["project_id"]).strip() or uploaded_project_id
+                        )
                     base_ui = os.environ.get("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+                    ui_origin_for_traces = (
+                        os.environ.get("FI_APP_URL") or base_ui
+                    ).rstrip("/")
                     url = f"{base_ui}/dashboard/datasets/{args.dataset_name}/experiments/{run_id}"
+                    explicit_trace_url = _normalize_trace_field(
+                        uploaded.get("trace_url") or uploaded.get("app_url")
+                    )
+                    trace_url = explicit_trace_url or _build_runner_trace_url(
+                        ui_origin_for_traces,
+                        dataset_id=args.dataset_name,
+                        experiment_id=uploaded_experiment_id,
+                        run_id=run_id,
+                    )
                     url_note = None
                 except Exception as exc:
                     url_note = f"upload skipped: {type(exc).__name__}: {exc}"
+
+        if ui_origin_for_traces is None and os.environ.get("FI_APP_URL"):
+            ui_origin_for_traces = os.environ["FI_APP_URL"].rstrip("/")
+
+        trace_ids: list[str] = []
+        seen_trace_ids: set[str] = set()
+        traces_out: list[dict[str, Any]] = []
+        for entry in row_results:
+            tid = _normalize_trace_field(entry.get("trace_id"))
+            if not tid:
+                continue
+            row_trace_url = (
+                _build_runner_trace_url(
+                    ui_origin_for_traces,
+                    trace_id=tid,
+                    project_id=_normalize_trace_field(entry.get("project_id")) or uploaded_project_id,
+                )
+                if ui_origin_for_traces
+                else None
+            )
+            if row_trace_url:
+                entry["trace_url"] = row_trace_url
+            if tid not in seen_trace_ids:
+                seen_trace_ids.add(tid)
+                trace_ids.append(tid)
+            traces_out.append(
+                {
+                    "row_id": str(entry.get("row_id") or entry.get("example_id") or ""),
+                    "trace_id": tid,
+                    "root_span_id": entry.get("root_span_id"),
+                    "trace_url": row_trace_url,
+                }
+            )
 
         run_record: Dict[str, Any] = {
             "label": label,
@@ -356,6 +540,9 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             "name": label,
             "status": "completed" if failed == 0 else "failed",
             "url": url,
+            "trace_url": trace_url,
+            "trace_ids": trace_ids,
+            "traces": traces_out,
             "url_note": url_note,
             "journal_dir": None,
             "rows": row_results,

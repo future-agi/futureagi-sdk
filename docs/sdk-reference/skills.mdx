@@ -1,6 +1,6 @@
 ---
 title: "Skills"
-description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.list, skills.list_versions, skills.publish, skills.read_file, skills.resolve and 3 more."
+description: "Reference for client.skills in the Future AGI Python and TypeScript SDKs: skills.latest_load, skills.limits, skills.list, skills.list_versions, skills.preview_release_request, skills.publish and 7 more."
 ---
 
 `client.skills` on `fi.Client` (Python) and `client.skills` on `Client` from `@future-agi/sdk` (TypeScript). The models these methods return are on [Skills response models](/docs/sdk/reference/skills-models); how arguments, pagination, errors and strict mode work is in the [overview](/docs/sdk/reference).
@@ -12,12 +12,16 @@ description: "Reference for client.skills in the Future AGI Python and TypeScrip
 | Method | Description |
 |---|---|
 | [`skills.latest_load`](#skillslatest_load) | A recorded load is client-reported delivery, never proof of skill use. |
+| [`skills.limits`](#skillslimits) |  |
 | [`skills.list`](#skillslist) |  |
 | [`skills.list_versions`](#skillslist_versions) |  |
+| [`skills.preview_release_request`](#skillspreview_release_request) |  |
 | [`skills.publish`](#skillspublish) | Publish files by SKILL.md name; files are stored exactly as sent. |
 | [`skills.read_file`](#skillsread_file) |  |
+| [`skills.replace_version_labels`](#skillsreplace_version_labels) | Make the labels on one version exactly the supplied list, atomically. |
 | [`skills.resolve`](#skillsresolve) | Resolve an immutable skill manifest. |
 | [`skills.set_label`](#skillsset_label) |  |
+| [`skills.submit_release_request`](#skillssubmit_release_request) |  |
 | [`skills.update_tags`](#skillsupdate_tags) |  |
 | [`skills.usage`](#skillsusage) | Shared, cursor-paged runtime cohorts; loads never imply use. |
 
@@ -88,6 +92,48 @@ export interface SkillsLatestLoadParams {
 
 TypeScript returns `unknown` by default because parsing is tolerant. Pass `{ strictResponse: true }` as the per-call options to validate the response and receive [`LatestLoadResult`](/docs/sdk/reference/skills-models#latestloadresult). A client configured with `strictResponses: true` also validates the response at runtime.
 
+### skills.limits
+
+
+
+<ApiEndpoint method="GET" path="/model-hub/skills/limits/" />
+
+<CodeGroup>
+
+```python Python
+result = client.skills.limits()
+```
+
+```typescript TypeScript
+const result = await client.skills.limits();
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.limits(
+    *,
+    extra_query: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsHubLimits
+```
+
+```typescript TypeScript
+client.skills.limits(options?: RequestOptions): Promise<models.SkillsHubLimits>
+```
+
+</Expandable>
+
+#### Parameters
+
+This method takes no parameters beyond the per-call `options`.
+
+#### Returns
+
+[`SkillsHubLimits`](/docs/sdk/reference/skills-models#skillshublimits).
+
 ### skills.list
 
 
@@ -118,33 +164,47 @@ client.skills.list(
     *,
     page_size: int | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    tag: str | None | NotGiven = NOT_GIVEN,
-    label: str | None | NotGiven = NOT_GIVEN,
+    tag: str | list[str] | None | NotGiven = NOT_GIVEN,
+    label: str | list[str] | None | NotGiven = NOT_GIVEN,
     sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN,
     order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
+    content_search: str | None | NotGiven = NOT_GIVEN,
+    latest_test_failed: bool | None | NotGiven = NOT_GIVEN,
+    no_runtime_load_days: int | None | NotGiven = NOT_GIVEN,
+    regressed_after_last_label_move: bool | None | NotGiven = NOT_GIVEN,
+    used_by_agent_id: str | None | NotGiven = NOT_GIVEN,
     frontmatter_key: str | None | NotGiven = NOT_GIVEN,
-    frontmatter_op: Literal['equals', 'contains', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN,
+    frontmatter_op: Literal['equals', 'contains', 'starts_with', 'ends_with', 'is_set', 'not_equals', 'not_contains', 'is_not_set'] | None | NotGiven = NOT_GIVEN,
     frontmatter_value: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> SyncPager[models.SkillsHubSkillSummary]
+) -> SyncPager[models.SkillsHubSkillLibraryRow]
 ```
 
 ```typescript TypeScript
-client.skills.list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillSummary>
+client.skills.list(params: SkillsListParams = {}, options?: RequestOptions): Pager<models.SkillsHubSkillLibraryRow>
 
 export interface SkillsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
+  /** Literal text in eligible latest-version files. Narrow large searches with other filters. */
+  content_search?: string | null;
+  latest_test_failed?: boolean | null;
+  /** Recording-capable published skills with no verified load in the preceding N days. */
+  no_runtime_load_days?: number | null;
+  regressed_after_last_label_move?: boolean | null;
+  used_by_agent_id?: string | null;
   /** SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -. */
   frontmatter_key?: string | null;
-  /** How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
-  frontmatter_op?: "equals" | "contains" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
-  /** Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
+  /** How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match. */
+  frontmatter_op?: "equals" | "contains" | "starts_with" | "ends_with" | "is_set" | "not_equals" | "not_contains" | "is_not_set" | null;
+  /** Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text. */
   frontmatter_value?: string | null;
 }
 ```
@@ -155,25 +215,38 @@ export interface SkillsListParams {
 
 <ParamField query="page_size" type="integer" optional />
 <ParamField query="search" type="string" optional />
-<ParamField query="tag" type="string" optional />
-<ParamField query="label" type="string" optional />
+<ParamField query="tag" type="string[]" optional>
+  One tag or several (repeated query key or a list); any matches.
+</ParamField>
+<ParamField query="label" type="string[]" optional>
+  One label or several (repeated query key or a list); any matches.
+</ParamField>
 <ParamField query="sort" type="string" optional enum={["updated", "name", "created"]} />
 <ParamField query="order" type="string" optional enum={["asc", "desc"]} />
+<ParamField query="content_search" type="string" optional>
+  Literal text in eligible latest-version files. Narrow large searches with other filters.
+</ParamField>
+<ParamField query="latest_test_failed" type="boolean" optional />
+<ParamField query="no_runtime_load_days" type="integer" optional>
+  Recording-capable published skills with no verified load in the preceding N days.
+</ParamField>
+<ParamField query="regressed_after_last_label_move" type="boolean" optional />
+<ParamField query="used_by_agent_id" type="string" optional />
 <ParamField query="frontmatter_key" type="string" optional>
   SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
 </ParamField>
-<ParamField query="frontmatter_op" type="string" optional enum={["equals", "contains", "is_set", "not_equals", "not_contains", "is_not_set"]}>
-  How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+<ParamField query="frontmatter_op" type="string" optional enum={["equals", "contains", "starts_with", "ends_with", "is_set", "not_equals", "not_contains", "is_not_set"]}>
+  How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
 </ParamField>
 <ParamField query="frontmatter_value" type="string" optional>
-  Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+  Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
 </ParamField>
 
 The pager sends `page` itself; pass `page_size` to change the page size.
 
 #### Returns
 
-A pager of [`SkillsHubSkillSummary`](/docs/sdk/reference/skills-models#skillshubskillsummary) items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
+A pager of [`SkillsHubSkillLibraryRow`](/docs/sdk/reference/skills-models#skillshubskilllibraryrow) items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
 
 ### skills.list_versions
 
@@ -233,9 +306,87 @@ The pager sends `page` itself; pass `page_size` to change the page size.
 
 A pager of `object` items: iterate it, or call `to_list()` (Python) / `toArray()` (TypeScript).
 
+### skills.preview_release_request
+
+
+
+<ApiEndpoint method="POST" path="/model-hub/skills/release-requests/preview/" />
+
+**MCP tool**: `preview_skill_release_request`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.preview_release_request(
+    resource_id="your-resource-id",
+    kind="skill",
+    candidate_version_id="your-candidate-version-id",
+    label="your-label",
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.previewReleaseRequest({
+  resource_id: "your-resource-id",
+  kind: "skill",
+  candidate_version_id: "your-candidate-version-id",
+  label: "your-label",
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.preview_release_request(
+    *,
+    resource_id: str,
+    kind: Literal['skill', 'agent_context'],
+    candidate_version_id: str,
+    label: str,
+    target: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    evidence: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    external_pipeline: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsContextPacket
+```
+
+```typescript TypeScript
+client.skills.previewReleaseRequest(params: SkillsPreviewReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextPacket>
+
+export interface SkillsPreviewReleaseRequestParams {
+  resource_id: string;
+  kind: "skill" | "agent_context";
+  candidate_version_id: string;
+  label: string;
+  target?: Record<string, unknown> | null;
+  evidence?: Array<Record<string, unknown>> | null;
+  external_pipeline?: Record<string, unknown> | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="resource_id" type="string" required />
+<ParamField body="kind" type="string" required enum={["skill", "agent_context"]} />
+<ParamField body="candidate_version_id" type="string" required />
+<ParamField body="label" type="string" required />
+<ParamField body="target" type="object" optional />
+<ParamField body="evidence" type="object[]" optional />
+<ParamField body="external_pipeline" type="object" optional />
+
+#### Returns
+
+[`SkillsContextPacket`](/docs/sdk/reference/skills-models#skillscontextpacket).
+
 ### skills.publish
 
-Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. Body fields are rejected in the query string.
+Publish files by SKILL.md name; files are stored exactly as sent. Send expected_head_version and expected_head_digest (null means no published version) for a compare-and-swap on the current head: a mismatch returns 409 stale_base with the current head and writes nothing. Version numbers restart when a name is archived and reused, so send the digest with the version. If latest_digest equals candidate_digest, the requested files are already at head; that is not proof that this request's labels, tags or evidence were applied. A 409 release_conflict also carries the head fields when a head precondition was sent. Set dry_run to true to run the same checks and errors without writing anything: the 200 result is then a PushPreview (dry_run true); otherwise 201 is a new version and 200 an unchanged PushResult. A file may be sent as \{path, sha256\} instead of \{path, content\} when an earlier published version of this skill holds those bytes; send exactly one of content and sha256, and always send SKILL.md as content. Hashes that cannot be resolved return 422 file_refs_unresolved listing the items to resend with content, and nothing is written. Body fields are rejected in the query string.
 
 <ApiEndpoint method="POST" path="/model-hub/skills/publish/" />
 
@@ -379,6 +530,81 @@ export interface SkillsReadFileParams {
 #### Returns
 
 [`SkillsHubFileChunk`](/docs/sdk/reference/skills-models#skillshubfilechunk).
+
+### skills.replace_version_labels
+
+Make the labels on one version exactly the supplied list, atomically.
+
+<ApiEndpoint method="PUT" path="/model-hub/skills/{skill_id}/versions/{number}/labels/" />
+
+**MCP tool**: `replace_skill_version_labels`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.replace_version_labels(
+    "your-skill-id",
+    1,
+    labels=[],
+    expected_release_revision=1,
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.replaceVersionLabels("your-skill-id", 1, {
+  labels: [],
+  expected_release_revision: 1,
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.replace_version_labels(
+    skill_id: str,
+    number: int,
+    *,
+    labels: list[str],
+    expected_release_revision: int,
+    expected_digest: str | None | NotGiven = NOT_GIVEN,
+    note: str | None | NotGiven = NOT_GIVEN,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsHubVersionLabelSetResult
+```
+
+```typescript TypeScript
+client.skills.replaceVersionLabels(skillId: string, number: number, params: SkillsReplaceVersionLabelsParams, options?: RequestOptions): Promise<models.SkillsHubVersionLabelSetResult>
+
+export interface SkillsReplaceVersionLabelsParams {
+  labels: Array<string>;
+  expected_release_revision: number;
+  expected_digest?: string | null;
+  note?: string | null;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField path="skill_id" type="string" required>
+  Positional argument `skill_id`.
+</ParamField>
+<ParamField path="number" type="integer" required>
+  Positional argument `number`.
+</ParamField>
+<ParamField body="labels" type="string[]" required />
+<ParamField body="expected_release_revision" type="integer" required />
+<ParamField body="expected_digest" type="string" optional />
+<ParamField body="note" type="string" optional />
+
+#### Returns
+
+[`SkillsHubVersionLabelSetResult`](/docs/sdk/reference/skills-models#skillshubversionlabelsetresult).
 
 ### skills.resolve
 
@@ -530,6 +756,79 @@ export interface SkillsSetLabelParams {
 
 [`SkillsHubLabelOut`](/docs/sdk/reference/skills-models#skillshublabelout).
 
+### skills.submit_release_request
+
+
+
+<ApiEndpoint method="POST" path="/model-hub/skills/release-requests/" />
+
+**MCP tool**: `submit_skill_release_request`
+
+<CodeGroup>
+
+```python Python
+result = client.skills.submit_release_request(
+    packet={"schema": 1, "subject_kind": "skill", "subject_id": "your-subject-id", "candidate_version_id": "your-candidate-version-id", "candidate_digest": "your-candidate-digest", "transition": {"expected_version": 1, "version": 1, "expected_release_revision": 1, "expected_security_revision": 1, "expected_impact_fingerprint": "your-expected-impact-fingerprint", "label": "your-label"}, "target": {"binding_id": "your-binding-id", "environment_id": "your-environment-id", "revision": 1, "configuration_digest": "your-configuration-digest"}, "evidence": [], "external_pipeline": {"url": "your-url", "configuration_identity": "your-configuration-identity", "decision": "your-decision", "trust": "operator_recorded_unimported", "recorded_by": "your-recorded-by"}},
+    expected_fingerprint="your-expected-fingerprint",
+    recipient_ids=[],
+)
+```
+
+```typescript TypeScript
+const result = await client.skills.submitReleaseRequest({
+  packet: { schema: 1, subject_kind: "skill", subject_id: "your-subject-id", candidate_version_id: "your-candidate-version-id", candidate_digest: "your-candidate-digest", transition: { expected_version: 1, version: 1, expected_release_revision: 1, expected_security_revision: 1, expected_impact_fingerprint: "your-expected-impact-fingerprint", label: "your-label" }, target: { binding_id: "your-binding-id", environment_id: "your-environment-id", revision: 1, configuration_digest: "your-configuration-digest" }, evidence: [], external_pipeline: { url: "your-url", configuration_identity: "your-configuration-identity", decision: "your-decision", trust: "operator_recorded_unimported", recorded_by: "your-recorded-by" } },
+  expected_fingerprint: "your-expected-fingerprint",
+  recipient_ids: [],
+});
+```
+
+</CodeGroup>
+
+<Expandable title="Signature">
+
+```python Python
+client.skills.submit_release_request(
+    *,
+    packet: dict[str, Any],
+    expected_fingerprint: str,
+    recipient_ids: list[str],
+    request_id: str | None | NotGiven = NOT_GIVEN,
+    revision: int | None | NotGiven = NOT_GIVEN,
+    idempotency_key: str | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    options: RequestOptions | None = None,
+) -> models.SkillsContextRequestReceipt
+```
+
+```typescript TypeScript
+client.skills.submitReleaseRequest(params: SkillsSubmitReleaseRequestParams, options?: RequestOptions): Promise<models.SkillsContextRequestReceipt>
+
+export interface SkillsSubmitReleaseRequestParams {
+  packet: Record<string, unknown>;
+  expected_fingerprint: string;
+  recipient_ids: Array<string>;
+  request_id?: string | null;
+  revision?: number | null;
+  /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
+  idempotencyKey?: string;
+}
+```
+
+</Expandable>
+
+#### Parameters
+
+<ParamField body="packet" type="object" required />
+<ParamField body="expected_fingerprint" type="string" required />
+<ParamField body="recipient_ids" type="string[]" required />
+<ParamField body="request_id" type="string" optional />
+<ParamField body="revision" type="integer" optional />
+
+#### Returns
+
+[`SkillsContextRequestReceipt`](/docs/sdk/reference/skills-models#skillscontextrequestreceipt).
+
 ### skills.update_tags
 
 
@@ -618,7 +917,7 @@ client.skills.usage(
     limit: int | None | NotGiven = NOT_GIVEN,
     resource_id: str | None | NotGiven = NOT_GIVEN,
     kind: Literal['skill', 'agent_context'] | None | NotGiven = NOT_GIVEN,
-    group_by: Literal['skill', 'version', 'agent', 'context'] | None | NotGiven = NOT_GIVEN,
+    group_by: Literal['skill', 'version', 'agent', 'context', 'file'] | None | NotGiven = NOT_GIVEN,
     project_ids: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
     version_ids: str | None | NotGiven = NOT_GIVEN,
@@ -645,7 +944,7 @@ export interface SkillsUsageParams {
   limit?: number | null;
   resource_id?: string | null;
   kind?: "skill" | "agent_context" | null;
-  group_by?: "skill" | "version" | "agent" | "context" | null;
+  group_by?: "skill" | "version" | "agent" | "context" | "file" | null;
   project_ids?: string | null;
   project_id?: string | null;
   version_ids?: string | null;
@@ -670,7 +969,7 @@ export interface SkillsUsageParams {
 <ParamField query="limit" type="integer" optional />
 <ParamField query="resource_id" type="string" optional />
 <ParamField query="kind" type="string" optional enum={["skill", "agent_context"]} />
-<ParamField query="group_by" type="string" optional enum={["skill", "version", "agent", "context"]} />
+<ParamField query="group_by" type="string" optional enum={["skill", "version", "agent", "context", "file"]} />
 <ParamField query="project_ids" type="string" optional />
 <ParamField query="project_id" type="string" optional />
 <ParamField query="version_ids" type="string" optional />

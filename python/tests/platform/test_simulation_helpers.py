@@ -155,7 +155,7 @@ def test_strict_mode_accepts_the_null_nested_objects_the_helpers_read():
     """report/summary (Insights) and created_by (a version) are allow_null nested serializers the
     contract cannot mark nullable; strict mode must not reject them (Jaya, #104)."""
     path = "/simulate/test-executions/te1/debug-analysis/"
-    pending = {"test_execution_id": "te1", "status": "completed", "generation": 1, "job_id": None, "error_message": None, "report": None, "findings": [], "summary": None, "goals": [], "one_offs": []}
+    pending = {"test_execution_id": "te1", "status": "completed", "generation": 1, "job_id": None, "error_message": None, "report": None, "findings": [], "summary": None, "goals": [], "one_offs": [], "eval_disagreements": []}
     handler, _ = _scripted({path: [_ok(pending)]})
     assert _strict(handler).simulation.wait_for_insights("te1").report is None
     version = {"id": "v2", "status": "draft", "is_default": False, "created_at": "2026-11-16T00:00:00Z", "created_by": None, "summary": "x", "preflight_status": "passed"}

@@ -648,7 +648,11 @@ export class AnnotationQueue extends APIKeyAuth {
             {
                 method: HttpMethod.POST,
                 url: buildUrl(this._baseUrl, Routes.QUEUE_ITEMS_ASSIGN, { queue_id: queueId }),
-                json: { item_ids: itemIds, user_id: userId },
+                json: {
+                    item_ids: itemIds,
+                    user_ids: userId != null ? [userId] : [],
+                    action: 'set',
+                },
                 timeout: options?.timeout,
             },
             DictResponseHandler,

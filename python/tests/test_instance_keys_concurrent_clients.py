@@ -128,6 +128,9 @@ def _reply(target: str) -> Dict[str, Any]:
     """The answer to a request for ``target``: the dataset-names lookup gets one dataset of the name searched for,
     the KB route gets a KB id and name, a chat completion gets an empty completion, and any other path gets an empty successful envelope."""
     parsed = urlparse(target)
+    if parsed.path.endswith("/" + Routes.knowledge_base_list.value):
+        name = (parse_qs(parsed.query).get("search") or ["docs"])[0]
+        return {"status": True, "result": {"table_data": [{"id": str(uuid.uuid4()), "name": name}]}}
     if parsed.path.endswith("/" + Routes.dataset_names.value):
         name = parse_qs(parsed.query).get("search_text", ["dataset"])[0]
         return {"result": {"datasets": [{"datasetId": str(uuid.uuid4()), "name": name, "modelType": "GenerativeLLM"}]}}
@@ -351,7 +354,8 @@ def _run_sender(monkeypatch, tmp_path, site: TenantSite, name: str) -> None:
     report = _report(name, sender.rounds, tenants, requests_of, table, stray, errors)
 
     assert not stray, report
-    assert all(requests_of[t.letter] == sender.rounds for t in tenants), report
+    expected_per_round = 2 if name == "kb-update-with-file" else 1
+    assert all(requests_of[t.letter] == sender.rounds * expected_per_round for t in tenants), report
     for tenant in tenants:
         row = table[tenant.letter]
         assert row[tenant.letter] > 0, report

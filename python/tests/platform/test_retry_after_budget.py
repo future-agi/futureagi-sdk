@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from fi.platform import AsyncClient, Client, RateLimitError
+from fi.platform._transport import with_idempotency_key
 
 BASE = "https://api.futureagi.test"
 KEYS = {"api_key": "synthetic-key", "secret_key": "synthetic-secret", "base_url": BASE}
@@ -23,7 +24,7 @@ def test_sync_transport_surfaces_429_immediately_when_retry_after_exceeds_budget
     with patch("fi.platform._transport.time.sleep") as mock_sleep:
         client = Client(**KEYS, max_retries=2, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
         with pytest.raises(RateLimitError) as exc_info:
-            client.request("POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"})
+            client.request("POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"}, options=with_idempotency_key(None, "scan-key"))
 
     assert exc_info.value.status_code == 429
     assert len(calls) == 1
@@ -44,7 +45,7 @@ def test_async_transport_surfaces_429_immediately_when_retry_after_exceeds_budge
             )
             with pytest.raises(RateLimitError) as exc_info:
                 await client.request(
-                    "POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"}
+                    "POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"}, options=with_idempotency_key(None, "scan-key")
                 )
             assert exc_info.value.status_code == 429
             assert len(calls) == 1
@@ -64,7 +65,7 @@ def test_sync_transport_retries_when_retry_after_within_budget() -> None:
 
     with patch("fi.platform._transport.time.sleep") as mock_sleep:
         client = Client(**KEYS, max_retries=2, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-        res = client.request("POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"})
+        res = client.request("POST", "/simulate/agents/scan/", body={"kind": "github", "repository": "example/agent"}, options=with_idempotency_key(None, "scan-key"))
 
     assert res == {"ok": True}
     assert len(calls) == 2

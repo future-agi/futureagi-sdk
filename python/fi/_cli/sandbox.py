@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import argparse
 import base64
-import shlex
-from pathlib import Path
 import json
+import shlex
 import sys
 import time
 from collections import Counter
-from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, TextIO
 
-from fi.platform import Client
-from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+if TYPE_CHECKING:
+    from fi.sandbox import Sandboxes
 
 
 class _Output:
@@ -61,6 +61,8 @@ def _format_activity_line(entry: Dict[str, Any]) -> str:
 
 
 def _next_step(error: BaseException, args: argparse.Namespace) -> str:
+    from fi.sandbox import SandboxHibernatedError, SandboxNotFoundError
+
     cmd = getattr(args, "sandbox_command", None)
     if cmd in ("fork", "logs", "pause"):
         if isinstance(error, SandboxNotFoundError):
@@ -78,6 +80,9 @@ def _build_api(args: argparse.Namespace) -> Sandboxes:
     factory = getattr(args, "_sandbox_api_factory", None)
     if callable(factory):
         return factory()
+    from fi.platform import Client
+    from fi.sandbox import Sandboxes
+
     return Sandboxes(Client())
 
 
@@ -120,6 +125,8 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     command_str = " ".join(cmd_parts).strip()
     if not command_str:
         raise ValueError("command is required")
+    from fi.sandbox import Sandbox
+
     res = Sandbox(args.id, api).exec(
         command_str,
         cwd=args.cwd,
@@ -148,6 +155,8 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
 
 
 def _cmd_delete(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     res = Sandbox(args.id, api).delete()
     if out.json:
         out.record(res)
@@ -166,6 +175,8 @@ def _cmd_templates(args: argparse.Namespace, api: Sandboxes, out: _Output) -> in
 
 
 def _cmd_fork(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     copies = Sandbox(args.id, api).fork(args.snapshot_id, count=args.count)
     if out.json:
         out.record([copy.info for copy in copies])
@@ -182,6 +193,8 @@ def _cmd_logs(
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
+    from fi.sandbox import Sandbox
+
     sandbox = Sandbox(args.id, api)
     seen: Counter = Counter()
     cursor: Optional[str] = None
@@ -222,6 +235,8 @@ def _cmd_logs(
 
 def _cmd_state_change(action: str) -> Callable[[argparse.Namespace, Sandboxes, _Output], int]:
     def _run(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+        from fi.sandbox import Sandbox
+
         sb = Sandbox(args.id, api)
         res = getattr(sb, action)()
         if out.json:
@@ -234,6 +249,8 @@ def _cmd_state_change(action: str) -> Callable[[argparse.Namespace, Sandboxes, _
 
 
 def _exec_file_op(api: Sandboxes, sandbox_id: str, command: str, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     res = Sandbox(sandbox_id, api).exec(command)
     if out.json:
         out.record({"stdout": res.stdout, "stderr": res.stderr, "exit_code": res.exit_code})
@@ -301,6 +318,8 @@ def _cmd_rm(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
 def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     src = args.src
     dst = args.dst
+    from fi.sandbox import Sandbox
+
     sb = Sandbox(args.id, api)
     if src.startswith("local:"):
         local_path = Path(src[len("local:"):])
@@ -394,6 +413,8 @@ def _cmd_network_policy_set(args: argparse.Namespace, api: Sandboxes, out: _Outp
 
 def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Callable[[argparse.Namespace], int]:
     def _handler(args: argparse.Namespace) -> int:
+        from fi.sandbox import SandboxError
+
         api = _build_api(args)
         out = _Output(as_json=bool(getattr(args, "json", False)))
         try:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import threading
 import time
@@ -56,10 +57,13 @@ class _CacheItem:
 # ---------------------------------------------------------------------------
 
 
+_STOP_SENTINEL: object = object()
+
+
 class _RefreshWorker(threading.Thread):
     """Continuously processes refresh callables from the shared queue."""
 
-    def __init__(self, q: "Queue[Callable[[], None]]", identifier: int):
+    def __init__(self, q: "Queue[object]", identifier: int):
         super().__init__(daemon=True, name=f"PromptCacheWorker-{identifier}")
         self._queue = q
         self._running = True
@@ -71,8 +75,13 @@ class _RefreshWorker(threading.Thread):
             except Empty:
                 continue  # check _running flag again
 
+            if task is _STOP_SENTINEL:
+                self._queue.task_done()
+                break
+
             try:
-                task()
+                if callable(task):
+                    task()
             except Exception as exc:  # pragma: no cover – log + continue
                 logger.warning("Prompt cache refresh task failed: %s", exc, exc_info=True)
             finally:
@@ -86,33 +95,58 @@ class _TaskManager:
     """Manages background refresh workers and graceful shutdown."""
 
     def __init__(self, num_workers: int):
-        self._queue: "Queue[Callable[[], None]]" = Queue()
-        self._workers = [_RefreshWorker(self._queue, i) for i in range(num_workers)]
-        for w in self._workers:
-            w.start()
-
-        atexit.register(self._shutdown)
+        self._num_workers = max(int(num_workers), 0)
+        self._queue: "Queue[object]" = Queue()
+        self._workers: list[_RefreshWorker] = []
+        self._start_lock = threading.Lock()
+        self._started = False
+        self._stopped = False
 
     # Public API -----------------------------------------------------------
 
+    def ensure_started(self) -> bool:
+        if self._num_workers <= 0 or self._stopped:
+            return False
+        if not self._started:
+            with self._start_lock:
+                if self._stopped:
+                    return False
+                if not self._started:
+                    for i in range(self._num_workers):
+                        worker = _RefreshWorker(self._queue, i)
+                        worker.start()
+                        self._workers.append(worker)
+                    atexit.register(self._shutdown)
+                    self._started = True
+        return any(worker.is_alive() for worker in self._workers)
+
     def submit(self, task: Callable[[], None]):
-        self._queue.put(task)
+        if self.ensure_started():
+            self._queue.put(task)
 
     # Private --------------------------------------------------------------
 
     def _shutdown(self):
+        with self._start_lock:
+            self._stopped = True
+            workers = list(self._workers)
+        if not workers:
+            return
         logger.debug("Shutting down PromptCache workers …")
-        for w in self._workers:
+        for w in workers:
             w.stop()
-        # Drain queue quickly
-        while not self._queue.empty():
+        # Drain pending work before waking idle workers so they exit immediately
+        # rather than waiting for Queue.get(timeout=1) to expire.
+        while True:
             try:
                 self._queue.get_nowait()
                 self._queue.task_done()
             except Empty:
                 break
-        for w in self._workers:
-            w.join(timeout=1)
+        for _ in workers:
+            self._queue.put(_STOP_SENTINEL)
+        for w in workers:
+            w.join(timeout=2.0)
         logger.debug("PromptCache workers shut down.")
 
 
@@ -195,6 +229,53 @@ class PromptCache:
                 if k.startswith(key_prefix):
                     self._count_discard(k)
 
+    @staticmethod
+    def _matches_scoped_key(key: str, name: str, scope: list[str]) -> bool:
+        try:
+            parsed = json.loads(key)
+        except (TypeError, ValueError):
+            return False
+        return (
+            isinstance(parsed, list)
+            and len(parsed) >= len(scope) + 2
+            and parsed[0] == "prompt-template"
+            and parsed[1] == name
+            and parsed[-len(scope):] == scope
+        )
+
+    def invalidate_template(self, name: str):
+        """Remove one template's exact key and version/label selector keys."""
+        selector_prefixes = (f"{name}|v:", f"{name}|label:")
+        with self._lock:
+            # Valid template names can contain selector syntax, so keys alone
+            # cannot distinguish a selector from a different template's name.
+            to_delete = [
+                key for key, item in self._store.items()
+                if item.value.name == name
+                and (key == name or key.startswith(selector_prefixes))
+            ]
+            for key in to_delete:
+                del self._store[key]
+            for key in self._refreshing_keys:
+                if key == name or key.startswith(selector_prefixes):
+                    self._count_discard(key)
+
+    def invalidate_scoped_template(self, name: str, *, scope: list[str]):
+        """Evict this identity's selectors, leaving other authenticated scopes intact."""
+        with self._lock:
+            to_delete = [
+                key for key in self._store
+                if self._matches_scoped_key(key, name, scope)
+            ]
+            for key in to_delete:
+                del self._store[key]
+            for key in self._refreshing_keys:
+                if self._matches_scoped_key(key, name, scope):
+                    self._count_discard(key)
+        # Retain cleanup for direct legacy cache users. Public fetches never
+        # consume these identity-free entries, and this cannot match scoped keys.
+        self.invalidate_template(name)
+
     def _count_discard(self, key: str) -> None:
         # Called with self._lock held.
         if key in self._refreshing_keys:
@@ -230,7 +311,7 @@ class PromptCache:
         Returns ``False``, scheduling nothing, when no worker thread of this cache is running (it was built with
         no workers, or this process was forked from the one that started them); else ``True``.
         """
-        if not any(worker.is_alive() for worker in self._tm._workers):
+        if not self._tm.ensure_started():
             return False
         with self._lock:
             if key in self._refreshing_keys:

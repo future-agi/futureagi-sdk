@@ -56,7 +56,7 @@ await client.fileKnowledgeBases.create({ name: "docs", file: ["./notes.txt", { n
 - **Async:** Python's `AsyncClient` has the same methods (`await`, `async for`); the TypeScript client is async throughout.
 - **Envelope removed:** the backend's `{status, result}` wrapper is unwrapped before you get the result.
 - **Typed errors:** `BadRequestError`, `NotFoundError`, `AuthenticationError`, ..., carrying the backend's `type`, `code` and `detail`.
-- **Retries:** 429 is retried for every call. Timeouts, 5xx and dropped connections are retried only for calls that are safe to repeat (GET, PUT, DELETE), so a POST the server already applied is never sent twice.
+- **Retries:** 429, timeouts, 5xx and dropped connections are retried only for calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), so a POST the server already applied is never sent twice. A POST or PATCH answered 429 is retried only when generated code set its Idempotency-Key for an operation the server dedupes (`surfaces.sdk.idempotency_key`, or a declared `Idempotency-Key` header parameter); a caller's own key does not count.
 - **Your own HTTP client:** `Client(http_client=...)` (httpx) in Python, `new Client({ fetch })` in TypeScript; used as given.
 - **Redirects stay home:** a redirect is followed only within the client's own origin (up to 5 hops; 303 and a redirected POST become GET). One that leaves the origin raises `APIConnectionError`, because the API keys travel in custom headers that neither httpx nor browsers strip on a cross-origin redirect.
 - **Omitted vs. null:** every optional argument defaults to `NOT_GIVEN` (`fi.platform.NOT_GIVEN`) and is left out of the request; an explicit `None` is sent as JSON `null`, which is how a nullable field is cleared (`client.prompts.update(id, prompt_folder=None)`). TypeScript: `undefined` is left out, `null` is sent. Query strings and form fields have no null, so there `None` is dropped too.
@@ -256,8 +256,9 @@ python -I -m fi.skills recover --project /path/to/project --quiescent
 
 Restore requires current scoped ownership and verifies the retained version ID/digest;
 updates preserve pins and refuse same-name identity replacement. Each invocation plans
-one skill without erasing other installed entries. Tag-wide/batch install and reviewed
-push remain unavailable. Context helpers live in `fi.context.materialize`; standalone
+one skill without erasing other installed entries. Tag-wide/batch install remains
+unavailable. `SkillsClient` writes versions and unprotected labels; protected labels move
+only through a reviewed release request. Context helpers live in `fi.context.materialize`; standalone
 helpers live in `fi.skills.installer`; both share `fi.context.journal`.
 
 ### Optional backend and qualification gates
@@ -374,8 +375,7 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 The operation descriptions in `catalog/operations.yaml` are the source for both
 SDKs' method documentation and the generated reference. Regenerate them with
-`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
-includes product TH-11282.
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync.
 
 `upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
 `scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.

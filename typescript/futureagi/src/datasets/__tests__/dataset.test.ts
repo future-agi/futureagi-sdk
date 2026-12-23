@@ -338,7 +338,7 @@ describe('Dataset', () => {
                 expect.objectContaining({
                     method: 'POST',
                     json: expect.objectContaining({
-                        new_dataset_name: 'test-dataset',
+                        name: 'test-dataset',
                         huggingface_dataset_name: 'squad',
                         huggingface_dataset_config: 'plain_text',
                         huggingface_dataset_split: 'train',
@@ -347,6 +347,7 @@ describe('Dataset', () => {
                 }),
                 DatasetResponseHandler
             );
+            expect(mockRequest.mock.calls[0][0].json).not.toHaveProperty('new_dataset_name');
         });
 
         test('should throw error when dataset config is not set', async () => {

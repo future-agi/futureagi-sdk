@@ -25,20 +25,34 @@ class AgentCCError(Exception):
 
 
 class APIConnectionError(AgentCCError):
-    """Network-level errors: DNS failures, connection refused, etc."""
+    """Network errors; ``request_not_sent`` is True only with pre-send proof."""
 
     request: Any  # httpx.Request | None
+    request_not_sent: bool = False
 
-    def __init__(self, message: str, *, request: Any = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        request: Any = None,
+        request_not_sent: bool = False,
+    ) -> None:
         super().__init__(message)
         self.request = request
+        self.request_not_sent = bool(request_not_sent)
 
 
 class APITimeoutError(APIConnectionError):
     """Request timed out."""
 
-    def __init__(self, message: str = "Request timed out", *, request: Any = None) -> None:
-        super().__init__(message, request=request)
+    def __init__(
+        self,
+        message: str = "Request timed out",
+        *,
+        request: Any = None,
+        request_not_sent: bool = False,
+    ) -> None:
+        super().__init__(message, request=request, request_not_sent=request_not_sent)
 
 
 # --- HTTP status errors ---

@@ -28,6 +28,7 @@ import fi.platform as fi
 import httpx
 import pytest
 import yaml
+from pydantic import BaseModel
 
 CATALOG = Path(__file__).resolve().parents[3] / "sdkgen" / "catalog" / "operations.yaml"
 
@@ -720,8 +721,8 @@ def test_prompt_drafts_commits_and_labels(client):
             allow(lambda: client.request("DELETE", f"/model-hub/prompt-labels/{label.id}/"), 400, 404)  # not in the catalog
 
         # Both call an LLM on the backend, which a self-hosted install may have no provider for.
-        allow(lambda: client.prompts.generate(statement="Summarise a support ticket in one line."), 400, 402, 500)
-        allow(lambda: client.prompts.improve(existing_prompt="Summarise this.", improvement_requirements="Be specific."), 400, 402, 500)
+        allow(lambda: client.prompts.generate(statement="Summarise a support ticket in one line."), 400, 402, 500, 503)
+        allow(lambda: client.prompts.improve(existing_prompt="Summarise this.", improvement_requirements="Be specific."), 400, 402, 500, 503)
     finally:
         client.prompts.delete(template.id)
     with pytest.raises((fi.NotFoundError, fi.BadRequestError)):
@@ -845,9 +846,12 @@ def test_experiments_and_optimizations(client, dataset, code_template, prompt):
     if isinstance(message, dict):
         created_id = message.get("experiment_id") or message.get("id")
         assert created_id, message
-    else:
+    elif isinstance(message, str):
         assert "experiment_id=" in message
         created_id = None
+    else:
+        created_id = message.experiment_id
+        assert created_id, message
     experiments = client.experiments.list(dataset_id=ds.dataset_id).to_list()
     assert len(experiments) == 1
     if created_id is not None:
@@ -1098,7 +1102,7 @@ def test_simulation_environments_and_jobs(client):
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
     # Any credential file is accepted under an agent's own name; SIMULATOR_ names stay reserved
-    # for platform-managed credentials (product TH-11282).
+    # for platform-managed credentials.
     with pytest.raises(fi.APIError) as refused:
         jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="SIMULATOR_RESERVED")
     assert refused.value.status_code in (400, 422)
@@ -1615,6 +1619,17 @@ def _publish_context_fixture(client, name, files):
     return created["context_id"], published["version"]
 
 
+def test_skills_limits(client, requires_skills):
+    try:
+        limits = client.skills.limits()
+    except fi.NotFoundError:
+        # Older backends may have Skills but not this read. A declared GET must succeed.
+        paths = json.loads(Path(os.environ["FI_PAIRED_PRODUCT_CONTRACT"]).read_text())["paths"]
+        assert "get" not in paths.get("/model-hub/skills/limits/", {})
+    else:
+        assert isinstance(limits.model_dump() if isinstance(limits, BaseModel) else limits, dict)
+
+
 def test_skills_catalog_lifecycle(client, requires_skills):
     name = _name("skill")
     text = f"---\nname: {name}\ndescription: Use for SDK lifecycle validation.\n---\nRead the approved policy.\n"
@@ -1628,6 +1643,27 @@ def test_skills_catalog_lifecycle(client, requires_skills):
         skill_id, "sdk-live", version=version["number"], expected_release_revision=published.release_revision,
     )
     assert label.version_id == version["id"]
+    # Replace the version's whole label set in one call: keep sdk-live, add sdk-replaced.
+    replaced = client.skills.replace_version_labels(
+        skill_id, version["number"], labels=["sdk-live", "sdk-replaced"],
+        expected_release_revision=label.release_revision,
+    )
+    assert sorted(replaced.labels) == ["sdk-live", "sdk-replaced"]
+    assert (replaced.added, replaced.unchanged, replaced.removed) == (["sdk-replaced"], ["sdk-live"], [])
+    assert replaced.changed is True and replaced.release_revision >= label.release_revision
+    # Preview a protected production move to this version: nothing is submitted or moved.
+    preview = client.skills.preview_release_request(
+        resource_id=skill_id, kind="skill", candidate_version_id=version["id"], label="production",
+    )
+    assert preview.fingerprint and preview.packet
+    # Submitting needs one to twenty eligible reviewers other than the author, and this stack's
+    # only user is the caller, so the server refuses the caller as its own reviewer (400). The
+    # fingerprint is checked first (409 review_stale), so this 400 also proves the packet round-trips.
+    me = client.account.whoami()
+    refused_with(lambda: client.skills.submit_release_request(
+        packet=preview.packet.model_dump(mode="json", by_alias=True, exclude_unset=True),
+        expected_fingerprint=preview.fingerprint, recipient_ids=[me.id],
+    ), 400, code="invalid_release_request")
     resolved = client.skills.resolve(name=name, label="sdk-live")
     assert (resolved.skill_id, resolved.version_id, resolved.digest) == (skill_id, version["id"], version["digest"])
     assert client.skills.read_file(skill_id, resolved.version, path="SKILL.md").text == text
@@ -1801,6 +1837,12 @@ def _operation_in_group(operation_id, prefixes, ids):
     return operation_id.startswith(prefixes) or operation_id in ids
 
 
+# Operations whose one live call is a documented refusal, with the status it must have answered:
+# a release request needs another eligible reviewer, which this single-user stack does not have
+# (test_skills_catalog_lifecycle).
+REFUSAL_PROVEN_OPERATIONS = {"skills.submit_release_request": "400"}
+
+
 def test_context_catalog_operations_succeeded(client, record_calls, skills_config):
     """The required lifecycle slices need success, not just recorded HTTP errors."""
     groups = []
@@ -1813,7 +1855,14 @@ def test_context_catalog_operations_succeeded(client, record_calls, skills_confi
     operations = [entry["id"] for entry in yaml.safe_load(CATALOG.read_text())["operations"]
                   if any(_operation_in_group(entry["id"], prefixes, ids) for prefixes, ids in groups)
                   and entry["surfaces"].get("sdk") is not False]
-    missing = [operation for operation in operations if "ok" not in record_calls.get(operation, [])]
+    # test_skills_limits checks the paired contract before accepting a missing route.
+    missing = [
+        operation
+        for operation in operations
+        if "ok" not in record_calls.get(operation, [])
+        and REFUSAL_PROVEN_OPERATIONS.get(operation) not in record_calls.get(operation, [])
+        and not (operation == "skills.limits" and record_calls.get(operation) == ["404"])
+    ]
     assert not missing, f"context/skill operations without a successful real-backend call: {missing}"
 
 

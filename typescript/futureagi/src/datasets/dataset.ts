@@ -924,7 +924,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: {
-                    new_dataset_name: config.name,
+                    name: config.name,
                     model_type: config.model_type,
                     huggingface_dataset_name: hfConfig.name,
                     huggingface_dataset_config: hfConfig.subset,
@@ -988,6 +988,9 @@ export class Dataset extends APIKeyAuth {
             pagesFetched += 1;
             datasetTable.rows.push(...page.rows);
             datasetTable.metadata = page.metadata;
+        }
+        if (datasetTable.metadata?.query_complete === false) {
+            throw new DatasetError('Dataset download is incomplete. Please retry the export.');
         }
 
         if (loadToMemory) {

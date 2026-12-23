@@ -10,7 +10,8 @@ runs:
         project=$(curl --fail --silent --show-error --max-time 5 --noproxy '*' \
           -H 'Metadata-Flavor: Google' \
           http://metadata.google.internal/computeMetadata/v1/project/project-id)
-        if [ "$project" != fagi-omega-staging ]; then
-          echo 'SDK checks require a disposable labelled fagi-omega-staging GCP runner.' >&2
+        expected="${SDK_TEST_GCP_PROJECT:-}"
+        if [ -z "$expected" ] || [ "$project" != "$expected" ]; then
+          echo 'SDK checks require an approved disposable GCP runner matching SDK_TEST_GCP_PROJECT.' >&2
           exit 1
         fi

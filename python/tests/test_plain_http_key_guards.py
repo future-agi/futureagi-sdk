@@ -426,12 +426,25 @@ def test_request_without_a_key_and_without_proxy_is_delivered(net, host):
     assert net.target.connections == 1
 
 
-@pytest.mark.parametrize("headers", [{"Authorization": "Token abc"}, {"X-Request-Id": "r1"}, {"Cookie": "session=abc"}])
+@pytest.mark.parametrize(
+    "headers",
+    [{"Authorization": ""}, {"X-Request-Id": "r1"}, {"Cookie": "session=abc"}],
+)
 def test_headers_that_hold_no_key_are_unchanged(monkeypatch, net, headers):
     use_proxy(monkeypatch, net)
     exc = legacy(f"http://plain.example.test:{net.target.port}", default_headers=headers)
     assert exc is None or getattr(exc, "code", None) != CODE
     assert net.proxy.connections == 1, net.report()
+
+
+def test_whitespace_only_authorization_does_not_carry_a_key():
+    from fi.utils._http_guard import carries_key
+
+    assert not carries_key({"Authorization": ""})
+    assert not carries_key({"Authorization": "   "})
+    assert carries_key({"Authorization": "Token abc"})
+    assert carries_key({"Authorization": "Context abc"})
+    assert carries_key({"Authorization": 'Digest username="u"'})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -458,6 +471,11 @@ HEADER_FORMS = {
     "dict-default-bearer-lower-case": dict(default_headers={"authorization": f"bearer {KEY}"}),
     "dict-default-basic": dict(default_headers={"Authorization": basic(KEY)}),
     "dict-default-basic-pair": dict(default_headers={"Authorization": basic(f"{KEY}:{SECRET}")}),
+    "dict-default-token": dict(default_headers={"Authorization": f"Token {KEY}"}),
+    "dict-default-context": dict(default_headers={"Authorization": f"Context {KEY}"}),
+    "dict-default-digest": dict(
+        default_headers={"Authorization": f'Digest username="u", realm="r", nonce="n1", uri="/", response="{KEY}"'}
+    ),
     "dict-per-call-api-key": dict(default_headers={}, headers={"X-Api-Key": KEY}),
     "dict-per-call-padded-name": dict(default_headers={}, headers={"X-Api-Key ": KEY}),
     "dict-per-call-bearer": dict(default_headers={}, headers={"Authorization": f"Bearer {KEY}"}),

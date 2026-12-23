@@ -78,6 +78,9 @@ operations:
 - id: contexts.inspect_snapshot
   operation: {method: GET, path: '/model-hub/skills/contexts/{context_id}/versions/{number}/inspection/'}
   surfaces: {sdk: {}, mcp: {name: get_agent_context_snapshot, group: skills, access: read}}
+- id: skills.limits
+  operation: {method: GET, path: /model-hub/skills/limits/}
+  surfaces: {sdk: {}, mcp: false}
 - id: skills.usage
   operation: {method: GET, path: '/model-hub/skills/usage/'}
   surfaces: {sdk: {}, mcp: {name: get_skill_usage, group: skills, access: read, max_page_size: {limit: 100}}}
@@ -102,6 +105,15 @@ operations:
 - id: skills.set_label
   operation: {method: PUT, path: '/model-hub/skills/{skill_id}/labels/{label}/'}
   surfaces: {sdk: {}, mcp: {name: set_skill_label, group: skills, access: write}}
+- id: skills.replace_version_labels
+  operation: {method: PUT, path: '/model-hub/skills/{skill_id}/versions/{number}/labels/'}
+  surfaces: {sdk: {}, mcp: {name: replace_skill_version_labels, group: skills, access: write}}
+- id: skills.preview_release_request
+  operation: {method: POST, path: /model-hub/skills/release-requests/preview/}
+  surfaces: {sdk: {}, mcp: {name: preview_skill_release_request, group: skills, access: read}}
+- id: skills.submit_release_request
+  operation: {method: POST, path: /model-hub/skills/release-requests/}
+  surfaces: {sdk: {idempotency_key: true}, mcp: {name: submit_skill_release_request, group: skills, access: destructive}}
 - id: skills.update_tags
   operation: {method: PATCH, path: '/model-hub/skills/{skill_id}/'}
   surfaces: {sdk: {}, mcp: {name: update_skill_tags, group: skills, access: write}}
@@ -698,8 +710,7 @@ operations:
     mcp: {name: get_experiment, group: experiments, access: read}
 
 - id: experiments.create
-  description: Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass
-    it to get_experiment to follow the run.
+  description: Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
   operation: {method: POST, path: /model-hub/experiments/v2/}
   surfaces:
     sdk: {}
@@ -2212,14 +2223,14 @@ operations:
 # --------------------------------------------------------------------------- #
 
 - id: simulation.executions.insights.get
-  description: Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.
+  description: "Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. A run whose calls were re-run since they were read reports status not_requested until run_debug_failures is called again, while keeping the saved diagnosis for its unchanged calls; run_debug_failures reads only the calls that were re-run."
   operation: {method: GET, path: '/simulate/test-executions/{test_execution_id}/debug-analysis/'}
   surfaces:
     sdk: {}
     mcp: {name: get_debug_failures, group: epoch, access: read}
 
 - id: simulation.executions.insights.start
-  description: "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed or was cancelled, which may incur charges; calls in progress or already read are kept. Poll get_debug_failures for the diagnosis."
+  description: "Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed, was cancelled, or whose call was re-run since it was read (which reports status not_requested until started again), which may incur charges; unchanged calls in progress or already read are kept. Poll get_debug_failures for the diagnosis."
   operation: {method: POST, path: '/simulate/test-executions/{test_execution_id}/debug-analysis/', response_status: 202}
   surfaces:
     sdk: {}

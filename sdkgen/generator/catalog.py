@@ -104,6 +104,13 @@ def is_file(schema: dict | None) -> bool:
     return schema.get("type") == "file" or (schema.get("type") == "array" and is_file(schema.get("items")))
 
 
+def is_repeated_query(p: Param) -> bool:
+    """A query array sent as repeated keys (`collectionFormat: multi`, ?tag=a&tag=b). Both SDKs
+    take one item or a list for it; both transports send a list as one key per item."""
+    schema = p.schema or {}
+    return p.location == "query" and schema.get("type") == "array" and schema.get("collectionFormat") == "multi"
+
+
 def is_json_value(schema: dict | None) -> bool:
     """`x-json-value`: the backend's JsonValueField, any JSON value (a string, number, list or
     object) where drf-yasg's `type: object` would suggest only an object."""

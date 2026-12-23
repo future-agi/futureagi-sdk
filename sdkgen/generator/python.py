@@ -26,6 +26,7 @@ from .catalog import (
     is_file,
     is_json_value,
     is_method_field,
+    is_repeated_query,
     model_refs,
     namespace_tree,
     sdk_ops,
@@ -108,8 +109,8 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
         '"""\n\n',
         "from __future__ import annotations\n\n",
         "# typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9\n",
-        "from typing import Any, ClassVar, Dict, FrozenSet, List, Optional\n\n",
-        "from pydantic import BaseModel, Field, ValidationInfo, model_validator\n\n",
+        "from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional\n\n",
+        "from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator\n\n",
         "from ._wire import RESPONSE_CONFIG, WireResponse\n\n\n",
         "class _Model(BaseModel):\n",
         "    model_config = RESPONSE_CONFIG\n",
@@ -126,9 +127,32 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
     ]
     for name in names:
         definition = spec["definitions"][name]
+        props = definition.get("properties", {})
+        additional = definition.get("additionalProperties")
+        if not props and isinstance(additional, dict):
+            val_py = py39(py_type(additional, for_input=False))
+            out.extend([
+                f"class {name}(RootModel[Dict[str, {val_py}]]):\n",
+                f"    def __getitem__(self, key: str) -> {val_py}:\n",
+                "        return self.root[key]\n\n",
+                "    def __iter__(self) -> Iterator[str]:\n",
+                "        return iter(self.root)\n\n",
+                "    def __len__(self) -> int:\n",
+                "        return len(self.root)\n\n",
+                "    def __contains__(self, key: object) -> bool:\n",
+                "        return key in self.root\n\n",
+                "    def get(self, key: str, default: Any = None) -> Any:\n",
+                "        return self.root.get(key, default)\n\n",
+                "    def keys(self):\n",
+                "        return self.root.keys()\n\n",
+                "    def values(self):\n",
+                "        return self.root.values()\n\n",
+                "    def items(self):\n",
+                "        return self.root.items()\n\n\n",
+            ])
+            continue
         base = "WireResponse" if name in wire else "_Model"
         out.append(f"class {name}({base}):\n")
-        props = definition.get("properties", {})
         if not props:
             out.append("    pass\n\n\n")
             continue
@@ -230,6 +254,8 @@ def _signature(op: Op) -> tuple[list[str], list[tuple[Param, str]]]:
     args.append("*")
     for p in rest:
         py = py_type(p.schema, for_input=True)
+        if is_repeated_query(p):  # one item or a list; httpx sends a list as one key per item
+            py = f"{py_type(p.schema.get('items'), for_input=True)} | {py}"
         # Optional: NOT_GIVEN is left out of the request, an explicit None is sent as null, unless
         # the operation opts into declared_optional_nullability and the field is not x-nullable.
         # Required but nullable (x-nullable): must be passed, and None is a valid answer.

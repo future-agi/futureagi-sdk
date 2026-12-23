@@ -56,6 +56,18 @@ if TYPE_CHECKING:
     from .resources.evals import ScoreTracesError as ScoreTracesError
     from .resources.evals import ScoreTracesTask as ScoreTracesTask
     from .resources.evals import TraceScore as TraceScore
+    from .resources.insights import AsyncInsights as AsyncInsights
+    from .resources.insights import Insights as Insights
+    from .resources.usage import BillingBalance as BillingBalance
+    from .resources.usage import BillingEntriesPage as BillingEntriesPage
+    from .resources.usage import BillingInvoicesPage as BillingInvoicesPage
+    from .resources.usage import BillingUsageReport as BillingUsageReport
+    from .resources.usage import (
+        UsageEndpointUnavailableError as UsageEndpointUnavailableError,
+    )
+    from .resources.usage import (
+        UsageOverviewUnavailableError as UsageOverviewUnavailableError,
+    )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "models": (".models", None),
@@ -71,7 +83,9 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "FileInput": ("._transport", "FileInput"),
     "NotGiven": ("._transport", "NotGiven"),
     "RequestOptions": ("._transport", "RequestOptions"),
+    "AsyncInsights": (".resources.insights", "AsyncInsights"),
     "AsyncScoreTracesTask": (".resources.evals", "AsyncScoreTracesTask"),
+    "Insights": (".resources.insights", "Insights"),
     "EvalRowScore": (".resources.evals", "EvalRowScore"),
     "EvalRunError": (".resources.evals", "EvalRunError"),
     "EvalRunResult": (".resources.evals", "EvalRunResult"),
@@ -79,6 +93,12 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "ScoreTracesError": (".resources.evals", "ScoreTracesError"),
     "ScoreTracesTask": (".resources.evals", "ScoreTracesTask"),
     "TraceScore": (".resources.evals", "TraceScore"),
+    "BillingBalance": (".resources.usage", "BillingBalance"),
+    "BillingEntriesPage": (".resources.usage", "BillingEntriesPage"),
+    "BillingInvoicesPage": (".resources.usage", "BillingInvoicesPage"),
+    "BillingUsageReport": (".resources.usage", "BillingUsageReport"),
+    "UsageEndpointUnavailableError": (".resources.usage", "UsageEndpointUnavailableError"),
+    "UsageOverviewUnavailableError": (".resources.usage", "UsageOverviewUnavailableError"),
 }
 
 
@@ -111,6 +131,8 @@ __all__ = [
     "ConflictError",
     "FileInput",
     "FutureAGIError",
+    "AsyncInsights",
+    "Insights",
     "InternalServerError",
     "NOT_GIVEN",
     "NotGiven",
@@ -133,6 +155,12 @@ __all__ = [
     "ScoreTracesTask",
     "SyncPager",
     "TraceScore",
+    "BillingBalance",
+    "BillingEntriesPage",
+    "BillingInvoicesPage",
+    "BillingUsageReport",
+    "UsageEndpointUnavailableError",
+    "UsageOverviewUnavailableError",
     "UnprocessableEntityError",
     "models",
 ]

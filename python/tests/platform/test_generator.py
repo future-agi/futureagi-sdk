@@ -168,7 +168,9 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # and scratch design review, build retry, scenario tags, agent connect lookups and agent
     # version code and compatibility reads): 243. Product c919f428c0 adds archive_agent and the
     # three integration source reads (list_integration_connections, list_source_repositories,
-    # list_source_branches): 247. Plus 2 RL run tools: 249 in all.
+    # list_source_branches): 247. Plus 2 RL run tools: 249. Product 4c79cf8240 adds
+    # replace_skill_version_labels: 250. The skill release request preview and submit
+    # tools: 252 in all.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
@@ -178,8 +180,8 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     assert epoch_names == set(CONTRACT["x-contract-sources"]["epoch"]["tools"]) and len(epoch_names) == 26
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
-    assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 13
-    assert len(names) == 249
+    assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 16
+    assert len(names) == 252
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
@@ -626,6 +628,22 @@ def test_a_required_nullable_input_must_be_passed_and_may_be_null():
     assert "  expected_default_id: string | null;\n" in iface
 
 
+def test_a_repeated_key_query_array_takes_one_item_or_a_list():
+    """A query array with collectionFormat multi (?agent_type=voice&agent_type=text) takes one item
+    or a list in both SDKs; a query array without it keeps its list type."""
+    ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
+    args, _ = pygen._signature(ops["agents.list"])
+    assert "agent_type: Literal['voice', 'text'] | list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN" in args
+    iface, _ = tsgen._params_interface(ops["agents.list"])
+    assert '  agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;\n' in iface
+    readiness = ops["simulation.environments.readiness.get"]
+    assert "collectionFormat" not in next(p for p in readiness.params if p.name == "keys").schema
+    args, _ = pygen._signature(readiness)
+    assert "keys: list[str] | None | NotGiven = NOT_GIVEN" in args
+    iface, _ = tsgen._params_interface(readiness)
+    assert "  keys?: Array<string> | null;\n" in iface
+
+
 def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     """202 Accepted carries a schema like 200/201 (Jaya, #104); scenarios.create shipped in 0.7.0
     as a dict, so it stays untyped until a release may break."""
@@ -761,3 +779,74 @@ def test_docs_curated_example_for_an_unknown_operation_is_refused(monkeypatch):
     )
     with pytest.raises(ValueError, match="datasets.frobnicate"):
         docsgen.emit_pages(spec, ops)
+
+
+def test_additional_properties_only_models_emit_typed_maps():
+    """An additionalProperties-only definition emits a typed RootModel/Record instead of an empty model."""
+    from fi.platform.models import HarnessSecretCompareResponse
+
+    from sdkgen.generator import catalog
+    from sdkgen.generator import python as pygen
+    from sdkgen.generator import typescript as tsgen
+
+    spec, ops, _ = generate.load_ops()
+    py_models = pygen.emit_models(spec, ops)
+    ts_models = tsgen.emit_models(spec, ops)
+
+    assert "class HarnessSecretCompareResponse(RootModel[Dict[str, str]]):\n" in py_models
+    assert "HarnessSecretCompareResponse.model_rebuild()" in py_models
+    assert "'HarnessSecretCompareResponse'," in py_models
+
+    parsed = HarnessSecretCompareResponse.model_validate({"API_KEY": "new"})
+    assert parsed.model_dump() == {"API_KEY": "new"}
+    assert parsed["API_KEY"] == "new"
+    assert parsed.get("API_KEY") == "new"
+    assert "API_KEY" in parsed
+    assert len(parsed) == 1
+
+    assert "export type HarnessSecretCompareResponse = Record<string, string>;\n" in ts_models
+    assert "export interface HarnessSecretCompareResponse" not in ts_models
+
+    synthetic_spec = {
+        "definitions": {
+            "Item": {"type": "object", "properties": {"id": {"type": "string"}}},
+            "ItemMap": {"type": "object", "additionalProperties": {"$ref": "#/definitions/Item"}},
+            "CountMap": {"type": "object", "additionalProperties": {"type": "integer"}},
+        }
+    }
+    synthetic_ops = [
+        catalog.Op(
+            id="demo.items",
+            method="GET",
+            path="/demo/items/",
+            operation_id="demo_items",
+            description="Items map",
+            params=[],
+            returns={"$ref": "#/definitions/ItemMap"},
+            unwrap=None,
+            pagination=None,
+            surfaces={"sdk": {"stability": "stable"}},
+        ),
+        catalog.Op(
+            id="demo.counts",
+            method="GET",
+            path="/demo/counts/",
+            operation_id="demo_counts",
+            description="Counts map",
+            params=[],
+            returns={"$ref": "#/definitions/CountMap"},
+            unwrap=None,
+            pagination=None,
+            surfaces={"sdk": {"stability": "stable"}},
+        ),
+    ]
+    syn_py = pygen.emit_models(synthetic_spec, synthetic_ops)
+    syn_ts = tsgen.emit_models(synthetic_spec, synthetic_ops)
+
+    assert "class ItemMap(RootModel[Dict[str, Item]]):\n" in syn_py
+    assert "class CountMap(RootModel[Dict[str, int]]):\n" in syn_py
+    assert "ItemMap.model_rebuild()" in syn_py
+    assert "CountMap.model_rebuild()" in syn_py
+
+    assert "export type ItemMap = Record<string, Item>;\n" in syn_ts
+    assert "export type CountMap = Record<string, number>;\n" in syn_ts

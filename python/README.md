@@ -319,6 +319,10 @@ print(compiled)
 
 **A/B Testing Example:**
 
+Install the optional provider client with `pip install openai`; the base
+`futureagi` installation does not include it. Set `OPENAI_API_KEY` to your
+OpenAI API key, separately from `FI_API_KEY` and `FI_SECRET_KEY`.
+
 ```python
 import os
 import random
@@ -390,7 +394,10 @@ A label moved to another version (a promotion or a rollback) therefore reaches a
 
 ### 📚 Knowledge Base (RAG)
 
-Manage documents for retrieval-augmented generation:
+Manage documents for retrieval-augmented generation. Supply existing local files
+in the supported formats: PDF, DOCX, TXT or RTF. The example expects `manual.pdf`,
+`faq.txt`, `guide.docx` and `updates.pdf` in the current directory; Markdown is not
+supported. It deletes the example knowledge base at the end.
 
 ```python
 from fi.kb import KnowledgeBase
@@ -408,7 +415,7 @@ kb = kb_client.create_kb(
 )
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
-print(f"  Files uploaded: {len(kb.kb.file_names)}")
+print(f"  Files uploaded: {len(kb.kb.files)}")
 
 # Update with more files
 updated_kb = kb_client.update_kb(
@@ -498,6 +505,45 @@ print(reply.choices[0].message.content)
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.
 - Managing gateways (keys, providers, request logs, analytics) is a platform API: `fi.Client().gateway`.
+
+#### Retry a stream only when dispatch is ruled out
+
+Python streaming calls make one automatic attempt, even with `max_retries` set.
+A connection-establishment or connection-pool failure before send raises
+`APIConnectionError` (including `APITimeoutError`) with
+`error.request_not_sent is True`. The same typed evidence is available
+on sync and async non-streaming connection errors after their retry budget is
+exhausted. `False` means there is no pre-send proof, not that dispatch occurred.
+
+If your application wants one additional attempt, catch only the stream-opening
+error and require the boolean `True`, not a message or a timeout class alone:
+
+```python
+from fi.gateway import APIConnectionError, Gateway
+
+client = Gateway(max_retries=0)
+
+def open_stream(**params):
+    try:
+        return client.chat.completions.create(**params, stream=True)
+    except APIConnectionError as error:
+        if error.request_not_sent is not True:
+            raise
+    # At most one caller-managed retry; a second failure propagates.
+    return client.chat.completions.create(**params, stream=True)
+
+with open_stream(
+    model="your-model", messages=[{"role": "user", "content": "Hello"}],
+) as stream:
+    for chunk in stream:
+        print(chunk.choices[0].delta.content or "", end="")
+```
+
+For `AsyncGateway`, apply the same check around
+`await client.chat.completions.create(..., stream=True)` and consume the stream
+with `async with` / `async for` outside the retry block. Never restart a stream
+because iteration failed, or retry without pre-send proof until you have checked
+the original outcome. Dispatch evidence is not a billing receipt.
 
 #### Budgeting for concurrent requests
 
@@ -624,3 +670,14 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](https:
 Made with ❤️ by the Future AGI Team
 
 </div>
+
+## Package Status & Legacy Migrations
+
+Older standalone Python packages have been retired or consolidated into `futureagi` and `agent-learning-kit`. Users on `futureagi 0.5.x` should upgrade to `futureagi>=0.8.1` for updated security and dependency floors.
+
+| Legacy Package | Status | Replacement |
+| --- | --- | --- |
+| `ai-evaluation` | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` |
+| `agent-opt` | Retired (archived) | `pip install agent-learning-kit` |
+| `agent-simulate` | Retired (archived) | `pip install agent-learning-kit` |
+| `agentcc` | Deprecated (archived) | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |

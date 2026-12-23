@@ -1,7 +1,13 @@
+from __future__ import annotations
+
+import math
 import os
+import random
 import threading as _threading
 import time
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Dict, Generic, Optional, TypeVar, Union
 
 
@@ -31,6 +37,45 @@ from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
 _redirect_origin = _guard.redirect_origin_or_unreadable
+
+_MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+def _parse_retry_after_seconds(header_value: str | None) -> float | None:
+    """Parse an HTTP Retry-After header (seconds or HTTP-date) clamped to [0, 60]s."""
+    if not header_value:
+        return None
+    raw = str(header_value).strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+        if not math.isfinite(seconds) or seconds < 0:
+            return None
+        return min(seconds, _MAX_RETRY_AFTER_SECONDS)
+    except ValueError:
+        pass
+    try:
+        target = parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=timezone.utc)
+        delta = (target - datetime.now(timezone.utc)).total_seconds()
+        return min(max(delta, 0.0), _MAX_RETRY_AFTER_SECONDS)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _rate_limit_delay(response: Response, attempt: int, base_delay: float) -> float:
+    """Compute sleep seconds before retrying a 429 response."""
+    retry_after = _parse_retry_after_seconds(
+        response.headers.get("Retry-After") if response.headers is not None else None
+    )
+    if retry_after is not None:
+        return retry_after
+    base = max(float(base_delay), 0.1)
+    jitter = random.uniform(0.0, base * 0.25)
+    return min(base * (2**attempt) + jitter, _MAX_RETRY_AFTER_SECONDS)
+
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -263,6 +308,13 @@ class HttpClient:
         for attempt in range(config.retry_attempts):
             try:
                 response = self._send(config.method.value, url, headers, params, json, data, files, timeout)
+                if (
+                    response is not None
+                    and getattr(response, "status_code", None) == 429
+                    and attempt < config.retry_attempts - 1
+                ):
+                    time.sleep(_rate_limit_delay(response, attempt, config.retry_delay))
+                    continue
                 break
             except Exception as exc:
                 if (

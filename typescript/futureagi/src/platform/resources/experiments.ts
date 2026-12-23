@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import * as fs from "node:fs";
 // Hand-written additions to `client.experiments`.
 //
 // Provides typed run sources, the `ExperimentRun` handle (`wait`, `rows`,
@@ -68,11 +70,16 @@ export interface HttpSourceInput {
 export interface A2ASourceInput {
   readonly kind?: "a2a";
   readonly cardUrl?: string;
+  readonly card_url?: string;
   readonly card?: Record<string, unknown>;
   readonly skillId?: string;
+  readonly skill_id?: string;
   readonly textColumn?: string;
+  readonly text_column?: string;
   readonly dataColumns?: ReadonlyArray<string>;
+  readonly data_columns?: ReadonlyArray<string>;
   readonly contextColumn?: string;
+  readonly context_column?: string;
   readonly auth?: Record<string, unknown>;
   readonly name?: string;
 }
@@ -155,6 +162,9 @@ export interface ExperimentRunParams {
   readonly startFromExperimentId?: string;
   readonly carryOverFromExperimentId?: string;
   readonly datasetVersionId?: string;
+  readonly preview?: boolean;
+  readonly dryRun?: boolean;
+  readonly noUpload?: boolean;
   readonly wait?: boolean;
   readonly timeoutMs?: number;
   readonly pollIntervalMs?: number;
@@ -193,6 +203,12 @@ export function httpSource(input: HttpSourceInput): HttpSourceInput {
 }
 
 export function a2aSource(input: A2ASourceInput): A2ASourceInput {
+  const cardUrl = input.cardUrl ?? input.card_url;
+  const hasUrl = typeof cardUrl === "string" && cardUrl.trim().length > 0;
+  const hasCard = isRecord(input.card) && Object.keys(input.card).length > 0;
+  if (!hasUrl && !hasCard) {
+    throw new Error("a2aSource requires cardUrl (or card_url) or card.");
+  }
   return { ...input, kind: "a2a" };
 }
 
@@ -292,17 +308,28 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     if (voiceCol) out.voice_input_column_id = voiceCol;
     return out;
   }
-  if ("cardUrl" in source || source.kind === "a2a") {
+  if (
+    "cardUrl" in source ||
+    "card_url" in source ||
+    ("card" in source && isRecord(source.card)) ||
+    source.kind === "a2a"
+  ) {
+    const raw = source as Record<string, unknown>;
     const a2a: Record<string, unknown> = {};
-    if (source.cardUrl !== undefined) a2a.card_url = source.cardUrl;
-    if (source.card !== undefined) a2a.card = source.card;
-    if (source.skillId !== undefined) a2a.skill_id = source.skillId;
-    if (source.textColumn !== undefined) a2a.text_column = source.textColumn;
-    if (Array.isArray(source.dataColumns)) a2a.data_columns = [...source.dataColumns];
-    if (source.contextColumn !== undefined) a2a.context_column = source.contextColumn;
-    if (source.auth !== undefined) a2a.auth = source.auth;
+    const cardUrl = raw.cardUrl ?? raw.card_url;
+    if (cardUrl !== undefined) a2a.card_url = cardUrl;
+    if (raw.card !== undefined) a2a.card = raw.card;
+    const skillId = raw.skillId ?? raw.skill_id;
+    if (skillId !== undefined) a2a.skill_id = skillId;
+    const textColumn = raw.textColumn ?? raw.text_column;
+    if (textColumn !== undefined) a2a.text_column = textColumn;
+    const dataColumns = raw.dataColumns ?? raw.data_columns;
+    if (Array.isArray(dataColumns)) a2a.data_columns = [...dataColumns];
+    const contextColumn = raw.contextColumn ?? raw.context_column;
+    if (contextColumn !== undefined) a2a.context_column = contextColumn;
+    if (raw.auth !== undefined) a2a.auth = raw.auth;
     const out: Record<string, unknown> = { target_type: "a2a", a2a };
-    if (source.name) out.name = source.name;
+    if (raw.name) out.name = raw.name;
     return out;
   }
   if ("server" in source && "tool" in source) {
@@ -450,6 +477,121 @@ function parseExperimentFields(
   };
 }
 
+
+export interface ExperimentTraceUrlOptions {
+  readonly traceId?: string;
+  readonly projectId?: string;
+  readonly baseUrl?: string;
+}
+
+export interface ExperimentOpenOptions extends ExperimentTraceUrlOptions {
+  readonly opener?: (url: string) => void | Promise<void>;
+}
+
+function validateHttpUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Refusing to open invalid URL: ${url}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Refusing to open non-http(s) URL: ${url}`);
+  }
+  return url;
+}
+
+function resolveUiBaseUrl(resource: unknown, baseUrl?: string): string {
+  const explicit = (baseUrl ?? "").trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const envApp = (typeof process !== "undefined" ? process.env?.FI_APP_URL : undefined)?.trim();
+  if (envApp) return envApp.replace(/\/+$/, "");
+  const transportBase = (
+    resource as { _t?: { config?: { baseUrl?: unknown } } } | null | undefined
+  )?._t?.config?.baseUrl;
+  if (typeof transportBase === "string" && transportBase.trim()) {
+    return transportBase.trim().replace(/\/+$/, "");
+  }
+  const envBase = (typeof process !== "undefined" ? process.env?.FI_BASE_URL : undefined)?.trim();
+  if (envBase) return envBase.replace(/\/+$/, "");
+  return "https://app.futureagi.com";
+}
+
+function buildExperimentTraceUrl(params: {
+  readonly experimentId: string;
+  readonly runId: string;
+  readonly datasetId: string;
+  readonly raw: Record<string, unknown>;
+  readonly baseUrl: string;
+  readonly traceId?: string;
+  readonly projectId?: string;
+  readonly explicitBaseUrl?: boolean;
+}): string | null {
+  const origin = params.baseUrl.trim().replace(/\/+$/, "");
+  if (params.traceId !== undefined) {
+    const tid = params.traceId.trim();
+    if (!tid) return null;
+    validateHttpUrl(origin);
+    const pid = String(params.projectId ?? params.raw.project_id ?? "").trim();
+    if (pid) {
+      return `${origin}/dashboard/observe/${encodeURIComponent(pid)}/trace/${encodeURIComponent(tid)}`;
+    }
+    return `${origin}/dashboard/observe/traces/${encodeURIComponent(tid)}`;
+  }
+
+  if (!params.explicitBaseUrl) {
+    const rawTraceUrl = params.raw.trace_url ?? params.raw.traces_url;
+    if (typeof rawTraceUrl === "string" && rawTraceUrl.trim()) {
+      return validateHttpUrl(rawTraceUrl.trim());
+    }
+  }
+
+  validateHttpUrl(origin);
+  if (params.experimentId && params.datasetId) {
+    const base = `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.experimentId)}/traces?datasetId=${encodeURIComponent(params.datasetId)}`;
+    return params.runId ? `${base}&run=${encodeURIComponent(params.runId)}` : base;
+  }
+  if (params.datasetId && params.runId) {
+    return `${origin}/dashboard/develop/${encodeURIComponent(params.datasetId)}?tab=experiments&run=${encodeURIComponent(params.runId)}`;
+  }
+  if (!params.explicitBaseUrl) {
+    const rawAppUrl = params.raw.app_url;
+    if (typeof rawAppUrl === "string" && rawAppUrl.trim()) {
+      return validateHttpUrl(rawAppUrl.trim());
+    }
+  }
+  if (params.experimentId) {
+    return `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.experimentId)}/traces`;
+  }
+  if (params.runId) {
+    return `${origin}/dashboard/develop/experiment/${encodeURIComponent(params.runId)}/traces`;
+  }
+  return null;
+}
+
+function openExternalUrl(url: string): void {
+  const safeUrl = validateHttpUrl(url);
+  const platform = typeof process !== "undefined" ? process.platform : "linux";
+  let cmd: string;
+  let args: string[];
+  if (platform === "darwin") {
+    cmd = "open";
+    args = [safeUrl];
+  } else if (platform === "win32") {
+    cmd = "rundll32";
+    args = ["url.dll,FileProtocolHandler", safeUrl];
+  } else {
+    cmd = "xdg-open";
+    args = [safeUrl];
+  }
+  const child = spawn(cmd, args, {
+    detached: true,
+    stdio: "ignore",
+    shell: false,
+  });
+  child.unref();
+}
+
 function extractListItems(payload: unknown): Record<string, unknown>[] {
   const data = extractResult(payload);
   if (Array.isArray(data)) {
@@ -519,6 +661,12 @@ function normalizeQuickTestConfig(
       kind: "http",
       http: isRecord(first.http) ? { ...first.http } : {},
       variable_mapping: isRecord(first.variable_mapping) ? { ...first.variable_mapping } : {},
+    };
+  }
+  if (first.target_type === "a2a") {
+    return {
+      kind: "a2a",
+      a2a: isRecord(first.a2a) ? { ...first.a2a } : {},
     };
   }
   if (first.agent_id && first.agent_version) {
@@ -784,8 +932,79 @@ export class ExperimentRun {
     return this._resource.evalStats(this.experimentId, evaluationId, options);
   }
 
-  download(options?: RequestOptions): Promise<Uint8Array> {
-    return this._resource.download(this.experimentId, options);
+  /** Fetch traces joined to this experiment run. */
+  async traces(
+    params: { readonly limit?: number; readonly offset?: number } = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const targetId = this.runId || this.experimentId;
+    if (!targetId) {
+      throw new Error("ExperimentRun has no runId or experimentId.");
+    }
+    const query: Record<string, unknown> = {};
+    if (params.limit !== undefined) query.limit = params.limit;
+    if (params.offset !== undefined) query.offset = params.offset;
+    const res = await this._resource._raw(
+      "GET",
+      `/model-hub/experiment-runs/${encodeURIComponent(targetId)}/traces/`,
+      { query },
+      options,
+    );
+    const data = extractResult(res);
+    return isRecord(data) ? { ...data } : { result: data };
+  }
+
+  /** Return the UI traces URL for this experiment run or a specific trace ID. */
+  traceUrl(traceIdOrOptions?: string | ExperimentTraceUrlOptions): string | null {
+    const opts: ExperimentTraceUrlOptions =
+      typeof traceIdOrOptions === "string"
+        ? { traceId: traceIdOrOptions }
+        : (traceIdOrOptions ?? {});
+    const resolvedBase = resolveUiBaseUrl(this._resource, opts.baseUrl);
+    return buildExperimentTraceUrl({
+      experimentId: this.experimentId,
+      runId: this.runId,
+      datasetId: this.datasetId,
+      raw: this.raw,
+      baseUrl: resolvedBase,
+      traceId: opts.traceId,
+      projectId: opts.projectId,
+      explicitBaseUrl: opts.baseUrl !== undefined,
+    });
+  }
+
+  /** Open this run's traces view (or a specific trace) in the browser and return the URL. */
+  async openTrace(traceIdOrOptions?: string | ExperimentOpenOptions): Promise<string> {
+    const opts: ExperimentOpenOptions =
+      typeof traceIdOrOptions === "string"
+        ? { traceId: traceIdOrOptions }
+        : (traceIdOrOptions ?? {});
+    const url = this.traceUrl(opts);
+    if (!url) {
+      throw new Error(
+        "Cannot build trace URL: ExperimentRun has no experimentId, runId, or traceId.",
+      );
+    }
+    const safeUrl = validateHttpUrl(url);
+    if (opts.opener) {
+      await opts.opener(safeUrl);
+    } else {
+      openExternalUrl(safeUrl);
+    }
+    return safeUrl;
+  }
+
+  /** Open this experiment run's traces view in the browser and return the URL. */
+  open(options?: ExperimentOpenOptions): Promise<string> {
+    return this.openTrace(options);
+  }
+
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
+  download(
+    paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,
+    options?: RequestOptions,
+  ): Promise<Uint8Array> {
+    return this._resource.download(this.experimentId, paramsOrOptions, options);
   }
 
   async stop(options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -853,6 +1072,69 @@ export class ExperimentRun {
   ): Promise<Record<string, unknown>> {
     return this._resource.runEvaluations(this.experimentId, evalIdsOrParams, options);
   }
+
+  rescore(
+    params: Parameters<ExperimentRun["runEvaluations"]>[0] = {},
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this.runEvaluations(params, options);
+  }
+}
+
+function buildTraceRunPreview(
+  datasetId: string,
+  params: {
+    readonly datasetVersionId?: string;
+    readonly projectId?: string;
+    readonly matchKey?: string;
+    readonly window?: Record<string, unknown>;
+    readonly filters?: ReadonlyArray<Record<string, unknown>>;
+    readonly evaluatorMetricIds?: ReadonlyArray<string>;
+    readonly experimentId?: string;
+    readonly runId?: string;
+    readonly preview?: boolean;
+    readonly dryRun?: boolean;
+    readonly noUpload?: boolean;
+    readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
+    readonly name?: string;
+    readonly traceIds?: ReadonlyArray<string>;
+    readonly extra?: Record<string, unknown>;
+  },
+): Record<string, unknown> {
+  const body: Record<string, unknown> = { ...(params.extra ?? {}) };
+  delete body.name;
+  delete body.user_eval_metrics;
+  if (params.datasetVersionId !== undefined) body.dataset_version_id = params.datasetVersionId;
+  if (params.projectId !== undefined) body.project_id = params.projectId;
+  body.match_key = params.matchKey ?? "example_id";
+  if (params.window !== undefined) body.window = { ...params.window };
+  if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
+  if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
+  const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
+  if (metricIds.length === 0 && params.evaluations?.length) {
+    for (const ev of params.evaluations) {
+      if (typeof ev === "string") {
+        metricIds.push(ev);
+      } else {
+        const serialized = serializeEval(ev);
+        const mid = serialized.evaluator_metric_id ?? serialized.id ?? serialized.template_id;
+        if (mid) metricIds.push(String(mid));
+      }
+    }
+  }
+  if (metricIds.length > 0) body.evaluator_metric_ids = metricIds;
+  if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
+  if (params.runId !== undefined) body.run_id = params.runId;
+  body.preview = true;
+  return {
+    preview: true,
+    dry_run: true,
+    uploaded: false,
+    dataset_id: datasetId,
+    endpoint: `/model-hub/datasets/${encodeURIComponent(datasetId)}/trace-runs/`,
+    method: "POST",
+    payload: body,
+  };
 }
 
 /** `client.experiments`: generated `experiments.*` methods plus `ExperimentRun` workflows. */
@@ -916,6 +1198,29 @@ export class Experiments extends ExperimentsResource {
       body.carry_over_from_experiment_id = params.carryOverFromExperimentId;
     }
     if (params.datasetVersionId !== undefined) body.dataset_version_id = params.datasetVersionId;
+
+    if (params.preview || params.dryRun || params.noUpload) {
+      return new ExperimentRun(this, {
+        id: "",
+        experimentId: "",
+        runId: "",
+        name: params.name,
+        status: "PREVIEW",
+        datasetId: params.datasetId,
+        snapshotDatasetId: null,
+        experimentType: params.experimentType ?? "llm",
+        workflowId: null,
+        message: "Dry-run preview: no experiment was created or uploaded.",
+        raw: {
+          preview: true,
+          dry_run: true,
+          uploaded: false,
+          endpoint: "/model-hub/experiments/v2/",
+          method: "POST",
+          payload: body,
+        },
+      });
+    }
 
     const raw = await this._raw("POST", "/model-hub/experiments/v2/", { body }, params.options);
     let fields = parseExperimentFields(raw, params.name, params.datasetId);
@@ -1016,16 +1321,34 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
-  async download(experimentId: string, options?: RequestOptions): Promise<Uint8Array> {
+  /** Download experiment results (the platform endpoint currently returns CSV only). */
+  async download(
+    experimentId: string,
+    paramsOrOptions?: { format?: string; filePath?: string } | RequestOptions,
+    options?: RequestOptions,
+  ): Promise<Uint8Array> {
+    const isDownloadParams =
+      isRecord(paramsOrOptions) && ("format" in paramsOrOptions || "filePath" in paramsOrOptions);
+    const format = isDownloadParams ? (paramsOrOptions as { format?: string }).format : undefined;
+    const filePath = isDownloadParams ? (paramsOrOptions as { filePath?: string }).filePath : undefined;
+    const reqOpts = isDownloadParams ? options : (paramsOrOptions as RequestOptions | undefined);
+    const query = format ? { format } : undefined;
     const res = await this._raw(
       "GET",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/download/`,
-      { decode: "bytes" },
-      options,
+      { query, decode: "bytes" },
+      reqOpts,
     );
-    if (res instanceof Uint8Array) return res;
-    if (typeof res === "string") return new TextEncoder().encode(res);
-    return new TextEncoder().encode(JSON.stringify(res));
+    const bytes =
+      res instanceof Uint8Array
+        ? res
+        : typeof res === "string"
+          ? new TextEncoder().encode(res)
+          : new TextEncoder().encode(JSON.stringify(res));
+    if (filePath) {
+      fs.writeFileSync(filePath, bytes);
+    }
+    return bytes;
   }
 
   async stop(experimentId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -1197,6 +1520,22 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  rescore(
+    experimentId: string,
+    params?: Parameters<Experiments["runEvaluations"]>[1],
+    options?: RequestOptions,
+  ): Promise<Record<string, unknown>> {
+    return this.runEvaluations(experimentId, params, options);
+  }
+
+  runOnTraces(
+    datasetId: string,
+    params?: Parameters<Experiments["createTraceRun"]>[1],
+    options?: RequestOptions,
+  ): ReturnType<Experiments["createTraceRun"]> {
+    return this.createTraceRun(datasetId, params, options);
+  }
+
   async createTraceRun(
     datasetId: string,
     params: {
@@ -1209,6 +1548,8 @@ export class Experiments extends ExperimentsResource {
       readonly experimentId?: string;
       readonly runId?: string;
       readonly preview?: boolean;
+      readonly dryRun?: boolean;
+      readonly noUpload?: boolean;
       readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
       readonly name?: string;
       readonly traceIds?: ReadonlyArray<string>;
@@ -1216,13 +1557,16 @@ export class Experiments extends ExperimentsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    if (params.preview || params.dryRun || params.noUpload) {
+      return buildTraceRunPreview(datasetId, params);
+    }
     const resolvedVerId =
       params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(datasetId, options));
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
     delete body.name;
-    delete body.trace_ids;
     delete body.user_eval_metrics;
     body.dataset_version_id = resolvedVerId;
+    if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
     if (params.projectId !== undefined) body.project_id = params.projectId;
     body.match_key = params.matchKey ?? "example_id";
     if (params.window !== undefined) body.window = { ...params.window };
@@ -1512,7 +1856,16 @@ export class Experiments extends ExperimentsResource {
     };
     if (params.time !== undefined) body.time = params.time;
     if (params.weekday !== undefined) body.weekday = Math.trunc(params.weekday);
-    if (params.threshold !== undefined) body.threshold = Math.trunc(params.threshold);
+    if (params.threshold !== undefined) {
+      if (
+        typeof params.threshold !== "number" ||
+        !Number.isInteger(params.threshold) ||
+        params.threshold < 0
+      ) {
+        throw new RangeError("threshold must be a non-negative integer.");
+      }
+      body.threshold = params.threshold;
+    }
     if (params.notificationEmails !== undefined) body.notification_emails = [...params.notificationEmails];
     if (params.webhookUrl !== undefined) body.webhook_url = params.webhookUrl;
     const res = await this._raw(
@@ -1531,13 +1884,10 @@ export class Experiments extends ExperimentsResource {
     payload: Record<string, unknown> = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const body: Record<string, unknown> = { ...payload };
-    delete body.items;
-    delete body.outputs;
-    delete body.scores;
-    delete body.judgements;
-    delete body.status;
-    delete body.metadata;
+    const body: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(payload)) {
+      if (v !== undefined) body[k] = v;
+    }
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/${encodeURIComponent(runId)}/record/`,
@@ -1619,6 +1969,8 @@ export class Experiments extends ExperimentsResource {
         : !explicitRunId || params.datasetVersionId !== undefined || params.datasetId !== undefined;
     let targetRunId = explicitRunId || randomUuid();
     let targetExpId = (params.experimentId ?? "").trim();
+    let createdAppUrl: string | undefined;
+    let createdTraceUrl: string | undefined;
 
     if (shouldCreate) {
       if (!params.datasetVersionId && !params.datasetId) {
@@ -1652,6 +2004,13 @@ export class Experiments extends ExperimentsResource {
       if (isRecord(created)) {
         targetRunId = String(created.run_id ?? created.id ?? targetRunId).trim() || targetRunId;
         if (created.experiment_id) targetExpId = String(created.experiment_id).trim();
+        if (typeof created.app_url === "string" && created.app_url.trim()) {
+          createdAppUrl = created.app_url.trim();
+        }
+        const rawTurl = created.trace_url ?? created.traces_url;
+        if (typeof rawTurl === "string" && rawTurl.trim()) {
+          createdTraceUrl = rawTurl.trim();
+        }
       }
     }
 
@@ -1674,6 +2033,16 @@ export class Experiments extends ExperimentsResource {
       batch_count: batchCount,
     };
     if (targetExpId) out.experiment_id = targetExpId;
+    if (createdAppUrl) out.app_url = createdAppUrl;
+    if (createdTraceUrl) out.trace_url = createdTraceUrl;
+    const uploadedTraceIds = Array.from(
+      new Set(
+        normalizedRows
+          .map((r) => (r.trace_id !== undefined && r.trace_id !== null ? String(r.trace_id).trim() : ""))
+          .filter(Boolean),
+      ),
+    );
+    if (uploadedTraceIds.length > 0) out.trace_ids = uploadedTraceIds;
     if (params.wait) {
       const sleep = params.sleep ?? defaultSleep;
       if (targetExpId) {
@@ -1739,17 +2108,13 @@ export class Experiments extends ExperimentsResource {
       sleep = defaultSleep,
       ...rest
     } = params;
-    const body: Record<string, unknown> = { ...rest };
-    delete body.candidate_a;
-    delete body.candidate_b;
-    delete body.judge_template_id;
-    delete body.model;
-    delete body.criteria;
-    delete body.row_ids;
-    delete body.rowIds;
-    const resolvedA = runA ?? candidateA;
-    const resolvedB = runB ?? candidateB;
-    const resolvedJudge = judgeVersion ?? judgeTemplateId;
+    const body: Record<string, unknown> = {};
+    const resolvedA = runA ?? candidateA ?? (typeof rest.run_a === "string" ? rest.run_a : undefined);
+    const resolvedB = runB ?? candidateB ?? (typeof rest.run_b === "string" ? rest.run_b : undefined);
+    const resolvedJudge =
+      judgeVersion ??
+      judgeTemplateId ??
+      (typeof rest.judge_version === "string" ? rest.judge_version : undefined);
     if (resolvedA !== undefined) body.run_a = resolvedA;
     if (resolvedB !== undefined) body.run_b = resolvedB;
     if (resolvedJudge !== undefined) body.judge_version = resolvedJudge;

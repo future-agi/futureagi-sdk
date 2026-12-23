@@ -1,9 +1,13 @@
+import copy
 import hashlib as _hashlib
 import json as _json
 import re
 import time
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from contextvars import ContextVar
+from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
@@ -18,6 +22,19 @@ from fi.utils.routes import Routes
 from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
+
+
+def _model_config_to_wire(config: ModelConfig) -> Dict:
+    """Send every model setting that has a value, using the backend's model key.
+
+    Settings left as None are omitted rather than sent as null, so a saved
+    prompt never stores null where the backend later expects a value such as
+    a list of tools. Values nested inside a setting are sent unchanged.
+    """
+    raw = config.model_dump() if hasattr(config, "model_dump") else vars(config)
+    payload = {key: value for key, value in raw.items() if value is not None}
+    payload["model"] = payload.pop("model_name")
+    return payload
 
 
 class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
@@ -209,18 +226,188 @@ def _template_fetch_transient(exc: BaseException) -> bool:
     return status is not None and (status == 429 or status >= 500)
 
 
-def _template_cache_scope(client: APIKeyAuth) -> List[str]:
+def _template_cache_scope(
+    client: APIKeyAuth,
+    *,
+    headers: Optional[Mapping[str, str]] = None,
+) -> List[str]:
     """The parts of a template cache key that tie it to one client: its base URL, its effective plain http opt-in
-    and a digest of its keys (the raw keys are not kept in the cache)."""
-    headers = client._default_headers
-    keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
+    and a digest of its effective auth and workspace headers (raw header values are not kept in the cache)."""
+    effective = dict(client._default_headers if headers is None else headers)
+    normalized = sorted((name.lower(), value) for name, value in effective.items())
     opted_in = "1" if _guard.insecure_http_allowed(client._allow_insecure_http) else "0"
-    return [client._base_url, opted_in, _hashlib.sha256(keys.encode("utf-8")).hexdigest()]
+    digest = _hashlib.sha256(_json.dumps(normalized, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return [client._base_url, opted_in, digest]
+
+
+_active_cache_scope: ContextVar[Optional["_PromptRequestScope"]] = ContextVar(
+    "_prompt_active_cache_scope", default=None
+)
+
+
+class _PromptRequestScope:
+    def __init__(self, client: APIKeyAuth):
+        self.client = client
+        self.value: Optional[List[str]] = _template_cache_scope(client)
+        self.header_names = {name.lower() for name in client._default_headers}
+        self._token = _active_cache_scope.set(self)
+
+    def observe_response(self, response) -> None:
+        history = getattr(response, "history", None)
+        if not history:
+            return
+        initial_req = getattr(history[0], "request", None)
+        final_req = getattr(response, "request", None)
+        if initial_req is None or final_req is None:
+            return
+        initial = {name.lower(): value for name, value in initial_req.headers.items()}
+        final = {name.lower(): value for name, value in final_req.headers.items()}
+        # Keep explicitly configured headers and changes made by redirects, not
+        # unchanged transport defaults (User-Agent, Content-Length, etc.). This
+        # preserves the same key as a direct request under the final identity.
+        names = self.header_names | {
+            name for name, value in final.items() if initial.get(name) != value
+        }
+        self.value = _template_cache_scope(
+            self.client,
+            headers={name: value for name, value in final.items() if name in names},
+        )
+
+    def close(self) -> None:
+        _active_cache_scope.reset(self._token)
+
+
+def _scoped_request(client: APIKeyAuth, config: RequestConfig, response_handler=None):
+    scope = _active_cache_scope.get()
+    if scope is None or scope.client is not client:
+        return client.request(config, response_handler=response_handler)
+
+    received = False
+
+    class ScopedResponseHandler:
+        @staticmethod
+        def parse(response):
+            nonlocal received
+            # HttpClient invokes this back on the caller's thread, after
+            # Requests has followed every redirect and before HTTP errors
+            # or response parsing can trigger stale-cache fallback.
+            scope.observe_response(response)
+            received = True
+            return (
+                response_handler.parse(response=response)
+                if response_handler
+                else response
+            )
+
+    try:
+        return client.request(config, response_handler=ScopedResponseHandler)
+    except Exception as exc:
+        if (
+            not received
+            and isinstance(
+                exc,
+                (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout),
+            )
+            and getattr(exc, "request", None) is not None
+        ):
+            # A failed transport may have followed redirects without a final
+            # response. Do not fall back to an unconfirmed earlier identity.
+            scope.value = None
+        raise
 
 
 def _template_missing(exc: BaseException) -> bool:
     """The server answered that the template, or the version or label asked for, does not exist."""
     return isinstance(exc, TemplateNotFound) or _status_of(exc) == 404
+
+
+@dataclass(frozen=True)
+class PromptFallbackSelector:
+    """Single candidate selector for caller-defined prompt fallback chains.
+
+    Precedence within a selector:
+    1. ``default=True`` queries the server default endpoint (``get_template_by_name``).
+    2. Otherwise ``version`` and ``label`` (or ``environment`` mapped to ``label`` when ``label`` is unset)
+       are queried on ``prompt_label_get_by_name`` (``version`` > ``label`` > ``environment``).
+    """
+
+    version: Optional[str] = None
+    label: Optional[str] = None
+    environment: Optional[str] = None
+    default: bool = False
+
+
+FallbackSelectorInput = Union[PromptFallbackSelector, Mapping[str, Any]]
+
+
+def _normalize_fallback_selector(raw: FallbackSelectorInput) -> Tuple[Optional[str], Optional[str], bool, str]:
+    if isinstance(raw, PromptFallbackSelector):
+        ver = raw.version.strip() if isinstance(raw.version, str) and raw.version.strip() else None
+        lbl_raw = raw.label if (isinstance(raw.label, str) and raw.label.strip()) else raw.environment
+        lbl = lbl_raw.strip() if isinstance(lbl_raw, str) and lbl_raw.strip() else None
+        use_default = bool(raw.default)
+    elif isinstance(raw, Mapping):
+        ver_val = raw.get("version")
+        lbl_val = raw.get("label") or raw.get("environment")
+        ver = str(ver_val).strip() if ver_val is not None and str(ver_val).strip() else None
+        lbl = str(lbl_val).strip() if lbl_val is not None and str(lbl_val).strip() else None
+        use_default = bool(raw.get("default", False))
+    else:
+        raise ValueError(
+            f"Unsupported prompt fallback selector type: {type(raw).__name__}. "
+            "Expected PromptFallbackSelector or mapping."
+        )
+
+    if use_default:
+        return (None, None, True, "default")
+    if not ver and not lbl:
+        raise ValueError(
+            "Each prompt fallback selector must specify at least one of version, label, environment, or default=True."
+        )
+    parts: List[str] = []
+    if ver:
+        parts.append(f"version={ver}")
+    if lbl:
+        parts.append(f"label={lbl}")
+    return (ver, lbl, False, ",".join(parts))
+
+
+def _build_selector_chain(
+    *,
+    version: Optional[str],
+    label: Optional[str],
+    environment: Optional[str],
+    fallback_selector: Optional[FallbackSelectorInput],
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]],
+    allow_default_fallback: bool,
+) -> Tuple[List[Tuple[Optional[str], Optional[str], bool, str]], bool]:
+    has_custom = fallback_selector is not None or bool(fallback_chain)
+    primary_ver = version.strip() if isinstance(version, str) and version.strip() else None
+    primary_lbl_raw = label if (isinstance(label, str) and label.strip()) else environment
+    primary_lbl = primary_lbl_raw.strip() if isinstance(primary_lbl_raw, str) and primary_lbl_raw.strip() else None
+
+    raw_items: List[FallbackSelectorInput] = []
+    if primary_ver or primary_lbl:
+        raw_items.append(PromptFallbackSelector(version=primary_ver, label=primary_lbl))
+    else:
+        raw_items.append(PromptFallbackSelector(label="production"))
+
+    if fallback_selector is not None:
+        raw_items.append(fallback_selector)
+    if fallback_chain:
+        raw_items.extend(fallback_chain)
+    if allow_default_fallback:
+        raw_items.append(PromptFallbackSelector(default=True))
+
+    deduped: List[Tuple[Optional[str], Optional[str], bool, str]] = []
+    seen: set[Tuple[Optional[str], Optional[str], bool]] = set()
+    for item in raw_items:
+        norm = _normalize_fallback_selector(item)
+        key = (norm[0], norm[1], norm[2])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(norm)
+    return deduped, has_custom
 
 
 def _template_cache_key(
@@ -229,16 +416,31 @@ def _template_cache_key(
     version: Optional[str],
     label: Optional[str],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+    scope: Optional[Sequence[str]] = None,
 ) -> str:
-    """The cache key of one ``Prompt.get_template_by_name`` lookup. A lookup that may be answered with the default
-    version has a key of its own, so a lookup that may not is never served that version from the cache.
-
-    The key is a JSON list of its parts, so no character in a name, version, label or base URL (such as ``|``)
-    can make two different lookups share a key."""
-    may_use_default = bool(allow_default_fallback and not (version or label))
-    # A cached template is only served to a call with the same keys, base URL and plain http opt-in.
+    """The cache key of one ``Prompt.get_template_by_name`` lookup."""
+    resolved_label = label or environment
+    effective_scope = _template_cache_scope(client) if scope is None else list(scope)
+    chain, has_custom = _build_selector_chain(
+        version=version,
+        label=label,
+        environment=environment,
+        fallback_selector=fallback_selector,
+        fallback_chain=fallback_chain,
+        allow_default_fallback=allow_default_fallback,
+    )
+    if not has_custom and environment is None:
+        may_use_default = bool(allow_default_fallback and not (version or label))
+        return _json.dumps(
+            ["prompt-template", name, version or None, label or None, may_use_default, *effective_scope]
+        )
+    serialized_chain = [[v, lbl, d] for (v, lbl, d, _desc) in chain]
     return _json.dumps(
-        ["prompt-template", name, version or None, label or None, may_use_default, *_template_cache_scope(client)]
+        ["prompt-template", name, version or None, resolved_label or None, serialized_chain, *effective_scope]
     )
 
 
@@ -248,18 +450,27 @@ def _fetch_template(
     version: Optional[str],
     label: Optional[str],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
 ) -> PromptTemplate:
     """Fetch, with ``client``, the template a ``Prompt.get_template_by_name`` lookup asks for.
 
-    With a version or a label, that version is fetched. With neither, the version labelled 'production' is
-    fetched. When the server answers that no version has that label, the error is raised; with
-    ``allow_default_fallback`` the server's default version is fetched instead and a warning is logged. Any
-    other failure (a denial, a bad request, a server error, no answer) is raised as it is.
+    Precedence:
+    1. Explicit primary selector (``version`` > ``label`` > ``environment``), or ``label='production'`` when unset.
+    2. Caller-provided ``fallback_selector`` and ordered ``fallback_chain`` candidates.
+    3. Server default version endpoint when ``allow_default_fallback=True``.
+
+    Without a custom chain, missing labels raise ``TemplateNotFound`` (unless ``allow_default_fallback`` is set) and
+    any denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+    through the chain and fail with an actionable error summarizing the exhausted chain if none succeed.
     """
 
     def get(route: Routes, params: Dict[str, str]) -> PromptTemplate:
-        return client.request(
-            config=RequestConfig(
+        return _scoped_request(
+            client,
+            RequestConfig(
                 method=HttpMethod.GET,
                 url=client._base_url + "/" + route.value,
                 params=params,
@@ -267,25 +478,82 @@ def _fetch_template(
             response_handler=PromptResponseHandler,
         )
 
-    if version or label:
-        params = {"name": name}
-        if version:
-            params["version"] = version
-        if label:
-            params["label"] = label
-        return get(Routes.prompt_label_get_by_name, params)
-
-    try:
-        return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
-    except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
-        if not (allow_default_fallback and _template_missing(exc)):
-            raise
-    logger.warning(
-        "No version of prompt template '%s' has the 'production' label; using its default version "
-        "because allow_default_fallback is set.",
-        name,
+    selectors, has_custom = _build_selector_chain(
+        version=version,
+        label=label,
+        environment=environment,
+        fallback_selector=fallback_selector,
+        fallback_chain=fallback_chain,
+        allow_default_fallback=allow_default_fallback,
     )
-    return get(Routes.get_template_by_name, {"name": name})
+
+    if not has_custom:
+        resolved_label = label or environment
+        if version or resolved_label:
+            params = {"name": name}
+            if version:
+                params["version"] = version
+            if resolved_label:
+                params["label"] = resolved_label
+            return get(Routes.prompt_label_get_by_name, params)
+
+        try:
+            return get(Routes.prompt_label_get_by_name, {"name": name, "label": "production"})
+        except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
+            if not (allow_default_fallback and _template_missing(exc)):
+                raise
+        logger.warning(
+            "No version of prompt template '%s' has the 'production' label; using its default version "
+            "because allow_default_fallback is set.",
+            name,
+        )
+        return get(Routes.get_template_by_name, {"name": name})
+
+    attempts: List[str] = []
+    saw_auth_error: Optional[InvalidAuthError] = None
+    last_exc: Optional[BaseException] = None
+
+    for idx, (cand_ver, cand_lbl, use_default, desc) in enumerate(selectors):
+        try:
+            if use_default:
+                tpl = get(Routes.get_template_by_name, {"name": name})
+            else:
+                params = {"name": name}
+                if cand_ver:
+                    params["version"] = cand_ver
+                if cand_lbl:
+                    params["label"] = cand_lbl
+                tpl = get(Routes.prompt_label_get_by_name, params)
+            if idx > 0:
+                logger.warning(
+                    "Prompt template '%s' resolved via fallback selector '%s' after prior candidates failed (%s).",
+                    name,
+                    desc,
+                    "; ".join(attempts),
+                )
+            return tpl
+        except InvalidAuthError as exc:
+            saw_auth_error = exc
+            last_exc = exc
+            attempts.append(f"{desc}: unauthorized")
+            continue
+        except Exception as exc:  # noqa: BLE001 - advance chain only on missing candidates
+            if _template_missing(exc):
+                last_exc = exc
+                attempts.append(f"{desc}: not found")
+                continue
+            raise
+
+    summary = f"Tried selectors [{'; '.join(attempts)}] for prompt template '{name}'."
+    if saw_auth_error is not None:
+        raise InvalidAuthError(
+            f"Unauthorized while resolving prompt template '{name}' across configured fallback chain. {summary} "
+            "Verify API credentials/permissions or adjust fallback_chain selectors."
+        ) from saw_auth_error
+    raise TemplateNotFound(
+        f"Prompt template '{name}' could not be resolved across configured fallback chain. {summary} "
+        "Pass a valid version/label/environment, extend fallback_chain, or supply a fallback PromptTemplate."
+    ) from last_exc
 
 
 def _template_refresh(
@@ -297,17 +565,12 @@ def _template_refresh(
     label: Optional[str],
     allow_insecure_http: Optional[bool],
     allow_default_fallback: bool,
+    *,
+    environment: Optional[str] = None,
+    fallback_selector: Optional[FallbackSelectorInput] = None,
+    fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
 ) -> Callable[[], Optional[PromptTemplate]]:
-    """A function for the cache's refresh workers that fetches the template cached under ``cache_key`` again.
-
-    It reads ``client``'s keys and base URL now, and when called sends with a client of its own built from them
-    and ``allow_insecure_http``, which it closes before returning. When that client's cache scope is not the one
-    in ``cache_key`` (the plain http opt-in read from the environment changed), it sends nothing and returns
-    ``None``, so nothing is stored. A failure that is an answer (a denial, a missing template, a bad request)
-    removes the cached copy, so the next call fetches in the foreground and raises it; a connection error,
-    timeout, 429 or 5xx keeps the copy. A template it returns after another call removed the cached copy, or
-    stored a template it fetched itself, is not stored (see ``PromptCache.refresh_async``).
-    """
+    """A function for the cache's refresh workers that fetches the template cached under ``cache_key`` again."""
     api_key = client._fi_api_key
     secret_key = client._fi_secret_key
     base_url = client._base_url
@@ -319,15 +582,66 @@ def _template_refresh(
             fi_base_url=base_url,
             allow_insecure_http=allow_insecure_http,
         )
+        request_scope = _PromptRequestScope(own)
         try:
-            if _template_cache_key(own, name, version, label, allow_default_fallback) != cache_key:
+            if (
+                _template_cache_key(
+                    own,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                )
+                != cache_key
+            ):
                 return None
-            return _fetch_template(own, name, version, label, allow_default_fallback)
+            template = _fetch_template(
+                own,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+            )
+            if request_scope.value is None:
+                return None
+            effective_key = _template_cache_key(
+                own,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+                scope=request_scope.value,
+            )
+            if effective_key != cache_key:
+                cache.set(effective_key, template.model_copy(deep=True))
+                return None
+            return template
         except Exception as exc:  # noqa: BLE001 - any answer drops the cached copy; the error is re-raised
-            if not _template_fetch_transient(exc):
-                cache.discard(cache_key)
+            if not _template_fetch_transient(exc) and request_scope.value is not None:
+                effective_key = _template_cache_key(
+                    own,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                cache.discard(effective_key)
             raise
         finally:
+            request_scope.close()
             own.close()
 
     return refresh
@@ -442,6 +756,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Label requested during draft create; will be assigned on commit
         self._pending_label: Optional[str] = None
+        self._resolved_label: Optional[str] = None
+        self._last_generation_id: Optional[str] = None
 
         if template and not template.id:
             try:
@@ -464,7 +780,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             self.template = template
 
     def generate(self, requirements: str) -> "Prompt":
-        """Generate a prompt and return self for chaining"""
+        """Submit a generation job and return self for chaining.
+
+        Queued responses leave messages unchanged; ``last_generation_id``
+        identifies the submitted job. Legacy immediate prompt results still
+        update the last message.
+        """
         if not self.template:
             raise ValueError("No template configured")
         response = self.request(
@@ -475,11 +796,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             ),
             response_handler=PromptResponseHandler,
         )
-        self.template.messages[-1].content = response["result"]["prompt"]
+        self._apply_generation_response(response)
         return self
 
     def improve(self, requirements: str) -> "Prompt":
-        """Improve prompt and return self for chaining"""
+        """Submit an improvement job and return self for chaining.
+
+        As with ``generate()``, queued responses expose ``last_generation_id``
+        without replacing the current messages.
+        """
         if not self.template:
             raise ValueError("No template configured")
 
@@ -498,8 +823,22 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             ),
             response_handler=PromptResponseHandler,
         )
-        self.template.messages[-1].content = improved_response["result"]["prompt"]
+        self._apply_generation_response(improved_response)
         return self
+
+    @property
+    def last_generation_id(self) -> Optional[str]:
+        """Job ID from the latest successful generate/improve response, if present."""
+        return self._last_generation_id
+
+    def _apply_generation_response(self, response) -> None:
+        result = response.get("result", response) if isinstance(response, dict) else None
+        self._last_generation_id = (
+            result.get("generation_id") if isinstance(result, dict) else None
+        )
+        # Retain support for older backends returning an immediate prompt.
+        if isinstance(result, dict) and "prompt" in result and self.template.messages:
+            self.template.messages[-1].content = result["prompt"]
 
     def create(self, *, label: Optional[str] = None) -> "Prompt":
         """Create a draft prompt template and return self for chaining.
@@ -539,14 +878,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             "prompt_config": [
                 {
                     "messages": messages,
-                    "configuration": {
-                        "model": self.template.model_configuration.model_name,
-                        "temperature": self.template.model_configuration.temperature,
-                        "max_tokens": self.template.model_configuration.max_tokens,
-                        "top_p": self.template.model_configuration.top_p,
-                        "frequency_penalty": self.template.model_configuration.frequency_penalty,
-                        "presence_penalty": self.template.model_configuration.presence_penalty,
-                    },
+                    "configuration": _model_config_to_wire(self.template.model_configuration),
                     "placeholders": list(placeholders.keys()),
                 }
             ],
@@ -601,14 +933,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         messages, placeholders = self._prepare_messages_and_placeholders()
 
-        model_config = {
-            "model": self.template.model_configuration.model_name,
-            "temperature": self.template.model_configuration.temperature,
-            "max_tokens": self.template.model_configuration.max_tokens,
-            "top_p": self.template.model_configuration.top_p,
-            "frequency_penalty": self.template.model_configuration.frequency_penalty,
-            "presence_penalty": self.template.model_configuration.presence_penalty,
-        }
+        model_config = _model_config_to_wire(self.template.model_configuration)
 
         draft_entry = {
             "prompt_config": [
@@ -644,21 +969,37 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
     def delete(self) -> bool:
         """Delete the current template (requires `self.template.id`).
 
-        Returns True when deletion succeeds. If the template has no `id`, a
-        ValueError is raised.
+        Returns True on HTTP 2xx. HTTP errors leave the template and cache
+        unchanged. If the template has no `id`, a ValueError is raised.
         """
         if not self.template or not self.template.id:
             raise ValueError("Template ID missing; cannot delete.")
 
-        self.request(
-            config=RequestConfig(
-                method=HttpMethod.DELETE,
-                url=self._base_url
-                + "/"
-                + Routes.delete_template.value.format(template_id=self.template.id),
-            ),
-            response_handler=None,
-        )
+        request_scope = _PromptRequestScope(self)
+        try:
+            response = _scoped_request(
+                self,
+                RequestConfig(
+                    method=HttpMethod.DELETE,
+                    url=self._base_url
+                    + "/"
+                    + Routes.delete_template.value.format(template_id=self.template.id),
+                ),
+                response_handler=None,
+            )
+
+            response.raise_for_status()
+            if not 200 <= response.status_code < 300:
+                raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+            scope = request_scope.value
+        finally:
+            request_scope.close()
+
+        if self.template.name and scope is not None:
+            try:
+                prompt_cache.invalidate_scoped_template(self.template.name, scope=scope)
+            except Exception:
+                logger.warning("Prompt cache invalidation failed after delete()", exc_info=True)
 
         # Clear local reference so user knows it's gone.
         self.template = None
@@ -674,7 +1015,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         *,
         allow_insecure_http: Optional[bool] = None,
     ) -> bool:
-        """Delete a template by its exact name.
+        """Delete a template by its exact name, preserving cache on HTTP failure.
         """
 
         client = APIKeyAuth(
@@ -697,15 +1038,31 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             if not getattr(tmpl, "id", None):
                 raise SDKException(f"The server returned no id for template '{name}'; nothing was deleted.")
 
-            client.request(
-                config=RequestConfig(
-                    method=HttpMethod.DELETE,
-                    url=client._base_url
-                    + "/"
-                    + Routes.delete_template.value.format(template_id=tmpl.id),
-                ),
-                response_handler=None,
-            )
+            request_scope = _PromptRequestScope(client)
+            try:
+                response = _scoped_request(
+                    client,
+                    RequestConfig(
+                        method=HttpMethod.DELETE,
+                        url=client._base_url
+                        + "/"
+                        + Routes.delete_template.value.format(template_id=tmpl.id),
+                    ),
+                    response_handler=None,
+                )
+                response.raise_for_status()
+                if not 200 <= response.status_code < 300:
+                    raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
+                scope = request_scope.value
+            finally:
+                request_scope.close()
+
+            if scope is not None:
+                try:
+                    prompt_cache.invalidate_scoped_template(name, scope=scope)
+                except Exception:
+                    logger.warning("Prompt cache invalidation failed after delete_template_by_name()", exc_info=True)
+
             return True
         finally:
             client.close()
@@ -805,6 +1162,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         *,
+        environment: Optional[str] = None,
+        fallback_selector: Optional[FallbackSelectorInput] = None,
+        fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
         allow_insecure_http: Optional[bool] = None,
         fallback: Optional[PromptTemplate] = None,
         allow_default_fallback: bool = False,
@@ -859,16 +1219,27 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             user_agent=handwritten_user_agent(),
         )
         cache = prompt_cache
-        cache_key = _template_cache_key(client, name, version, label, allow_default_fallback)
+        cache_key = _template_cache_key(
+            client,
+            name,
+            version,
+            label,
+            allow_default_fallback,
+            environment=environment,
+            fallback_selector=fallback_selector,
+            fallback_chain=fallback_chain,
+        )
 
         def prompt_for(template: PromptTemplate) -> "Prompt":
-            return cls(
+            instance = cls(
                 template=template,
                 fi_api_key=fi_api_key,
                 fi_secret_key=fi_secret_key,
                 fi_base_url=fi_base_url,
                 allow_insecure_http=allow_insecure_http,
             )
+            instance._resolved_label = label
+            return instance
 
         # The cache keeps the templates it is given and returns them as they are. A Prompt changes its template in
         # place, so each call is handed a deep copy of a cached template, and a template this call fetched is
@@ -885,23 +1256,70 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             # worker. With no worker running in this process, or a copy expired for longer, fetch here instead; the
             # copy then only covers a fetch that gets no answer.
             refresh = _template_refresh(
-                cache, cache_key, client, name, version, label, allow_insecure_http, allow_default_fallback
+                cache,
+                cache_key,
+                client,
+                name,
+                version,
+                label,
+                allow_insecure_http,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
             )
             if cache.refresh_async(cache_key, refresh, ttl_sec=ttl_sec):
                 client.close()
                 return prompt_for(stale.model_copy(deep=True))
 
+        request_scope = _PromptRequestScope(client)
         try:
-            template = _fetch_template(client, name, version, label, allow_default_fallback)
-            if use_cache:
-                cache.set(cache_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
+            template = _fetch_template(
+                client,
+                name,
+                version,
+                label,
+                allow_default_fallback,
+                environment=environment,
+                fallback_selector=fallback_selector,
+                fallback_chain=fallback_chain,
+            )
+            if use_cache and request_scope.value is not None:
+                effective_key = _template_cache_key(
+                    client,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                cache.set(effective_key, template.model_copy(deep=True), ttl_sec=ttl_sec)
             return prompt_for(template)
 
         except Exception as exc:
+            effective_key = (
+                _template_cache_key(
+                    client,
+                    name,
+                    version,
+                    label,
+                    allow_default_fallback,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                    scope=request_scope.value,
+                )
+                if request_scope.value is not None
+                else None
+            )
             if _template_access_denied(exc):
                 # 401/403: this caller lost access; 404: the template is gone.
                 # Drop the cached copy so no later call serves it either.
-                cache.discard(cache_key)
+                if effective_key is not None:
+                    cache.discard(effective_key)
                 if fallback is not None and _template_missing(exc):
                     logger.warning(
                         "Prompt template '%s' was not found (%s); using the fallback template passed by the caller.",
@@ -920,17 +1338,61 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     return prompt
                 raise
             # A stale copy covers only a fetch that got no usable answer
-            # (connection error, timeout, 429, 5xx), never a refusal.
-            if stale is not None and _template_fetch_transient(exc):
-                logger.warning(
-                    "Using stale cached template '%s' due to fetch failure: %s",
-                    name,
-                    exc,
+            # under a confirmed identity, never a refusal or an unconfirmed
+            # transport failure.
+            if use_cache and effective_key is not None and _template_fetch_transient(exc):
+                effective_stale = (
+                    stale if effective_key == cache_key else cache.get_stale(effective_key)
                 )
-                return prompt_for(stale.model_copy(deep=True))
+                if effective_stale is not None:
+                    logger.warning(
+                        "Using stale cached template '%s' due to fetch failure: %s",
+                        name,
+                        exc,
+                    )
+                    return prompt_for(effective_stale.model_copy(deep=True))
             raise
         finally:
+            request_scope.close()
             client.close()
+
+    def open(
+        self,
+        *,
+        label: Optional[str] = None,
+        version: Optional[str] = None,
+        environment: Optional[str] = None,
+        fallback_selector: Optional[FallbackSelectorInput] = None,
+        fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+        allow_default_fallback: Optional[bool] = None,
+    ) -> "Prompt":
+        """Open an existing prompt template by name using optional fallback selectors, or create it if absent."""
+        if not self.template:
+            raise ValueError("Template must be provided before calling open().")
+        has_explicit_lookup = any(
+            v is not None for v in (label, version, environment, fallback_selector)
+        ) or bool(fallback_chain)
+        if self.template.id and not has_explicit_lookup:
+            return self
+        name = self.template.name
+        has_custom = fallback_selector is not None or bool(fallback_chain)
+        resolved_default = (not has_custom) if allow_default_fallback is None else bool(allow_default_fallback)
+        if name:
+            try:
+                self.template = _fetch_template(
+                    self,
+                    name,
+                    version,
+                    label,
+                    resolved_default,
+                    environment=environment,
+                    fallback_selector=fallback_selector,
+                    fallback_chain=fallback_chain,
+                )
+                return self
+            except TemplateNotFound:
+                pass
+        return self.create(label=label or environment)
 
     def commit_current_version(self, message: str = "", *, set_default: bool = False, label: Optional[str] = None) -> bool:
         """Commit the current draft version.
@@ -1068,17 +1530,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         # Prepare messages and configuration just like in _create_new_draft
         messages, placeholders = self._prepare_messages_and_placeholders()
 
-        model_cfg = {
-            "model": self.template.model_configuration.model_name,
-            "temperature": self.template.model_configuration.temperature,
-            "max_tokens": self.template.model_configuration.max_tokens,
-            "top_p": self.template.model_configuration.top_p,
-            "frequency_penalty": self.template.model_configuration.frequency_penalty,
-            "presence_penalty": self.template.model_configuration.presence_penalty,
-        }
+        model_cfg = _model_config_to_wire(self.template.model_configuration)
 
         body = {
-            "is_run": "draft",  # purely save changes
+            "is_run": False,  # purely save changes
             "is_sdk": True,
             "version": self.template.version,
             "prompt_config": [
@@ -1115,10 +1570,20 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         )
 
     @classmethod
+    def _render_nested_content(cls, value: Any, substitute) -> Any:
+        if isinstance(value, str):
+            return substitute(value)
+        if isinstance(value, list):
+            return [cls._render_nested_content(part, substitute) for part in value]
+        if isinstance(value, dict):
+            return {key: cls._render_nested_content(part, substitute) for key, part in value.items()}
+        return copy.deepcopy(value)
+
+    @classmethod
     def _normalize_compiled_content(cls, content: Any, substitute) -> Any:
         """Normalize content blocks and apply variable substitution without stringifying lists."""
         if content is None:
-            return ""
+            return None
         if isinstance(content, str):
             return substitute(content)
         if isinstance(content, list):
@@ -1126,18 +1591,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 return ""
             if all(cls._is_plain_text_block(part) for part in content):
                 return "".join(substitute(part["text"]) for part in content)
-            normalized_parts: list[Any] = []
-            for part in content:
-                if isinstance(part, dict):
-                    copied = dict(part)
-                    if isinstance(copied.get("text"), str):
-                        copied["text"] = substitute(copied["text"])
-                    normalized_parts.append(copied)
-                elif isinstance(part, str):
-                    normalized_parts.append(substitute(part))
-                else:
-                    normalized_parts.append(part)
-            return normalized_parts
+            return [cls._render_nested_content(part, substitute) for part in content]
+        if isinstance(content, dict):
+            return cls._render_nested_content(content, substitute)
         return substitute(str(content))
 
     @classmethod
@@ -1154,6 +1610,27 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 and all(part["text"].strip() == "" for part in content)
             )
         return False
+
+    @classmethod
+    def _compile_message(cls, message: Any, substitute) -> Optional[dict]:
+        if isinstance(message, dict):
+            result = copy.deepcopy(message)
+        elif hasattr(message, "model_dump"):
+            # variable_names is SDK bookkeeping, not a provider message field.
+            result = message.model_dump(exclude={"variable_names"})
+        else:
+            result = {
+                "role": getattr(message, "role", None),
+                "content": getattr(message, "content", None),
+            }
+        role = result.get("role")
+        if role is None:
+            raise ValueError("Message object missing 'role' attribute")
+        normalized = cls._normalize_compiled_content(result.get("content"), substitute)
+        if cls._is_empty_system_message(role, normalized):
+            return None
+        result["content"] = normalized
+        return result
 
     def compile(self, **kwargs) -> list[dict]:
         """Return a fully-rendered list of chat messages by substituting variables and placeholders."""
@@ -1182,38 +1659,44 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     # Insert each provided chat message
                     for ph_msg in kwargs[ph_name]:
                         if isinstance(ph_msg, dict) and "role" in ph_msg and "content" in ph_msg:
-                            ph_role = ph_msg["role"]
-                            ph_content = self._normalize_compiled_content(
-                                ph_msg["content"], _substitute_vars
-                            )
-                            if self._is_empty_system_message(ph_role, ph_content):
-                                continue
-                            compiled.append({
-                                "role": ph_role,
-                                "content": ph_content,
-                            })
+                            rendered = self._compile_message(ph_msg, _substitute_vars)
+                            if rendered is not None:
+                                compiled.append(rendered)
                         else:
                             raise ValueError(
                                 f"Each chat message for placeholder '{ph_name}' must include 'role' and 'content'."
                             )
                 else:
-                    # Placeholder unresolved – keep as-is
-                    compiled.append(msg)
+                    # Keep unresolved placeholders without sharing mutable data.
+                    compiled.append(copy.deepcopy(msg))
             else:
-                # Handle MessageBase or raw dict with role/content
-                role = getattr(msg, "role", msg.get("role") if isinstance(msg, dict) else None)
-                content = getattr(msg, "content", msg.get("content") if isinstance(msg, dict) else None)
-                if role is None:
-                    raise ValueError("Message object missing 'role' attribute")
-                normalized = self._normalize_compiled_content(content, _substitute_vars)
-                if self._is_empty_system_message(role, normalized):
-                    continue
-                compiled.append({
-                    "role": role,
-                    "content": normalized,
-                })
+                rendered = self._compile_message(msg, _substitute_vars)
+                if rendered is not None:
+                    compiled.append(rendered)
 
+        from fi.prompt._tracing import stamp_current_span
+
+        stamp_current_span(
+            self.template,
+            label=self._resolved_label,
+        )
         return compiled
+
+    def trace_context(
+        self,
+        *,
+        variables: Optional[dict[str, Any]] = None,
+        label: Optional[str] = None,
+    ):
+        """Return a scoped OTel context manager/decorator for this prompt version.
+
+        Propagates ``gen_ai.prompt.template.*`` attributes into OpenTelemetry
+        context for child LLM spans without leaking across calls. Acts as a
+        no-op when OpenTelemetry is not installed.
+        """
+        from fi.prompt._tracing import PromptTraceContext
+
+        return PromptTraceContext(self, variables=variables, label=label)
 
     def _prepare_messages_and_placeholders(self) -> tuple[list[dict], dict]:
         """Extract placeholder entries from messages and return (messages, placeholders)."""

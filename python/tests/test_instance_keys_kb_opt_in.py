@@ -26,6 +26,7 @@ import pytest
 
 from fi.api.auth import APIKeyAuth
 from fi.kb.client import KnowledgeBase
+from fi.utils.routes import Routes
 from fi.utils.errors import MissingAuthError
 from tests.test_keyed_request_paths import Site
 from tests.test_plain_http_key_guards import _marker_forms, net, use_proxy  # noqa: F401
@@ -52,6 +53,9 @@ class _Tenant:
 
 
 def _route(method: str, path: str) -> Tuple[int, Dict[str, str], bytes]:
+    if path.startswith("/" + Routes.knowledge_base_list.value) and method == "GET":
+        body = b'{"status": true, "result": {"table_data": [{"id": "%s", "name": "docs"}]}}' % KB_ID.encode()
+        return 200, {"Content-Type": "application/json"}, body
     if path == KB_PATH and method != "GET":
         body = b'{"status": true, "result": {"kb_id": "%s", "kb_name": "docs", "id": "%s", "name": "docs", "file_ids": []}}' % (
             KB_ID.encode(),
@@ -144,7 +148,7 @@ def _uploads_from_a(s: _Scene, kb_a: KnowledgeBase, path: str) -> None:
     error = _attempt(lambda: kb_a.update_kb(kb_name="docs", file_paths=[path]))
     s.check("after A's create_kb and update_kb uploads", error)
     requests_a = s.listeners["site-a"].requests
-    assert [path for _, path in requests_a] == [KB_PATH, KB_PATH] and requests_a[0][0] == "POST", requests_a
+    assert [path for _, path in requests_a] == [KB_PATH, "/" + Routes.knowledge_base_list.value + "?search=docs", KB_PATH] and [m for m, _ in requests_a] == ["POST", "GET", "PATCH"], requests_a
 
 
 # ---------------------------------------------------------------------------------------------

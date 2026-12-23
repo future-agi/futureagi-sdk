@@ -96,6 +96,7 @@ client.traces.get(
     test_execution_id: str | None | NotGiven = NOT_GIVEN,
     call_execution_id: str | None | NotGiven = NOT_GIVEN,
     project_id: str | None | NotGiven = NOT_GIVEN,
+    cluster_id: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceDetailResult
@@ -111,6 +112,8 @@ export interface TracesGetParams {
   call_execution_id?: string | null;
   /** Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read. */
   project_id?: string | null;
+  /** Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues. */
+  cluster_id?: string | null;
 }
 ```
 
@@ -129,6 +132,9 @@ export interface TracesGetParams {
 </ParamField>
 <ParamField query="project_id" type="string" optional>
   Project the detail was opened from. The same id can exist in several projects; when supplied, only that project's copy is read.
+</ParamField>
+<ParamField query="cluster_id" type="string" optional>
+  Optional Error Feed issue cluster ID to focus causal key-path annotations when a trace has multiple linked issues.
 </ParamField>
 
 #### Returns
@@ -174,6 +180,7 @@ client.traces.list(
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
     interval: str | None | NotGiven = NOT_GIVEN,
     simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN,
+    topic: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TraceObserveListResult
@@ -202,6 +209,8 @@ export interface TracesListParams {
   interval?: string | null;
   /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
   simulation_filter?: "exclude" | "include" | "only" | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  topic?: string | null;
 }
 ```
 
@@ -232,6 +241,9 @@ export interface TracesListParams {
 <ParamField query="interval" type="string" optional />
 <ParamField query="simulation_filter" type="string" optional enum={["exclude", "include", "only"]}>
   Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
+</ParamField>
+<ParamField query="topic" type="string" optional>
+  A topic from Insights › Topics as \<lens>:\<topic id>: the list shows that topic's newest 10,000 units in its window.
 </ParamField>
 
 #### Returns
