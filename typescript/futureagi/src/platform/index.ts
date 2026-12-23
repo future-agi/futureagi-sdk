@@ -30,7 +30,23 @@ export { Auth, FileInput, JsonValue, Operation, RequestArgs, RequestOptions, Tra
 // The resource classes behind `client.<name>` (subclass them to add methods), their generated base
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
-export { UsageOverviewUnavailableError } from "./resources/usage";
+export {
+  UsageEndpointUnavailableError,
+  UsageOverviewUnavailableError,
+  type BillingAutoTopup,
+  type BillingBalance,
+  type BillingBalanceRemaining,
+  type BillingEntriesPage,
+  type BillingGatewayBalance,
+  type BillingInvoicesPage,
+  type BillingUsageReport,
+  type ExtraQueryParams,
+  type LedgerEntriesParams,
+  type LedgerExportFormat,
+  type LedgerInvoicesParams,
+  type LedgerUsageParams,
+  type UsagePeriodParams,
+} from "./resources/usage";
 export { Insights, type InsightListRunUnitsParams } from "./resources/insights";
 export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.
