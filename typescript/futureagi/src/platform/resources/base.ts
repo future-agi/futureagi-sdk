@@ -3899,7 +3899,7 @@ export class SimulationEpochsCandidatesResource extends Resource {
 export class SimulationExecutionsInsightsResource extends Resource {
 
   /**
-   * Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs.
+   * Return the Debug failures diagnosis of a finished run (test execution), or its progress while it runs. A run whose calls were re-run since they were read reports status not_requested until run_debug_failures is called again, while keeping the saved diagnosis for its unchanged calls; run_debug_failures reads only the calls that were re-run.
    *
    * GET /simulate/test-executions/{test_execution_id}/debug-analysis/
    */
@@ -3908,7 +3908,7 @@ export class SimulationExecutionsInsightsResource extends Resource {
   }
 
   /**
-   * Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed or was cancelled, which may incur charges; calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.
+   * Start Debug failures on a finished run (test execution), one analysis job per call. It may incur usage charges. Starting a diagnosis needs a finished run with at least 15 connected calls and a failing call; a run below that is refused with the reason. On a run below that rule, a diagnosis already made is returned unchanged. On an eligible run, asking again reads again only the calls whose analysis failed, was cancelled, or whose call was re-run since it was read (which reports status not_requested until started again), which may incur charges; unchanged calls in progress or already read are kept. Poll get_debug_failures for the diagnosis.
    *
    * POST /simulate/test-executions/{test_execution_id}/debug-analysis/
    */
