@@ -1102,7 +1102,7 @@ def test_simulation_environments_and_jobs(client):
     staged = jobs.upload_sources(files=[("agent/main.py", b"print('hi')\n"), ("README.md", b"# agent\n")], paths=["agent/main.py", "README.md"], name=_name("source"))
     assert staged.source_id and staged.file_count == 2  # both repeated form fields arrived
     # Any credential file is accepted under an agent's own name; SIMULATOR_ names stay reserved
-    # for platform-managed credentials (product TH-11282).
+    # for platform-managed credentials.
     with pytest.raises(fi.APIError) as refused:
         jobs.upload_secret_file(file=("creds.json", b"{}"), environment_name="SIMULATOR_RESERVED")
     assert refused.value.status_code in (400, 422)
