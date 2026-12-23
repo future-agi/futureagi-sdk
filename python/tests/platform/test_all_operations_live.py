@@ -721,8 +721,8 @@ def test_prompt_drafts_commits_and_labels(client):
             allow(lambda: client.request("DELETE", f"/model-hub/prompt-labels/{label.id}/"), 400, 404)  # not in the catalog
 
         # Both call an LLM on the backend, which a self-hosted install may have no provider for.
-        allow(lambda: client.prompts.generate(statement="Summarise a support ticket in one line."), 400, 402, 500)
-        allow(lambda: client.prompts.improve(existing_prompt="Summarise this.", improvement_requirements="Be specific."), 400, 402, 500)
+        allow(lambda: client.prompts.generate(statement="Summarise a support ticket in one line."), 400, 402, 500, 503)
+        allow(lambda: client.prompts.improve(existing_prompt="Summarise this.", improvement_requirements="Be specific."), 400, 402, 500, 503)
     finally:
         client.prompts.delete(template.id)
     with pytest.raises((fi.NotFoundError, fi.BadRequestError)):

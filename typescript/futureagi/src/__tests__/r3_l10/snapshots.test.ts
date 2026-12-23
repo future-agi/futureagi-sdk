@@ -10,7 +10,11 @@ import {
   VerifiedSnapshot,
   manifestDigest,
 } from "../../context/snapshot";
-import type { SnapshotKind, SnapshotSource } from "../../context/types";
+import type {
+  SnapshotKind,
+  SnapshotManifest,
+  SnapshotSource,
+} from "../../context/types";
 import { SkillsClient } from "../../skills/client";
 
 const RESOURCE = "11111111-1111-4111-8111-111111111111";
@@ -525,13 +529,133 @@ test.each([
   );
 });
 
+const SKILL_ROOT =
+  "---\nname: fixture\ndescription: Use when checking synthetic policy.\n---\nPolicy.\n";
+
 function wideSkill(count: number): Fixture {
   const fixture = new Fixture("skill");
-  fixture.files = { "SKILL.md": "root" };
-  for (let i = 0; i < count - 1; i++) fixture.files[`references/${i}.txt`] = "";
+  fixture.files = { "SKILL.md": SKILL_ROOT };
+  for (let i = 0; i < count - 1; i++)
+    fixture.files[`references/${i}.txt`] = `wide ${i}\n`;
   fixture.rehash();
   return fixture;
 }
+
+function wideContext(count: number): Fixture {
+  const fixture = new Fixture();
+  const files: Record<string, string> = { "AGENTS.md": "Wide context root.\n" };
+  for (let i = 0; i < count - 2; i++)
+    files[`references/w${String(i).padStart(4, "0")}.md`] = `wide ${i}\n`;
+  files[".futureagi/context.json"] = canonical({
+    schema: 1,
+    kind: "agent_context",
+    name: "fixture",
+    entrypoint: "AGENTS.md",
+    owned_paths: Object.keys(files).sort(order),
+    links: [],
+  });
+  fixture.files = files;
+  fixture.rehash();
+  return fixture;
+}
+
+function directManifest(count: number): {
+  manifest: SnapshotManifest;
+  files: Record<string, string>;
+} {
+  const files: Record<string, string> = { "SKILL.md": SKILL_ROOT };
+  for (let i = 0; i < count - 1; i++)
+    files[`references/d${String(i).padStart(4, "0")}.txt`] = `direct ${i}\n`;
+  const metadata = Object.keys(files)
+    .sort(order)
+    .map((path) => ({
+      path,
+      sha256: sum(files[path]),
+      sizeBytes: Buffer.byteLength(files[path]),
+    }));
+  return {
+    files,
+    manifest: {
+      identity: {
+        kind: "skill",
+        resourceId: RESOURCE,
+        name: "fixture",
+        version: 7,
+        versionId: VERSION,
+        digest: manifestDigest(metadata),
+      },
+      requested: { label: "production" },
+      lease: {
+        resolutionId: LEASE,
+        resolutionExpiresAt: new Date(Date.now() + 600000).toISOString(),
+      },
+      files: metadata,
+    },
+  };
+}
+
+test.each([201, 1000])(
+  "public context reader reads %s files",
+  async (count) => {
+    const fixture = wideContext(count);
+    const snapshot = await client(fixture).resolve("fixture");
+    const verified = await snapshot.readAll();
+    const offsets = fixture.requests
+      .filter((item) => item.url.pathname.endsWith("manifest/"))
+      .map((item) => Number(item.url.searchParams.get("file_offset")));
+    const expected: number[] = [];
+    for (let offset = 25; offset < count; offset += 25) expected.push(offset);
+    const last = Object.keys(fixture.files).sort(order).pop()!;
+    expect(snapshot.manifest.files).toHaveLength(count);
+    expect(offsets).toEqual(expected);
+    expect(offsets).toContain(200);
+    expect(verified.files).toEqual(fixture.files);
+    expect(verified.files[last]).toBe(fixture.files[last]);
+  },
+  60000,
+);
+
+test.each([201, 1000])(
+  "public skill reader reads %s files",
+  async (count) => {
+    const fixture = wideSkill(count);
+    const offsets: number[] = [];
+    const source: SnapshotSource = {
+      async resolve() {
+        return fixture.page();
+      },
+      async manifest(_identity, offset) {
+        offsets.push(offset);
+        return fixture.page(offset);
+      },
+      async chunk(_identity, path, offset) {
+        return fixture.chunk(path, offset);
+      },
+    };
+    const snapshot = await new SkillsClient(source).resolve("fixture");
+    const verified = await snapshot.readAll();
+    const expected: number[] = [];
+    for (let offset = 25; offset < count; offset += 25) expected.push(offset);
+    const last = Object.keys(fixture.files).sort(order).pop()!;
+    expect(snapshot.manifest.files).toHaveLength(count);
+    expect(offsets).toEqual(expected);
+    expect(verified.files).toEqual(fixture.files);
+    expect(verified.files[last]).toBe(fixture.files[last]);
+  },
+  60000,
+);
+
+test("verified snapshot accepts 1000 files and refuses 1001 without a collector", () => {
+  const ok = directManifest(1000);
+  expect(Object.keys(new VerifiedSnapshot(ok.manifest, ok.files).files)).toHaveLength(1000);
+  const over = directManifest(1001);
+  expect(() => new VerifiedSnapshot(over.manifest, over.files)).toThrow(
+    SnapshotIntegrityError,
+  );
+  expect(() => new VerifiedSnapshot(over.manifest, over.files)).toThrow(
+    /inventory mismatch/,
+  );
+});
 
 test.each([200, 201, 1000])("inventory of %s files is complete", (count) => {
   const fixture = wideSkill(count);
