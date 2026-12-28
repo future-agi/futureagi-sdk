@@ -256,8 +256,9 @@ python -I -m fi.skills recover --project /path/to/project --quiescent
 
 Restore requires current scoped ownership and verifies the retained version ID/digest;
 updates preserve pins and refuse same-name identity replacement. Each invocation plans
-one skill without erasing other installed entries. Tag-wide/batch install and reviewed
-push remain unavailable. Context helpers live in `fi.context.materialize`; standalone
+one skill without erasing other installed entries. Tag-wide/batch install remains
+unavailable. `SkillsClient` writes versions and unprotected labels; protected labels move
+only through a reviewed release request. Context helpers live in `fi.context.materialize`; standalone
 helpers live in `fi.skills.installer`; both share `fi.context.journal`.
 
 ### Optional backend and qualification gates
@@ -374,8 +375,7 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 The operation descriptions in `catalog/operations.yaml` are the source for both
 SDKs' method documentation and the generated reference. Regenerate them with
-`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
-includes product TH-11282.
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync.
 
 `upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
 `scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.

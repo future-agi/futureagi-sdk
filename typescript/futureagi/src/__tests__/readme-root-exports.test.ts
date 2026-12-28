@@ -1,5 +1,5 @@
 // Every name the SDK's own READMEs and docs import from the package root (`from '@future-agi/sdk'`)
-// must be exported by the root entry (OME-1684). The root entry `dist/*/index.{js,d.ts}` is compiled
+// must be exported by the root entry. The root entry `dist/*/index.{js,d.ts}` is compiled
 // from src/index.ts, so the check resolves each documented name against src/index.ts with the
 // TypeScript checker (values and types), and the value names also against the loaded module.
 import fs from 'node:fs';
@@ -101,7 +101,7 @@ describe('README / docs root exports', () => {
   });
 
   test('every sandbox module export is reachable from the root', () => {
-    // QA (OME-1684) found sandbox types named in docs but missing from the root; keep every name the
+    // Keep every sandbox type named in docs reachable from the package root; keep every name the
     // sandbox module exports reachable from the package root too.
     const sandboxEntry = path.join(PKG, 'src', 'sandbox', 'index.ts');
     const program = ts.createProgram([sandboxEntry], { noEmit: true, skipLibCheck: true });

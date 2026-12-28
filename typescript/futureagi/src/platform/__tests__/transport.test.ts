@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client } from "../client";
-import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError } from "../errors";
+import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
 import { OP_DATASETS_CREATE } from "../_operations";
 import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
@@ -188,6 +188,51 @@ describe("redirects", () => {
       ["GET", `${BASE}/redirected/`],
     ]);
     expect(calls[1].body).toBeUndefined();
+  });
+
+  test.each([307, 308])("followRedirects: false throws a same-origin %i as an APIError and never requests its target", async (status) => {
+    const { fetch, calls } = fake(new Response(null, { status, headers: { location: `${BASE}/elsewhere/` } }), dataset());
+    const error = (await client(fetch).request("POST", "/x/", { body: { a: 1 } }, { followRedirects: false }).catch((e: unknown) => e)) as APIError;
+    expect(error).toBeInstanceOf(APIError);
+    expect(error.status).toBe(status);
+    expect(calls.map((c) => [c.method, c.url])).toEqual([["POST", `${BASE}/x/`]]);
+    const put = fake(new Response(null, { status, headers: { location: `${BASE}/elsewhere/` } }), dataset());
+    await expect(client(put.fetch).request("PUT", "/x/", { body: { a: 1 } }, { followRedirects: false })).rejects.toMatchObject({ status });
+    expect(put.calls).toHaveLength(1);
+  });
+
+  test("followRedirects: false also stops a GET, and leaving it out or true keeps following", async () => {
+    const redirect = () => new Response(null, { status: 307, headers: { location: `${BASE}/elsewhere/` } });
+    const stopped = fake(redirect, dataset());
+    await expect(client(stopped.fetch).request("GET", "/x/", {}, { followRedirects: false })).rejects.toMatchObject({ status: 307 });
+    expect(stopped.calls).toHaveLength(1);
+    for (const options of [undefined, { followRedirects: true }]) {
+      const followed = fake(redirect, dataset());
+      await client(followed.fetch).request("GET", "/x/", {}, options);
+      expect(followed.calls.map((c) => c.url)).toEqual([`${BASE}/x/`, `${BASE}/elsewhere/`]);
+    }
+  });
+
+  test("one the runtime hides (a browser's opaqueredirect) is refused, never decoded or retried", async () => {
+    // A Response cannot be constructed with status 0, so the filtered type and status are set on the instance; a
+    // factory, because a cloned Response would lose them.
+    const opaque = () => {
+      const response = new Response(null, { status: 200 });
+      Object.defineProperty(response, "type", { value: "opaqueredirect" });
+      Object.defineProperty(response, "status", { value: 0 });
+      return response;
+    };
+    for (const [method, args] of [["GET", {}], ["PUT", { body: { a: 1 } }]] as const) {
+      for (const options of [undefined, { followRedirects: false }]) {
+        const { fetch, calls } = fake(opaque, dataset());
+        const error = await client(fetch, { maxRetries: 2 }).request(method, "/x/", args, options).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(RedirectNotFollowedError);
+        expect(error).toBeInstanceOf(APIConnectionError);
+        expect((error as Error).message).toBe("A redirect answer was not followed.");
+        expect(error).not.toHaveProperty("status");
+        expect(calls).toHaveLength(1);
+      }
+    }
   });
 
   test("a loop stops after five hops", async () => {

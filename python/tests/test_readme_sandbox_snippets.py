@@ -1,4 +1,4 @@
-"""Every Python Sandbox snippet in the READMEs and docs must run (OME-1684).
+"""Every Python Sandbox snippet in the READMEs and docs must run.
 
 Each ```python fence in README.md, python/README.md and docs/ that uses `Sandbox`, `AsyncSandbox` or a client's
 `.sandboxes` is executed as written against an in-process mock of the `/workspace/sandboxes` API (httpx transports

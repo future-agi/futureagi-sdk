@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "88430b3f16fff3487d3aa2e0b6c77305776376e7",
-      "openapi_sha256": "d0f207b36b8e0b083aca087ddbec76692404f5369e581a51607d472a7aabb4a4",
-      "mcp_sha256": "b1645a868dd121067e1831851324073a96b24c660061cb8b2890031975dae4da",
-      "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
+      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
+      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
+      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "88430b3f16fff3487d3aa2e0b6c77305776376e7",
-      "openapi_sha256": "d0f207b36b8e0b083aca087ddbec76692404f5369e581a51607d472a7aabb4a4",
-      "mcp_sha256": "b1645a868dd121067e1831851324073a96b24c660061cb8b2890031975dae4da",
-      "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
+      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
+      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
+      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -87,10 +87,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "88430b3f16fff3487d3aa2e0b6c77305776376e7",
-      "openapi_sha256": "d0f207b36b8e0b083aca087ddbec76692404f5369e581a51607d472a7aabb4a4",
-      "mcp_sha256": "b1645a868dd121067e1831851324073a96b24c660061cb8b2890031975dae4da",
-      "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
+      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
+      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
+      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -111,18 +111,18 @@
       ]
     },
     "rl": {
-      "backend_commit": "88430b3f16fff3487d3aa2e0b6c77305776376e7",
-      "openapi_sha256": "d0f207b36b8e0b083aca087ddbec76692404f5369e581a51607d472a7aabb4a4",
-      "mcp_sha256": "b1645a868dd121067e1831851324073a96b24c660061cb8b2890031975dae4da",
-      "tools_yaml_sha256": "cd02342fedfff952aa71003c22c19f9e6b35a027531d580af275187e2c356200",
+      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
+      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
+      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "a86cfaa4a583591a10c59c576d77566f356f3ade",
-      "slice_sha256": "db2c6b0fb1fbfdd8c80f783e51ea7e1fd61251e6b78da2061dc72d7c8b6b20e9",
+      "sdk_commit": "b338f90be308f3716a83fb1212b6e29345f88d90",
+      "slice_sha256": "90bb17bc457bafa08d847267088703c7c3c5a027e0d34181b700a343911715a4",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -9919,6 +9919,86 @@
           }
         ],
         "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/model-hub/skills/limits/": {
+      "parameters": [],
+      "get": {
+        "operationId": "model-hub_skills_limits_list",
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "401": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "410": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "413": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "428": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsError"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsConflictError"
+            }
+          },
+          "422": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsChecksError"
+            }
+          },
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/SkillsLimitsResponse"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "Skills"
+        ],
         "x-runtime-response-validation": true
       }
     },
@@ -81552,6 +81632,53 @@
         }
       }
     },
+    "SkillsHubLimits": {
+      "required": [
+        "max_tags",
+        "max_files",
+        "max_file_bytes",
+        "max_version_bytes",
+        "max_zip_bytes",
+        "max_unzipped_bytes",
+        "max_import_skills",
+        "max_loose_files"
+      ],
+      "type": "object",
+      "properties": {
+        "max_tags": {
+          "title": "Max tags",
+          "type": "integer"
+        },
+        "max_files": {
+          "title": "Max files",
+          "type": "integer"
+        },
+        "max_file_bytes": {
+          "title": "Max file bytes",
+          "type": "integer"
+        },
+        "max_version_bytes": {
+          "title": "Max version bytes",
+          "type": "integer"
+        },
+        "max_zip_bytes": {
+          "title": "Max zip bytes",
+          "type": "integer"
+        },
+        "max_unzipped_bytes": {
+          "title": "Max unzipped bytes",
+          "type": "integer"
+        },
+        "max_import_skills": {
+          "title": "Max import skills",
+          "type": "integer"
+        },
+        "max_loose_files": {
+          "title": "Max loose files",
+          "type": "integer"
+        }
+      }
+    },
     "SkillsHubManifest": {
       "required": [
         "skill_id",
@@ -83389,6 +83516,22 @@
         },
         "result": {
           "$ref": "#/definitions/LatestLoadResult"
+        }
+      }
+    },
+    "SkillsLimitsResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/SkillsHubLimits"
         }
       }
     },

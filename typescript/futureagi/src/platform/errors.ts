@@ -8,8 +8,19 @@ export class FutureAGIError extends Error {
   }
 }
 
-/** The request never got a response (DNS, TLS, timeout, connection reset). */
+/**
+ * The request never got a response (DNS, TLS, timeout, connection reset). It is also the base for refused redirects
+ * (RedirectNotFollowedError, and the refusal of a redirect to another origin), where an answer arrived but was not
+ * used.
+ */
 export class APIConnectionError extends FutureAGIError {}
+
+/**
+ * The server answered with a redirect that the runtime does not expose: a browser fetch made with redirect "manual"
+ * gets a filtered "opaqueredirect" response with no readable status, headers or body, so the redirect cannot be
+ * followed or read. The server answered; no numeric status is reported because the runtime withheld it.
+ */
+export class RedirectNotFollowedError extends APIConnectionError {}
 
 /**
  * The API answered with an error status. `type`, `code` and `detail` come from the backend's

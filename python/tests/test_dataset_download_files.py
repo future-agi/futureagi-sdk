@@ -211,7 +211,7 @@ def test_json_download_of_two_pages_loads_one_row_per_record(monkeypatch, workdi
     assert frame.shape == (3, 1)
 
 
-# ----------------------------------------------------------------- staged writes (TH-12032)
+# ----------------------------------------------------------------- staged writes
 
 
 def _table(dataset_id, columns, rows, total_pages=1):
