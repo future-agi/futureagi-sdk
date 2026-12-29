@@ -25,7 +25,7 @@ import { insecureHttpCause } from '../utils/plain-http';
 
 class KnowledgeBaseNotFoundError extends SDKException {}
 
-function errorMessage(value: unknown, fallback = ''): string {
+export function formatKnowledgeBaseError(value: unknown, fallback = ''): string {
     if (typeof value === 'string') return value;
     if (value === undefined || value === null) return fallback;
     try {
@@ -84,7 +84,7 @@ class KBResponseHandler extends ResponseHandler<
 
         // Treat backend payloads with { status: false } as errors
         if (data?.status === false) {
-            const msg = errorMessage(data.result || data.detail, 'Knowledge Base operation failed');
+            const msg = formatKnowledgeBaseError(data.result || data.detail, 'Knowledge Base operation failed');
             throw new SDKException(msg);
         }
 
@@ -112,7 +112,7 @@ class KBResponseHandler extends ResponseHandler<
         }
 
         const extractMsg = () => {
-            return errorMessage(
+            return formatKnowledgeBaseError(
                 response.data?.result ||
                 response.data?.detail ||
                 response.data?.message ||
