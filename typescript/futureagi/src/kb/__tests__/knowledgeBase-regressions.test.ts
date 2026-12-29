@@ -23,7 +23,7 @@ describe("KnowledgeBase regression fixes", () => {
         fiBaseUrl: "https://api.example.test",
       });
       await client.createKb("docs", [filePath]);
-      const body = request.mock.calls[0]![0].data as FormData;
+      const body = (request.mock.calls[0]![0] as any).data as FormData;
       const file = body.get("file") as File;
       expect(file.name).toBe("notes.md");
       expect(file.type).toBe("text/markdown");
