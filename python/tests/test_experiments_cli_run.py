@@ -122,3 +122,81 @@ def test_experiments_cli_upload_flag_calls_experiments_upload_results(tmp_path: 
     report = json.loads(capsys.readouterr().out)
     assert report["runs"][0]["run_id"] == "run-uploaded-1"
     assert report["runs"][0]["url"] == "https://api.futureagi.com/dashboard/datasets/ds-123/experiments/run-uploaded-1"
+
+
+def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
+    tmp_path: Path, capsys, monkeypatch
+):
+    target = tmp_path / "eval_platform.py"
+    target.write_text(
+        "def run(row):\n"
+        "    return {'output': row['question'].upper(), 'score': 1.0}\n",
+        encoding="utf-8",
+    )
+    fetch_calls = []
+    upload_calls = []
+
+    class _FakeDatasets:
+        def get_examples(self, dataset_id, *, limit, offset):
+            fetch_calls.append((dataset_id, limit, offset))
+            if offset == 0:
+                return {
+                    "examples": [
+                        {"row_id": "row-a", "values": {"question": "first"}},
+                        {"row_id": "row-b", "values": {"question": "second"}},
+                    ],
+                    "has_more": True,
+                }
+            return {
+                "examples": [{"row_id": "row-c", "values": {"question": "third"}}],
+                "has_more": False,
+            }
+
+    class _FakeExperiments:
+        def upload_results(self, rows, **kwargs):
+            upload_calls.append((rows, kwargs))
+            return {"run_id": kwargs.get("run_id") or "run-platform"}
+
+    class _FakeClient:
+        datasets = _FakeDatasets()
+        experiments = _FakeExperiments()
+
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+
+    code = experiments_cli_main(
+        [
+            "run",
+            str(target),
+            "--dataset-id",
+            "ds-platform",
+            "--experiment-id",
+            "exp-1",
+            "--run-id",
+            "run-1",
+            "--limit",
+            "3",
+            "--upload",
+            "--no-wait",
+            "--name",
+            "platform-run",
+            "--json",
+        ]
+    )
+    assert code == 0
+    assert fetch_calls == [("ds-platform", 3, 0), ("ds-platform", 3, 2)]
+    assert len(upload_calls) == 1
+    rows, kwargs = upload_calls[0]
+    assert [row["row_id"] for row in rows] == ["row-a", "row-b", "row-c"]
+    assert [row["values"]["question"] for row in rows] == ["first", "second", "third"]
+    assert kwargs == {
+        "dataset_id": "ds-platform",
+        "experiment_id": "exp-1",
+        "run_id": "run-1",
+        "name": "platform-run",
+        "wait": False,
+    }
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["dataset_id"] == "ds-platform"
+    assert report["runs"][0]["experiment_id"] == "exp-1"

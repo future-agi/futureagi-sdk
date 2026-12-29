@@ -701,7 +701,7 @@ function normalizeExternalRunResultItem(
   runId: string,
   item: Record<string, unknown>,
 ): Record<string, unknown> {
-  const exampleId = String(item.example_id ?? item.row_id ?? "").trim();
+  const exampleId = String(item.row_id ?? item.example_id ?? "").trim();
   if (!exampleId) {
     throw new Error("Each uploaded result item requires example_id (or row_id).");
   }

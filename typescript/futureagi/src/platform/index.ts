@@ -84,6 +84,9 @@ export {
 } from "./resources/experiments";
 export {
   COLUMN_TERMINAL,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
   type ApiSource,
   type ClassifySource,
   type CodeSource,

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
+import type { Datasets } from "../platform/resources/datasets";
 
 export type ExperimentDatasetRow = Record<string, unknown>;
 
@@ -28,7 +29,7 @@ export type ExperimentEvaluator<TOutput = unknown> =
 
 export interface RunExperimentParams<TOutput = unknown> {
   /** In-memory dataset rows or path to a local JSON/JSONL file. */
-  dataset: ReadonlyArray<ExperimentDatasetRow> | string;
+  dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
   /** Task function invoked once per row. */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
   /** Evaluators applied to each task output. */
@@ -38,7 +39,10 @@ export interface RunExperimentParams<TOutput = unknown> {
   /** Platform dataset ID (required when upload is true). */
   datasetId?: string;
   /** Optional platform client or experiments resource used when upload is true. */
-  client?: { experiments: Pick<Experiments, "uploadResults"> };
+  client?: {
+    experiments?: Pick<Experiments, "uploadResults">;
+    datasets?: Pick<Datasets, "getExamples">;
+  };
   /** Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local). */
   upload?: boolean;
   /** Preview / dry-run mode: executes locally without uploading or issuing any POST requests. */
@@ -127,7 +131,26 @@ function normalizeScore(raw: number | boolean | EvaluatorOutput): {
 export async function runExperiment<TOutput = unknown>(
   params: RunExperimentParams<TOutput>,
 ): Promise<LocalExperimentResult<TOutput>> {
-  const rows = loadDatasetRows(params.dataset);
+  let rows: ExperimentDatasetRow[];
+  let fetchedRowIds: Array<string | undefined> | undefined;
+  if (params.dataset !== undefined) {
+    rows = loadDatasetRows(params.dataset);
+  } else if (params.datasetId && params.client?.datasets?.getExamples) {
+    const fetched = await params.client.datasets.getExamples(params.datasetId);
+    fetchedRowIds = [];
+    rows = fetched.examples.map((entry) => {
+      if (entry && typeof entry === "object" && "values" in entry && entry.values && typeof entry.values === "object") {
+        const values = { ...(entry.values as ExperimentDatasetRow) };
+        const rowId = "row_id" in entry && typeof entry.row_id === "string" ? entry.row_id : undefined;
+        fetchedRowIds!.push(rowId);
+        return values;
+      }
+      fetchedRowIds!.push(undefined);
+      return { ...(entry as ExperimentDatasetRow) };
+    });
+  } else {
+    throw new Error("runExperiment requires `dataset`, or `datasetId` with a client that provides datasets.getExamples");
+  }
   const evaluators = normalizeEvaluators(params.evaluators);
   const concurrency = Math.max(1, Math.floor(params.concurrency ?? 4));
   const results: LocalExperimentRowResult<TOutput>[] = new Array(rows.length);
@@ -139,11 +162,12 @@ export async function runExperiment<TOutput = unknown>(
       if (idx >= rows.length) break;
       const row = rows[idx];
       const rowId =
-        typeof row.row_id === "string"
+        fetchedRowIds?.[idx] ??
+        (typeof row.row_id === "string"
           ? row.row_id
           : typeof row.id === "string"
             ? row.id
-            : undefined;
+            : undefined);
       const start = Date.now();
       const scores: Record<string, { score: number; passed?: boolean; reason?: string }> = {};
       try {
@@ -220,7 +244,7 @@ export async function runExperiment<TOutput = unknown>(
       item_count: results.length,
     };
   } else if (params.upload) {
-    if (!params.client || !params.datasetId) {
+    if (!params.client?.experiments || !params.datasetId) {
       throw new Error("runExperiment upload requires both `client` and `datasetId`");
     }
     uploadResult = await params.client.experiments.uploadResults(

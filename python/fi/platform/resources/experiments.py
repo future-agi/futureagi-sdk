@@ -19,6 +19,7 @@ import os
 import time
 import uuid
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -1263,7 +1264,10 @@ def _normalize_quick_test_config(
 
 
 def _normalize_external_run_result_item(run_id: str, item: Mapping[str, Any]) -> Dict[str, Any]:
-    example_id = str(item.get("example_id") or item.get("row_id") or "").strip()
+    # ``row_id`` is the source dataset identity used by ``get_examples`` and
+    # must win when callers include both aliases; the backend resolves it to
+    # the corresponding example id.
+    example_id = str(item.get("row_id") or item.get("example_id") or "").strip()
     if not example_id:
         raise ValueError("Each uploaded result item requires example_id (or row_id).")
     trial_number = int(item.get("trial_number") or 1)
@@ -1305,7 +1309,7 @@ def _build_external_expected_items(
         identities: List[Dict[str, Any]] = []
         seen = set()
         for entry in expected_items:
-            ex_id = str(entry.get("example_id") or entry.get("row_id") or "").strip()
+            ex_id = str(entry.get("row_id") or entry.get("example_id") or "").strip()
             trial = int(entry.get("trial_number") or 1)
             if not ex_id:
                 raise ValueError("Each expected_items entry requires example_id.")
@@ -1466,8 +1470,12 @@ class Experiments(ExperimentsResource):
     """`client.experiments`: generated `experiments.*` methods plus `ExperimentRun` workflows."""
 
     def _resolve_latest_dataset_version_id(
-        self, dataset_id: str, *, options: Optional[RequestOptions] = None
-    ) -> str:
+        self,
+        dataset_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+        allow_missing: bool = False,
+    ) -> Optional[str]:
         res = self._t.raw(
             "GET",
             f"/model-hub/datasets/{quote(dataset_id, safe='')}/versions/",
@@ -1476,11 +1484,11 @@ class Experiments(ExperimentsResource):
             options=options,
         )
         ver_id = _extract_latest_dataset_version_id(res)
-        if not ver_id:
+        if not ver_id and not allow_missing:
             raise ValueError(
                 f"No saved dataset version found for dataset {dataset_id}; pass dataset_version_id explicitly."
             )
-        return ver_id
+        return ver_id or None
 
     def run(
         self,
@@ -1573,6 +1581,112 @@ class Experiments(ExperimentsResource):
                 options=options,
             )
         return handle
+
+    def run_local(
+        self,
+        dataset_id: str,
+        task: Callable[[Mapping[str, Any]], Any],
+        *,
+        experiment_id: Optional[str] = None,
+        name: Optional[str] = None,
+        run_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        evaluators: Optional[Sequence[str]] = None,
+        wait: bool = True,
+        max_workers: int = 1,
+        dataset_version_id: Optional[str] = None,
+        metadata: Optional[Mapping[str, Any]] = None,
+        options: Optional[RequestOptions] = None,
+        **upload_options: Any,
+    ) -> Dict[str, Any]:
+        """Run a Python callable against platform dataset rows and upload results.
+
+        ``task`` receives each row's ``values`` mapping.  A result may be a scalar
+        (stored as ``output``) or a mapping containing ``output``, ``status`` and
+        related result fields.  Rows are fetched in bounded pages and retain their
+        source ``row_id`` when uploaded.
+        """
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
+        ):
+            raise ValueError("limit must be a positive integer or None")
+        if isinstance(max_workers, bool) or not isinstance(max_workers, int) or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+        from .datasets import Datasets
+
+        datasets = Datasets(self._t)
+        rows: List[Dict[str, Any]] = []
+        offset = 0
+        page_size = min(200, limit) if limit else 200
+        while limit is None or len(rows) < limit:
+            requested = page_size if limit is None else min(page_size, limit - len(rows))
+            if requested <= 0:
+                break
+            page = datasets.get_examples(
+                dataset_id,
+                limit=requested,
+                offset=offset,
+                options=options,
+            )
+            page_rows = page.get("examples") if isinstance(page, Mapping) else []
+            if not isinstance(page_rows, Sequence) or isinstance(page_rows, (str, bytes)):
+                page_rows = []
+            normalized = [dict(row) for row in page_rows if isinstance(row, Mapping)]
+            rows.extend(normalized)
+            offset += len(normalized)
+            if not normalized or not bool(page.get("has_more")):
+                break
+        if limit is not None:
+            rows = rows[:limit]
+
+        def execute(row: Mapping[str, Any]) -> Dict[str, Any]:
+            row_id = str(row.get("row_id") or row.get("example_id") or "").strip()
+            values = row.get("values")
+            if not isinstance(values, Mapping):
+                values = dict(row)
+            try:
+                result = task(values)
+                if isinstance(result, Mapping):
+                    item = dict(result)
+                    if "output" not in item:
+                        item["output"] = item.get(
+                            "result",
+                            {
+                                key: value
+                                for key, value in item.items()
+                                if key not in {"status", "row_id", "example_id"}
+                            },
+                        )
+                else:
+                    item = {"output": result}
+                item.setdefault("status", "completed")
+            except Exception as exc:
+                item = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+            if row_id:
+                item["row_id"] = row_id
+            return item
+
+        if max_workers == 1:
+            result_items = [execute(row) for row in rows]
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                result_items = list(pool.map(execute, rows))
+        upload_kwargs = dict(upload_options)
+        if dataset_version_id is not None:
+            upload_kwargs["dataset_version_id"] = dataset_version_id
+        if evaluators is not None:
+            upload_kwargs["evaluator_metric_ids"] = list(evaluators)
+        return self.upload_results(
+            result_items,
+            dataset_id=dataset_id,
+            experiment_id=experiment_id,
+            run_id=run_id,
+            name=name,
+            metadata=metadata,
+            wait=wait,
+            options=options,
+            **upload_kwargs,
+        )
 
     def open(
         self, experiment_id: str, *, options: Optional[RequestOptions] = None
@@ -1893,7 +2007,8 @@ class Experiments(ExperimentsResource):
         }
         if trace_ids is not None:
             body["trace_ids"] = list(trace_ids)
-        body["dataset_version_id"] = resolved_ver_id
+        if resolved_ver_id:
+            body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
         if match_key is not None:
@@ -2320,13 +2435,14 @@ class Experiments(ExperimentsResource):
                     "dataset_version_id or dataset_id is required when creating a new experiment run."
                 )
             resolved_ver_id = dataset_version_id or self._resolve_latest_dataset_version_id(
-                dataset_id or "", options=options
+                dataset_id or "", options=options, allow_missing=True
             )
             create_body: Dict[str, Any] = {
                 "run_id": target_run_id,
-                "dataset_version_id": resolved_ver_id,
                 "expected_items": _build_external_expected_items(rows, expected_items),
             }
+            if resolved_ver_id:
+                create_body["dataset_version_id"] = resolved_ver_id
             if evaluator_metric_ids is not None:
                 create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
             if experiment_id is not None:
@@ -2636,8 +2752,12 @@ class AsyncExperiments(AsyncExperimentsResource):
     """`client.experiments` for `AsyncClient`: async `ExperimentRun` workflows."""
 
     async def _resolve_latest_dataset_version_id(
-        self, dataset_id: str, *, options: Optional[RequestOptions] = None
-    ) -> str:
+        self,
+        dataset_id: str,
+        *,
+        options: Optional[RequestOptions] = None,
+        allow_missing: bool = False,
+    ) -> Optional[str]:
         res = await self._t.raw(
             "GET",
             f"/model-hub/datasets/{quote(dataset_id, safe='')}/versions/",
@@ -2646,11 +2766,11 @@ class AsyncExperiments(AsyncExperimentsResource):
             options=options,
         )
         ver_id = _extract_latest_dataset_version_id(res)
-        if not ver_id:
+        if not ver_id and not allow_missing:
             raise ValueError(
                 f"No saved dataset version found for dataset {dataset_id}; pass dataset_version_id explicitly."
             )
-        return ver_id
+        return ver_id or None
 
     async def run(
         self,
@@ -3467,13 +3587,14 @@ class AsyncExperiments(AsyncExperimentsResource):
                     "dataset_version_id or dataset_id is required when creating a new experiment run."
                 )
             resolved_ver_id = dataset_version_id or await self._resolve_latest_dataset_version_id(
-                dataset_id or "", options=options
+                dataset_id or "", options=options, allow_missing=True
             )
             create_body: Dict[str, Any] = {
                 "run_id": target_run_id,
-                "dataset_version_id": resolved_ver_id,
                 "expected_items": _build_external_expected_items(rows, expected_items),
             }
+            if resolved_ver_id:
+                create_body["dataset_version_id"] = resolved_ver_id
             if evaluator_metric_ids is not None:
                 create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
             if experiment_id is not None:

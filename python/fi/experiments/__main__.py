@@ -43,6 +43,47 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Platform dataset name or ID label associated with the run",
     )
+    run_p.add_argument(
+        "--dataset-id",
+        default=None,
+        help="Platform dataset ID to fetch automatically when --dataset is omitted",
+    )
+    run_p.add_argument(
+        "--experiment-id",
+        default=None,
+        help="Existing platform experiment ID to attach uploaded results to",
+    )
+    run_p.add_argument(
+        "--run-id",
+        default=None,
+        metavar="RUN_ID",
+        help="Platform run ID to resume or attach uploaded results to",
+    )
+    run_p.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of platform dataset rows to run (all rows by default)",
+    )
+    wait_group = run_p.add_mutually_exclusive_group()
+    wait_group.add_argument(
+        "--wait",
+        action="store_true",
+        dest="wait",
+        help="Wait for an uploaded platform run to finish",
+    )
+    wait_group.add_argument(
+        "--no-wait",
+        action="store_false",
+        dest="wait",
+        help="Return after uploading without waiting for completion",
+    )
+    run_p.set_defaults(wait=None)
+    run_p.add_argument(
+        "--name",
+        default=None,
+        help="Name used for an uploaded platform run (defaults to target label)",
+    )
     run_p.add_argument("--fail-under", type=float, default=None, help="Minimum mean score required to pass")
     run_p.add_argument(
         "--max-error-rate",
@@ -57,7 +98,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument(
         "--upload",
         action="store_true",
-        help="Upload results to the Future AGI platform when credentials and --dataset-name are provided",
+        help="Upload results to the Future AGI platform when credentials and a dataset ID are provided",
     )
     run_p.add_argument("--no-trace", action="store_true", help="Disable tracing during local run")
     run_p.add_argument("--resume", default=None, metavar="RUN_ID", help="Resume an interrupted run by ID")
@@ -121,6 +162,58 @@ def _load_dataset(path_str: Optional[str]) -> List[Dict[str, Any]]:
         with p.open("r", encoding="utf-8", newline="") as fh:
             return [dict(row) for row in csv.DictReader(fh)]
     raise ValueError(f"unsupported dataset format: {p.suffix}")
+
+
+def _load_platform_dataset(
+    client: Any,
+    dataset_id: str,
+    *,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Fetch dataset examples and expose column values as runner rows.
+
+    ``client.datasets.get_examples`` already handles the platform's table-page
+    pagination (up to 200 rows per call).  We continue with offset pagination
+    when the caller requested all rows, while retaining each backend row ID for
+    result upload and trace correlation.
+    """
+    if limit is not None and (isinstance(limit, bool) or limit < 1):
+        raise ValueError("--limit must be a positive integer")
+
+    page_size = min(200, limit) if limit is not None else 200
+    offset = 0
+    rows: List[Dict[str, Any]] = []
+    while True:
+        page = client.datasets.get_examples(dataset_id, limit=page_size, offset=offset)
+        if not isinstance(page, dict):
+            raise ValueError("dataset examples response must be an object")
+        examples = page.get("examples") or []
+        if not isinstance(examples, list):
+            raise ValueError("dataset examples response has invalid examples")
+        remaining = None if limit is None else max(0, limit - len(rows))
+        for example in examples:
+            if not isinstance(example, dict):
+                continue
+            row_id = example.get("row_id") or example.get("example_id") or example.get("id")
+            values = example.get("values")
+            row: Dict[str, Any] = dict(values) if isinstance(values, dict) else dict(example)
+            if isinstance(values, dict):
+                # Keep the canonical SDK shape available to callers while also
+                # exposing columns at the top level for existing runner tasks.
+                row["values"] = dict(values)
+            if row_id is not None:
+                row["row_id"] = str(row_id)
+                if example.get("example_id") is not None:
+                    row["example_id"] = str(example["example_id"])
+                else:
+                    row.setdefault("example_id", str(row_id))
+            rows.append(row)
+            if remaining is not None and len(rows) >= limit:
+                return rows[:limit]
+
+        if not examples or not bool(page.get("has_more")):
+            return rows
+        offset += len(examples)
 
 
 def _load_module_from_file(file_path: Path) -> Any:
@@ -355,12 +448,22 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     except Exception as exc:
         return _emit_error("INVALID_ENV_FILE", str(exc), 2)
 
+    platform_client: Any = None
     try:
-        rows = _load_dataset(args.dataset)
+        if args.dataset:
+            rows = _load_dataset(args.dataset)
+        elif args.dataset_id:
+            from fi.platform import Client
+
+            platform_client = Client()
+            rows = _load_platform_dataset(platform_client, args.dataset_id, limit=args.limit)
+        else:
+            rows = _load_dataset(None)
     except FileNotFoundError as exc:
         return _emit_error("DATASET_NOT_FOUND", str(exc), 2)
     except Exception as exc:
-        return _emit_error("INVALID_DATASET", str(exc), 2)
+        code = "DATASET_FETCH_FAILED" if args.dataset_id and not args.dataset else "INVALID_DATASET"
+        return _emit_error(code, str(exc), 2)
 
     try:
         targets = _discover_targets(args.target)
@@ -378,7 +481,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     worst = 0
 
     for label, fn in targets:
-        run_id = args.resume or f"local-{uuid.uuid4().hex[:12]}"
+        run_id = args.run_id or args.resume or f"local-{uuid.uuid4().hex[:12]}"
         completed = 0
         failed = 0
         scores: List[float] = []
@@ -461,20 +564,28 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         ui_origin_for_traces: str | None = None
         url_note: Optional[str] = "local run" if args.no_upload else None
         if args.upload and not args.no_upload:
-            if not args.dataset_name:
-                url_note = "upload skipped: --dataset-name dataset ID required for standalone upload"
+            upload_dataset_id = args.dataset_id or args.dataset_name
+            if not upload_dataset_id:
+                url_note = "upload skipped: --dataset-id or --dataset-name dataset ID required for standalone upload"
             elif not (os.environ.get("FI_API_KEY") and os.environ.get("FI_SECRET_KEY")):
                 url_note = "upload skipped: FI_API_KEY and FI_SECRET_KEY required"
             else:
                 try:
-                    from fi.platform import Client
+                    if platform_client is None:
+                        from fi.platform import Client
 
-                    client = Client()
-                    uploaded = client.experiments.upload_results(
-                        row_results,
-                        dataset_id=args.dataset_name,
-                        name=label,
-                    )
+                        platform_client = Client()
+                    upload_kwargs: Dict[str, Any] = {
+                        "dataset_id": upload_dataset_id,
+                        "name": args.name or label,
+                    }
+                    if args.experiment_id:
+                        upload_kwargs["experiment_id"] = args.experiment_id
+                    if args.run_id or args.resume:
+                        upload_kwargs["run_id"] = args.run_id or args.resume
+                    if args.wait is not None:
+                        upload_kwargs["wait"] = bool(args.wait)
+                    uploaded = platform_client.experiments.upload_results(row_results, **upload_kwargs)
                     if uploaded.get("run_id"):
                         run_id = str(uploaded["run_id"])
                     if uploaded.get("experiment_id"):
@@ -487,13 +598,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     ui_origin_for_traces = (
                         os.environ.get("FI_APP_URL") or base_ui
                     ).rstrip("/")
-                    url = f"{base_ui}/dashboard/datasets/{args.dataset_name}/experiments/{run_id}"
+                    url = f"{base_ui}/dashboard/datasets/{upload_dataset_id}/experiments/{run_id}"
                     explicit_trace_url = _normalize_trace_field(
                         uploaded.get("trace_url") or uploaded.get("app_url")
                     )
                     trace_url = explicit_trace_url or _build_runner_trace_url(
                         ui_origin_for_traces,
-                        dataset_id=args.dataset_name,
+                        dataset_id=upload_dataset_id,
                         experiment_id=uploaded_experiment_id,
                         run_id=run_id,
                     )
@@ -560,6 +671,10 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         }
         if args.dataset_name:
             run_record["dataset_name"] = args.dataset_name
+        if args.dataset_id:
+            run_record["dataset_id"] = args.dataset_id
+        if args.experiment_id:
+            run_record["experiment_id"] = args.experiment_id
         runs_out.append(run_record)
 
     report = {"exit_code": worst, "runs": runs_out}

@@ -40,6 +40,9 @@ export {
   type ExtractEntitiesSource,
   type ExtractJsonSource,
   type VectorDBSource,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
 } from "../platform/resources/datasets";
 
 export {
