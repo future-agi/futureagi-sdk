@@ -1377,6 +1377,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         name = self.template.name
         has_custom = fallback_selector is not None or bool(fallback_chain)
         resolved_default = (not has_custom) if allow_default_fallback is None else bool(allow_default_fallback)
+        had_existing_template = bool(self.template.id)
         if name:
             try:
                 self.template = _fetch_template(
@@ -1390,7 +1391,19 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     fallback_chain=fallback_chain,
                 )
                 return self
-            except TemplateNotFound:
+            except TemplateNotFound as exc:
+                # An explicitly selected label/version is a lookup on an existing
+                # template.  Falling through to create() would turn a missing label
+                # into the misleading TemplateAlreadyExists error when the template
+                # already has an id.
+                if had_existing_template and has_explicit_lookup:
+                    selector = label or environment or version or "the requested selector"
+                    selector_kind = "label" if (label or environment) else "version"
+                    raise TemplateNotFound(
+                        name,
+                        cause=exc,
+                        message=f"Prompt template '{name}' has no version with {selector_kind} '{selector}'.",
+                    ) from exc
                 pass
         return self.create(label=label or environment)
 

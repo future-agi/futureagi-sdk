@@ -422,10 +422,10 @@ class TemplateAlreadyExists(SDKException):
 class TemplateNotFound(SDKException):
     """Raised when a prompt template cannot be located by the given name or ID."""
 
-    def __init__(self, template_name: str, cause: Optional[Exception] = None) -> None:
+    def __init__(self, template_name: str, cause: Optional[Exception] = None, message: Optional[str] = None) -> None:
         self.template_name = template_name
         super().__init__(
-            message=f"Prompt template '{template_name}' not found.", cause=cause
+            message=message or f"Prompt template '{template_name}' not found.", cause=cause
         )
 
     def get_error_code(self) -> str:

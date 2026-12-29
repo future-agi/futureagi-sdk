@@ -89,6 +89,19 @@ def test_explicit_selector_keeps_label_route(transport, selector):
         prompt.close()
 
 
+def test_open_missing_label_on_existing_template_raises_template_not_found(transport):
+    transport.replies.append((400, {"result": "No version found for label staging"}))
+    prompt = Prompt(
+        template=PromptTemplate(**TEMPLATE, messages=[MessageBase(role="user", content="Original prompt")]),
+        **AUTH,
+    )
+    try:
+        with pytest.raises(TemplateNotFound, match=r"no version with label 'staging'"):
+            prompt.open(label="staging")
+    finally:
+        prompt.close()
+
+
 def test_unlabelled_lookup_with_default_fallback_uses_production_then_default(transport):
     transport.replies.extend([(404, {}), (200, {"result": TEMPLATE})])
     prompt = Prompt.get_template_by_name(NAME, allow_default_fallback=True, **AUTH)
