@@ -59,6 +59,16 @@ def _mock_dataset_eval_api(
                 {"id": "new", "version_number": 2, "is_default": True, "pass_threshold": 0.5},
                 {"id": "pin", "version_number": 1, "is_default": False, "pass_threshold": 0.9},
             ]})
+        if "/edit_and_run_user_eval/" in path:
+            body = json.loads(request.content)
+            assert body["run"] is False
+            assert body["config"]["mapping"] == {"output": "result-id"}
+            eval_id = path.rstrip("/").split("/")[-1]
+            for metric in existing:
+                if metric.get("id") == eval_id:
+                    metric["config"] = body["config"]
+                    break
+            return ok("success")
         if path.endswith("/add_user_eval/"):
             body = json.loads(request.content)
             assert body["run"] is False
@@ -247,3 +257,54 @@ def test_no_wait_does_not_fetch_old_scores():
     assert result.status == "pending"
     assert result.user_eval_ids == [USER_EVAL_1]
     assert result.rows == []
+
+
+def test_evals_run_resolves_mapping_column_names_for_new_eval() -> None:
+    handler, _ = _mock_dataset_eval_api()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        result = client.evals.run(
+            dataset=DATASET_ID,
+            eval_templates="is_json",
+            mapping={"output": "output"},
+            wait=False,
+        )
+    assert result.user_eval_ids == [USER_EVAL_1]
+
+
+def test_evals_run_updates_existing_eval_when_mapping_changes() -> None:
+    existing = [{
+        "id": USER_EVAL_1,
+        "name": "is_json",
+        "template_id": TEMPLATE_JSON_ID,
+        "column_id": "col-json",
+        "config": {"mapping": {"output": "old-column-id"}},
+    }]
+    handler, calls = _mock_dataset_eval_api(existing_evals=existing, stats_sequence=[{"status": "Completed"}])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        result = client.evals.run(
+            dataset=DATASET_ID,
+            eval_templates="is_json",
+            mapping={"output": "output"},
+            wait=False,
+        )
+    assert result.user_eval_ids == [USER_EVAL_1]
+    assert ("POST", f"/model-hub/develops/{DATASET_ID}/edit_and_run_user_eval/{USER_EVAL_1}/") in calls
+    assert ("POST", f"/model-hub/develops/{DATASET_ID}/add_user_eval/") not in calls
+
+
+def test_evals_run_rejects_unknown_mapping_column_before_mutation() -> None:
+    existing = [{
+        "id": USER_EVAL_1,
+        "name": "is_json",
+        "template_id": TEMPLATE_JSON_ID,
+        "column_id": "col-json",
+        "config": {"mapping": {"output": "old-column-id"}},
+    }]
+    handler, calls = _mock_dataset_eval_api(existing_evals=existing)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        with pytest.raises(EvalRunError, match="was not found"):
+            client.evals.run(dataset=DATASET_ID, eval_templates="is_json", mapping={"output": "missing"}, wait=False)
+    assert not any("edit_and_run_user_eval" in path or path.endswith("add_user_eval/") for _, path in calls)

@@ -174,7 +174,7 @@ describe("Experiments contract-fixture regressions", () => {
 
   test("start, wait, fetch (rows/stats), and open preserve experimentId and distinct runId", async () => {
     let polls = 0;
-    const { transport } = makeFixtureTransport((method, path) => {
+    const { calls, transport } = makeFixtureTransport((method, path) => {
       if (method === "POST" && path === "/model-hub/experiments/v2/") {
         return {
           status: true,
@@ -224,6 +224,12 @@ describe("Experiments contract-fixture regressions", () => {
 
     const rows = await handle.rows({ page: 1, pageSize: 25 });
     expect(rows.total).toBe(1);
+    // The backend's table endpoint uses a zero-based current_page_index.
+    // The public SDK page option remains one-based for compatibility.
+    expect(calls.find((call) => call.path.endsWith("/rows/"))?.query).toEqual({
+      current_page_index: 0,
+      page_size: 25,
+    });
     expect((await handle.stats()).pass_rate).toBe(1.0);
 
     const opened = await exps.open("exp-no-run");

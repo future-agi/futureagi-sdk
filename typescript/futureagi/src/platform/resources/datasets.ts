@@ -623,7 +623,7 @@ export class Datasets extends DatasetsResource {
           query: {
             page_size: pageSize,
             current_page_index: pageIndex,
-            ...(params.search !== undefined ? { search: params.search } : {}),
+            ...(params.search !== undefined ? { search: JSON.stringify(params.search) } : {}),
             ...(params.filters !== undefined ? { filters: params.filters } : {}),
             ...(params.exactSnapshot !== undefined ? { exact_snapshot: params.exactSnapshot } : {}),
           },

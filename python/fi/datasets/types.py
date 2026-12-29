@@ -274,6 +274,8 @@ class DatasetTable(BaseModel):
             elif data_type == DataTypeChoices.DATETIME:
                 return pd.to_datetime(value)
             elif data_type == DataTypeChoices.JSON:
+                if isinstance(value, (dict, list)):
+                    return value
                 try:
                     # Replace single quotes with double quotes for JSON parsing
                     value_normalized = value.replace("'", "\"")
@@ -337,6 +339,15 @@ class DatasetTable(BaseModel):
         
         return file_path
 
+    def to_jsonl(self, file_path: str, append: bool = True) -> str:
+        """Write one JSON object per row to a JSON Lines file."""
+        records = self.to_df().to_dict(orient="records")
+        mode = "a" if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0 else "w"
+        with open(file_path, mode) as f:
+            for record in records:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return file_path
+
     def to_csv(self, file_path: str, append: bool = True) -> str:
         """Write the dataset table to a CSV file.
 
@@ -388,6 +399,8 @@ class DatasetTable(BaseModel):
         """
         if file_path.endswith(".json"):
             return self.to_json(file_path, append=append)
+        elif file_path.endswith(".jsonl"):
+            return self.to_jsonl(file_path, append=append)
         elif file_path.endswith(".csv"):
             return self.to_csv(file_path, append=append)
         elif file_path.endswith(".xlsx") or file_path.endswith(".xls"):

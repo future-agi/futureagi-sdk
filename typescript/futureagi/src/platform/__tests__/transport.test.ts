@@ -545,6 +545,14 @@ describe("pagination", () => {
 });
 
 describe("multipart", () => {
+  test.each(["create", "update"] as const)("metadata-only file knowledge base %s uses JSON", async operation => {
+    const { fetch, calls } = fake(json(200, { status: true, result: { kb_id: "kb1", kb_name: "x", file_ids: [] } }));
+    if (operation === "create") await client(fetch).fileKnowledgeBases.create({ name: "x" });
+    else await client(fetch).fileKnowledgeBases.update({ kb_id: "kb1", name: "renamed" });
+    expect(calls[0].headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(calls[0].body as string)).toEqual(operation === "create" ? { name: "x" } : { kb_id: "kb1", name: "renamed" });
+  });
+
   test("sends form fields and files from bytes, named data and paths", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fi-sdk-"));
     const path = join(dir, "notes.txt");
@@ -564,7 +572,9 @@ describe("multipart", () => {
 
   test("a list of plain values is a repeated form field; a list of objects stays one JSON field", async () => {
     const { fetch, calls } = fake(json(200, { status: true, result: { kb_id: "kb1", kb_name: "x", file_ids: [] } }));
-    await client(fetch).fileKnowledgeBases.create({ name: "x" }, { extraBody: { paths: ["a/b.py", "c.txt", null], flags: [true, 2], meta: [{ k: 1 }] } });
+    // Include an upload so this exercises the multipart path; metadata-only
+    // create/update calls intentionally use JSON.
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file: [new Uint8Array([1])] }, { extraBody: { paths: ["a/b.py", "c.txt", null], flags: [true, 2], meta: [{ k: 1 }] } });
     const form = calls[0].body as FormData;
     expect(form.getAll("paths")).toEqual(["a/b.py", "c.txt"]); // DRF's getlist("paths")
     expect(form.getAll("flags")).toEqual(["true", "2"]);

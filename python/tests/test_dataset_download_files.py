@@ -3,6 +3,7 @@ rows left in the working directory by an earlier download.
 """
 
 import os
+import json
 import tempfile
 import uuid
 
@@ -209,6 +210,62 @@ def test_json_download_of_two_pages_loads_one_row_per_record(monkeypatch, workdi
 
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
     assert frame.shape == (3, 1)
+
+
+def test_download_serializes_structured_cells_as_json_in_csv(monkeypatch, workdir):
+    work, _ = workdir
+    target = work / "structured.csv"
+    column = Column(name="payload", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value={"x": [1]})])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+    dataset.download(file_path=str(target))
+
+    assert json.loads(pd.read_csv(target).iloc[0, 0]) == {"x": [1]}
+    assert "{'x': [1]}" not in target.read_text()
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_download_format_writes_requested_json_encoding(monkeypatch, workdir, fmt):
+    work, _ = workdir
+    target = work / f"structured.{fmt}"
+    column = Column(name="payload", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value={"x": [1]})])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(file_path=str(target), format=fmt)
+    if fmt == "json":
+        payload = json.loads(target.read_text())
+        assert payload == [{"payload": {"x": [1]}}]
+    else:
+        assert [json.loads(line) for line in target.read_text().splitlines()] == [{"payload": {"x": [1]}}]
+
+
+def test_download_format_without_path_uses_requested_extension(monkeypatch, workdir):
+    work, _ = workdir
+    column = Column(name="payload", data_type=DataTypeChoices.TEXT)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value="ok")])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(format="json")
+    assert (work / "reviews.json").exists()
 
 
 # ----------------------------------------------------------------- staged writes

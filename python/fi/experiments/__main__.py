@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote, urlparse
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -214,6 +214,44 @@ def _load_platform_dataset(
         if not examples or not bool(page.get("has_more")):
             return rows
         offset += len(examples)
+
+
+def _resolve_dataset_name_for_upload(client: Any, dataset_name: str) -> str:
+    """Resolve an exact platform dataset name to its ID before uploading.
+
+    ``--dataset-name`` is a user-facing name, while the upload endpoint needs a
+    dataset ID.  Keep compatibility with very small test doubles that expose
+    only ``experiments`` by treating the value as an ID when no datasets
+    resource exists; the real SDK client always exposes ``datasets.list`` and
+    therefore fails clearly for an unknown name.
+    """
+    datasets = getattr(client, "datasets", None)
+    list_fn = getattr(datasets, "list", None)
+    if not callable(list_fn):
+        return dataset_name
+    try:
+        candidates = list_fn(search_text=dataset_name, page_size=100)
+    except TypeError:
+        candidates = list_fn(search_text=dataset_name)
+    matches: list[tuple[str, str]] = []
+    for item in candidates:
+        if isinstance(item, Mapping):
+            item_id = item.get("id") or item.get("dataset_id")
+            item_name = item.get("name") or item.get("dataset_name")
+        else:
+            item_id = getattr(item, "id", None) or getattr(item, "dataset_id", None)
+            item_name = getattr(item, "name", None) or getattr(item, "dataset_name", None)
+        if item_id and str(item_name or "") == dataset_name:
+            matches.append((str(item_id), str(item_name)))
+    if not matches:
+        raise ValueError(
+            f'dataset "{dataset_name}" not found; pass --dataset-id or an exact platform dataset name'
+        )
+    if len(matches) > 1:
+        raise ValueError(
+            f'{len(matches)} datasets are named "{dataset_name}"; pass --dataset-id'
+        )
+    return matches[0][0]
 
 
 def _load_module_from_file(file_path: Path) -> Any:
@@ -543,11 +581,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             row_results.append(row_entry)
 
         trials = len(rows)
-        mean_score = (sum(scores) / len(scores)) if scores else (1.0 if failed == 0 else 0.0)
+        # A run with no numeric scorer output has no evidence of success.  Do
+        # not use a vacuous 1.0, which would incorrectly satisfy --fail-under.
+        mean_score = (sum(scores) / len(scores)) if scores else 0.0
         error_rate = (failed / trials) if trials > 0 else 0.0
 
         gate_code = 0
-        if args.fail_under is not None and mean_score < args.fail_under:
+        if args.fail_under is not None and (not scores or mean_score < args.fail_under):
             gate_code = 1
         elif args.max_error_rate is not None and error_rate > args.max_error_rate:
             gate_code = 5
@@ -563,18 +603,25 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         uploaded_project_id: str | None = os.environ.get("FI_PROJECT_ID") or None
         ui_origin_for_traces: str | None = None
         url_note: Optional[str] = "local run" if args.no_upload else None
+        upload_failed = False
         if args.upload and not args.no_upload:
             upload_dataset_id = args.dataset_id or args.dataset_name
             if not upload_dataset_id:
-                url_note = "upload skipped: --dataset-id or --dataset-name dataset ID required for standalone upload"
+                upload_failed = True
+                url_note = "upload failed: --dataset-id or --dataset-name is required"
             elif not (os.environ.get("FI_API_KEY") and os.environ.get("FI_SECRET_KEY")):
-                url_note = "upload skipped: FI_API_KEY and FI_SECRET_KEY required"
+                upload_failed = True
+                url_note = "upload failed: FI_API_KEY and FI_SECRET_KEY required"
             else:
                 try:
                     if platform_client is None:
                         from fi.platform import Client
 
                         platform_client = Client()
+                    if args.dataset_name and not args.dataset_id:
+                        upload_dataset_id = _resolve_dataset_name_for_upload(
+                            platform_client, args.dataset_name
+                        )
                     upload_kwargs: Dict[str, Any] = {
                         "dataset_id": upload_dataset_id,
                         "name": args.name or label,
@@ -598,7 +645,12 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     ui_origin_for_traces = (
                         os.environ.get("FI_APP_URL") or base_ui
                     ).rstrip("/")
-                    url = f"{base_ui}/dashboard/datasets/{upload_dataset_id}/experiments/{run_id}"
+                    # The API returns the canonical app URL.  It may point at a
+                    # different UI origin/path than FI_BASE_URL, so preserve it
+                    # verbatim instead of constructing an API-host dashboard URL.
+                    url = _normalize_trace_field(uploaded.get("app_url"))
+                    if not url:
+                        url = f"{base_ui}/dashboard/datasets/{upload_dataset_id}/experiments/{run_id}"
                     explicit_trace_url = _normalize_trace_field(
                         uploaded.get("trace_url") or uploaded.get("app_url")
                     )
@@ -610,7 +662,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     )
                     url_note = None
                 except Exception as exc:
-                    url_note = f"upload skipped: {type(exc).__name__}: {exc}"
+                    upload_failed = True
+                    url_note = f"upload failed: {type(exc).__name__}: {exc}"
+
+        if upload_failed:
+            gate_code = 5
+            if worst == 0:
+                worst = gate_code
 
         if ui_origin_for_traces is None and os.environ.get("FI_APP_URL"):
             ui_origin_for_traces = os.environ["FI_APP_URL"].rstrip("/")
@@ -649,7 +707,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             "label": label,
             "run_id": run_id,
             "name": label,
-            "status": "completed" if failed == 0 else "failed",
+            "status": "completed" if failed == 0 and not upload_failed else "failed",
             "url": url,
             "trace_url": trace_url,
             "trace_ids": trace_ids,

@@ -201,6 +201,15 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
     assert selected["examples"][0]["values"] == {"answer": "A"}
 
 
+def test_datasets_get_examples_json_encodes_search_query() -> None:
+    transport = _StubSyncTransport(lambda m, p, q: _sample_table_response())
+    datasets = Datasets(transport)  # type: ignore[arg-type]
+
+    datasets.get_examples("ds-prompt-1", search="France")
+
+    assert transport.calls[0][2]["search"] == json.dumps("France")
+
+
 def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> (
     None
 ):

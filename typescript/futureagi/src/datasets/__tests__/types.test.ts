@@ -56,7 +56,7 @@ describe('DataTypeUtils', () => {
             const choices = DataTypeUtils.getSourceChoices();
             expect(choices).toBeInstanceOf(Array);
             expect(choices.length).toBeGreaterThan(0);
-            
+
             const evaluationChoice = choices.find(c => c.value === 'evaluation');
             expect(evaluationChoice).toBeDefined();
             expect(evaluationChoice?.displayName).toBe('Evaluation');
@@ -282,11 +282,24 @@ describe('DatasetTableUtils', () => {
             const json = DatasetTableUtils.toJson(mockTable);
             expect(json).toBeTruthy();
             expect(typeof json).toBe('string');
-            
+
             const parsed = JSON.parse(json);
             expect(parsed.id).toBe('table-123');
             expect(parsed.columns).toHaveLength(2);
             expect(parsed.rows).toHaveLength(2);
+        });
+
+        test('serializes structured cell values as JSON values', () => {
+            const table: DatasetTable = {
+                ...mockTable,
+                columns: [{ ...mockTable.columns[0], name: 'payload' }],
+                rows: [{
+                    ...mockTable.rows[0],
+                    cells: [createCell({ column_id: mockTable.columns[0].id, row_id: 'row-1', value: { x: [1] } })],
+                }],
+            };
+            expect(JSON.parse(DatasetTableUtils.toJson(table))).toEqual(table);
+            expect(DatasetTableUtils.toJsonl(table)).toBe('{"payload":{"x":[1]}}\n');
         });
     });
 
@@ -295,7 +308,7 @@ describe('DatasetTableUtils', () => {
             const csv = DatasetTableUtils.toCsv(mockTable);
             expect(csv).toBeTruthy();
             expect(typeof csv).toBe('string');
-            
+
             const lines = csv.split('\n');
             expect(lines[0]).toBe('name,age');
             expect(lines[1]).toBe('John,25');
@@ -309,7 +322,7 @@ describe('DatasetTableUtils', () => {
                 rows: [],
                 metadata: {},
             };
-            
+
             const csv = DatasetTableUtils.toCsv(emptyTable);
             expect(csv).toBe('');
         });
@@ -341,7 +354,7 @@ describe('DatasetTableUtils', () => {
                 ],
                 metadata: {},
             };
-            
+
             const csv = DatasetTableUtils.toCsv(tableWithCommas);
             expect(csv).toContain('"Hello, World!"');
         });
@@ -370,7 +383,7 @@ describe('DatasetTableUtils', () => {
             const jsonString = '{"key": "value"}';
             const result = DatasetTableUtils.convertValue(jsonString, DataTypeChoices.JSON);
             expect(result).toEqual({ key: 'value' });
-            
+
             const jsonObject = { key: 'value' };
             const result2 = DatasetTableUtils.convertValue(jsonObject, DataTypeChoices.JSON);
             expect(result2).toEqual(jsonObject);
@@ -380,7 +393,7 @@ describe('DatasetTableUtils', () => {
             const array = [1, 2, 3];
             const result = DatasetTableUtils.convertValue(array, DataTypeChoices.ARRAY);
             expect(result).toEqual(array);
-            
+
             const singleValue = 'test';
             const result2 = DatasetTableUtils.convertValue(singleValue, DataTypeChoices.ARRAY);
             expect(result2).toEqual(['test']);
@@ -408,4 +421,4 @@ describe('DatasetTableUtils', () => {
             expect(result).toBe('invalid json');
         });
     });
-}); 
+});

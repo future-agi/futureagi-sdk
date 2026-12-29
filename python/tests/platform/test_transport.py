@@ -547,6 +547,26 @@ def test_multipart_operation_sends_form_fields_and_files(tmp_path):
     assert b'name="file"; filename="inline.txt"' in body and b"from bytes" in body
 
 
+@pytest.mark.parametrize("operation", ["create", "update"])
+def test_file_knowledge_base_metadata_only_uses_json(operation):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["content_type"] = request.headers["content-type"]
+        seen["body"] = request.read()
+        return httpx.Response(200, json={"status": True, "result": {"kb_id": "kb1", "kb_name": "x", "file_ids": []}})
+
+    client = _client(handler)
+    if operation == "create":
+        client.file_knowledge_bases.create(name="x")
+        expected = {"name": "x"}
+    else:
+        client.file_knowledge_bases.update(kb_id="kb1", name="renamed")
+        expected = {"kb_id": "kb1", "name": "renamed"}
+    assert seen["content_type"] == "application/json"
+    assert json.loads(seen["body"]) == expected
+
+
 def test_a_list_of_plain_values_is_a_repeated_form_field():
     """DRF reads repeated form fields with getlist (harness-jobs/sources/ reads `paths` so);
     the TypeScript transport sends the same shape."""

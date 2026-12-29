@@ -51,6 +51,27 @@ describe("dataset-backed code-first experiments", () => {
     expect(calls[1].query).toMatchObject({ current_page_index: 1 });
   });
 
+  test("client.datasets.getExamples JSON-encodes search text for the table endpoint", async () => {
+    const calls: Array<{ query?: Record<string, unknown> }> = [];
+    const transport = {
+      raw: async (_method: string, _path: string, args?: { query?: Record<string, unknown> }) => {
+        calls.push({ query: args?.query });
+        return {
+          result: {
+            column_config: [],
+            table: [],
+            metadata: { has_more: false },
+          },
+        };
+      },
+    };
+    const datasets = new Datasets(transport as never);
+
+    await datasets.getExamples("dataset-1", { search: "France" });
+
+    expect(calls[0]?.query?.search).toBe(JSON.stringify("France"));
+  });
+
   test("runExperiment fetches platform rows and uploads their row_id as example_id", async () => {
     const uploads: Array<{ items: unknown; options: unknown }> = [];
     const result = await runExperiment({

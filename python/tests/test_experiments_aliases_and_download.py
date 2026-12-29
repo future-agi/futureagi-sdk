@@ -90,6 +90,23 @@ def test_sync_run_on_traces_rescore_and_download(tmp_path: Path) -> None:
     assert transport.calls[-1]["query"] == {"format": "json"}
 
 
+def test_experiment_rows_uses_zero_based_current_page_index() -> None:
+    transport = _StubSyncTransport()
+    exps = Experiments(transport)  # type: ignore[arg-type]
+    run = ExperimentRun(exps, {"experiment_id": "exp-rows"})
+
+    run.rows(page=1, page_size=25)
+    assert transport.calls[-1]["query"] == {
+        "current_page_index": 0,
+        "page_size": 25,
+    }
+    run.rows(page=3, page_size=10)
+    assert transport.calls[-1]["query"] == {
+        "current_page_index": 2,
+        "page_size": 10,
+    }
+
+
 @pytest.mark.asyncio
 async def test_async_run_on_traces_rescore_and_download(tmp_path: Path) -> None:
     transport = _StubAsyncTransport()
@@ -109,3 +126,16 @@ async def test_async_run_on_traces_rescore_and_download(tmp_path: Path) -> None:
     assert written == out_file
     assert out_file.read_bytes() == b"id,output\n1,hello-async\n"
     assert transport.calls[-1]["query"] == {"format": "csv"}
+
+
+@pytest.mark.asyncio
+async def test_async_experiment_rows_uses_zero_based_current_page_index() -> None:
+    transport = _StubAsyncTransport()
+    exps = AsyncExperiments(transport)  # type: ignore[arg-type]
+    run = AsyncExperimentRun(exps, {"experiment_id": "exp-rows"})
+
+    await run.rows(page=2, page_size=15)
+    assert transport.calls[-1]["query"] == {
+        "current_page_index": 1,
+        "page_size": 15,
+    }

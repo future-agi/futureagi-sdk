@@ -1715,7 +1715,13 @@ class Experiments(ExperimentsResource):
             query = None
         else:
             path = f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/rows/"
-            query = {"page": page, "page_size": page_size}
+            # The experiment table endpoint uses the dataset-table contract:
+            # ``current_page_index`` is zero based, while this hand-written
+            # SDK method has historically exposed a one-based ``page`` option.
+            query = {
+                "current_page_index": max(0, int(page) - 1),
+                "page_size": page_size,
+            }
         res = self._t.raw("GET", path, query=query, unwrap=None, options=options)
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
@@ -2889,7 +2895,10 @@ class AsyncExperiments(AsyncExperimentsResource):
             query = None
         else:
             path = f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/rows/"
-            query = {"page": page, "page_size": page_size}
+            query = {
+                "current_page_index": max(0, int(page) - 1),
+                "page_size": page_size,
+            }
         res = await self._t.raw("GET", path, query=query, unwrap=None, options=options)
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}

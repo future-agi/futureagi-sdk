@@ -124,6 +124,151 @@ def test_experiments_cli_upload_flag_calls_experiments_upload_results(tmp_path: 
     assert report["runs"][0]["url"] == "https://api.futureagi.com/dashboard/datasets/ds-123/experiments/run-uploaded-1"
 
 
+def test_experiments_cli_uses_server_returned_app_url(tmp_path: Path, capsys, monkeypatch):
+    target = tmp_path / "eval_u.py"
+    target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+
+    class _FakeExp:
+        def upload_results(self, rows, *, dataset_id, name):
+            return {
+                "run_id": "run-uploaded-2",
+                "app_url": "https://app.futureagi.com/dashboard/develop/ds-123?tab=experiments&run=run-uploaded-2",
+            }
+
+    class _FakeClient:
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset",
+            str(dataset_file),
+            "--dataset-name",
+            "ds-123",
+            "--upload",
+            "--json",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["url"] == (
+        "https://app.futureagi.com/dashboard/develop/ds-123?tab=experiments&run=run-uploaded-2"
+    )
+
+
+def test_experiments_cli_unknown_dataset_name_fails_upload(tmp_path: Path, capsys, monkeypatch):
+    target = tmp_path / "eval_u.py"
+    target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+
+    class _FakeDatasets:
+        def list(self, **kwargs):
+            return []
+
+    class _FakeExp:
+        def upload_results(self, *args, **kwargs):
+            raise AssertionError("upload must not run for an unresolved dataset name")
+
+    class _FakeClient:
+        datasets = _FakeDatasets()
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset",
+            str(dataset_file),
+            "--dataset-name",
+            "missing-dataset",
+            "--upload",
+            "--json",
+        ]
+    )
+    assert code == 5
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["status"] == "failed"
+    assert "not found" in report["runs"][0]["url_note"]
+
+
+def test_experiments_cli_resolves_dataset_name_before_upload(tmp_path: Path, capsys, monkeypatch):
+    target = tmp_path / "eval_u.py"
+    target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+    uploaded_dataset_ids = []
+
+    class _FakeDatasets:
+        def list(self, **kwargs):
+            return [{"id": "ds-resolved", "name": "friendly-name"}]
+
+    class _FakeExp:
+        def upload_results(self, rows, *, dataset_id, name):
+            uploaded_dataset_ids.append(dataset_id)
+            return {"run_id": "run-resolved", "app_url": "https://app.example/run-resolved"}
+
+    class _FakeClient:
+        datasets = _FakeDatasets()
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset",
+            str(dataset_file),
+            "--dataset-name",
+            "friendly-name",
+            "--upload",
+            "--json",
+        ]
+    )
+    assert code == 0
+    assert uploaded_dataset_ids == ["ds-resolved"]
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["url"] == "https://app.example/run-resolved"
+
+
+def test_experiments_cli_zero_scorers_do_not_vacuously_pass_fail_under(tmp_path: Path, capsys):
+    target = tmp_path / "eval_no_score.py"
+    target.write_text("def score_fn(row):\n    return {'output': 'ok'}\n", encoding="utf-8")
+    dataset_file = tmp_path / "rows.json"
+    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset",
+            str(dataset_file),
+            "--no-upload",
+            "--fail-under",
+            "0.5",
+            "--json",
+        ]
+    )
+    assert code == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["summary"]["mean_score"] == 0.0
+    assert report["runs"][0]["gate"]["passed"] is False
+
+
 def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
     tmp_path: Path, capsys, monkeypatch
 ):

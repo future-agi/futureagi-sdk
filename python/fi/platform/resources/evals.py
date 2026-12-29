@@ -718,12 +718,56 @@ def _threshold(evals, metric, template, override, options):
     return _pass_threshold(template.pass_threshold if template.pass_threshold is not None else 0.5)
 
 
+def _column_value(column: Any, key: str) -> Any:
+    if isinstance(column, Mapping):
+        return column.get(key)
+    return getattr(column, key, None)
+
+
+def _resolve_mapping_columns(columns: Iterable[Any], mapping: Mapping[str, Any]) -> Dict[str, str]:
+    """Resolve user-friendly dataset column names to the UUIDs required by the API.
+
+    The model-hub endpoints accept column IDs in ``config.mapping``.  ``client.evals.run``
+    also accepts names because those are what users see in the dataset table; resolve names
+    here and fail before mutating an evaluation when a name is unknown or ambiguous.
+    """
+    available = [c for c in columns if c is not None]
+    ids = {str(value) for c in available if (value := _column_value(c, "id"))}
+    by_name: Dict[str, List[str]] = {}
+    for column in available:
+        name = _column_value(column, "name")
+        cid = _column_value(column, "id")
+        if name is not None and cid:
+            by_name.setdefault(str(name), []).append(str(cid))
+
+    resolved: Dict[str, str] = {}
+    for key, value in mapping.items():
+        if not isinstance(key, str) or not key.strip():
+            raise EvalRunError("mapping keys must be non-empty strings")
+        if not isinstance(value, str) or not value.strip():
+            raise EvalRunError(f"mapping[{key!r}] must be a non-empty column name or ID")
+        value = value.strip()
+        # IDs returned by the table metadata are authoritative.  Accept UUID-shaped
+        # IDs even if a provider omitted them from column_config (the historic API
+        # accepted IDs directly and callers may cache them).
+        if value in ids or _UUID_RE.match(value):
+            resolved[key] = value
+            continue
+        matches = by_name.get(value, [])
+        if len(matches) != 1:
+            if not matches:
+                raise EvalRunError(f"Column {value!r} (mapped from key {key!r}) was not found in the dataset")
+            raise EvalRunError(f"Column name {value!r} (mapped from key {key!r}) is ambiguous")
+        resolved[key] = matches[0]
+    return resolved
+
+
 def _auto_mapping(columns, template):
     config = template.config or {}
     optional = config.get("optional_keys") or config.get("optionalKeys") or []
     mapping = {}
     for key in template.required_keys or config.get("requiredKeys") or []:
-        ids = [c.id for c in columns if c and c.name == key and c.id]
+        ids = [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == key and _column_value(c, "id")]
         if not ids and key in optional:
             continue
         if len(ids) != 1:
@@ -834,7 +878,7 @@ def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
     return rows_out, summary
 
 
-def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config, model,
+def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config, mapping, model,
                  wait, timeout_s, poll_interval_s, pass_threshold, options):
     """Share all attachment, polling and paging decisions between sync and async clients."""
     def attached():
@@ -852,14 +896,48 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         metric = matches[0] if matches else None
         tid = metric["template_id"] if metric else (yield evals._scoring_template(name, options))
         details[name] = yield evals.templates.get(tid, options=options)
+
+        # ``mapping`` is intentionally a first-class run argument.  A mapping in
+        # ``config`` remains supported for compatibility, but both forms are
+        # normalized from column names to IDs before any mutation is sent.
+        requested_mapping = mapping
+        if requested_mapping is None and isinstance(config, Mapping) and "mapping" in config:
+            requested_mapping = config.get("mapping")
+        settings = dict(config or {})
+        if requested_mapping is not None:
+            if not isinstance(requested_mapping, Mapping):
+                raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")
+            if columns is None:
+                columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+            settings["mapping"] = _resolve_mapping_columns(columns, requested_mapping)
+        elif not metric:
+            if columns is None:
+                columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+            settings["mapping"] = _auto_mapping(columns, details[name])
+
         if metric:
             selected[name] = metric["id"]
+            # Existing attachments are mutable server-side resources.  Reusing an
+            # ID without applying a corrected mapping leaves the old column IDs in
+            # place and produces zero scored rows.
+            if requested_mapping is not None:
+                current = metric.get("config") if isinstance(metric.get("config"), Mapping) else {}
+                current_mapping = current.get("mapping") if isinstance(current, Mapping) else None
+                if not _same_mapping(current_mapping, settings["mapping"]):
+                    body = {"config": settings, "run": False}
+                    if metric.get("name") is not None:
+                        body["name"] = metric["name"]
+                    if metric.get("template_id") is not None:
+                        body["template_id"] = metric["template_id"]
+                    if model is not None:
+                        body["model"] = model
+                    yield evals._t.raw(
+                        "POST",
+                        f"/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{metric['id']}/",
+                        body=body,
+                        options=options,
+                    )
         else:
-            settings = dict(config or {})
-            if "mapping" not in settings:
-                if columns is None:
-                    columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
-                settings["mapping"] = _auto_mapping(columns, details[name])
             additions[name] = tid, settings
 
     # add_user_eval returns a message, not the ID accepted by start_evals_process.
@@ -1129,6 +1207,7 @@ class Evals(EvalsResource):
         dataset: str,
         eval_templates: Union[str, Sequence[str]],
         config: Optional[Mapping[str, Any]] = None,
+        mapping: Optional[Mapping[str, str]] = None,
         model: Optional[str] = None,
         wait: bool = True,
         timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -1147,7 +1226,7 @@ class Evals(EvalsResource):
         datasets = DatasetsResource(self._t)
         dataset_id, dataset_name = self._resolve_dataset(datasets, dataset, options)
         steps = _dataset_run(self, datasets, time.sleep, dataset_id, dataset_name, templates,
-                             config, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
+                             config, mapping, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
         result = None
         try:
             while True:
@@ -1374,6 +1453,7 @@ class AsyncEvals(AsyncEvalsResource):
         dataset: str,
         eval_templates: Union[str, Sequence[str]],
         config: Optional[Mapping[str, Any]] = None,
+        mapping: Optional[Mapping[str, str]] = None,
         model: Optional[str] = None,
         wait: bool = True,
         timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -1392,7 +1472,7 @@ class AsyncEvals(AsyncEvalsResource):
         datasets = AsyncDatasetsResource(self._t)
         dataset_id, dataset_name = await self._resolve_dataset(datasets, dataset, options)
         steps = _dataset_run(self, datasets, asyncio.sleep, dataset_id, dataset_name, templates,
-                             config, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
+                             config, mapping, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
         result = None
         try:
             while True:

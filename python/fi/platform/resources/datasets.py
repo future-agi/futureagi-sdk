@@ -10,6 +10,7 @@ column reruns, optimization, and column/execution polling.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -951,7 +952,11 @@ def _build_examples_base_query(
     )
     query: Dict[str, Any] = {"page_size": page_size}
     if search is not None:
-        query["search"] = search
+        # The table endpoint parses this query value as JSON.  Sending the
+        # literal text (for example ``France``) is rejected as invalid JSON;
+        # JSON encoding preserves the search string and produces a valid wire
+        # value (``"France"``).
+        query["search"] = json.dumps(search)
     if filters is not None:
         query["filters"] = filters
     if order_by is not None:

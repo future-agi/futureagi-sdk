@@ -112,6 +112,31 @@ describe('Dataset.download', () => {
         });
     });
 
+    test.each(['json', 'jsonl'] as const)('writes requested %s format with structured values', async format => {
+        await withApi(req => {
+            const page = Number(new URL(req.url!, 'http://localhost').searchParams.get('current_page_index'));
+            return { result: {
+                column_config: [{ id: 'payload', name: 'payload', data_type: 'json' }],
+                table: page === 0 ? [{ row_id: 'row-1', payload: { cell_value: { x: [1] } } }] : [],
+                metadata: { has_more: false },
+            } };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 1 });
+            const dir = mkdtempSync(join(tmpdir(), 'dataset-download-format-'));
+            const file = join(dir, `rows.${format}`);
+            try {
+                await ds.download(file, false, format);
+                const parsed = format === 'json'
+                    ? JSON.parse(readFileSync(file, 'utf8'))
+                    : readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+                expect(parsed).toEqual([{ payload: { x: [1] } }]);
+            } finally {
+                await ds.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+
     const largeMarkers = Array.from({ length: 2500 }, (_, i) => `large-row-${i}`);
 
     test.each([

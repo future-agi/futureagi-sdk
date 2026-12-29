@@ -1289,7 +1289,12 @@ export class Experiments extends ExperimentsResource {
       : `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/rows/`;
     const query = params.rowId
       ? undefined
-      : { page: params.page ?? 1, page_size: params.pageSize ?? 50 };
+      : {
+          // Keep the public page option one based for compatibility; the
+          // experiment table endpoint expects a zero-based page index.
+          current_page_index: Math.max(0, Math.trunc(params.page ?? 1) - 1),
+          page_size: params.pageSize ?? 50,
+        };
     const res = await this._raw("GET", path, { query }, options);
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };

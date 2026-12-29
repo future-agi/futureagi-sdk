@@ -65,7 +65,7 @@ export interface KnowledgeBaseListResponse {
 /**
  * Supported file types for knowledge base uploads
  */
-export const SUPPORTED_FILE_TYPES = ['pdf', 'docx', 'txt', 'rtf'] as const;
+export const SUPPORTED_FILE_TYPES = ['pdf', 'docx', 'txt', 'rtf', 'md'] as const;
 export type SupportedFileType = typeof SUPPORTED_FILE_TYPES[number];
 
 /**
@@ -75,6 +75,7 @@ export const CONTENT_TYPE_MAP: Record<SupportedFileType, string> = {
     pdf: 'application/pdf',
     rtf: 'application/rtf',
     txt: 'text/plain',
+    md: 'text/markdown',
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 };
 
@@ -102,4 +103,4 @@ export default {
     StatusType,
     SUPPORTED_FILE_TYPES,
     CONTENT_TYPE_MAP
-}; 
+};

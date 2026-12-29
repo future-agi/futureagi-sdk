@@ -146,7 +146,7 @@ export async function runExperiment<TOutput = unknown>(
         return values;
       }
       fetchedRowIds!.push(undefined);
-      return { ...(entry as ExperimentDatasetRow) };
+      return { ...(entry as unknown as ExperimentDatasetRow) };
     });
   } else {
     throw new Error("runExperiment requires `dataset`, or `datasetId` with a client that provides datasets.getExamples");
