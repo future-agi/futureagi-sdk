@@ -3,7 +3,7 @@
 import copy
 import json
 import pickle
-from typing import Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
@@ -95,7 +95,7 @@ def test_json_is_read_with_the_options_of_pydantic():
     with pytest.raises(ValidationError):
         RequestConfig.model_validate_json('{"method": "GET", "url": "u", "timeout": "5"}', strict=True)
     assert RequestConfig.model_validate_json('{"method": "GET", "url": "u", "timeout": "5"}').timeout == 5
-    # Strict JSON gives an enum as text; pydantic before 2.11 needs help with that.
+    # Strict JSON gives an enum as text.
     assert ApiKey.model_validate_json('{"provider": "openai"}', strict=True).provider is ModelProvider.OPENAI
     assert RequestConfig.model_validate_json('{"method": "GET", "url": "u"}', strict=True).method is HttpMethod.GET
     for refused in (lambda: ApiKey.model_validate({"provider": "openai"}, strict=True),
@@ -153,11 +153,25 @@ class Settings(BaseModel):
     (Union[Pair, ApiKey], {"provider": "openai", "key": "k"}, ApiKey),
 ], ids=["another model", "subclasses", "both models", "second place"])
 def test_a_union_gives_the_model_that_has_the_fields(members, values, chosen):
-    """Must also hold with pydantic before 2.12, which counts the given fields of each member."""
+    """Must hold with the oldest and the newest supported pydantic, as they count the given fields differently."""
     for value in (TypeAdapter(members).validate_python(values), TypeAdapter(members).validate_json(json.dumps(values)),
                   TypeAdapter(List[members]).validate_python([values])[0]):
         assert type(value) is chosen
         assert value.model_fields_set == {"json_body" if name == "json" else name for name in values}
+
+
+@pytest.mark.parametrize("strict", [None, True])
+@pytest.mark.parametrize(("model", "values"), [
+    (ApiKey, {"provider": "openai", "key": "k"}),
+    (ApiKey, {"provider": "openai", "key": "k", "region": "eu"}),
+    (RequestConfig, {"method": "GET", "url": "u"}),
+    (RequestConfig, {"method": "GET", "url": "u", "retry_delay": 1, "region": "eu"}),
+], ids=["key", "key and more", "request", "request and more"])
+def test_a_union_from_json_picks_the_member_that_needs_no_conversion(model, values, strict):
+    """``provider`` and ``method`` are text in JSON. A dictionary takes them as they are, and keeps every value."""
+    for members in (Union[model, dict], Union[model, Dict[str, Any], None], Union[dict, model]):
+        assert TypeAdapter(members).validate_json(json.dumps(values), strict=strict) == values
+        assert TypeAdapter(List[members]).validate_json(json.dumps([values]), strict=strict) == [values]
 
 
 def test_a_model_with_keys_inside_another_model():
@@ -166,10 +180,16 @@ def test_a_model_with_keys_inside_another_model():
     with pytest.raises(ValidationError) as caught:
         Settings(login={"key": [SECRET], "user": 6})
     assert [found["loc"] for found in caught.value.errors()] == [("login", "ApiKey", "key"), ("login", "Pair", "user")]
-    assert SECRET not in repr(caught.value.errors())
+
+
+def test_an_assignment_that_is_refused_has_no_value_in_its_text():
+    class MyKey(ApiKey):
+        model_config = ConfigDict(validate_assignment=True)
+
+    api_key = MyKey(key="k")
     with pytest.raises(ValidationError) as caught:
-        TypeAdapter(List[ApiKey]).validate_python([{"key": [SECRET]}])
-    assert caught.value.title == "list[ApiKey]" and SECRET not in repr(caught.value.errors())
+        api_key.key = [SECRET]
+    assert SECRET not in str(caught.value) and api_key.key == "k"
 
 
 def test_a_subclass_can_name_its_provider_in_a_discriminated_union():

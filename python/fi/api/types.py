@@ -1,15 +1,15 @@
 from enum import Enum
 from functools import partial
-from typing import Any, Callable, Dict, Literal, Optional, Type
+from typing import Any, Callable, Dict, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, WrapValidator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import (
     ErrorDetails,
     InitErrorDetails,
     PydanticCustomError,
     PydanticKnownError,
 )
-from typing_extensions import Annotated, Self
+from typing_extensions import Self
 
 
 class HttpMethod(Enum):
@@ -47,34 +47,17 @@ def _call(validate: Callable[[], Any], input_type: Literal["python", "json"] = "
     raise ValidationError.from_exception_data(title, details, input_type=input_type, hide_input=True)
 
 
-# On the type of each field, so that it also works where pydantic validates the model as a part of another one. It is not
-# on the model: pydantic before 2.12 then picks the wrong member of a Union. It is not a field_validator: a subclass that
-# declares the field again, for example as the discriminator of a Union, would inherit it.
-_NO_VALUE_IN_ERRORS = WrapValidator(lambda value, handler: _call(partial(handler, value)))
-
-
-def _enum_without_value(kind: Type[Enum]) -> WrapValidator:
-    """The same for a field that holds a ``kind``."""
-
-    def validate(value: Any, handler: Any, info: ValidationInfo) -> Any:
-        if info.mode == "json" and isinstance(value, str):
-            # In strict mode JSON gives an enum as text, but pydantic before 2.11 has forgotten here that this is JSON.
-            try:
-                value = kind(value)
-            except ValueError:
-                pass  # refused below, with the message of pydantic
-        return _call(partial(handler, value))
-
-    return WrapValidator(validate)
-
-
 class _HoldsKeys(BaseModel):
-    """A model that can hold keys: its validation errors name the field and the rule, without the value."""
+    """A model that can hold keys. When one of the calls below refuses its input, the error names the field and the rule,
+    without the value.
 
-    # This covers the text of an error only; errors() and json() would still have the value.
+    There is no validator on the model or its fields: it would change which member of a ``Union`` pydantic picks. So the
+    errors of a model or a ``TypeAdapter`` that has this one inside are those of pydantic.
+    """
+
+    # For the other errors, such as an assignment that is refused: this hides the value in the text only.
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    # The direct calls also cover errors of the whole model, such as a missing field, whose input is everything given.
     def __init__(self, /, **data: Any) -> None:
         _call(partial(super().__init__, **data))
 
@@ -97,16 +80,16 @@ class _HoldsKeys(BaseModel):
 class RequestConfig(_HoldsKeys):
     """Configuration for an HTTP request"""
 
-    method: Annotated[HttpMethod, _enum_without_value(HttpMethod)]
-    url: Annotated[str, _NO_VALUE_IN_ERRORS]
-    headers: Annotated[Optional[Dict[str, str]], _NO_VALUE_IN_ERRORS] = {}
-    params: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
-    files: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
-    data: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
-    json_body: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = Field(default_factory=dict, alias="json")
-    timeout: Annotated[Optional[int], _NO_VALUE_IN_ERRORS] = None
-    retry_attempts: Annotated[int, _NO_VALUE_IN_ERRORS] = 3
-    retry_delay: Annotated[float, _NO_VALUE_IN_ERRORS] = 1.0
+    method: HttpMethod
+    url: str
+    headers: Optional[Dict[str, str]] = {}
+    params: Optional[Dict[str, Any]] = {}
+    files: Optional[Dict[str, Any]] = {}
+    data: Optional[Dict[str, Any]] = {}
+    json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json")
+    timeout: Optional[int] = None
+    retry_attempts: int = 3
+    retry_delay: float = 1.0
 
     # Use `json_body` with `alias="json"` so RequestConfig does not trigger
     # Pydantic field-name shadowing warnings while remaining compatible with
@@ -167,5 +150,5 @@ class ModelProvider(str, Enum):
 
 
 class ApiKey(_HoldsKeys):
-    provider: Annotated[Optional[ModelProvider], _enum_without_value(ModelProvider)] = None
-    key: Annotated[Optional[str], _NO_VALUE_IN_ERRORS] = Field(default=None, repr=False)
+    provider: Optional[ModelProvider] = None
+    key: Optional[str] = Field(default=None, repr=False)
