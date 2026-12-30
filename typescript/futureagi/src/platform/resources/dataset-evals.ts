@@ -1,6 +1,9 @@
 import { isRecord } from "../errors";
 import type { DatasetTableColumn, EvalTemplateDetailResponseResult } from "../models";
 import type { RequestOptions, Transport } from "../transport";
+import {
+  codeInputs, declaredInputs, doubtfulInputs, type EvalInputs, getsWholeRow, quoted, templateCode, unknownInputs,
+} from "../eval-inputs";
 import { DatasetsResource } from "./base";
 import type { Evals, TraceScoreStatus } from "./evals";
 
@@ -9,7 +12,12 @@ export interface EvalRunParams {
   dataset: string;
   /** One or more exact evaluation names. */
   evalTemplates: string | readonly string[];
-  /** Settings for a newly attached evaluation. mapping maps input names to column IDs. */
+  /**
+   * Input name -> dataset column name or ID, e.g. `{ expected: "answer" }`. Default: each input takes the column with
+   * its name. Replaces the mapping of an evaluation that is attached already.
+   */
+  mapping?: Record<string, string>;
+  /** Settings for a newly attached evaluation. A `mapping` in it works like the parameter. */
   config?: Record<string, unknown>;
   model?: string;
   wait?: boolean;
@@ -87,37 +95,102 @@ async function threshold(
   const run = isRecord(config.run_config) ? config.run_config : {};
   const value = override ?? run.pass_threshold ?? config.pass_threshold;
   if (value != null) return checkedThreshold(value);
-  const pin = metric.pinned_version_id;
-  if (pin || template.has_unsaved_changes || (template.version_count ?? 0) > 1) {
-    const id = metric.template_id;
-    const data = await transport.raw("GET", "/model-hub/eval-templates/" + encodeURIComponent(id) + "/versions/", {}, options);
-    if (!isRecord(data) || data.template_id !== id || !Array.isArray(data.versions)) {
-      throw new EvalRunError("Invalid versions for eval template " + id);
-    }
-    // The server returns live versions in descending order. A deleted pin
-    // falls back to the default, or the newest if none is marked default.
-    const versions = data.versions.filter(v => isRecord(v) && v.deleted !== true);
-    const version = versions.find(v => pin && String(v.id) === String(pin)) ?? versions.find(v => v.is_default) ?? versions[0];
-    if (!version && pin) throw new EvalRunError("Cannot resolve pinned version for eval template " + id);
-    if (version?.pass_threshold != null) return checkedThreshold(version.pass_threshold);
-  }
-  return checkedThreshold(template.pass_threshold ?? 0.5);
+  const version = await runningVersion(transport, metric.template_id, metric.pinned_version_id, template, options);
+  return checkedThreshold(version?.pass_threshold ?? template.pass_threshold ?? 0.5);
 }
 
-function autoMapping(columns: Array<DatasetTableColumn | null>, template: EvalTemplateDetailResponseResult) {
-  const config = isRecord(template.config) ? template.config : {};
-  const keys = template.required_keys?.length ? template.required_keys : config.requiredKeys ?? [];
-  if (!Array.isArray(keys)) throw new EvalRunError("Invalid template inputs");
-  const optional = config.optional_keys ?? config.optionalKeys;
-  const mapping: Array<[string, string]> = [];
-  for (const key of keys) {
-    if (typeof key !== "string" || !key) throw new EvalRunError("Missing template input name");
-    const matches = columns.filter(col => col?.id && col.name === key);
-    if (!matches.length && Array.isArray(optional) && optional.includes(key)) continue;
-    if (matches.length !== 1) throw new EvalRunError("Expected one column named " + key + "; supply config.mapping with column IDs");
-    mapping.push([key, matches[0]!.id!]);
+/** The version the runner uses, or undefined when it is the template detail itself. */
+async function runningVersion(
+  transport: Transport, id: string, pin: string | undefined, template: EvalTemplateDetailResponseResult,
+  options?: RequestOptions,
+): Promise<Record<string, unknown> | undefined> {
+  if (!pin && !template.has_unsaved_changes && (template.version_count ?? 0) <= 1) return undefined;
+  const data = await transport.raw("GET", "/model-hub/eval-templates/" + encodeURIComponent(id) + "/versions/", {}, options);
+  if (!isRecord(data) || data.template_id !== id || !Array.isArray(data.versions)) {
+    throw new EvalRunError("Invalid versions for eval template " + id);
   }
-  return Object.fromEntries(mapping);
+  // The server returns live versions in descending order. A deleted pin
+  // falls back to the default, or the newest if none is marked default.
+  const versions = data.versions.filter((v): v is Record<string, unknown> => isRecord(v) && v.deleted !== true);
+  const version = versions.find(v => pin && String(v.id) === String(pin)) ?? versions.find(v => v.is_default) ?? versions[0];
+  if (!version && pin) throw new EvalRunError("Cannot resolve pinned version for eval template " + id);
+  return version;
+}
+
+/** The inputs of the version that will run, or undefined when nothing tells them. */
+export async function templateInputs(
+  transport: Transport, id: string, pin: string | undefined, template: EvalTemplateDetailResponseResult,
+  options?: RequestOptions,
+): Promise<EvalInputs | undefined> {
+  const code = templateCode(template);
+  const declared = declaredInputs(template);
+  if (declared || !code) return declared;
+  const version = await runningVersion(transport, id, pin, template, options);
+  const saved = isRecord(version?.config_snapshot) ? version.config_snapshot : {};
+  return typeof saved.code === "string" && saved.code
+    ? codeInputs(saved.code, saved.language)
+    : codeInputs(code, template.code_language);
+}
+
+type Columns = ReadonlyArray<DatasetTableColumn | null>;
+
+const columnIds = (columns: Columns, name: string): string[] =>
+  columns.filter(col => col?.id && col.name === name).map(col => String(col!.id));
+
+/** The caller's mapping with column names replaced by the IDs that the API takes. */
+function resolveColumns(columns: Columns, mapping: unknown): Record<string, string> {
+  if (!isRecord(mapping)) throw new EvalRunError("mapping must be an object of template input -> dataset column name or ID");
+  const known = new Set(columns.map(col => col?.id));
+  return Object.fromEntries(Object.entries(mapping).map(([key, value]) => {
+    if (typeof value !== "string" || !value.trim()) throw new EvalRunError(`mapping.${key} must be a column name or ID`);
+    const column = value.trim();
+    // An ID may be missing in the list of columns, and may be followed by a path into the cell.
+    if (known.has(column) || /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.test(column)) return [key, column];
+    const ids = columnIds(columns, column);
+    if (ids.length !== 1) {
+      throw new EvalRunError(ids.length
+        ? `The dataset has ${ids.length} columns named '${column}' (mapping.${key}); pass the column ID`
+        : `The dataset has no column '${column}' (mapping.${key})`);
+    }
+    return [key, ids[0]];
+  }));
+}
+
+/** The inputs that still need a column: all of them without a mapping, else those it may not leave out. */
+function openInputs(inputs: EvalInputs, mapping: Record<string, string>): string[] {
+  const isMapped = Object.keys(mapping).some(key => inputs.anyName || inputs.names.includes(key));
+  return inputs.names.filter(key => !Object.hasOwn(mapping, key) && (inputs.required.has(key) || !isMapped));
+}
+
+/** Maps open inputs to columns of the same name, and refuses when one of `needed` stays without a value. */
+function completeMapping(
+  name: string, columns: Columns, inputs: EvalInputs, mapping: Record<string, string>, needed: ReadonlySet<string>,
+): Record<string, string> {
+  const complete = { ...mapping };
+  const missing: string[] = [];
+  for (const key of openInputs(inputs, mapping)) {
+    const ids = columnIds(columns, key);
+    if (ids.length === 1) complete[key] = ids[0];
+    else if (needed.has(key) || (ids.length && needed.size)) missing.push(key);
+  }
+  if (missing.length) {
+    const names = columns.map(col => col?.name).filter((col): col is string => Boolean(col));
+    throw new EvalRunError(
+      `Eval template '${name}' needs a value for ${quoted(missing)}, and the dataset has no single column of that name. ` +
+        `Pass mapping, for example { ${JSON.stringify(missing[0])}: "<column>" }. Columns: ${quoted(names) || "none"}.`,
+    );
+  }
+  return complete;
+}
+
+function mappingOf(config: unknown): Record<string, string> {
+  const mapping = isRecord(config) && isRecord(config.mapping) ? config.mapping : {};
+  return Object.fromEntries(Object.entries(mapping).filter((entry): entry is [string, string] => Boolean(entry[1])));
+}
+
+function sameMapping(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key]);
 }
 
 function parseCell(cell: unknown, limit: number) {
@@ -187,7 +260,10 @@ export async function runDatasetEvals(
       typeof m.id === "string" && typeof m.template_id === "string" && typeof m.name === "string");
   };
   const existing = await attached();
-  let columns: Array<DatasetTableColumn | null> | undefined;
+  let read: Columns | undefined;
+  const columns = async () =>
+    (read ??= (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? []);
+  const requested = params.mapping ?? params.config?.mapping;
   const checks = [];
   for (const name of evalNames) {
     const matches = existing.filter(m => m.name === name);
@@ -201,12 +277,36 @@ export async function runDatasetEvals(
       id = selected.id;
     }
     const template = await evals.templates.get(id, options);
-    const config = { ...params.config };
-    if (!matches.length && !Object.hasOwn(config, "mapping")) {
-      columns ??= (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? [];
-      config.mapping = autoMapping(columns, template);
+    const metric = matches[0];
+    const current = isRecord(metric?.config) ? metric.config : {};
+    const attachedMapping = mappingOf(current);
+    // An attached evaluation keeps its own settings unless this call replaces its mapping.
+    const settings = metric && requested == null ? current : params.config ?? {};
+    const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options);
+    let mapping = requested == null ? attachedMapping : resolveColumns(await columns(), requested);
+    if (inputs) {
+      const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
+      if (openInputs(inputs, mapping).length) {
+        // An evaluation that is attached already ran without the declared keys that are only possibly needed.
+        const ranBefore = metric !== undefined && declaredInputs(template) !== undefined;
+        const needed = inputs.names.filter(key => !inputs.optional.has(key) && (!ranBefore || inputs.required.has(key)));
+        mapping = completeMapping(name, await columns(), inputs, mapping, new Set(needsValues ? needed : []));
+      }
+      const doubtful = inputs.names.filter(key => inputs.unsure.has(key) && !Object.hasOwn(mapping, key));
+      if (needsValues && inputs.names.length && (requested != null || (metric && !Object.keys(attachedMapping).length))) {
+        if (doubtful.length) console.warn(doubtfulInputs(name, doubtful));
+      } else if (needsValues && inputs.anyName && !inputs.names.length && !Object.keys(mapping).length && requested == null) {
+        console.warn(unknownInputs(name));
+      }
     }
-    checks.push({ name, id, template, config, metric: matches[0] });
+    const edited = metric !== undefined && !sameMapping(attachedMapping, mapping);
+    checks.push({ name, id, template, config: { ...settings, mapping }, metric, edited });
+  }
+
+  // Every template has passed its checks: only now change anything.
+  for (const { name, id, config, metric } of checks.filter(c => c.edited)) {
+    const path = `/model-hub/develops/${datasetId}/edit_and_run_user_eval/${encodeURIComponent(metric.id)}/`;
+    await transport.raw("POST", path, { body: { name, template_id: id, config, model: params.model, run: false } }, options);
   }
   const additions = checks.filter(c => !c.metric);
   for (const { name, id, config } of additions) {

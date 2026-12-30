@@ -467,7 +467,8 @@ describe("client.evals.scoreTraces", () => {
       ...fast,
     })) as Score[];
 
-    expect(routes(calls)).not.toContain(`GET /model-hub/eval-templates/${TEMPLATE}/detail/`);
+    // The mapping is checked against the inputs of the template.
+    expect(routes(calls)).toContain(`GET /model-hub/eval-templates/${TEMPLATE}/detail/`);
     expect(calls.find((c) => c.path === "/tracer/custom-eval-config/")!.query.name).toBe("json_reply");
     expect(calls.find((c) => c.method === "POST" && c.path === "/tracer/custom-eval-config/")!.body).toEqual({
       eval_template: TEMPLATE,

@@ -19,7 +19,8 @@ import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
-import { type EvalRunParams, type EvalRunResult, runDatasetEvals } from "./dataset-evals";
+import { declaredInputs, doubtfulInputs, getsWholeRow, quoted, unknownInputs } from "../eval-inputs";
+import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
 
 /** What `client.evals.scoreTraces` takes. */
 export interface ScoreTracesParams {
@@ -31,8 +32,9 @@ export interface ScoreTracesParams {
   project: string;
   /**
    * Template input -> span field path, e.g. `{ text: "output.value" }`. Default: built from the template's
-   * required keys (`text`, `output`, `response`, `answer`, `actual_output` read `output.value`; `input`,
-   * `query`, `question`, `prompt` read `input.value`); any other required key needs an explicit mapping.
+   * required keys, or the parameters of a code evaluator (`text`, `output`, `response`, `answer`, `actual_output`
+   * read `output.value`; `input`, `query`, `question`, `prompt` read `input.value`); any other one that the template
+   * needs must be mapped.
    */
   mapping?: Record<string, string>;
   /** Template runtime config. Default `{}`. */
@@ -394,7 +396,7 @@ export class Evals extends EvalsResource {
     const traces = new TracesResource(this._t);
     const projectId = await this.scoringProject(params.project, options);
     const templateId = await this.scoringTemplate(params.evalTemplate, options);
-    const mapping = params.mapping ?? defaultMapping(params.evalTemplate, (await this.templates.get(templateId, options))?.required_keys ?? []);
+    const mapping = await this.scoringMapping(params, templateId, options);
     const evalName = params.configName ?? params.evalTemplate;
     const want: ConfigWant = { projectId, templateId, name: evalName, mapping, config: params.config, model: params.model };
     const configId = (await this.findScoringConfig(want, options)) ?? (await this.createScoringConfig(want, options));
@@ -476,6 +478,39 @@ export class Evals extends EvalsResource {
       throw new ScoreTracesError(`eval template "${name}" not found; template names match exactly (see client.evals.templates.list)`);
     }
     return String(pick.id);
+  }
+
+  /** The mapping to score spans with. An input without a value is an error, or a warning when it may not be needed. */
+  private async scoringMapping(
+    { evalTemplate: name, mapping, config }: ScoreTracesParams,
+    templateId: string,
+    options: RequestOptions | undefined,
+  ): Promise<Record<string, string>> {
+    try {
+      const template = (await this.templates.get(templateId, options)) ?? {};
+      const inputs = await templateInputs(this._t, templateId, undefined, template, options);
+      if (!inputs) return mapping ?? {};
+      if (!mapping && declaredInputs(template)) return defaultMapping(name, [...inputs.names]);
+      const complete = mapping ?? defaultMapping(name, inputs.names.filter((key) => OUTPUT_KEYS.has(key) || INPUT_KEYS.has(key)));
+      if (getsWholeRow(template.config, config)) return complete;
+
+      const missing = inputs.names.filter((key) => !Object.hasOwn(complete, key) && !inputs.optional.has(key));
+      const certain = missing.filter((key) => inputs.required.has(key));
+      if (certain.length > 0) {
+        throw new ScoreTracesError(
+          `eval template "${name}" needs a value for ${quoted(certain)}; add it to mapping, e.g. { ${JSON.stringify(certain[0])}: "output.value" }`,
+        );
+      }
+      // With a mapping, an input that has a default was left out on purpose.
+      const doubtful = missing.filter((key) => !mapping || inputs.unsure.has(key));
+      if (!mapping && inputs.anyName && inputs.names.length === 0) console.warn(unknownInputs(name));
+      else if (doubtful.length > 0) console.warn(doubtfulInputs(name, doubtful));
+      return complete;
+    } catch (error) {
+      if (!mapping || !(error instanceof APIError || error instanceof EvalRunError)) throw error;
+      console.warn(`The mapping for '${name}' could not be checked: ${error.message}`);
+      return mapping;
+    }
   }
 
   /** The id of this project's config with this name and template, or null; the same name with another mapping is an error. */
