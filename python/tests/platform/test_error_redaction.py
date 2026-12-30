@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
+import json
 import pickle
+import zlib
 
 import httpx
 import pytest
@@ -156,3 +159,33 @@ def test_error_from_response_detaches_authorization_and_redirect_history() -> No
     assert err.request_id == "req-500"
     assert err.body == {"message": "server failure"}
     _assert_no_request_leak(err)
+
+
+@pytest.mark.parametrize("encoding, compress", [("gzip", gzip.compress), ("deflate", zlib.compress)])
+def test_compressed_error_answers_give_the_typed_error(encoding, compress) -> None:
+    payload = json.dumps({"message": "name is too long " + "x" * 300}).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            headers={"content-type": "application/json", "content-encoding": encoding, "x-request-id": "req-400"},
+            content=compress(payload),
+        )
+
+    op = Operation("test.op", "GET", "/v1/items", unwrap="result", pagination=None)
+
+    async def async_error() -> APIError:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            with pytest.raises(BadRequestError) as caught:
+                await AsyncTransport(_config(), http_client=http).request(op)
+            return caught.value
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        with pytest.raises(BadRequestError) as caught:
+            SyncTransport(_config(), http_client=http).request(op)
+
+    for err in (caught.value, asyncio.run(async_error())):
+        assert str(err).startswith("400 name is too long")
+        assert err.request_id == "req-400"
+        assert err.response.content == payload
+        _assert_no_request_leak(err)
