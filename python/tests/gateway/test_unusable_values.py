@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import pickle
+import traceback
 
 import httpx
 import pytest
@@ -33,16 +36,45 @@ async def _finish(coroutine):
     return await coroutine
 
 
+def _caught_by(error):
+    """Which of the handlers written for earlier releases catch the error."""
+    return [cls for cls in (httpx.LocalProtocolError, UnicodeEncodeError, RuntimeError) if isinstance(error, cls)]
+
+
 @both
-@pytest.mark.parametrize("key", BAD_KEYS)
-def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(client_cls, key, monkeypatch):
-    with pytest.raises(AgentCCError, match="api_key cannot be sent: character") as caught:
-        client_cls(api_key=key, base_url=BASE)
-    assert isinstance(caught.value, httpx.LocalProtocolError)  # what earlier releases raised for a line break
-    assert "0123456789" not in repr(caught.value)
-    monkeypatch.setenv("FI_GATEWAY_API_KEY", key.replace("\x00", "\n"))
-    with pytest.raises(AgentCCError, match="api_key cannot be sent: character"):
-        client_cls(base_url=BASE)
+@pytest.mark.parametrize("key", [*BAD_KEYS, f"{SECRET}\n\u00e9"])
+@pytest.mark.parametrize("from_environment", [False, True])
+def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(client_cls, key, from_environment, monkeypatch):
+    if from_environment:
+        key = key.replace("\x00", "\n")  # an environment variable cannot hold it
+        monkeypatch.setenv("FI_GATEWAY_API_KEY", key)
+    client = client_cls(api_key=None if from_environment else key, base_url=BASE)
+    for stream in (False, True):
+        with pytest.raises(AgentCCError, match="api_key cannot be sent: character") as caught:
+            _chat(client, stream=stream)
+        error = caught.value
+        copy = pickle.loads(pickle.dumps(error))
+        assert _caught_by(error) == _caught_by(copy) == [httpx.LocalProtocolError if key.isascii() else UnicodeEncodeError]
+        shown = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        for text in (shown, repr(error), repr(error.args), repr(vars(error)), repr(copy), repr(pickle.dumps(error))):
+            assert "0123456789" not in text
+
+
+@both
+def test_the_error_for_a_character_that_is_not_ascii_has_the_place_of_it(client_cls):
+    with pytest.raises(UnicodeEncodeError) as caught:
+        _chat(client_cls(api_key=SECRET, base_url=BASE), session_id="Gr\u00f6\u00dfe")
+    for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
+        assert (error.encoding, error.object, error.start, error.end) == ("ascii", "???", 2, 3)
+        assert str(error) == "The header x-agentcc-session-id cannot be sent: character 3 is a character that is not ASCII."
+
+
+@both
+@respx.mock
+def test_a_key_that_is_replaced_by_a_header_of_the_caller_is_not_checked(client_cls):
+    route = respx.post(f"{BASE}/v1/chat/completions").respond(200, json=CHAT)
+    _chat(client_cls(api_key=BAD_KEYS[0], base_url=BASE, default_headers={"Authorization": f"Bearer {SECRET}"}))
+    assert route.calls.last.request.headers["authorization"] == f"Bearer {SECRET}"
 
 
 @both
@@ -54,9 +86,12 @@ def test_white_space_around_a_key_is_removed(client_cls, key):
     assert route.calls.last.request.headers["authorization"] == f"Bearer {SECRET}"
 
 
-def test_a_key_of_white_space_is_no_key():
-    with pytest.raises(AgentCCError, match="api_key is required"):
-        Gateway(api_key=" \n", base_url=BASE)
+@both
+def test_a_key_of_white_space_is_refused_by_the_first_request(client_cls):
+    for client in (client_cls(api_key=" \n", base_url=BASE), client_cls(api_key=" \n", base_url=BASE).with_options()):
+        with pytest.raises(httpx.LocalProtocolError, match="api_key cannot be sent: it is only white space") as caught:
+            _chat(client)
+        assert isinstance(caught.value, AgentCCError)
 
 
 @respx.mock
@@ -67,7 +102,7 @@ def test_health_check_and_check_valid_key_treat_a_key_the_same_way():
     assert check_valid_key(f"{SECRET}\n", BASE) is True
     for route in (health, models):
         assert route.calls.last.request.headers["authorization"] == f"Bearer {SECRET}"
-    for key in BAD_KEYS:
+    for key in [*BAD_KEYS, " \n"]:
         answer = health_check(api_key=key, base_url=BASE)
         assert answer["status"] == "error" and "api_key cannot be sent" in answer["error"]
         assert "0123456789" not in answer["error"]
@@ -106,11 +141,23 @@ def test_header_values_httpx_accepts_are_sent_as_given():
 
 
 @both
-def test_a_negative_max_retries_is_refused(client_cls):
-    with pytest.raises(AgentCCError, match="max_retries must be 0 or more, got -1"):
-        client_cls(api_key=SECRET, base_url=BASE, max_retries=-1)
-    with pytest.raises(AgentCCError, match="max_retries must be 0 or more, got -5"):
-        client_cls(api_key=SECRET, base_url=BASE).with_options(max_retries=-5)
+@respx.mock
+def test_a_negative_number_of_retries_is_refused_by_the_requests_that_use_it(client_cls):
+    route = respx.post(f"{BASE}/v1/chat/completions").respond(200, json=CHAT)
+    client = client_cls(api_key=SECRET, base_url=BASE, max_retries=-1)
+    policy = RetryPolicy(**{field.name: -2 for field in dataclasses.fields(RetryPolicy)})
+    for refused, text in (
+        (client, "max_retries must be 0 or more, got -1"),
+        (client.with_options(max_retries=-5), "max_retries must be 0 or more, got -5"),
+        (client_cls(api_key=SECRET, base_url=BASE, retry_policy=policy), "retry_policy must be 0 or more, got -2"),
+    ):
+        with pytest.raises(AgentCCError, match=text) as caught:
+            _chat(refused)
+        assert _caught_by(caught.value) == _caught_by(pickle.loads(pickle.dumps(caught.value))) == [RuntimeError]
+    assert route.call_count == 0
+    _chat(client, stream=True)  # is sent once, whatever max_retries is
+    _chat(client.with_options(max_retries=0))
+    assert route.call_count == 2
 
 
 @respx.mock

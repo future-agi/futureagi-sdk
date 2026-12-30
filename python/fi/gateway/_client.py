@@ -77,9 +77,6 @@ class AgentCC:
                 "(or AGENTCC_BASE_URL) environment variable."
             )
 
-        if retry_policy is None and isinstance(max_retries, int) and max_retries < 0:
-            raise AgentCCError(f"max_retries must be 0 or more, got {max_retries}")
-
         self._timeout = timeout
         self._max_retries = max_retries
         self._default_headers = default_headers
@@ -439,9 +436,6 @@ class AsyncAgentCC:
                 "base_url is required. Pass it as a parameter or set the FI_GATEWAY_URL "
                 "(or AGENTCC_BASE_URL) environment variable."
             )
-
-        if retry_policy is None and isinstance(max_retries, int) and max_retries < 0:
-            raise AgentCCError(f"max_retries must be 0 or more, got {max_retries}")
 
         self._timeout = timeout
         self._max_retries = max_retries

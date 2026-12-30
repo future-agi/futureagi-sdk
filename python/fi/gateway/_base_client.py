@@ -32,8 +32,9 @@ from fi.gateway._constants import (
     RETRYABLE_STATUS_CODES,
     __version__,
 )
+from fi.gateway._env import check_headers
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
-from fi.gateway._transport_errors import not_json_error, transport_errors
+from fi.gateway._transport_errors import no_attempt_error, not_json_error, transport_errors
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
@@ -389,10 +390,7 @@ class BaseClient(ABC):
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
 
-        from fi.gateway._env import check_header
-
-        for name, value in headers.items():
-            check_header(name, value)
+        check_headers(headers, self._api_key)
         return headers
 
     @staticmethod
@@ -753,7 +751,7 @@ class SyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     def _request_raw_with_response(
         self,
@@ -881,7 +879,7 @@ class SyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     def _stream_request(
         self,
@@ -1144,7 +1142,7 @@ class AsyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     async def _request_raw_with_response(
         self,
@@ -1273,7 +1271,7 @@ class AsyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     async def _stream_request(
         self,
