@@ -359,7 +359,9 @@ def _schedule_fields(mode: str, given: Mapping[str, Any]) -> Dict[str, Any]:
     names = _CRON_FIELDS if mode == "studio" else _CONSOLE_SCHEDULE_FIELDS
     fields = {names.get(name, name): value for name, value in given.items()}
     if mode == "studio" and "enabled" in fields:
-        fields["paused"] = not fields.pop("enabled")
+        enabled = fields.pop("enabled")
+        # The server refuses a value that is not true or false, so it is not made one here.
+        fields["paused"] = not enabled if isinstance(enabled, bool) else enabled
     return fields
 
 
@@ -367,7 +369,10 @@ def _new_schedule(
     mode: str, agent_id: Optional[str], given: Mapping[str, Any]
 ) -> Tuple[str, Dict[str, Any]]:
     """Where a schedule is created, and the body."""
-    body = _schedule_fields(mode, {name: value for name, value in given.items() if value is not None})
+    required = ("prompt", "cadence", "enabled")
+    body = _schedule_fields(
+        mode, {name: value for name, value in given.items() if value is not None or name in required}
+    )
     if agent_id is not None:
         body["entry" if mode == "studio" else "agentId"] = agent_id
     return ("/studio/v1/crons" if mode == "studio" else "/workspace/schedules"), body
@@ -848,6 +853,12 @@ class FleetSchedulesClient:
         automation: Optional[Mapping[str, Any]] = None,
         agent_id: Optional[str] = None,
     ) -> FleetSchedule:
+        """Run ``prompt`` at each time of ``cadence``, by ``agent_id`` or, without it, by the default agent.
+
+        On a console ``agent_id`` is the id of an agent of the workspace (``mode="workspace"``). A console without
+        accounts has no such agents and refuses every ``agent_id``, also the names that ``list()`` returns. On an
+        agent server it is an entry of the project; ``title``, ``kind`` and ``automation`` are refused there.
+        """
         key = idempotency_key or f"sched_{uuid.uuid4().hex}"
         headers = {"Idempotency-Key": key}
         path, body = _new_schedule(

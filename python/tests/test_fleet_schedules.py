@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 import httpx
+import pytest
 
 from tests._fleet_calls import body, on_both
 
@@ -40,6 +41,18 @@ def test_agent_server_gets_its_own_names() -> None:
         mode="studio",
     )
     assert body(sent[0]) == {"paused": False, "input": "x", "schedule": "0 8 * * *", "timezone": "UTC"}
+
+
+@pytest.mark.parametrize("enabled", [None, "false", 0])
+def test_enabled_that_is_not_true_or_false_is_left_to_the_server(enabled: Any) -> None:
+    def answer(request: httpx.Request) -> Any:
+        return 400, {"error": {"code": "invalid_cron", "message": "paused must be true or false."}}
+
+    for method, arguments in (("schedules.update", ("cron_1",)), ("schedules.create", ("x", "0 9 * * *"))):
+        error, sent = on_both(method, answer, *arguments, enabled=enabled, mode="studio")
+        assert (body(sent[0])["paused"], error.message) == (enabled, "paused must be true or false.")
+        _, sent = on_both(method, answer, *arguments, enabled=enabled)
+        assert body(sent[0])["enabled"] == enabled
 
 
 def test_what_an_agent_server_does_not_have_reaches_it_and_is_refused() -> None:
