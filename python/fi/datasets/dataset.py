@@ -778,6 +778,8 @@ class Dataset(APIKeyAuth):
                 print(f"Found {len(eval_template_ids)} evaluation templates in dataset")
                 
             except Exception as e:
+                if isinstance(e, (ConnectionError, Timeout)):  # no answer does not mean that there are no evaluations
+                    raise
                 print(f"Warning: Could not get evaluation stats ({e})")
 
         if not eval_template_ids:

@@ -18,6 +18,16 @@ def _refused(error: BaseException) -> bool:
     return getattr(error, "code", None) == "insecure_http_origin"
 
 
+def _lookup_error(kb_name: str, error: Exception) -> Exception:
+    """The error to raise when looking up ``kb_name`` failed with ``error``. Only the server's answer says that a
+    Knowledge Base does not exist, so an error of the connection is raised as it is."""
+    if isinstance(error, SDKException) or _refused(error):
+        return error
+    if isinstance(error, requests.RequestException) and not isinstance(error, requests.exceptions.InvalidJSONError):
+        return error
+    return SDKException(f"Could not look up the Knowledge Base '{kb_name}': {error}", cause=error)
+
+
 def _error_message(value, fallback: str = "") -> str:
     """Turn backend error payloads (including DRF field-error dicts) into text."""
     if isinstance(value, str):
@@ -137,12 +147,8 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
-                    raise
-                raise SDKException(
-                    f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
-                )
-        
+                raise _lookup_error(kb_name, e)
+
     def update_kb(
         self,
         kb_name: str,
@@ -162,17 +168,13 @@ class KnowledgeBase(APIKeyAuth):
         """
         files = []
         valid_file_paths = []
+        # Resolve the explicit name again; a cached name may now target another KB.
         try:
-            # Resolve the explicit name again; a cached name may now target another KB.
-            try:
-                self.kb = self._find_kb(kb_name)
-            except Exception as e:
-                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
-                    raise
-                raise SDKException(
-                    f"Knowledge Base named '{kb_name}' not found when attempting to update."
-                )
+            self.kb = self._find_kb(kb_name)
+        except Exception as e:
+            raise _lookup_error(kb_name, e)
 
+        try:
             self._valid_file_paths = []
             if file_paths:
                 try:
