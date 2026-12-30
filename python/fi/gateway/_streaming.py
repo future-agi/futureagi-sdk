@@ -235,14 +235,14 @@ def _usage_of(chunk: Any) -> Usage | None:
         return None
 
 
-def _convert(step: Callable[[Any], Any], answer: Any) -> Any:
-    """One step from the JSON answer to a stream request to the one chunk it is turned into."""
+def _parse_json_answer(content: bytes) -> Any:
+    """The JSON answer to a stream request."""
     try:
-        return step(answer)
-    except (AttributeError, TypeError, ValueError) as e:
-        from fi.gateway._transport_errors import unexpected_stream_answer_error
+        return _json.loads(content)
+    except ValueError as e:
+        from fi.gateway._transport_errors import stream_not_json_error
 
-        raise unexpected_stream_answer_error(e) from e
+        raise stream_not_json_error(e) from e
 
 
 def _final_message(completion: ChatCompletion) -> ChatCompletionMessage:
@@ -311,7 +311,7 @@ class Stream:
         if "application/json" in content_type:
             self._is_cache_hit = True
             try:
-                body = _convert(_json.loads, response.read())
+                body = _parse_json_answer(response.read())
             except BaseException as e:  # noqa: BLE001 - an interrupt must also close the response and report the request
                 # An interrupt (KeyboardInterrupt) during the read is reported like a stream
                 # closed before its end, and still propagates.
@@ -400,7 +400,7 @@ class Stream:
     def _cache_hit_iterator(self, body: dict[str, Any]) -> Iterator[Any]:
         """Convert a JSON cache-hit response into a single chunk."""
         try:
-            chunk = self._note(_convert(self._cache_hit_chunk, body))
+            chunk = self._note(self._cache_hit_chunk(body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:
@@ -575,8 +575,8 @@ class AsyncStream:
 
     async def _async_cache_hit_iterator(self) -> AsyncIterator[Any]:
         try:
-            body = _convert(_json.loads, await self._response.aread())
-            chunk = self._note(_convert(self._cache_hit_chunk, body))
+            body = _parse_json_answer(await self._response.aread())
+            chunk = self._note(self._cache_hit_chunk(body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:

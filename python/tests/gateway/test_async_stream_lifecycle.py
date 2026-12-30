@@ -138,7 +138,7 @@ def test_sync_responses_invalid_json_raises_before_stream_start():
             with pytest.raises(json.JSONDecodeError):
                 gw.responses.create(model="m", input="q", stream=True)
 
-    assert seen.events == ["request_start", "error:JSONDecodeError"]
+    assert seen.events == ["request_start", "error:StreamNotJSONError"]
     assert sess.request_count == 0
 
 
@@ -190,7 +190,7 @@ def test_async_responses_json_body_that_cannot_be_decoded_is_reported_as_an_erro
                     await stream.__anext__()
                 await stream.aclose()  # already closed by the failure: no second report
         assert sess.request_count == 0
-        assert seen.events == ["request_start", "stream_start", "error:JSONDecodeError"]
+        assert seen.events == ["request_start", "stream_start", "error:StreamNotJSONError"]
 
     asyncio.run(scenario())
 
