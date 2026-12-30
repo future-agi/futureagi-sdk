@@ -122,8 +122,9 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
     if cmd_parts and cmd_parts[0] == "--":
         cmd_parts = cmd_parts[1:]
-    command_str = " ".join(cmd_parts).strip()
-    if not command_str:
+    # One argument is a shell line; several are one command whose arguments stay as given.
+    command_str = cmd_parts[0] if len(cmd_parts) == 1 else shlex.join(cmd_parts)
+    if not command_str.strip():
         raise ValueError("command is required")
     from fi.sandbox import Sandbox
 
@@ -331,11 +332,14 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             )
         )
         res = sb.exec(cmd)
+        exit_code = int(res.exit_code or 0)
         if out.json:
-            out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": res.exit_code})
-        else:
+            out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": exit_code})
+        elif exit_code == 0:
             out.line(f"copied {local_path} -> {args.id}:{dst}")
-        return int(res.exit_code or 0)
+        if exit_code != 0:
+            sys.stderr.write(f"error: could not write {dst} in {args.id}\n{res.stderr}".rstrip("\n") + "\n")
+        return exit_code
     if dst.startswith("local:"):
         local_path = Path(dst[len("local:"):])
         cmd = "python3 -c " + shlex.quote(
@@ -419,7 +423,7 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
         out = _Output(as_json=bool(getattr(args, "json", False)))
         try:
             return fn(args, api, out)
-        except (SandboxError, ValueError) as exc:
+        except (SandboxError, ValueError, OSError) as exc:
             hint = _next_step(exc, args)
             sys.stderr.write(f"error: {exc}{hint}\n")
             return 1
@@ -463,7 +467,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
     p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
     p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
-    p.add_argument("command", nargs=argparse.REMAINDER, help="command to execute")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
 
     p = add("delete", "delete a sandbox", _cmd_delete)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
