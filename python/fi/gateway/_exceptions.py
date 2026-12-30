@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 
@@ -347,6 +346,8 @@ class StreamError(AgentCCError):
     @classmethod
     def from_event(cls, error: Any, response: Any) -> StreamError:
         """The exception for ``error``, the ``error`` field of an event in the stream ``response``."""
+        from types import SimpleNamespace
+
         raised = cls(f"Stream error: {error}")
         if isinstance(error, dict) and error.get("type") == "guardrail_error":
             answer = SimpleNamespace(status_code=403, headers=response.headers, json=lambda: {"error": error})
