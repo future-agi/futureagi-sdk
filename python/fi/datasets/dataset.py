@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 from requests import Response
-from requests.exceptions import ConnectionError, Timeout
+from requests.exceptions import ConnectionError, RequestException, Timeout
 from tqdm import tqdm
 
 from fi.api.auth import APIKeyAuth, ResponseHandler, _may_resend
@@ -42,9 +42,11 @@ from fi.utils.errors import (
     RateLimitError, 
     ServerError, 
     ServiceUnavailableError,
+    SDKException,
     UnexpectedDataFormatError
 )
 from fi.utils import _http_guard as _guard
+from fi.utils._eval_inputs import EvalInputs, code_inputs, gets_whole_row, quoted, running_version, version_inputs
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
@@ -687,6 +689,7 @@ class Dataset(APIKeyAuth):
                 raise DatasetError(f"Column '{column_name}' (mapped from key '{key}') not found in dataset '{self.dataset_config.name}'.")
             mapping[key] = column_id
 
+        self._check_code_inputs(eval_template, template_id, matched_eval.get("config"), required_keys_to_column_names)
         eval_config = {
             "template_id": template_id,
             "run": run,
@@ -714,6 +717,46 @@ class Dataset(APIKeyAuth):
         )
 
         return self
+
+    def _check_code_inputs(
+        self, eval_template: str, template_id: Any, config: Optional[Dict[str, Any]], columns: Dict[str, Any]
+    ) -> None:
+        """Refuse a mapping that leaves out an input of a code evaluator that has no default.
+
+        Such an evaluator lists no required keys, and the server scores a missing input as empty.
+        One that gets the whole row needs no mapping.
+        """
+        config = config or {}
+        if config.get("required_keys") or not config.get("code") or gets_whole_row(config, None):
+            return
+
+        def missing(inputs: EvalInputs) -> List[str]:
+            return [key for key in inputs.names if key in inputs.required and not columns.get(key)]
+
+        if not missing(code_inputs(config["code"], config.get("language"))):
+            return
+        # This may be the code of a draft. Only the version that runs can refuse the call.
+        url = f"{self._base_url}/model-hub/eval-templates/{template_id}"
+        try:
+            detail = self._get_eval_info(f"{url}/detail/")
+            version = None
+            if detail.get("has_unsaved_changes") or (detail.get("version_count") or 0) > 1:
+                version = running_version(self._get_eval_info(f"{url}/versions/")["versions"])
+            left_out = missing(version_inputs(version, detail.get("code") or config["code"], detail.get("code_language")))
+        except (SDKException, RequestException, AttributeError, KeyError, TypeError) as error:
+            logging.warning("The inputs of evaluation template '%s' could not be checked: %s", eval_template, error)
+            return
+        if left_out:
+            raise DatasetValidationError(
+                f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
+                "Add it to required_keys_to_column_names."
+            )
+
+    def _get_eval_info(self, url: str) -> Dict[str, Any]:
+        return self.request_with_retry(
+            config=RequestConfig(method=HttpMethod.GET, url=url, timeout=DEFAULT_API_TIMEOUT),
+            response_handler=EvalInfoResponseHandler,
+        )
 
     def get_eval_stats(self) -> Dict[str, Any]:
         if not self.dataset_config or not self.dataset_config.id:

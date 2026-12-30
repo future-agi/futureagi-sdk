@@ -11,12 +11,14 @@ import json
 import math
 import re
 import time
+import warnings
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import (
     Any,
     Dict,
+    FrozenSet,
     Iterable,
     List,
     Literal,
@@ -27,6 +29,16 @@ from typing import (
     Union,
 )
 from urllib.parse import quote
+
+from fi.utils._eval_inputs import (
+    EvalInputs,
+    declared_inputs,
+    gets_whole_row,
+    given_params,
+    quoted,
+    running_version,
+    version_inputs,
+)
 
 from .._errors import APIError
 from .._transport import NOT_GIVEN, NotGiven, RequestOptions
@@ -230,6 +242,61 @@ def _default_mapping(template_name: str, required_keys: Iterable[Any]) -> Dict[s
             f'pass mapping, e.g. {{{unknown[0]!r}: "output.value"}}'
         )
     return mapping
+
+
+def _trace_mapping(evals, name, template_id, mapping, config, options):
+    """The mapping to score spans with, and a warning about inputs that may be missing from it (or None)."""
+    template = yield evals.templates.get(template_id, options=options)
+    inputs = yield from _template_inputs(evals, None, template, options)
+    if inputs is None:
+        return dict(mapping or {}), None
+    if mapping is None and declared_inputs(template) is not None:
+        return _default_mapping(name, inputs.names), None
+    given = given_params(config)
+    if mapping is None:
+        known = [key for key in inputs.names if key not in given and (key in _OUTPUT_KEYS or key in _INPUT_KEYS)]
+        complete = _default_mapping(name, known)
+    else:
+        complete = dict(mapping)
+    if gets_whole_row(template.config, config):
+        return complete, None
+
+    missing = [key for key in inputs.names if key not in {*complete, *given, *inputs.optional}]
+    certain = [key for key in missing if key in inputs.required]
+    if certain:
+        raise ScoreTracesError(
+            f'eval template "{name}" needs a value for {quoted(certain)}; '
+            f'add it to mapping, e.g. {{{certain[0]!r}: "output.value"}}'
+        )
+    if mapping is None and inputs.any_name and not inputs.names and not given:
+        return complete, _unknown_inputs(name)
+    # With a mapping, an input that has a default was left out on purpose.
+    doubtful = [key for key in missing if mapping is None or key in inputs.unsure]
+    notes = [_doubtful_inputs(name, doubtful)] if doubtful else []
+    if mapping is None:
+        by_name = [key for key in _open_settings(inputs, complete, config) if key in _OUTPUT_KEYS or key in _INPUT_KEYS]
+        if by_name:
+            complete.update(_default_mapping(name, by_name))
+            notes.append(_named_like_settings(name, by_name, True, "value in the span"))
+    return complete, " ".join(notes) or None
+
+
+def _unknown_inputs(name: str) -> str:
+    return (
+        f"The inputs of eval template {name!r} cannot be read from its code, so it runs without any value. "
+        "Pass mapping, or mapping={} if it needs none."
+    )
+
+
+def _doubtful_inputs(name: str, keys: Iterable[str]) -> str:
+    return f"Eval template {name!r} runs without a value for {quoted(keys)}. Add it to mapping if the score needs it."
+
+
+def _named_like_settings(name: str, keys: Iterable[str], used: bool, source: str = "column of the dataset") -> str:
+    what = f"Eval template {name!r} has a default for {quoted(keys)}, and there is a {source} for it. "
+    if used:
+        return what + 'That value is used. Pass mapping to choose the inputs, or config={"params": {...}} to set a value.'
+    return what + "The evaluation is attached without it, so the default is used. Add it to mapping to use the column."
 
 
 def _same_mapping(stored: Any, wanted: Mapping[str, str]) -> bool:
@@ -692,30 +759,73 @@ def _threshold(evals, metric, template, override, options):
         if value is not None:
             return _pass_threshold(value)
 
-    pin = metric.get("pinned_version_id")
-    if pin or template.has_unsaved_changes or (template.version_count or 0) > 1:
-        # The template detail is a working copy. The runner uses an immutable
-        # pin or the default version (newest when no version is flagged).
-        tid = metric["template_id"]
-        result = yield evals._t.raw(
-            "GET", f"/model-hub/eval-templates/{quote(tid, safe='')}/versions/", options=options,
-        )
-        if not isinstance(result, dict) or result.get("template_id") != tid or not isinstance(result.get("versions"), list):
-            raise EvalRunError(f"Invalid versions for eval template {tid}")
-        versions = [
-            v for v in result["versions"]
-            if isinstance(v, Mapping) and not v.get("deleted", False)
-        ]
-        version = next((v for v in versions if pin and str(v.get("id")) == str(pin)), None)
-        if version is None:
-            version = next((v for v in versions if v.get("is_default")), None)
-        if version is None:
-            version = max(versions, key=lambda v: int(v.get("version_number") or 0), default=None)
-        if version is None and pin:
-            raise EvalRunError(f"Cannot resolve pinned version for eval template {tid}")
-        if version is not None and version.get("pass_threshold") is not None:
-            return _pass_threshold(version["pass_threshold"])
+    version = yield from _running_version(
+        evals, metric["template_id"], metric.get("pinned_version_id"), template, options)
+    if version is not None and version.get("pass_threshold") is not None:
+        return _pass_threshold(version["pass_threshold"])
     return _pass_threshold(template.pass_threshold if template.pass_threshold is not None else 0.5)
+
+
+def _running_version(evals, tid, pin, template, options):
+    """The version the runner uses, or None when it is the template detail itself."""
+    if not (pin or template.has_unsaved_changes or (template.version_count or 0) > 1):
+        return None
+    # The template detail is a working copy. The runner uses an immutable
+    # pin or the default version (newest when no version is flagged).
+    result = yield evals._t.raw(
+        "GET", f"/model-hub/eval-templates/{quote(tid, safe='')}/versions/", options=options,
+    )
+    if not isinstance(result, dict) or result.get("template_id") != tid or not isinstance(result.get("versions"), list):
+        raise EvalRunError(f"Invalid versions for eval template {tid}")
+    version = running_version(result["versions"], pin)
+    if version is None and pin:
+        raise EvalRunError(f"Cannot resolve pinned version for eval template {tid}")
+    return version
+
+
+def _template_inputs(evals, metric, template, options):
+    """The inputs of the version that will run, or None when nothing tells them."""
+    inputs = declared_inputs(template)
+    code = template.code or (template.config or {}).get("code")
+    if inputs is not None or not code:
+        return inputs
+    version = yield from _running_version(
+        evals, template.id, (metric or {}).get("pinned_version_id"), template, options)
+    inputs = version_inputs(version, code, template.code_language)
+    # In a system evaluator the value of a setting wins over a mapped column.
+    return replace(inputs, settings={}) if template.owner == "system" else inputs
+
+
+def _open_settings(inputs: EvalInputs, mapping, config, attached=None) -> List[str]:
+    """Parameters with a default that nobody chose a value for: not this call, not an attached evaluation."""
+    chosen, saved = (((c or {}).get("params") or {}) for c in (config, attached))
+    return [
+        key for key, default in inputs.settings.items()
+        if key not in mapping and key not in chosen and saved.get(key, default) == default
+    ]
+
+
+def _column_ids(columns, name: str) -> List[str]:
+    return [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == name and _column_value(c, "id")]
+
+
+def _drive(steps):
+    """Run a generator of requests with the sync client; ``_adrive`` does so with the async one."""
+    result = None
+    try:
+        while True:
+            result = steps.send(result)
+    except StopIteration as done:
+        return done.value
+
+
+async def _adrive(steps):
+    result = None
+    try:
+        while True:
+            result = await steps.send(result)
+    except StopIteration as done:
+        return done.value
 
 
 def _column_value(column: Any, key: str) -> Any:
@@ -762,18 +872,45 @@ def _resolve_mapping_columns(columns: Iterable[Any], mapping: Mapping[str, Any])
     return resolved
 
 
-def _auto_mapping(columns, template):
-    config = template.config or {}
-    optional = config.get("optional_keys") or config.get("optionalKeys") or []
-    mapping = {}
-    for key in template.required_keys or config.get("requiredKeys") or []:
-        ids = [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == key and _column_value(c, "id")]
-        if not ids and key in optional:
-            continue
-        if len(ids) != 1:
-            raise EvalRunError(f"Expected one column named {key!r}; supply config.mapping with column IDs")
-        mapping[key] = ids[0]
-    return mapping
+def _open_inputs(inputs: EvalInputs, mapping: Mapping[str, str], given: FrozenSet[str]) -> List[str]:
+    """The inputs that still need a column: all of them without a mapping, else those it may not leave out.
+
+    ``given`` has the inputs with a value in ``config["params"]``.
+    """
+    mapped = any(inputs.any_name or key in inputs.names for key in mapping)
+    return [
+        key for key in inputs.names
+        if key not in mapping and key not in given and (key in inputs.required or not mapped)
+    ]
+
+
+def _complete_mapping(name, columns, inputs, mapping, given, needed) -> Dict[str, str]:
+    """Map open inputs to columns of the same name, and refuse when one of ``needed`` stays without a value."""
+    complete = dict(mapping)
+    missing = []
+    for key in _open_inputs(inputs, mapping, given):
+        ids = _column_ids(columns, key)
+        if len(ids) == 1:
+            complete[key] = ids[0]
+        elif key in needed or (ids and needed):
+            missing.append(key)
+    if missing:
+        raise EvalRunError(
+            f"Eval template {name!r} needs a value for {quoted(missing)}, and the dataset has no single "
+            f"column of that name. {_mapping_hint(columns, missing[0])}{' ' + _NO_ROW if inputs.reads_row else ''}"
+        )
+    return complete
+
+
+_NO_ROW = (
+    "The code reads row_context, but the template does not ask for the row: "
+    'pass config={"run_config": {"data_injection": {"full_row": True}}}.'
+)
+
+
+def _mapping_hint(columns, key: str) -> str:
+    names = [repr(_column_value(c, "name")) for c in columns if c and _column_value(c, "name")]
+    return f"Pass mapping, for example {{{key!r}: '<column>'}}. Columns: {', '.join(names) or 'none'}."
 
 
 def _extract_cell_score(cell, threshold):
@@ -887,7 +1024,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     existing = (yield attached()).evals
     if existing is None:
         raise EvalRunError("Missing attached evaluations")
-    selected, additions, details = {}, {}, {}
+    selected, additions, edits, details = {}, {}, {}, {}
     columns = None
     for name in names:
         matches = [m for m in existing if m and m.get("name") == name]
@@ -903,42 +1040,81 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         requested_mapping = mapping
         if requested_mapping is None and isinstance(config, Mapping) and "mapping" in config:
             requested_mapping = config.get("mapping")
-        settings = dict(config or {})
+        current = metric.get("config") if metric and isinstance(metric.get("config"), Mapping) else {}
+        attached_mapping = current.get("mapping") if isinstance(current.get("mapping"), Mapping) else {}
+        # The server replaces the whole config of an attached evaluation: start from the one it has.
+        settings = dict(current)
+        for key, value in (config or {}).items():
+            nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
+            settings[key] = {**settings[key], **value} if nested else value
+        given = given_params(settings)
+        inputs = yield from _template_inputs(evals, metric, details[name], options)
+        # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
+        replaced = given_params(config)
+        used_mapping = {key: value for key, value in attached_mapping.items() if value and key not in replaced}
         if requested_mapping is not None:
             if not isinstance(requested_mapping, Mapping):
                 raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")
             if columns is None:
                 columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
-            settings["mapping"] = _resolve_mapping_columns(columns, requested_mapping)
-        elif not metric:
-            if columns is None:
-                columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
-            settings["mapping"] = _auto_mapping(columns, details[name])
+            used_mapping = _resolve_mapping_columns(columns, requested_mapping)
+        if inputs is not None:
+            needs_values = not gets_whole_row(details[name].config, settings)
+            if _open_inputs(inputs, used_mapping, given):
+                if columns is None:
+                    columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+                needed = frozenset(inputs.names) - inputs.optional if needs_values else frozenset()
+                if metric and declared_inputs(details[name]) is not None:
+                    needed &= inputs.required  # it ran without the others before
+                used_mapping = _complete_mapping(name, columns, inputs, used_mapping, given, needed)
+            if needs_values and (requested_mapping is not None or (metric and not attached_mapping)) and inputs.names:
+                doubtful = [key for key in inputs.names if key in inputs.unsure and key not in used_mapping and key not in given]
+                if doubtful:
+                    warnings.warn(_doubtful_inputs(name, doubtful), UserWarning, stacklevel=4)
+            elif (needs_values and inputs.any_name and not inputs.names
+                  and not used_mapping and not given and requested_mapping is None):
+                warnings.warn(_unknown_inputs(name), UserWarning, stacklevel=4)
+            if needs_values and inputs.reads_row and "row_context" not in {*used_mapping, *given}:
+                warnings.warn(f"Eval template {name!r} runs without the row. {_NO_ROW}", UserWarning, stacklevel=4)
+            open_settings = _open_settings(inputs, used_mapping, config, current) if needs_values else []
+            if open_settings and requested_mapping is None:
+                if columns is None:
+                    columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+                by_name = {key: ids[0] for key in open_settings for ids in [_column_ids(columns, key)] if len(ids) == 1}
+                if by_name:
+                    # A mapping that is on the platform already is not changed without being asked.
+                    if not any(attached_mapping.values()):
+                        used_mapping = {**used_mapping, **by_name}
+                    warnings.warn(_named_like_settings(name, by_name, by_name.keys() <= used_mapping.keys()),
+                                  UserWarning, stacklevel=4)
+        settings["mapping"] = used_mapping
 
         if metric:
             selected[name] = metric["id"]
             # Existing attachments are mutable server-side resources.  Reusing an
             # ID without applying a corrected mapping leaves the old column IDs in
             # place and produces zero scored rows.
-            if requested_mapping is not None:
-                current = metric.get("config") if isinstance(metric.get("config"), Mapping) else {}
-                current_mapping = current.get("mapping") if isinstance(current, Mapping) else None
-                if not _same_mapping(current_mapping, settings["mapping"]):
-                    body = {"config": settings, "run": False}
-                    if metric.get("name") is not None:
-                        body["name"] = metric["name"]
-                    if metric.get("template_id") is not None:
-                        body["template_id"] = metric["template_id"]
-                    if model is not None:
-                        body["model"] = model
-                    yield evals._t.raw(
-                        "POST",
-                        f"/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{metric['id']}/",
-                        body=body,
-                        options=options,
-                    )
+            before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
+            if settings != before:
+                body = {"config": settings, "run": False}
+                if metric.get("name") is not None:
+                    body["name"] = metric["name"]
+                if metric.get("template_id") is not None:
+                    body["template_id"] = metric["template_id"]
+                if model is not None:
+                    body["model"] = model
+                edits[metric["id"]] = body
         else:
             additions[name] = tid, settings
+
+    # Every template has passed its checks: only now change anything.
+    for eval_id, body in edits.items():
+        yield evals._t.raw(
+            "POST",
+            f"/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/",
+            body=body,
+            options=options,
+        )
 
     # add_user_eval returns a message, not the ID accepted by start_evals_process.
     for name, (tid, settings) in additions.items():
@@ -1025,18 +1201,27 @@ class Evals(EvalsResource):
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         options: Optional[RequestOptions] = None,
     ) -> Union[List[TraceScore], ScoreTracesTask]:
-        """Score traces with an eval template in one call so results land on the trace Evals tab."""
+        """Score traces with an eval template in one call so results land on the trace Evals tab.
+
+        Without ``mapping``, inputs with a name such as ``output``, ``text``, ``input`` or ``question`` read
+        the output or the input of the span. For a parameter of a code evaluator with a text, number or
+        boolean as default that happens with a warning; under any other name its default counts.
+        """
         deduped = _check_params(
             trace_ids, eval_template, project, mapping, config, model, config_name, timeout_s, poll_interval_s
         )
         traces = TracesResource(self._t)
         project_id = self._scoring_project(project, options)
         template_id = self._scoring_template(eval_template, options)
-        if mapping is not None:
-            resolved_mapping = dict(mapping)
-        else:
-            tmpl = self.templates.get(template_id, options=options)
-            resolved_mapping = _default_mapping(eval_template, _as_dict(tmpl).get("required_keys") or [])
+        try:
+            resolved_mapping, warning = _drive(
+                _trace_mapping(self, eval_template, template_id, mapping, config, options))
+        except (APIError, EvalRunError) as exc:
+            if mapping is None:
+                raise
+            resolved_mapping, warning = dict(mapping), f"The mapping for {eval_template!r} could not be checked: {exc}"
+        if warning:
+            warnings.warn(warning, UserWarning, stacklevel=2)
         eval_name = config_name if config_name is not None else eval_template
         want = _ConfigWant(
             project_id=project_id,
@@ -1215,7 +1400,16 @@ class Evals(EvalsResource):
         pass_threshold: Optional[float] = None,
         options: Optional[RequestOptions] = None,
     ) -> EvalRunResult:
-        """Execute one or more eval templates over a dataset, poll completion, and return per-row scores + summary."""
+        """Execute one or more eval templates over a dataset, poll completion, and return per-row scores + summary.
+
+        ``mapping`` gives inputs of the templates their columns, by name or ID. Without it each input takes
+        the column with its name. For a parameter of a code evaluator with a text, number or boolean as
+        default, such as ``reference=""``, that happens with a warning; without such a column its default
+        counts. ``config={"params": {"reference": "..."}}`` sets a value for all rows.
+
+        An evaluation that is attached to the dataset already keeps its settings. ``mapping`` replaces only
+        its mapping, and ``config`` only the settings it names, for this run and for later ones.
+        """
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")
         templates = _normalize_eval_templates(eval_templates)
@@ -1227,12 +1421,7 @@ class Evals(EvalsResource):
         dataset_id, dataset_name = self._resolve_dataset(datasets, dataset, options)
         steps = _dataset_run(self, datasets, time.sleep, dataset_id, dataset_name, templates,
                              config, mapping, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
-        result = None
-        try:
-            while True:
-                result = steps.send(result)
-        except StopIteration as done:
-            return done.value
+        return _drive(steps)
 
     def _resolve_dataset(
         self, datasets: DatasetsResource, dataset: str, options: Optional[RequestOptions]
@@ -1269,18 +1458,27 @@ class AsyncEvals(AsyncEvalsResource):
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         options: Optional[RequestOptions] = None,
     ) -> Union[List[TraceScore], AsyncScoreTracesTask]:
-        """Score traces with an eval template in one call so results land on the trace Evals tab."""
+        """Score traces with an eval template in one call so results land on the trace Evals tab.
+
+        Without ``mapping``, inputs with a name such as ``output``, ``text``, ``input`` or ``question`` read
+        the output or the input of the span. For a parameter of a code evaluator with a text, number or
+        boolean as default that happens with a warning; under any other name its default counts.
+        """
         deduped = _check_params(
             trace_ids, eval_template, project, mapping, config, model, config_name, timeout_s, poll_interval_s
         )
         traces = AsyncTracesResource(self._t)
         project_id = await self._scoring_project(project, options)
         template_id = await self._scoring_template(eval_template, options)
-        if mapping is not None:
-            resolved_mapping = dict(mapping)
-        else:
-            tmpl = await self.templates.get(template_id, options=options)
-            resolved_mapping = _default_mapping(eval_template, _as_dict(tmpl).get("required_keys") or [])
+        try:
+            resolved_mapping, warning = await _adrive(
+                _trace_mapping(self, eval_template, template_id, mapping, config, options))
+        except (APIError, EvalRunError) as exc:
+            if mapping is None:
+                raise
+            resolved_mapping, warning = dict(mapping), f"The mapping for {eval_template!r} could not be checked: {exc}"
+        if warning:
+            warnings.warn(warning, UserWarning, stacklevel=2)
         eval_name = config_name if config_name is not None else eval_template
         want = _ConfigWant(
             project_id=project_id,
@@ -1473,12 +1671,7 @@ class AsyncEvals(AsyncEvalsResource):
         dataset_id, dataset_name = await self._resolve_dataset(datasets, dataset, options)
         steps = _dataset_run(self, datasets, asyncio.sleep, dataset_id, dataset_name, templates,
                              config, mapping, model, wait, timeout_s, poll_interval_s, pass_threshold, options)
-        result = None
-        try:
-            while True:
-                result = await steps.send(result)
-        except StopIteration as done:
-            return done.value
+        return await _adrive(steps)
 
     async def _resolve_dataset(
         self, datasets: AsyncDatasetsResource, dataset: str, options: Optional[RequestOptions]

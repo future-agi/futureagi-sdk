@@ -101,6 +101,344 @@ def _mock_dataset_eval_api(
     return handler, calls
 
 
+BOTH = "def evaluate(output=None, expected=None, **kwargs):\n    return output == expected\n"
+POSITIONAL = "def evaluate(output, expected):\n    return output == expected\n"
+OPTIONAL = "def evaluate(output, expected=None, max_words=100):\n    return bool(output)\n"
+ANY_NAME = "def evaluate(**kwargs):\n    return bool(kwargs)\n"
+WHOLE_ROW = {"run_config": {"data_injection": {"full_row": True}}}
+
+
+class _CodeEvalServer:
+    """A dataset with the columns ``output`` and ``answer`` (and more on request) and one code evaluator."""
+
+    def __init__(self, code, columns=("output", "answer"), language="python", attached=None, template=None, versions=()):
+        self.columns = [{"id": f"{name}-id", "name": name} for name in columns]
+        self.template = {"id": TEMPLATE_JSON_ID, "required_keys": [], "config": {"required_keys": []}, "eval_type": "code",
+                         "code": code, "code_language": language, "version_count": 1, **(template or {})}
+        self.versions = list(versions)
+        self.metrics = [] if attached is None else [
+            {"id": USER_EVAL_1, "name": "quality", "template_id": TEMPLATE_JSON_ID, "config": attached}]
+        self.changes: List[tuple[str, Dict[str, Any]]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        result: Any
+        if path.endswith("/get_evals_list/"):
+            result = {"evals": self.metrics}
+        elif path.endswith("/eval-templates/list/"):
+            result = {"items": [{"name": "quality", "id": TEMPLATE_JSON_ID, "owner": "user"}]}
+        elif path.endswith("/detail/"):
+            result = self.template
+        elif path.endswith("/versions/"):
+            result = {"template_id": TEMPLATE_JSON_ID, "versions": self.versions}
+        elif path.endswith("/get-dataset-table/"):
+            result = {"column_config": self.columns}
+        else:
+            body = json.loads(request.content)
+            self.changes.append((path.split("/")[4], body))
+            if path.endswith("/add_user_eval/"):
+                self.metrics.append({**body, "id": USER_EVAL_1})
+            result = "success"
+        return httpx.Response(200, json={"status": True, "result": result})
+
+    def run(self, is_async=False, **kwargs):
+        """Start the evaluator and return the config that reached the server, or None when it was not sent."""
+        transport = httpx.MockTransport(self)
+        settings = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+        call = {"dataset": DATASET_ID, "eval_templates": "quality", "wait": False, **kwargs}
+
+        async def run_async():
+            async with httpx.AsyncClient(transport=transport) as http:
+                await AsyncClient(**settings, http_client=http).evals.run(**call)
+
+        if is_async:
+            asyncio.run(run_async())
+        else:
+            with httpx.Client(transport=transport) as http:
+                Client(**settings, http_client=http).evals.run(**call)
+        sent = [body["config"] for step, body in self.changes if step != "start_evals_process"]
+        return sent[0] if sent else None
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": {}}])
+@pytest.mark.parametrize("code,language", [
+    (BOTH, "python"),
+    (POSITIONAL, "python"),
+    ("def main(output, expected):\n    return output == expected\n", "python"),
+    ("function evaluate({ output, expected, limit = 3, ...rest }) { return output === expected; }", "javascript"),
+])
+def test_an_input_without_a_column_stops_the_run_before_any_change(code, language, attached, is_async) -> None:
+    server = _CodeEvalServer(code, language=language, attached=attached)
+    with pytest.raises(EvalRunError) as error:
+        server.run(is_async)
+    message = str(error.value)
+    assert "'quality' needs a value for 'expected'," in message
+    assert "Columns: 'output', 'answer'." in message
+    assert server.changes == []
+
+
+@pytest.mark.parametrize("attached", [None, {"mapping": {}, "reason_column": True}])
+@pytest.mark.parametrize("code", [BOTH, POSITIONAL])
+def test_a_code_evaluator_gets_the_columns_with_its_input_names(code, attached) -> None:
+    server = _CodeEvalServer(code, columns=("output", "expected", "other"), attached=attached)
+    assert server.run() == {**(attached or {}), "mapping": {"output": "output-id", "expected": "expected-id"}}
+    # The second run finds the evaluator attached with that mapping and leaves it as it is.
+    if attached is None:
+        server.changes.clear()
+        assert server.run() is None
+        assert [step for step, _ in server.changes] == ["start_evals_process"]
+
+
+@pytest.mark.parametrize("code,mapping,sent", [
+    (BOTH, {"output": "output", "expected": "answer"}, {"output": "output-id", "expected": "answer-id"}),
+    (BOTH, {"output": "answer"}, {"output": "answer-id"}),
+    (OPTIONAL, {"output": "answer"}, {"output": "answer-id"}),
+    (ANY_NAME, {"text": "answer"}, {"text": "answer-id"}),
+    (ANY_NAME, {}, {}),
+    # An input that must have a value may come from the column with its name.
+    ("def evaluate(output, reference): return output == reference", {"reference": "answer"}, {"reference": "answer-id", "output": "output-id"}),
+])
+def test_a_mapping_may_leave_out_an_optional_input(code, mapping, sent) -> None:
+    assert _CodeEvalServer(code).run(mapping=mapping) == {"mapping": sent}
+
+
+@pytest.mark.parametrize("mapping,name", [({"output": "answer"}, "'expected'"), ({"expected": "answer"}, None)])
+def test_a_mapping_may_not_leave_out_an_input_without_a_default(mapping, name) -> None:
+    server = _CodeEvalServer(POSITIONAL)
+    if name is None:
+        assert server.run(mapping=mapping) == {"mapping": {"expected": "answer-id", "output": "output-id"}}
+        return
+    with pytest.raises(EvalRunError, match=f"needs a value for {name}"):
+        server.run(mapping=mapping)
+    assert server.changes == []
+
+
+@pytest.mark.parametrize("code,language", [
+    ("def evaluate():\n    return True\n", "python"),
+    ("def evaluate(limit=3, strict=True, context=None):\n    return True\n", "python"),
+    ("function evaluate() { return true; }", "javascript"),
+])
+def test_an_evaluator_without_inputs_runs(code, language) -> None:
+    server = _CodeEvalServer(code, language=language)
+    assert server.run() == {"mapping": {}}
+    server.changes.clear()
+    assert server.run() is None
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": {}}])
+@pytest.mark.parametrize("code", [
+    ANY_NAME,
+    "evaluate = lambda output: output\n",
+    "def evaluate(:\n",
+    "import functools\n@functools.cache\ndef evaluate(output):\n    return True\n",
+])
+def test_an_evaluator_with_unknown_inputs_runs_with_a_warning(code, attached, is_async) -> None:
+    server = _CodeEvalServer(code, attached=attached)
+    with pytest.warns(UserWarning, match="'quality' cannot be read from its code") as caught:
+        assert server.run(is_async) == (None if attached else {"mapping": {}})
+    assert caught[0].filename == __file__
+    assert server.changes[-1][0] == "start_evals_process"
+
+
+@pytest.mark.parametrize("mapping", [{"output": "output"}, {}])
+def test_an_evaluator_that_ignores_its_extra_arguments_is_not_doubted(recwarn, mapping) -> None:
+    code = "def evaluate(**kwargs):\n    return True\n"
+    assert _CodeEvalServer(code).run() == {"mapping": {}}
+    _CodeEvalServer(ANY_NAME).run(mapping=mapping)
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("owner,refused", [("system", True), ("user", False)])
+def test_only_a_system_evaluator_certainly_needs_its_declared_keys(owner, refused) -> None:
+    template = {"required_keys": ["output", "question", "hint"], "config": {"optional_keys": ["hint"]}, "owner": owner,
+                "code": None, "eval_type": "llm"}
+    server = _CodeEvalServer(None, template=template)
+    if refused:
+        with pytest.raises(EvalRunError, match="needs a value for 'question', and"):
+            server.run(mapping={"output": "answer"})
+        assert server.changes == []
+    else:
+        # The prompt of a user may handle a missing variable, and the server runs it.
+        with pytest.warns(UserWarning, match="without a value for 'question'"):
+            assert server.run(mapping={"output": "answer"}) == {"mapping": {"output": "answer-id"}}
+
+
+def test_a_javascript_input_that_is_left_out_gives_a_warning() -> None:
+    server = _CodeEvalServer("function evaluate({ output, expected, note = null }) { return output === expected; }", language="javascript")
+    with pytest.warns(UserWarning, match="without a value for 'expected'. Add"):
+        assert server.run(mapping={"output": "answer"}) == {"mapping": {"output": "answer-id"}}
+
+
+@pytest.mark.parametrize("code", [BOTH, ANY_NAME])
+def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(code) -> None:
+    sent = {"output": "output-id"} if code == BOTH else {}
+    assert _CodeEvalServer(code).run(config=WHOLE_ROW) == {**WHOLE_ROW, "mapping": sent}
+    assert _CodeEvalServer(code, attached={**WHOLE_ROW, "mapping": sent}).run() is None
+    by_template = _CodeEvalServer(code, template={"config": {"data_injection": {"full_row": True}}})
+    assert by_template.run() == {"mapping": sent}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_new_mapping_keeps_the_other_settings_of_an_attached_evaluation(is_async) -> None:
+    attached = {"mapping": {"output": "output-id", "expected": "output-id"}, "run_config": {"pass_threshold": 0.9, "model": "m"},
+                "params": {"limit": 5}, "reason_column": True}
+    mapping = {"output": "output", "expected": "answer"}
+    sent = {**attached, "mapping": {"output": "output-id", "expected": "answer-id"}}
+    assert _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping=mapping) == sent
+    assert _CodeEvalServer(BOTH, attached=attached).run(is_async, config={"mapping": mapping}) == sent
+    # A setting in the same call replaces only itself.
+    changed = _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping=mapping, config={"run_config": {"pass_threshold": 0.5}})
+    assert changed == {**sent, "run_config": {"pass_threshold": 0.5, "model": "m"}}
+
+
+TEXT_DEFAULT = "def evaluate(output, reference='', limit=3):\n    return output == reference\n"
+JS_TEXT_DEFAULT = "function evaluate({ output, reference = '', limit = 3 }) { return output === reference; }"
+WITH_REFERENCE = {"output": "output-id", "reference": "reference-id"}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": {}, "params": {"reference": "", "limit": 3}}])
+@pytest.mark.parametrize("code,language", [(TEXT_DEFAULT, "python"), (JS_TEXT_DEFAULT, "javascript")])
+def test_a_parameter_with_a_default_takes_the_column_with_its_name(code, language, attached, is_async) -> None:
+    server = _CodeEvalServer(code, columns=("output", "reference"), language=language, attached=attached)
+    with pytest.warns(UserWarning, match="default for 'reference', and there is a column of the dataset") as caught:
+        assert server.run(is_async)["mapping"] == WITH_REFERENCE
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize("columns,call,attached,sent", [
+    (("output", "answer"), {}, None, {"mapping": {"output": "output-id"}}),
+    (("output", "reference"), {"mapping": {"output": "output"}}, None, {"mapping": {"output": "output-id"}}),
+    (("output", "reference"), {"config": {"params": {"reference": ""}}}, None,
+     {"params": {"reference": ""}, "mapping": {"output": "output-id"}}),
+    (("output", "reference"), {}, {"mapping": {"output": "output-id"}, "params": {"reference": "x"}}, None),
+    (("output", "reference"), {}, {"mapping": WITH_REFERENCE}, None),
+])
+def test_a_default_counts_without_a_word_when_it_was_chosen_or_no_column_has_its_name(recwarn, columns, call, attached, sent) -> None:
+    assert _CodeEvalServer(TEXT_DEFAULT, columns=columns, attached=attached).run(**call) == sent
+    assert not recwarn.list
+
+
+def test_a_default_that_an_attached_evaluation_uses_is_named_and_not_changed() -> None:
+    server = _CodeEvalServer(TEXT_DEFAULT, columns=("output", "reference"), attached={"mapping": {"output": "output-id"}})
+    with pytest.warns(UserWarning, match="so the default is used. Add it to mapping"):
+        assert server.run() is None
+
+
+def test_a_setting_of_a_system_evaluator_takes_no_column(recwarn) -> None:
+    """There the server uses the setting and not the mapped column."""
+    server = _CodeEvalServer(TEXT_DEFAULT, columns=("output", "reference"), template={"owner": "system"})
+    assert server.run() == {"mapping": {"output": "output-id"}}
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("code", [BOTH, POSITIONAL, TEXT_DEFAULT])
+@pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
+def test_a_template_that_asks_for_the_whole_row_runs_without_a_mapping(recwarn, code, flag) -> None:
+    template = {"config": {"data_injection": {flag: True}}}
+    server = _CodeEvalServer(code, columns=("q", "reference"), template=template)
+    assert server.run() == {"mapping": {}}
+    assert not recwarn.list
+
+
+# The evaluator that the app starts a new one with. It never uses ``input``.
+STARTER = (
+    "def evaluate(input, output, expected, context, **kwargs):\n"
+    "    if expected is None:\n        return None\n"
+    "    return {'score': 1.0 if output == expected else 0.0, 'reason': 'Exact match check'}\n"
+)
+JS_STARTER = (
+    "// Compares the output, whatever the input is.\n"
+    "function evaluate({ input, output, expected, context, ...kwargs }) {\n  return { score: output === expected ? 1 : 0 };\n}"
+)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,language", [(STARTER, "python"), (JS_STARTER, "javascript")])
+def test_a_standard_input_that_the_code_does_not_use_may_be_missing(recwarn, code, language, is_async) -> None:
+    sent = {"mapping": {"output": "output-id", "expected": "expected-id"}}
+    for call in ({}, {"mapping": {"output": "output", "expected": "expected"}}):
+        assert _CodeEvalServer(code, columns=("output", "expected"), language=language).run(is_async, **call) == sent
+    assert not recwarn.list
+    with pytest.raises(EvalRunError, match="needs a value for 'expected', and"):
+        _CodeEvalServer(code, language=language).run(is_async)
+
+
+def test_an_unused_input_of_another_name_is_needed() -> None:
+    """The runner calls the function without it, and Python refuses that."""
+    with pytest.raises(EvalRunError, match="needs a value for 'reference'"):
+        _CodeEvalServer("def evaluate(output, reference):\n    return bool(output)\n").run(mapping={"output": "output"})
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("params", [{"expected": "a"}, {"expected": ""}])
+def test_an_input_with_a_value_for_all_rows_needs_no_column(recwarn, params, is_async) -> None:
+    config = {"params": params}
+    mapped = {"mapping": {"output": "output-id"}}
+    for call in ({}, {"mapping": {"output": "output"}}):
+        assert _CodeEvalServer(POSITIONAL).run(is_async, config=config, **call) == {**config, **mapped}
+    # The column with its name is not used, and the value of an attached evaluation counts too.
+    assert _CodeEvalServer(POSITIONAL, columns=("output", "expected")).run(is_async, config=config) == {**config, **mapped}
+    assert _CodeEvalServer(POSITIONAL, attached={**config, **mapped}).run(is_async) is None
+    assert not recwarn.list
+    with pytest.raises(EvalRunError, match="'expected'"):
+        _CodeEvalServer(POSITIONAL).run(is_async, config={"params": {"expected": None}})
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_config_reaches_an_evaluation_that_has_the_mapping_already(is_async) -> None:
+    attached = {"mapping": {"output": "output-id"}, "params": {"reference": "", "limit": 3}, "reason_column": True}
+    config = {"params": {"reference": "c"}}
+    sent = {**attached, "params": {"reference": "c", "limit": 3}}
+    for call in ({}, {"mapping": {"output": "output"}}):
+        assert _CodeEvalServer(TEXT_DEFAULT, attached=attached).run(is_async, config=config, **call) == sent
+        assert _CodeEvalServer(TEXT_DEFAULT, attached=sent).run(is_async, config=config, **call) is None
+    # The server prefers a column, so the value for all rows takes its place.
+    server = _CodeEvalServer(POSITIONAL, attached={"mapping": {"output": "output-id", "expected": "answer-id"}})
+    assert server.run(is_async, config={"params": {"expected": "a"}}) == {
+        "mapping": {"output": "output-id"}, "params": {"expected": "a"}}
+
+
+def test_an_evaluator_that_reads_the_row_without_getting_it_is_told_how_to() -> None:
+    code = "def evaluate(output=None, expected=None, **kwargs):\n    return bool(kwargs.get('row_context'))\n"
+    with pytest.warns(UserWarning, match="runs without the row. The code reads row_context.*full_row") as caught:
+        assert _CodeEvalServer(code, columns=("q", "a")).run() == {"mapping": {}}
+    assert len(caught) == 1
+    with pytest.raises(EvalRunError, match="pass config=.*full_row"):
+        _CodeEvalServer(code.replace("bool(", "output or bool("), columns=("q", "a")).run()
+    assert _CodeEvalServer(code, columns=("q", "a")).run(config=WHOLE_ROW) == {**WHOLE_ROW, "mapping": {}}
+
+
+def test_the_inputs_are_those_of_the_version_that_runs() -> None:
+    versions = [
+        {"id": "v1", "version_number": 1, "is_default": True, "config_snapshot": {"code": OPTIONAL, "language": "python"}},
+        {"id": "v2", "version_number": 2, "is_default": False, "config_snapshot": {"code": POSITIONAL}},
+    ]
+    server = _CodeEvalServer(POSITIONAL, template={"version_count": 2}, versions=versions)
+    assert server.run(mapping={"output": "output"}) == {"mapping": {"output": "output-id"}}
+
+
+def test_no_evaluation_changes_when_a_later_one_is_refused() -> None:
+    existing = [{"id": USER_EVAL_1, "name": "is_json", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
+                 "config": {"mapping": {"output": "old-column-id"}}}]
+    handler, calls = _mock_dataset_eval_api(existing_evals=existing)
+
+    def with_code_eval(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/{TEMPLATE_REL_ID}/detail/"):
+            return httpx.Response(200, json={"status": True, "result": {
+                "id": TEMPLATE_REL_ID, "required_keys": [], "code": POSITIONAL, "code_language": "python"}})
+        return handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(with_code_eval)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        with pytest.raises(EvalRunError, match="'relevance' needs a value for 'expected'"):
+            client.evals.run(dataset=DATASET_ID, eval_templates=["is_json", "relevance"], mapping={"output": "output"})
+    assert not any("edit_and_run_user_eval" in path or path.endswith("add_user_eval/") for _, path in calls)
+
+
 def test_evals_run_sync_polls_and_summarizes_per_row_scores() -> None:
     handler, calls = _mock_dataset_eval_api()
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
