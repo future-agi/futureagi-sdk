@@ -307,7 +307,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Settings, API keys:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -487,7 +487,7 @@ pip install futureagi --upgrade
 <details>
 <summary><strong>Authentication Error: Invalid API credentials</strong></summary>
 
-1. Check your API keys at [Dashboard](https://app.futureagi.com/settings/api-keys)
+1. Check your API keys at [Dashboard](https://app.futureagi.com/dashboard/keys)
 2. Ensure environment variables are set correctly:
 ```bash
 [ -n "$FI_API_KEY" ] && echo "FI_API_KEY is set" || echo "FI_API_KEY is not set"
