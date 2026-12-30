@@ -6,8 +6,9 @@ from typing import Any
 
 
 def trimmed(key: Any) -> Any:
-    """``key`` without the white space around it, such as the line break at the end of a file it was read from."""
-    return key.strip() if isinstance(key, str) else key
+    """``key`` without the white space around it, such as the line break at the end of a file it was read from. A key
+    of white space alone is kept, and refused when a request is sent."""
+    return key.strip() or key if isinstance(key, str) else key
 
 
 def unusable_header_text(exc: Exception, headers: Any) -> str | None:

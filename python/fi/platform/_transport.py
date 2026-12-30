@@ -546,7 +546,10 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
 def _parse_retry_after(response: httpx.Response | None) -> float | None:
-    return retry_after_seconds(response.headers.get("retry-after")) if response is not None else None
+    """The wait the server asks for. A date later than the longest wait is left out: the normal backoff applies."""
+    if response is None:
+        return None
+    return retry_after_seconds(response.headers.get("retry-after"), latest=_MAX_RETRY_AFTER_SECONDS)
 
 
 def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:

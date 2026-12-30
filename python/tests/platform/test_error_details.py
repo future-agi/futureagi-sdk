@@ -24,6 +24,7 @@ from fi.platform import (
     Client,
     NotFoundError,
     ResponseValidationError,
+    _transport,
 )
 from fi.platform._transport import _parse_retry_after, _retry_after_exceeds_budget
 from fi.skills import StaleReleaseRevisionError
@@ -82,7 +83,7 @@ def _text_of(error: BaseException) -> str:
 
 
 @pytest.mark.parametrize("field, header", [("api_key", "x-api-key"), ("secret_key", "x-secret-key")])
-@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n", "synthetic-\x00value"])
+@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n", "synthetic-\x00value", " ", "\n"])
 def test_a_key_that_cannot_be_a_header_is_not_in_the_error(listening_url, field: str, header: str, bad: str) -> None:
     keys = {**KEYS, field: bad, "base_url": listening_url}
     client, async_client = Client(**keys), AsyncClient(**keys)  # creating one goes on working
@@ -145,7 +146,7 @@ def test_a_key_may_be_bytes() -> None:
 
 
 @pytest.mark.parametrize("position, header", [(0, "X-Api-Key"), (1, "X-Secret-Key")])
-@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n"])
+@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n", " "])
 def test_a_key_that_requests_refuses_is_not_in_the_error(listening_url, position: int, header: str, bad: str, tmp_path) -> None:
     keys = ["synthetic-key", "synthetic-secret"]
     keys[position] = bad
@@ -194,9 +195,33 @@ def _retry_after(value: str) -> httpx.Response:
 
 
 def test_platform_reads_retry_after_dates() -> None:
-    assert 50 <= (_parse_retry_after(_retry_after(_in(60))) or 0) <= 60
-    assert _retry_after_exceeds_budget(_retry_after(_in(3600)))
+    assert 15 <= (_parse_retry_after(_retry_after(_in(20))) or 0) <= 20
+    assert not _retry_after_exceeds_budget(_retry_after(_in(20)))
 
+
+@pytest.mark.parametrize("seconds, waits", [(20, [pytest.approx(19.5, abs=0.6)]), (45, [0.5]), (3600, [0.5])])
+def test_a_call_is_sent_again_after_a_retry_after_date(monkeypatch, seconds: int, waits: list) -> None:
+    """A date later than the longest wait of 30 seconds does not end the call: it is sent again as without a date."""
+    slept: list[float] = []
+
+    async def sleep(delay: float) -> None:
+        slept.append(delay)
+
+    monkeypatch.setattr(_transport.time, "sleep", slept.append)
+    monkeypatch.setattr(_transport.asyncio, "sleep", sleep)
+    monkeypatch.setattr(_transport.random, "random", lambda: 0.5)
+    for status in (429, 503):
+        for cls, http in ((Client, httpx.Client), (AsyncClient, httpx.AsyncClient)):
+            answers = [httpx.Response(status, headers={"Retry-After": _in(seconds)}), httpx.Response(200, json={"ok": 1})]
+            transport = httpx.MockTransport(lambda _, answers=answers: answers.pop(0))
+            result = cls(**KEYS, http_client=http(transport=transport)).request("GET", "/x/")
+            assert (asyncio.run(result) if cls is AsyncClient else result) == {"ok": 1}
+            assert slept == waits
+            slept.clear()
+
+
+def test_a_retry_after_number_above_the_longest_wait_ends_the_call() -> None:
+    assert _retry_after_exceeds_budget(_retry_after("45"))
 
 def test_a_retry_after_date_in_the_past_leaves_the_normal_backoff() -> None:
     assert _parse_retry_after(_retry_after(_in(-3600))) is None
