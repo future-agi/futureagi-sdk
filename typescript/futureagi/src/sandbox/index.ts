@@ -555,6 +555,10 @@ class BearerSandboxTransport implements SandboxTransportLike {
       throw new Error("no global fetch: pass `fetch` in FutureAGIClientConfig");
     }
     this._fetch = fetchImpl;
+    // A printed client shows no credentials.
+    for (const name of ["_token", "_extraHeaders"]) {
+      Object.defineProperty(this, name, { enumerable: false });
+    }
   }
 
   async request(
@@ -583,6 +587,12 @@ class BearerSandboxTransport implements SandboxTransportLike {
     if (args.body !== undefined) {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(args.body);
+    }
+
+    for (const [name, value] of Object.entries(headers)) {
+      if (/[\0\r\n]|[^\0-\xff]/.test(String(value).trim())) {
+        throw new SandboxError(`The value of the header '${name}' holds a character that a header cannot carry, such as a line break`);
+      }
     }
 
     // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and not to the target

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { inspect } from "node:util";
 import {
   FutureAGIClient,
   Sandbox,
@@ -162,16 +163,28 @@ describe("FutureAGIClient and Sandbox exports", () => {
       expect(seen).toHaveLength(6);
     });
 
-    test("a header value that the runtime refuses is not in the error", async () => {
-      const base = await listen((_req, res) => res.end("{}"));
-      for (const config of [
-        { platformToken: "sekret\nvalue" },
-        { platformToken: "tok", extraHeaders: { "X-Gateway-Token": "sekret\nvalue" } },
-      ]) {
-        const error = await new FutureAGIClient({ platformBaseUrl: base, ...config }).sandboxes.list().catch((e) => e);
-        expect(error).toBeInstanceOf(SandboxConnectionError);
-        expect(error.message).not.toContain("sekret");
+    test("a header value that cannot be sent is refused before the request, and only the header is named", async () => {
+      const fetch = jest.fn();
+      for (const [name, config] of [
+        ["Authorization", { platformToken: "sekret\nvalue" }],
+        ["X-Gateway-Token", { platformToken: "tok", extraHeaders: { "X-Gateway-Token": "sekret\nvalue" } }],
+        ["X-Gateway-Token", { platformToken: "tok", extraHeaders: { "X-Gateway-Token": "sekret \u2713" } }],
+      ] as const) {
+        const client = new FutureAGIClient({ platformBaseUrl: "http://127.0.0.1:9", fetch, ...config });
+        const error = await client.sandboxes.list().catch((e) => e);
+        expect(error).toBeInstanceOf(SandboxError);
+        expect(error.message).toContain(`header '${name}'`);
+        expect(inspect(error, { depth: null })).not.toContain("sekret");
       }
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    test("a printed client shows no credentials", async () => {
+      const base = await listen((req, res) => res.end(JSON.stringify({ seen: `${req.headers.authorization} ${req.headers["x-gateway-token"]}` })));
+      const client = new FutureAGIClient({ platformBaseUrl: base, platformToken: "sekret-1", extraHeaders: { "X-Gateway-Token": "sekret-2" } });
+      expect(await client.sandboxes.list()).toEqual({ seen: "Bearer sekret-1 sekret-2" });
+      expect(inspect(client, { depth: null })).not.toContain("sekret");
+      expect(JSON.stringify(client)).not.toContain("sekret");
     });
 
     test.each([Infinity, 2 ** 31, 0, 1500.5])("a timeout of %p does not end a call at once", async (timeout) => {
