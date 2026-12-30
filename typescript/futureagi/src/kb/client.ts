@@ -340,9 +340,12 @@ export class KnowledgeBase extends APIKeyAuth {
             } as RequestConfig, KBResponseHandler);
 
             if (kb.id && kb.files) {
-                const known = kb.files;
-                // The files are deleted at this point: without a new list the old one stays, and nothing fails.
-                kb.files = await this._getFileIds(kb.id).catch(() => known);
+                // The files are deleted at this point, so a list that cannot be read is no failure of this call.
+                try {
+                    kb.files = await this._getFileIds(kb.id);
+                } catch (error) {
+                    console.warn(`[futureagi] The files were deleted, but kb.files still has them: ${error instanceof Error ? error.message : String(error)}`);
+                }
                 kb.files_uploaded = kb.files.length;
             } else {
                 delete kb.files_uploaded;

@@ -377,11 +377,17 @@ describe('KnowledgeBase.updateKb', () => {
     });
 
     test('a delete succeeds when the files cannot be listed afterwards', async () => {
-        await withDeletingFile(async (kb, file) => {
-            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
-            expect(kb.kb!.files).toEqual(['id-a', 'id-b']);
-            await kb.updateKb({ kbName: 'library', filePaths: [file] });
-        }, { listing: 400 });
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await withDeletingFile(async (kb, file) => {
+                await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+                expect(kb.kb!.files).toEqual(['id-a', 'id-b']);
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[futureagi\] The files were deleted, but kb\.files still has them: /));
+                await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            }, { listing: 400 });
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     test.each([
