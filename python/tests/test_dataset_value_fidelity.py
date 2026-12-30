@@ -3,14 +3,18 @@
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from enum import Enum
 from importlib.util import find_spec
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from pydantic import BaseModel
 
 from fi.datasets import dataset as dataset_module
 from fi.datasets.dataset import Dataset, DatasetResponseHandler
@@ -20,6 +24,22 @@ from fi.utils.types import ModelTypes
 
 from .test_dataset_download_files import ID_A, ID_B, _dataset, workdir  # noqa: F401
 from .test_dataset_download_values import _served
+
+
+class _Speaker(Enum):
+    BOT = "bot"
+
+
+@dataclass
+class _Message:
+    role: str
+    to: list
+
+
+class _Model(BaseModel):
+    role: str
+    n: int
+
 
 COLUMN = "33333333-3333-4333-8333-333333333333"
 ROW = "44444444-4444-4444-8444-444444444444"
@@ -56,10 +76,9 @@ def _answer(monkeypatch, dataset, *results):
 # ----------------------------------------------------------------- reading cells
 
 
-EXCEL = pytest.param(
-    {"file_path": "out.xlsx"},
-    marks=pytest.mark.skipif(find_spec("openpyxl") is None, reason="openpyxl is an optional dependency"),
-)
+_NEEDS_OPENPYXL = pytest.mark.skipif(find_spec("openpyxl") is None, reason="openpyxl is an optional dependency")
+EXCEL = pytest.param({"file_path": "out.xlsx"}, marks=_NEEDS_OPENPYXL)
+EXCEL_NAME = pytest.param("out.xlsx", marks=_NEEDS_OPENPYXL)
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, EXCEL], ids=str)
@@ -85,7 +104,45 @@ def test_json_download_writes_integers_as_numbers(monkeypatch, workdir):  # noqa
     ]
 
 
-@pytest.mark.parametrize("texts", [["007", "42"], ["1e3", "2"], ["true", "false"], ["2024-01-02", "2024-01-03"], ["1.50", "2"]], ids=str)
+@pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME])
+@pytest.mark.parametrize("codes", [("02134", "10001"), ("+14155550100", "7"), ("1_000", "2"), ("-0", "1")], ids=str)
+def test_an_integer_column_keeps_text_that_a_number_cannot_hold(monkeypatch, workdir, codes, name):  # noqa: F811
+    """The server types a column as integer when int() takes every value, and keeps the text as uploaded."""
+    work, _ = workdir
+    dataset = _served(monkeypatch, {"zip": DataTypeChoices.INTEGER}, [(code,) for code in codes])
+    dataset.download(name)
+    if name.endswith(".xlsx"):
+        read = pd.read_excel(work / name, dtype=str)["zip"].tolist()
+    elif name.endswith(".csv"):
+        read = pd.read_csv(work / name, dtype=str)["zip"].tolist()
+    else:
+        text = (work / name).read_text()
+        rows = json.loads(text) if name.endswith(".json") else [json.loads(line) for line in text.splitlines()]
+        assert rows[0]["zip"] == codes[0]
+        read = [str(row["zip"]) for row in rows]
+    assert read == list(codes)
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
+def test_pandas_download_keeps_integers_as_the_server_has_them(monkeypatch, workdir, kwargs):  # noqa: F811
+    types = {name: DataTypeChoices.INTEGER for name in ("zip", "count", "big")}
+    cells = [("02134", "1", "9007199254740993"), ("10001", "2", None)]
+    frame = _served(monkeypatch, types, cells).download(load_to_pandas=True, **kwargs)
+    assert frame["zip"].tolist() == ["02134", "10001"]
+    assert frame["count"].tolist() == [1, 2]
+    assert frame["big"].tolist()[0] == 9007199254740993
+    assert frame["big"].isna().tolist() == [False, True]
+
+
+@pytest.mark.parametrize("other", ["hello", "5"])
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}], ids=str)
+@pytest.mark.parametrize("data_type", [DataTypeChoices.TEXT, DataTypeChoices.OTHERS])
+def test_pandas_download_keeps_the_text_nan(monkeypatch, workdir, other, kwargs, data_type):  # noqa: F811
+    dataset = _served(monkeypatch, {"note": data_type}, [("nan",), (other,), ("007",)])
+    assert dataset.download(load_to_pandas=True, **kwargs)["note"].tolist() == ["nan", other, "007"]
+
+
+@pytest.mark.parametrize("texts", [["007", "42"],["1e3", "2"], ["true", "false"], ["2024-01-02", "2024-01-03"], ["1.50", "2"]], ids=str)
 @pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
 @pytest.mark.parametrize("name", ["code", "created_at"])
 def test_pandas_download_keeps_text_that_reads_as_another_type(monkeypatch, workdir, texts, kwargs, name):  # noqa: F811
@@ -165,6 +222,17 @@ def test_download_warns_when_the_import_does_not_finish(monkeypatch, workdir, ca
     assert "still importing dataset 'reviews'" in caplog.text
 
 
+def test_an_import_that_never_finishes_is_waited_for_once(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(dataset_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(dataset_module.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(name=" question", processing=True))
+
+    assert dataset._with_column_ids("{{question}} {{ question}}") == f"{{{{{COLUMN}}}}} {{{{{COLUMN}}}}}"
+    assert dataset.get_column_id("other") is None
+    assert clock[0] == dataset_module.IMPORT_TIMEOUT
+
+
 # ----------------------------------------------------------------- Excel
 
 
@@ -230,6 +298,12 @@ def _sent(monkeypatch, call):
         (uuid.UUID(int=5), str(uuid.UUID(int=5))),
         (Decimal("1.10"), "1.10"),
         ({"a": [np.int64(1), float("nan")]}, {"a": [1, None]}),
+        (np.float32(0.1), 0.1),
+        (np.array([1.5, float("nan")]), [1.5, None]),
+        (_Message("user", [_Speaker.BOT]), {"role": "user", "to": ["bot"]}),
+        (_Model(role="user", n=1), {"role": "user", "n": 1}),
+        (_Speaker.BOT, "bot"),
+        (PurePosixPath("a/b"), "a/b"),
         ("text", "text"),
         (None, None),
     ],
@@ -255,6 +329,36 @@ def _uploaded_rows(monkeypatch, frame):
     dataset.create(frame)
     # str.splitlines() also ends a line at U+2028, as some JSON Lines readers do.
     return [json.loads(line) for line in sent[0].decode("utf-8").splitlines()]
+
+
+def test_a_value_without_a_text_form_is_refused_with_its_column(monkeypatch):
+    with pytest.raises(DatasetValidationError, match="Column 'c': A cell cannot hold a value of type object"):
+        _sent(monkeypatch, lambda dataset: dataset.add_rows([Row(cells=[Cell(column_name="c", value=object())])]))
+    with pytest.raises(DatasetValidationError, match="Column 'msg': A cell cannot hold a value of type object"):
+        _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [object()]}))
+
+
+def test_dataframe_upload_keeps_the_fields_of_an_object(monkeypatch):
+    frame = pd.DataFrame({"msg": [_Message("user", [_Speaker.BOT])]})
+    assert _uploaded_rows(monkeypatch, frame) == [{"msg": {"role": "user", "to": ["bot"]}}]
+
+
+def test_dataframe_upload_is_not_larger_than_its_text(monkeypatch):
+    text = "日本語" * 1000
+    vector = np.linspace(0, 1, 500, dtype=np.float32)
+    dataset, sent = _dataset(ID_A, "a"), []
+    dataset.dataset_config.id = None
+
+    def request_with_retry(config, response_handler, max_retries=3):
+        sent.append(config.files["file"][1])
+        return DatasetConfig(id=ID_A, name="reviews", model_type=ModelTypes.GENERATIVE_LLM)
+
+    monkeypatch.setattr(dataset, "request_with_retry", request_with_retry)
+    dataset.create(pd.DataFrame({"t": [text, "\ud800"], "v": [vector, vector]}))
+    first, second = sent[0].decode("utf-8").splitlines()
+    assert json.loads(first)["t"] == text and json.loads(second)["t"] == "\ud800"
+    assert np.array_equal(np.array(json.loads(first)["v"], dtype=np.float32), vector)
+    assert len(first.encode()) < len(text.encode()) + 500 * 14
 
 
 def test_dataframe_upload_keeps_every_digit_and_every_character(monkeypatch):

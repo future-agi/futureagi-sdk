@@ -1,8 +1,11 @@
 import ast
+import dataclasses as _dataclasses  # underscored for the same reason as _time below
+import decimal as _decimal
 import importlib.util
 import logging
 import math
 import os
+import pathlib as _pathlib
 import re
 import uuid
 import json
@@ -15,6 +18,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
+from fi.utils.errors import DatasetValidationError
 from fi.utils.types import ModelTypes
 
 
@@ -317,19 +321,38 @@ _EMPTY_IS_MISSING = frozenset(
     }
 )
 
+# Values whose str() is what they mean.
+_TEXT_VALUES = (uuid.UUID, _decimal.Decimal, _pathlib.PurePath, pd.Period, pd.Interval)
+
 
 def _request_value(value: Any) -> Any:
     """``value`` as JSON holds it, for a cell that is sent to the server.
 
-    numpy and pandas scalars become Python values, dates ISO 8601 text, and missing
-    markers and numbers that are not finite ``None``.
+    numpy and pandas scalars become Python values, dates ISO 8601 text, missing markers and
+    numbers that are not finite ``None``, and dataclasses and pydantic models objects with
+    their fields. A value of any other type is refused: its ``str()`` may not hold its data.
     """
+    if isinstance(value, Enum):
+        value = value.value
     if isinstance(value, dict):
         return {str(key): _request_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value[()]
+    if isinstance(value, np.ndarray) and value.dtype.kind in "biu":
+        return value.tolist()
+    if isinstance(value, np.ndarray) and value.dtype.kind == "f" and value.itemsize <= 8 and np.isfinite(value).all():
+        if value.itemsize < 8:
+            value = value.astype(str).astype(np.float64)  # as for a single float32 below
+        return value.tolist()
+    if isinstance(value, (list, tuple, set, frozenset, np.ndarray)):
         return [_request_value(item) for item in value]
-    if isinstance(value, np.ndarray):
-        return [_request_value(item) for item in value]
+    if _dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {item.name: _request_value(getattr(value, item.name)) for item in _dataclasses.fields(value)}
+    if isinstance(value, BaseModel):
+        return _request_value(value.model_dump())
+    if isinstance(value, (np.float16, np.float32)):
+        # The shortest text that gives the same number: 0.1, not 0.10000000149011612.
+        value = float(str(value))
     # .item() gives a plain integer for a nanosecond datetime64 or timedelta64.
     if isinstance(value, np.datetime64):
         value = pd.Timestamp(value)
@@ -345,7 +368,27 @@ def _request_value(value: Any) -> Any:
         return value.decode("utf-8")
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
-    return str(value)
+    if isinstance(value, _TEXT_VALUES):
+        return str(value)
+    raise DatasetValidationError(
+        f"A cell cannot hold a value of type {type(value).__name__}. Convert it to text, a number, a dict or a list first."
+    )
+
+
+# The server ends a JSON Lines row at these characters too, also inside a string. A lone surrogate is not valid UTF-8.
+_NOT_IN_JSON_LINES = re.compile("[\x85\u2028\u2029\ud800-\udfff]")
+
+
+def _json_line(record: Dict[str, Any]) -> str:
+    """``record`` as one line of a JSON Lines file, with a refused value named by its column."""
+    cells = {}
+    for column, value in record.items():
+        try:
+            cells[str(column)] = _request_value(value)
+        except DatasetValidationError as error:
+            raise DatasetValidationError(f"Column {column!r}: {error.custom_message}") from None
+    line = json.dumps(cells, ensure_ascii=False)
+    return _NOT_IN_JSON_LINES.sub(lambda match: f"\\u{ord(match[0]):04x}", line) + "\n"
 
 
 def _json_records(df: pd.DataFrame) -> List[Dict[str, Any]]:
@@ -570,6 +613,9 @@ class DatasetTable(BaseModel):
                 return _BOOLEAN_CELLS.get(str(value).strip().lower())
             elif data_type == DataTypeChoices.INTEGER:
                 number = int(value)
+                # The server types text such as 02134 or +1415 as integer and keeps it as it was uploaded.
+                if isinstance(value, str) and str(number) != value.strip():
+                    return value
                 # pandas reads no larger integer back from a JSON file.
                 return number if -(2**63) <= number < 2**63 else value
             elif data_type == DataTypeChoices.DATETIME:

@@ -26,6 +26,8 @@ from fi.datasets.types import (
     HuggingfaceDatasetConfig,
     Row,
     SourceChoices,
+    _EMPTY_IS_MISSING,
+    _json_line,
     _json_records,
     _request_value,
     _serialize_structured_columns,
@@ -297,6 +299,9 @@ class EvalInfoResponseHandler(ResponseHandler[dict, None]):
 
 
 class Dataset(APIKeyAuth):
+    # The id of the dataset whose import did not finish while this client waited for it.
+    _unfinished_import: Optional[str] = None
+
     """Manager class for handling datasets
 
     This client can be used in two ways:
@@ -488,9 +493,10 @@ class Dataset(APIKeyAuth):
             raise DatasetValidationError("Column name cannot be empty.")
 
         dataset_table = self._get_imported_page({"page_size": 1, "current_page_index": 0})
-        for column in dataset_table.columns:
-            if column.name == column_name:
-                return str(column.id)
+        for name in (str, str.strip):
+            for column in dataset_table.columns:
+                if name(column.name) == column_name:
+                    return str(column.id)
         return None
 
     def _get_page(self, params: Dict[str, Any]) -> DatasetTable:
@@ -504,14 +510,23 @@ class Dataset(APIKeyAuth):
         """A page of the dataset, once the server has finished importing the file it was created from.
 
         The server answers ``create`` before it has written the columns and cells of a file. After
-        ``IMPORT_TIMEOUT`` seconds the page is returned as it is, with a warning.
+        ``IMPORT_TIMEOUT`` seconds the page is returned as it is, with a warning. A later call for
+        the same dataset does not wait again: an import that failed may stay unfinished for ever.
         """
-        deadline = time.monotonic() + IMPORT_TIMEOUT
+        dataset_id = str(self.dataset_config.id)
+        started = time.monotonic()
+        timeout = 0 if dataset_id == self._unfinished_import else IMPORT_TIMEOUT
+        waiting = False
         while True:
             page = self._get_page(params)
             if not (isinstance(page.metadata, dict) and page.metadata.get("is_processing_data")):
+                self._unfinished_import = None
                 return page
-            if time.monotonic() >= deadline:
+            if not waiting and timeout:
+                waiting = True
+                logging.info("Waiting for the server to import dataset '%s'.", self.dataset_config.name)
+            if time.monotonic() >= started + timeout:
+                self._unfinished_import = dataset_id
                 logging.warning(
                     "The server is still importing dataset '%s'. Some cells may be missing.",
                     self.dataset_config.name,
@@ -917,11 +932,8 @@ class Dataset(APIKeyAuth):
             normalized_cols.append(col_name)
         df.columns = normalized_cols
 
-        # DataFrame.to_json rounds floats to at most 15 decimals. ASCII output also keeps line
-        # separators such as U+2028, which JSON Lines readers may take for the end of a row, escaped.
-        file_bytes = "".join(
-            json.dumps(_request_value(record)) + "\n" for record in df.to_dict(orient="records")
-        ).encode("ascii")
+        # DataFrame.to_json rounds floats to at most 15 decimals.
+        file_bytes = "".join(_json_line(record) for record in df.to_dict(orient="records")).encode("utf-8")
         safe_base = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in config.name).strip("_") or "dataset"
         files = {"file": (f"{safe_base}.jsonl", file_bytes, "application/x-ndjson")}
         data = {"model_type": config.model_type.value, "new_dataset_name": config.name}
@@ -1135,7 +1147,8 @@ class Dataset(APIKeyAuth):
                         )
                     if text_cells is not None:
                         for column in dataset_table.columns:
-                            if column.data_type == DataTypeChoices.TEXT:
+                            # Integers too: the server keeps text such as 007 in an integer column.
+                            if column.data_type == DataTypeChoices.INTEGER or column.data_type not in _EMPTY_IS_MISSING:
                                 text_cells.setdefault(column.name, []).extend(page[column.name])
                     if extension == ".csv":
                         # CSV rows are matched to the header by position, so
@@ -1210,12 +1223,15 @@ class Dataset(APIKeyAuth):
         True, and ``read_json`` reads "NaN" so next to numbers. A column that lost text
         this way gets the values of the dataset, with NaN for its missing cells; every
         other column stays as pandas read it, so plain numbers in a text column load as numbers.
+        An integer column with a value such as "007" becomes text as a whole.
         """
 
         def is_same(read: Any, text: Any) -> bool:
+            if pd.api.types.is_scalar(read) and pd.isna(read):
+                return False
             if isinstance(read, float) and read.is_integer():
                 # A number next to a missing cell: 2 is read as 2.0.
-                return text in (str(read), str(int(read)))
+                return str(text) in (str(read), str(int(read)))
             return str(read) == str(text)
 
         for column_name, values in text_cells.items():
@@ -1223,6 +1239,17 @@ class Dataset(APIKeyAuth):
                 continue
             missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
             if not all(gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)):
+                kept = [value for value, gone in zip(values, missing) if not gone]
+                if any(isinstance(value, int) for value in kept):
+                    if all(isinstance(value, int) for value in kept):
+                        # Only a column with missing cells comes here; as floats, large integers lose digits.
+                        frame[column_name] = pd.Series(
+                            [None if gone else value for value, gone in zip(values, missing)],
+                            index=frame.index,
+                            dtype="Int64",
+                        )
+                        continue
+                    values = [str(value) for value in values]
                 frame[column_name] = pd.Series(
                     [float("nan") if gone else value for value, gone in zip(values, missing)],
                     index=frame.index,
@@ -1363,7 +1390,11 @@ class Dataset(APIKeyAuth):
         for cell in row.cells:
             if not cell.column_name:
                 raise DatasetValidationError("Each cell needs a column_name to be added to a dataset.")
-            cells.append({"column_name": cell.column_name, "value": _request_value(cell.value)})
+            try:
+                value = _request_value(cell.value)
+            except DatasetValidationError as error:
+                raise DatasetValidationError(f"Column {cell.column_name!r}: {error.custom_message}") from None
+            cells.append({"column_name": cell.column_name, "value": value})
         return {"id": str(row.id), "cells": cells}
 
     def _add_rows(self, rows: List[Row], **kwargs) -> None:
