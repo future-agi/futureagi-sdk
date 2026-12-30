@@ -21,7 +21,7 @@ else
 fi
 cd "$work"
 npm init -y >/dev/null
-npm install --no-audit --no-fund --silent "./$tarball" "typescript@5.6.3"
+npm install --no-audit --no-fund --silent "./$tarball" "typescript@5.6.3" "esbuild@0.25.9"
 if node -e 'require.resolve("@opentelemetry/api")' >/dev/null 2>&1; then
   echo "consumer unexpectedly installed the optional OpenTelemetry peer" >&2
   exit 1
@@ -51,6 +51,8 @@ npx tsc -p tsconfig.json
 echo "consumer: Bundler tsc against $tarball"
 npx tsc -p tsconfig.json --module ESNext --moduleResolution Bundler
 node context-consumer.mjs
+echo "consumer: browser bundle of the platform client"
+node browser-bundle.mjs
 
 echo "consumer: ESM import"
 node --input-type=module -e '
