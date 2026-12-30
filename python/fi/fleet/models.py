@@ -11,7 +11,16 @@ from __future__ import annotations
 # at runtime, and this package supports Python 3.9+.
 from typing import Any, Dict, List, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 TERMINAL_RUN_STATUSES = frozenset(
     {
@@ -23,6 +32,7 @@ TERMINAL_RUN_STATUSES = frozenset(
         "canceled",
         "cancelled",
         "denied",
+        "refused",
     }
 )
 
@@ -39,6 +49,17 @@ WAITING_RUN_STATUSES = frozenset(
 
 class _FleetModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _keep_as_sent(cls, value: Any, handler: Any, info: ValidationInfo) -> Any:
+        """A field that a server sends as ``null`` reads as its default, one in another shape is kept as it was sent."""
+        try:
+            return handler(value)
+        except ValidationError:
+            if value is None and info.field_name:
+                return cls.model_fields[info.field_name].get_default(call_default_factory=True)
+            return value
 
 
 class FleetAgent(_FleetModel):
@@ -157,13 +178,22 @@ class FleetRun(_FleetModel):
         validation_alias=AliasChoices("completedAt", "completed_at"),
     )
 
+    @model_validator(mode="after")
+    def _read_answer(self) -> "FleetRun":
+        """The console sends the answer of a finished run as its last message."""
+        if self.output is None and self.is_terminal and isinstance(self.messages, list) and self.messages:
+            last = self.messages[-1]
+            if isinstance(last, dict) and last.get("role") == "agent" and not last.get("brokenOff"):
+                self.output = last.get("text")
+        return self
+
     @property
     def is_terminal(self) -> bool:
-        return (self.status or "").lower() in TERMINAL_RUN_STATUSES
+        return str(self.status or "").lower() in TERMINAL_RUN_STATUSES
 
     @property
     def is_waiting(self) -> bool:
-        return (self.status or "").lower() in WAITING_RUN_STATUSES
+        return str(self.status or "").lower() in WAITING_RUN_STATUSES
 
 
 class FleetRunPage(List[FleetRun]):
