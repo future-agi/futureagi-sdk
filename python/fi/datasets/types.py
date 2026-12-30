@@ -270,6 +270,39 @@ def _parse_json_cell(value: Any, *, array_only: bool = False) -> Any:
     return value
 
 
+# Column types with no empty-string value: the server sends "" for an unset cell.
+_EMPTY_IS_MISSING = frozenset(
+    {
+        DataTypeChoices.BOOLEAN,
+        DataTypeChoices.INTEGER,
+        DataTypeChoices.FLOAT,
+        DataTypeChoices.DATETIME,
+        DataTypeChoices.JSON,
+        DataTypeChoices.ARRAY,
+    }
+)
+
+
+def _json_records(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """The rows of ``df`` for a JSON file, with each missing cell as ``None``.
+
+    pandas marks missing cells with ``pd.NA`` (which ``json`` cannot encode) or
+    NaN (which it writes as ``NaN``, not valid JSON).
+    """
+
+    def is_missing(value: Any) -> bool:
+        return (
+            value is pd.NA
+            or value is pd.NaT
+            or (isinstance(value, float) and value != value)
+        )
+
+    return [
+        {name: None if is_missing(value) else value for name, value in record.items()}
+        for record in df.to_dict(orient="records")
+    ]
+
+
 class DatasetTable(BaseModel):
     """Dataset table response model"""
 
@@ -280,43 +313,66 @@ class DatasetTable(BaseModel):
     dataset_config: Optional[DatasetConfig] = None
 
     def to_df(self) -> pd.DataFrame:
-        """Convert dataset table to pandas DataFrame with proper data types"""
+        """Convert dataset table to pandas DataFrame with proper data types
+
+        Every row gives one value to every column. A row may have no cell for a
+        column (one that is still being filled, for example): it reads as missing.
+        """
         try:
-            # Create a dictionary to store column data with proper types
-            data = {col.name: [] for col in self.columns}
+            columns_by_id = {col.id: col for col in self.columns}
             column_types = {col.name: col.data_type for col in self.columns}
+            if self.rows and len(column_types) != len(self.columns):
+                raise ValueError("Dataset has more than one column with the same name")
+            data: Dict[str, List[Any]] = {name: [] for name in column_types}
 
-            # Process each row
             for row in self.rows:
+                values: Dict[str, Any] = dict.fromkeys(column_types)
                 for cell in row.cells:
-                    # Find the corresponding column
-                    try:
-                        col = next(c for c in self.columns if c.id == cell.column_id)
-                    except StopIteration:
-                        raise ValueError(f"Column not found for cell {cell.id}")
+                    col = columns_by_id.get(cell.column_id)
+                    if col is None:
+                        raise ValueError(f"Column not found for cell {cell.column_id}")
+                    values[col.name] = self._convert_value(cell.value, col.data_type)
+                for name, value in values.items():
+                    data[name].append(value)
 
-                    value = cell.value
-                    if value is not None:
-                        value = self._convert_value(value, column_types[col.name])
-                    data[col.name].append(value)
-
-            df = pd.DataFrame(data)
+            df = pd.DataFrame(
+                {
+                    name: self._column_series(values, column_types[name])
+                    for name, values in data.items()
+                }
+            )
             return self._set_column_types(df, column_types)
         except Exception as e:
             raise ValueError(f"Error converting to DataFrame: {str(e)}")
 
-    def _convert_value(self, value: str, data_type: DataTypeChoices) -> Any:
-        """Convert string value to appropriate type"""
+    @staticmethod
+    def _column_series(values: List[Any], data_type: DataTypeChoices) -> pd.Series:
+        """The values of one column, kept as they are where pandas would change them.
+
+        Inferring a dtype turns ``None`` into NaN, and the integers next to it into floats.
+        """
+        if data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY) or any(
+            value is None for value in values
+        ):
+            return pd.Series(values, dtype=object)
+        return pd.Series(values)
+
+    def _convert_value(self, value: Any, data_type: DataTypeChoices) -> Any:
+        """Convert a cell value to the type of its column; ``None`` is a missing cell"""
+        if value is None:
+            return None
+        if (
+            data_type in _EMPTY_IS_MISSING
+            and isinstance(value, str)
+            and not value.strip()
+        ):
+            return None
         try:
             if data_type == DataTypeChoices.FLOAT:
                 return float(value)
             elif data_type == DataTypeChoices.BOOLEAN:
-                if value.lower() == "passed":
-                    return True
-                elif value.lower() == "failed":
-                    return False
-                else:
-                    return value.lower() == "true"
+                # str() also takes a real bool.
+                return str(value).strip().lower() in ("true", "passed")
             elif data_type == DataTypeChoices.DATETIME:
                 return pd.to_datetime(value)
             elif data_type == DataTypeChoices.JSON:
@@ -346,9 +402,7 @@ class DatasetTable(BaseModel):
 
         With ``append=False`` an existing file is replaced.
         """
-        df = self.to_df()
-
-        records = df.to_dict(orient="records")
+        records = _json_records(self.to_df())
 
         if append and os.path.exists(file_path):
             try:
@@ -370,7 +424,7 @@ class DatasetTable(BaseModel):
 
     def to_jsonl(self, file_path: str, append: bool = True) -> str:
         """Write one JSON object per row to a JSON Lines file."""
-        records = self.to_df().to_dict(orient="records")
+        records = _json_records(self.to_df())
         mode = "a" if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0 else "w"
         with open(file_path, mode) as f:
             for record in records:
