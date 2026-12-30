@@ -23,6 +23,7 @@ from fi.gateway import MODEL_INFO, ModelInfo
         ("o1", 200000, 15.0, 60.0),
         ("o1-pro", 200000, 150.0, 600.0),
         ("o1-mini", 128000, 1.1, 4.4),
+        ("gpt-4o-mini-transcribe", 16000, 1.25, 5.0),
         ("gemini-2.0-flash-lite", 1048576, 0.075, 0.3),
         ("mistral-large-latest", 262144, 0.7, 2.1),
     ],
@@ -52,7 +53,27 @@ def test_a_version_has_the_entry_of_its_model(name: str, entry: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["gpt-4.2", "gpt-4.1-micro", "gpt-4o-mini-tts", "gpt-4o-transcribe", "gpt-4omega", "o1-ultra", "o11", "gemini-2.0-flash-ultra"]
+    ("name", "entry"),
+    [
+        ("gpt-4o-prod", "gpt-4o"),
+        ("gpt-4o-mini-eu", "gpt-4o-mini"),
+        ("gpt-4o:ft-org", "gpt-4o"),
+        ("gpt-4o2", "gpt-4o"),
+        ("gpt-4.1-mini-prod", "gpt-4.1-mini"),
+        ("gpt-4-32k-eu", "gpt-4-32k"),
+        ("o3-mini-high", "o3-mini"),
+        ("llama-3.1-70b-instruct-turbo", "llama-3.1-70b"),
+        ("gemini-1.5-pro-preview-0514", "gemini-1.5-pro"),
+        ("gpt-4o-transcribe-diarize", "gpt-4o-transcribe"),
+    ],
+)
+def test_an_own_deployment_name_has_the_entry_it_starts_with(name: str, entry: str) -> None:
+    assert gateway.get_model_info(name) is MODEL_INFO[entry]
+    assert gateway.trim_messages([{"role": "user", "content": "hi"}], name) == [{"role": "user", "content": "hi"}]
+
+
+@pytest.mark.parametrize(
+    "name", ["gpt-4.2", "gpt-4.1.5-mini", "gpt-41", "o11", "gpt-4o-mini-tts-2025-03-20", "gemini-2.0-flash-exp-image-generation"]
 )
 def test_another_model_with_a_similar_name_is_unknown(name: str) -> None:
     assert gateway.get_model_info(name) is None

@@ -40,6 +40,7 @@ def _model(context: int, output: int | None, usd_in: float, usd_out: float, feat
 # without a vendor. Not from there:
 # - Llama, which the catalogue lists per hosting provider only, and the retired Gemini 1.5;
 # - the window of claude-sonnet-4, whose 1,000,000 tokens need a beta header;
+# - the 8192 output tokens of gpt-4, and that o1-mini takes no images: OpenAI's model pages say so;
 # - json for models with JSON mode but without response schemas (gpt-4-turbo, gpt-3.5-turbo from 1106 on,
 #   the first gpt-4o and its audio previews), which the catalogue does not say.
 MODEL_INFO: dict[str, ModelInfo] = {
@@ -53,18 +54,20 @@ MODEL_INFO: dict[str, ModelInfo] = {
     "gpt-4o-audio-preview": _model(128000, 16384, 2.5, 10, "tools json"),
     "gpt-4o-realtime-preview": _model(128000, 4096, 5, 20, "tools"),
     "gpt-4o-search-preview": _model(128000, 16384, 2.5, 10, "vision tools json"),
+    "gpt-4o-transcribe": _model(16000, 2000, 2.5, 10),
     "gpt-4o-mini": _model(128000, 16384, 0.15, 0.6, "vision tools json"),
     "gpt-4o-mini-audio-preview": _model(128000, 16384, 0.15, 0.6, "tools json"),
     "gpt-4o-mini-realtime-preview": _model(128000, 4096, 0.6, 2.4, "tools"),
     "gpt-4o-mini-search-preview": _model(128000, 16384, 0.15, 0.6, "vision tools json"),
+    "gpt-4o-mini-transcribe": _model(16000, 2000, 1.25, 5),
     "gpt-4-turbo": _model(128000, 4096, 10, 30, "vision tools json"),
     "gpt-4-turbo-preview": _model(128000, 4096, 10, 30, "tools json"),
     "gpt-4-1106-preview": _model(128000, 4096, 10, 30, "tools json"),
     "gpt-4-0125-preview": _model(128000, 4096, 10, 30, "tools json"),
     "gpt-4-vision-preview": _model(128000, 4096, 10, 30, "vision"),
     "gpt-4-1106-vision-preview": _model(128000, 4096, 10, 30, "vision"),
-    "gpt-4": _model(8192, 4096, 30, 60, "tools"),
-    "gpt-4-0314": _model(8192, 4096, 30, 60),
+    "gpt-4": _model(8192, 8192, 30, 60, "tools"),
+    "gpt-4-0314": _model(8192, 8192, 30, 60),
     "gpt-4-32k": _model(32768, 4096, 60, 120),
     "gpt-3.5-turbo": _model(16385, 4096, 0.5, 1.5, "tools json"),
     "gpt-3.5-turbo-1106": _model(16385, 4096, 1, 2, "tools json"),
@@ -75,8 +78,8 @@ MODEL_INFO: dict[str, ModelInfo] = {
     "o1": _model(200000, 100000, 15, 60, "vision tools json"),
     "o1-pro": _model(200000, 100000, 150, 600, "vision tools json"),
     "o1-preview": _model(128000, 32768, 15, 60, "vision"),
-    "o1-mini": _model(128000, 65536, 1.1, 4.4, "vision"),
-    "o1-mini-2024-09-12": _model(128000, 65536, 3, 12, "vision"),
+    "o1-mini": _model(128000, 65536, 1.1, 4.4),
+    "o1-mini-2024-09-12": _model(128000, 65536, 3, 12),
     "o3-mini": _model(200000, 100000, 1.1, 4.4, "tools json"),
     # OpenAI Embeddings
     "text-embedding-3-small": _model(8191, None, 0.02, 0),
@@ -105,10 +108,9 @@ MODEL_INFO: dict[str, ModelInfo] = {
 }
 _SHIPPED = frozenset(MODEL_INFO)
 
-# What may follow a name of the table when it is still the same model: how Llama is served, and a version.
-_SAME_MODEL = re.compile(
-    r"(-instruct|-instant|-versatile)?(-latest|-\d{3,4}|-\d{8}|-\d{4}-\d{2}-\d{2})?(-v\d+(:\d+)?)?"
-)
+# What follows a name of the table when it is another model: more of the version number ("gpt-4" in "gpt-4.2",
+# "o1" in "o11"), or a kind of output with its own price. After a letter a digit is the caller's own ("gpt-4o2").
+_ANOTHER_MODEL = re.compile(r"(?<=\d)\.?\d|.*-(tts|image-generation)\b")
 
 model_alias_map: dict[str, str] = {}
 """Map short names to full model names. E.g. ``{"gpt4": "gpt-4o"}``"""
@@ -125,18 +127,18 @@ def get_model_info(model: str) -> ModelInfo | None:
 
     1. Exact match in ``MODEL_INFO``.
     2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives.
-    3. The longest name of the table that ``model`` is a version of (``"gpt-4o-2024-08-06"`` ->
-       ``"gpt-4o"``), or, for a model you registered, that ``model`` starts with.
+    3. The longest known name that ``model`` starts with: a dated version (``"gpt-4o-2024-08-06"`` ->
+       ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``).
 
-    Another model with a similar name (``"gpt-4.1"`` for ``"gpt-4"``) is not a version: it has its own
-    entry or gives ``None``.
+    Another version number (``"gpt-4.2"`` for ``"gpt-4"``) and a speech or image model
+    (``"gpt-4o-mini-tts"``) do not match in step 3 and give ``None``, unless you registered the shorter name.
     """
     if model in MODEL_INFO:
         return MODEL_INFO[model]
 
     model = model_alias_map.get(model, model)
     for known in sorted(MODEL_INFO, key=len, reverse=True):
-        if model.startswith(known) and (known not in _SHIPPED or _SAME_MODEL.fullmatch(model[len(known) :])):
+        if model.startswith(known) and not (known in _SHIPPED and _ANOTHER_MODEL.match(model, len(known))):
             return MODEL_INFO[known]
     return None
 
