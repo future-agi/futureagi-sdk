@@ -3,11 +3,12 @@
 import copy
 import json
 import pickle
-from typing import Optional
+from typing import Dict, List, Literal, Optional, Union
 
 import pytest
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
+from typing_extensions import Annotated
 
 from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 
@@ -94,6 +95,14 @@ def test_json_is_read_with_the_options_of_pydantic():
     with pytest.raises(ValidationError):
         RequestConfig.model_validate_json('{"method": "GET", "url": "u", "timeout": "5"}', strict=True)
     assert RequestConfig.model_validate_json('{"method": "GET", "url": "u", "timeout": "5"}').timeout == 5
+    # Strict JSON gives an enum as text; pydantic before 2.11 needs help with that.
+    assert ApiKey.model_validate_json('{"provider": "openai"}', strict=True).provider is ModelProvider.OPENAI
+    assert RequestConfig.model_validate_json('{"method": "GET", "url": "u"}', strict=True).method is HttpMethod.GET
+    for refused in (lambda: ApiKey.model_validate({"provider": "openai"}, strict=True),
+                    lambda: ApiKey.model_validate_json('{"provider": "' + SECRET + '"}', strict=True)):
+        with pytest.raises(ValidationError) as caught:
+            refused()
+        assert SECRET not in repr(caught.value.errors())
 
 
 def test_every_wrong_field_is_named():
@@ -101,6 +110,93 @@ def test_every_wrong_field_is_named():
         RequestConfig(method="FETCH", url=1, headers=SECRET)
     assert [found["loc"] for found in caught.value.errors()] == [("method",), ("url",), ("headers",)]
     assert SECRET not in str(caught.value.errors())
+
+
+@pytest.mark.parametrize("create", [
+    lambda model, values: model(**values),
+    lambda model, values: model.model_validate(values),
+    lambda model, values: model.model_validate_json(json.dumps(values)),
+    lambda model, values: model.model_validate_strings(values),
+], ids=["constructor", "model_validate", "model_validate_json", "model_validate_strings"])
+def test_a_missing_field_does_not_show_the_others(create):
+    with pytest.raises(ValidationError) as caught:
+        create(RequestConfig, {"method": "GET", "headers": {"X-Api-Key": SECRET}})
+    error = caught.value
+    assert [(found["loc"], found["type"]) for found in error.errors()] == [(("url",), "missing")]
+    assert error.__context__ is None and error.__cause__ is None
+    for text in (str(error), repr(error.errors()), error.json()):
+        assert SECRET not in text
+
+
+class First(ApiKey):
+    first: int = 0
+
+
+class Second(ApiKey):
+    second: int = 0
+
+
+class Pair(BaseModel):
+    user: str = ""
+    word: str = ""
+
+
+class Settings(BaseModel):
+    login: Union[ApiKey, Pair]
+    more: Dict[str, Union[First, Second]] = {}
+
+
+@pytest.mark.parametrize(("members", "values", "chosen"), [
+    (Union[ApiKey, Pair], {"user": "u", "word": "w"}, Pair),
+    (Union[First, Second], {"key": "k", "second": 1}, Second),
+    (Union[ApiKey, RequestConfig], {"method": "GET", "url": "u"}, RequestConfig),
+    (Union[Pair, ApiKey], {"provider": "openai", "key": "k"}, ApiKey),
+], ids=["another model", "subclasses", "both models", "second place"])
+def test_a_union_gives_the_model_that_has_the_fields(members, values, chosen):
+    """Must also hold with pydantic before 2.12, which counts the given fields of each member."""
+    for value in (TypeAdapter(members).validate_python(values), TypeAdapter(members).validate_json(json.dumps(values)),
+                  TypeAdapter(List[members]).validate_python([values])[0]):
+        assert type(value) is chosen
+        assert value.model_fields_set == {"json_body" if name == "json" else name for name in values}
+
+
+def test_a_model_with_keys_inside_another_model():
+    settings = Settings(login={"user": "u", "word": "w"}, more={"x": {"key": "k", "second": 1}})
+    assert (type(settings.login), type(settings.more["x"])) == (Pair, Second)
+    with pytest.raises(ValidationError) as caught:
+        Settings(login={"key": [SECRET], "user": 6})
+    assert [found["loc"] for found in caught.value.errors()] == [("login", "ApiKey", "key"), ("login", "Pair", "user")]
+    assert SECRET not in repr(caught.value.errors())
+    with pytest.raises(ValidationError) as caught:
+        TypeAdapter(List[ApiKey]).validate_python([{"key": [SECRET]}])
+    assert caught.value.title == "list[ApiKey]" and SECRET not in repr(caught.value.errors())
+
+
+def test_a_subclass_can_name_its_provider_in_a_discriminated_union():
+    class OpenAI(ApiKey):
+        provider: Literal["openai"] = "openai"
+
+    class Azure(ApiKey):
+        provider: Literal["azure"] = "azure"
+        region: str = ""
+
+    keys = TypeAdapter(Annotated[Union[OpenAI, Azure], Field(discriminator="provider")])
+    assert type(keys.validate_python({"provider": "azure", "key": "k", "region": "eu"})) is Azure
+
+
+def test_a_subclass_keeps_its_title_and_its_field_names():
+    class MyKey(ApiKey):
+        model_config = ConfigDict(title="My key")
+        validate_: int = 0
+        input_type: str = ""
+        func: str = ""
+
+    assert MyKey(key="k", input_type="t", func="f").model_dump() == {
+        "provider": None, "key": "k", "validate_": 0, "input_type": "t", "func": "f"}
+    for create in (lambda: MyKey(key=[SECRET]), lambda: MyKey.model_validate_json("{" + SECRET)):
+        with pytest.raises(ValidationError) as caught:
+            create()
+        assert caught.value.title == "My key" and SECRET not in repr(caught.value.errors())
 
 
 def test_right_values_are_kept():

@@ -1,14 +1,15 @@
 from enum import Enum
-from typing import Any, Dict, Optional
+from functools import partial
+from typing import Any, Callable, Dict, Literal, Optional, Type
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, WrapValidator
 from pydantic_core import (
     ErrorDetails,
     InitErrorDetails,
     PydanticCustomError,
     PydanticKnownError,
 )
-from typing_extensions import Self
+from typing_extensions import Annotated, Self
 
 
 class HttpMethod(Enum):
@@ -35,47 +36,77 @@ def _without_value(found: ErrorDetails) -> InitErrorDetails:
     return details
 
 
+def _call(validate: Callable[[], Any], input_type: Literal["python", "json"] = "python") -> Any:
+    """Call ``validate``; a ``ValidationError`` it raises comes back without the values that were given."""
+    try:
+        return validate()
+    except ValidationError as error:
+        details = [_without_value(found) for found in error.errors(include_input=False)]
+        title = error.title
+    # Raised here and not in the handler above, so that the first error is not kept as its context.
+    raise ValidationError.from_exception_data(title, details, input_type=input_type, hide_input=True)
+
+
+# On the type of each field, so that it also works where pydantic validates the model as a part of another one. It is not
+# on the model: pydantic before 2.12 then picks the wrong member of a Union. It is not a field_validator: a subclass that
+# declares the field again, for example as the discriminator of a Union, would inherit it.
+_NO_VALUE_IN_ERRORS = WrapValidator(lambda value, handler: _call(partial(handler, value)))
+
+
+def _enum_without_value(kind: Type[Enum]) -> WrapValidator:
+    """The same for a field that holds a ``kind``."""
+
+    def validate(value: Any, handler: Any, info: ValidationInfo) -> Any:
+        if info.mode == "json" and isinstance(value, str):
+            # In strict mode JSON gives an enum as text, but pydantic before 2.11 has forgotten here that this is JSON.
+            try:
+                value = kind(value)
+            except ValueError:
+                pass  # refused below, with the message of pydantic
+        return _call(partial(handler, value))
+
+    return WrapValidator(validate)
+
+
 class _HoldsKeys(BaseModel):
     """A model that can hold keys: its validation errors name the field and the rule, without the value."""
 
+    # This covers the text of an error only; errors() and json() would still have the value.
     model_config = ConfigDict(hide_input_in_errors=True)
 
-    @model_validator(mode="wrap")
+    # The direct calls also cover errors of the whole model, such as a missing field, whose input is everything given.
+    def __init__(self, /, **data: Any) -> None:
+        _call(partial(super().__init__, **data))
+
+    # With this mark, which BaseModel.__init__ has too, pydantic does not call __init__ for a model inside another one.
+    __init__.__pydantic_base_init__ = True  # type: ignore[attr-defined]
+
     @classmethod
-    def _errors_without_values(cls, value: Any, handler: Any) -> Any:
-        # hide_input_in_errors covers the text of the error only; errors() and json() still have the value.
-        try:
-            return handler(value)
-        except ValidationError as error:
-            details = [_without_value(found) for found in error.errors(include_input=False)]
-        raise ValidationError.from_exception_data(cls.__name__, details, hide_input=True)
+    def model_validate(cls, obj: Any, **options: Any) -> Self:
+        return _call(partial(super().model_validate, obj, **options))
 
     @classmethod
     def model_validate_json(cls, json_data: "str | bytes | bytearray", **options: Any) -> Self:
-        try:
-            return super().model_validate_json(json_data, **options)
-        except ValidationError as error:
-            found = error.errors(include_input=False)[0]
-            # Text that is not JSON is refused before the validator above runs.
-            if found["type"] not in ("json_invalid", "json_type"):
-                raise
-            details = [_without_value(found)]
-        raise ValidationError.from_exception_data(cls.__name__, details, input_type="json", hide_input=True)
+        return _call(partial(super().model_validate_json, json_data, **options), "json")
+
+    @classmethod
+    def model_validate_strings(cls, obj: Any, **options: Any) -> Self:
+        return _call(partial(super().model_validate_strings, obj, **options))
 
 
 class RequestConfig(_HoldsKeys):
     """Configuration for an HTTP request"""
 
-    method: HttpMethod
-    url: str
-    headers: Optional[Dict[str, str]] = {}
-    params: Optional[Dict[str, Any]] = {}
-    files: Optional[Dict[str, Any]] = {}
-    data: Optional[Dict[str, Any]] = {}
-    json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json")
-    timeout: Optional[int] = None
-    retry_attempts: int = 3
-    retry_delay: float = 1.0
+    method: Annotated[HttpMethod, _enum_without_value(HttpMethod)]
+    url: Annotated[str, _NO_VALUE_IN_ERRORS]
+    headers: Annotated[Optional[Dict[str, str]], _NO_VALUE_IN_ERRORS] = {}
+    params: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
+    files: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
+    data: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = {}
+    json_body: Annotated[Optional[Dict[str, Any]], _NO_VALUE_IN_ERRORS] = Field(default_factory=dict, alias="json")
+    timeout: Annotated[Optional[int], _NO_VALUE_IN_ERRORS] = None
+    retry_attempts: Annotated[int, _NO_VALUE_IN_ERRORS] = 3
+    retry_delay: Annotated[float, _NO_VALUE_IN_ERRORS] = 1.0
 
     # Use `json_body` with `alias="json"` so RequestConfig does not trigger
     # Pydantic field-name shadowing warnings while remaining compatible with
@@ -136,5 +167,5 @@ class ModelProvider(str, Enum):
 
 
 class ApiKey(_HoldsKeys):
-    provider: Optional[ModelProvider] = None
-    key: Optional[str] = Field(default=None, repr=False)
+    provider: Annotated[Optional[ModelProvider], _enum_without_value(ModelProvider)] = None
+    key: Annotated[Optional[str], _NO_VALUE_IN_ERRORS] = Field(default=None, repr=False)
