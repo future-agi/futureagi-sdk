@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 
 import anyio
 import httpx
+from pydantic import ValidationError
 
 from fi.gateway._constants import (
     AGENTCC_PARAM_TO_HEADER,
@@ -38,6 +39,7 @@ from fi.gateway._exceptions import (
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
+    shape_problem,
 )
 from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
@@ -308,11 +310,13 @@ def _is_html(response: httpx.Response) -> bool:
     return response.headers.get("content-type", "").lower().startswith("text/html")
 
 
-def _unexpected_answer(response: httpx.Response) -> APIStatusError:
-    """A success status whose body did not come from the gateway, such as a proxy's sign-in page."""
+def _unexpected_answer(response: httpx.Response, problem: str | None = None) -> APIStatusError:
+    """A success status whose body did not come from the gateway, such as a proxy's sign-in page. ``problem`` says
+    what is wrong with a body that is JSON."""
     content_type = response.headers.get("content-type", "no content type")
+    expected = f"as expected ({problem})" if problem else f"JSON ({content_type})"
     return APIStatusError(
-        f"The answer is not JSON ({content_type}). Check that base_url is the address of the gateway.",
+        f"The answer is not {expected}. Check that base_url is the address of the gateway.",
         status_code=response.status_code,
         response=response,
         request_id=response.headers.get("x-agentcc-request-id"),
@@ -615,7 +619,10 @@ class BaseClient(ABC):
         if response_cls is dict or response_cls is list:
             return body  # type: ignore[return-value]
 
-        result = response_cls.model_validate(body)  # type: ignore[union-attr]
+        try:
+            result = response_cls.model_validate(body)  # type: ignore[union-attr]
+        except ValidationError as exc:
+            raise _unexpected_answer(response, shape_problem(exc)) from exc
 
         # Attach AgentCCMetadata
         metadata = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)

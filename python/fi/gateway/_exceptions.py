@@ -348,6 +348,16 @@ class StreamError(AgentCCError):
     """Error during streaming: malformed SSE, unexpected connection drop."""
 
 
+def shape_problem(exc: Exception) -> str:
+    """The first field a pydantic ``ValidationError`` is about, and what is wrong with it. The answer's own text is
+    not repeated."""
+    errors = exc.errors() if hasattr(exc, "errors") else []
+    if not errors:
+        return "it has another structure"
+    field = ".".join(str(part) for part in errors[0]["loc"])
+    return f"{field}: {errors[0]['msg']}" if field else str(errors[0]["msg"])
+
+
 # --- Status code → exception class mapping ---
 
 _STATUS_CODE_MAP: dict[int, type[APIStatusError]] = {

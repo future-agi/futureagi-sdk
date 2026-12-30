@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from fi.gateway._exceptions import StreamError
+from fi.gateway._exceptions import StreamError, shape_problem
 from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 from fi.gateway.types.chat.chat_completion import ChatCompletion, Choice
 from fi.gateway.types.chat.chat_completion_chunk import (
@@ -207,6 +207,28 @@ def _usage_of(chunk: Any) -> Usage | None:
         return None
 
 
+def _json_body(content: bytes) -> Any:
+    """The answer to a stream request that came as JSON instead of events."""
+    try:
+        return _json.loads(content)
+    except ValueError as e:
+        raise StreamError(f"The answer is not valid JSON: {e}") from e
+
+
+def _only_chunk(convert: Callable[[Any], Any], body: Any) -> Any:
+    """The one chunk a JSON answer to a stream request is turned into."""
+    try:
+        return convert(body)
+    except (AttributeError, TypeError, ValueError) as e:
+        raise StreamError(f"The answer is not as expected ({shape_problem(e)}).") from e
+
+
+def _final_message(completion: ChatCompletion) -> ChatCompletionMessage:
+    if not completion.choices:
+        raise StreamError("The stream ended without a message")
+    return completion.choices[0].message
+
+
 # The Responses API's terminal event: once it has been handed out the request is finished, even
 # if the caller stops reading before the body ends. Chat and legacy completions streams have no
 # terminal event: a usage chunk may follow the chunk carrying finish_reason, so they are finished
@@ -265,7 +287,7 @@ class Stream:
         if "application/json" in content_type:
             self._is_cache_hit = True
             try:
-                body = _json.loads(response.read())
+                body = _json_body(response.read())
             except BaseException as e:  # noqa: BLE001 - an interrupt must also close the response and report the request
                 # An interrupt (KeyboardInterrupt) during the read is reported like a stream
                 # closed before its end, and still propagates.
@@ -352,7 +374,7 @@ class Stream:
     def _cache_hit_iterator(self, body: dict[str, Any]) -> Iterator[Any]:
         """Convert a JSON cache-hit response into a single chunk."""
         try:
-            chunk = self._note(self._cache_hit_chunk(body))
+            chunk = self._note(_only_chunk(self._cache_hit_chunk, body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:
@@ -524,8 +546,7 @@ class AsyncStream:
 
     async def _async_cache_hit_iterator(self) -> AsyncIterator[Any]:
         try:
-            body = _json.loads(await self._response.aread())
-            chunk = self._note(self._cache_hit_chunk(body))
+            chunk = self._note(_only_chunk(self._cache_hit_chunk, _json_body(await self._response.aread())))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:
@@ -793,7 +814,7 @@ class StreamManager:
         return result
 
     def get_final_message(self) -> ChatCompletionMessage:
-        return self.get_final_completion().choices[0].message
+        return _final_message(self.get_final_completion())
 
     def get_final_text(self) -> str:
         return self.get_final_message().content or ""
@@ -867,8 +888,7 @@ class AsyncStreamManager:
         return result
 
     async def get_final_message(self) -> ChatCompletionMessage:
-        comp = await self.get_final_completion()
-        return comp.choices[0].message
+        return _final_message(await self.get_final_completion())
 
     async def get_final_text(self) -> str:
         msg = await self.get_final_message()
