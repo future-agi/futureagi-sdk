@@ -24,8 +24,14 @@ export interface Operation {
   wireModel?: string;
 }
 
-/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. */
-export type FileInput = string | Uint8Array | Blob | { name: string; data: Uint8Array | Blob | string };
+/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. In `data`, each item of a
+ * list of numbers is one byte. */
+export type FileInput =
+  | string
+  | ArrayBufferView
+  | ArrayBufferLike
+  | Blob
+  | { name: string; data: Uint8Array | DataView | ArrayBufferLike | Blob | string | readonly number[] };
 
 /** Any JSON value, for the request fields the backend accepts as such (`x-json-value` in the contract):
  * a string or number is as valid there as an object. */
@@ -350,21 +356,32 @@ async function toBlob(file: FileInput): Promise<{ name: string; blob: Blob }> {
     const { basename } = await import("node:path");
     return { name: basename(file), blob: new Blob([new Uint8Array(await readFile(file))]) };
   }
-  if (isBytes(file)) {
-    return { name: "upload", blob: new Blob([file]) };
-  }
   if (file instanceof Blob) {
     return { name: (file as File).name ?? "upload", blob: file };
   }
-  const { name, data }: { name?: unknown; data?: unknown } = file ?? {};
-  if (typeof name !== "string" || !(typeof data === "string" || isBytes(data) || data instanceof Blob)) {
+  const bytes = toBytes(file);
+  if (bytes !== undefined) {
+    return { name: "upload", blob: new Blob([bytes]) };
+  }
+  const { name, data } = (file ?? {}) as { name?: unknown; data?: unknown };
+  const content = typeof data === "string" || data instanceof Blob ? data : isItemList(data) ? Uint8Array.from(data) : toBytes(data);
+  if (content === undefined) {
     throw new TypeError("a file must be a path, bytes, a Blob, or { name, data } with text, bytes or a Blob as data");
   }
-  return { name, blob: data instanceof Blob ? data : new Blob([data]) };
+  return { name: String(name || "upload"), blob: content instanceof Blob ? content : new Blob([content]) };
 }
 
-function isBytes(value: unknown): value is Uint8Array {
-  return ArrayBuffer.isView(value) || value instanceof ArrayBuffer;
+/** A buffer is told by its tag: one from another realm (a vm context, a jest test) is not an `instanceof` the class here. */
+function toBytes(value: unknown): Uint8Array | undefined {
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return /^\[object (Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value)) ? new Uint8Array(value as ArrayBuffer) : undefined;
+}
+
+/** Whether each item stands for one byte: a list of numbers, or a typed array of any width. */
+function isItemList(value: unknown): value is ArrayLike<number> {
+  return Array.isArray(value) ? value.every((item) => !Number.isNaN(Number(item))) : ArrayBuffer.isView(value) && "length" in value;
 }
 
 async function buildBody(op: Operation, args: RequestArgs, options?: RequestOptions): Promise<{ body?: RequestInit["body"]; headers: Record<string, string> }> {

@@ -30,6 +30,13 @@ const kb: KnowledgeBaseItem = await c.knowledgeBases.create({ name: "k", chunk_s
 await c.knowledgeBases.get(kb.id!);
 await c.knowledgeBases.delete(kb.id!);
 
+// Every kind of bytes the client uploads is a valid file argument.
+const bytes = new Uint8Array([104, 105]);
+await c.fileKnowledgeBases.create({ name: "k", file: ["./a.txt", bytes, bytes.buffer, new DataView(bytes.buffer), new Uint16Array(1)] });
+await c.fileKnowledgeBases.create({ name: "k", file: [{ name: "a", data: bytes.buffer }, { name: "b", data: [104, 105] }, { name: "c", data: "text" }] });
+// @ts-expect-error A URL is not a file argument.
+await c.fileKnowledgeBases.create({ name: "k", file: [new URL("file:///a.txt")] });
+
 // An eval group detail nests the group under eval_group, beside its members.
 const groupDetail: EvalsGroupsGetResult = await c.evals.groups.get("g1");
 const groupName: string | null | undefined = groupDetail.eval_group?.name;

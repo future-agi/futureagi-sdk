@@ -14,16 +14,23 @@ import { FileKnowledgeBasesResource } from "./base";
 import type { FileKnowledgeBasesCreateParams, FileKnowledgeBasesUpdateParams } from "./base";
 import * as ops from "../_operations";
 import type * as models from "../models";
-import type { RequestOptions } from "../transport";
+import type { FileInput, RequestOptions } from "../transport";
 
 const DEFAULT_KB_PAGE_SIZE = 100;
 const MAX_KB_PAGES = 1000;
 
+/** A file that JavaScript callers give on its own counts as a list of one. Undefined when there is nothing to upload. */
+function uploads(file: FileInput[] | FileInput | null | undefined): { file: FileInput[] } | undefined {
+  const files = [file ?? []].flat();
+  return files.length > 0 ? { file: files } : undefined;
+}
+
 /** `client.fileKnowledgeBases`: every generated `fileKnowledgeBases.*` method, plus the hand-written additions in this file. */
 export class FileKnowledgeBases extends FileKnowledgeBasesResource {
   create(params: FileKnowledgeBasesCreateParams, options?: RequestOptions): Promise<models.LegacyKnowledgeBaseCreateResult> {
-    const op = params.file?.length ? ops.OP_FILE_KNOWLEDGE_BASES_CREATE : { ...ops.OP_FILE_KNOWLEDGE_BASES_CREATE, multipart: false };
-    return this._t.call<models.LegacyKnowledgeBaseCreateResult>(op, { path: {}, query: {}, body: { name: params.name }, files: params.file?.length ? { file: params.file } : undefined }, options);
+    const files = uploads(params.file);
+    const op = files ? ops.OP_FILE_KNOWLEDGE_BASES_CREATE : { ...ops.OP_FILE_KNOWLEDGE_BASES_CREATE, multipart: false };
+    return this._t.call<models.LegacyKnowledgeBaseCreateResult>(op, { path: {}, query: {}, body: { name: params.name }, files }, options);
   }
 
   async list(options?: RequestOptions): Promise<models.LegacyKnowledgeBaseTableResult> {
@@ -72,7 +79,8 @@ export class FileKnowledgeBases extends FileKnowledgeBasesResource {
   }
 
   update(params: FileKnowledgeBasesUpdateParams, options?: RequestOptions): Promise<models.LegacyKnowledgeBaseMutationResult> {
-    const op = params.file?.length ? ops.OP_FILE_KNOWLEDGE_BASES_UPDATE : { ...ops.OP_FILE_KNOWLEDGE_BASES_UPDATE, multipart: false };
-    return this._t.call<models.LegacyKnowledgeBaseMutationResult>(op, { path: {}, query: {}, body: { kb_id: params.kb_id, name: params.name }, files: params.file?.length ? { file: params.file } : undefined }, options);
+    const files = uploads(params.file);
+    const op = files ? ops.OP_FILE_KNOWLEDGE_BASES_UPDATE : { ...ops.OP_FILE_KNOWLEDGE_BASES_UPDATE, multipart: false };
+    return this._t.call<models.LegacyKnowledgeBaseMutationResult>(op, { path: {}, query: {}, body: { kb_id: params.kb_id, name: params.name }, files }, options);
   }
 }

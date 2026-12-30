@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { runInNewContext } from "node:vm";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
@@ -602,15 +603,53 @@ describe("multipart", () => {
   });
 
   test("every kind of byte container is uploaded with its content", async () => {
-    const bytes = new TextEncoder().encode("hi");
-    const file = [Buffer.from("hi"), bytes.buffer, new DataView(bytes.buffer), { name: "a", data: bytes.buffer }, { name: "b", data: new Blob(["hi"]) }] as FileInput[];
+    const padded = new TextEncoder().encode("-hi-");
+    const part = padded.subarray(1, 3);
+    const shared = new SharedArrayBuffer(2);
+    new Uint8Array(shared).set(part);
+    const otherRealm = runInNewContext("new Uint8Array([104, 105])") as Uint8Array;
+    const kinds: FileInput[] = [Buffer.from("hi"), part, part.slice().buffer, new DataView(padded.buffer, 1, 2), shared, otherRealm, otherRealm.buffer];
+    const contents = [...kinds, [104, 105], ["104", "105"], Uint16Array.from([104, 105]), new Blob(["hi"])];
+    const file = [...kinds, ...contents.map((data) => ({ name: "a", data }))] as FileInput[];
     const { fetch, calls } = fake(json(200, { status: true, result: {} }));
     await client(fetch).fileKnowledgeBases.create({ name: "x", file });
     const sent = (calls[0].body as FormData).getAll("file") as File[];
-    expect(await Promise.all(sent.map((f) => f.text()))).toEqual(["hi", "hi", "hi", "hi", "hi"]);
+    expect(await Promise.all(sent.map((f) => f.text()))).toEqual(file.map(() => "hi"));
+    expect(sent.map((f) => f.name)).toEqual(file.map((_, i) => (i < kinds.length ? "upload" : "a")));
   });
 
-  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ data: "hi" }]])(
+  test.each([{ data: "hi" }, { name: "", data: Buffer.from("hi") }, { name: null, data: new Blob(["hi"]) }])("content without a name is uploaded as 'upload' (%#)", async (value) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] });
+    const sent = (calls[0].body as FormData).get("file") as File;
+    expect([sent.name, await sent.text()]).toEqual(["upload", "hi"]);
+  });
+
+  describe.each(["create", "update"] as const)("fileKnowledgeBases.%s", (operation) => {
+    const run = async (file: unknown) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases[operation]({ kb_id: "kb1", name: "x", file: file as FileInput[] });
+      return calls[0].body;
+    };
+
+    test.each([[new File(["hi"], "a.txt"), "a.txt"], [{ name: "a.txt", data: "hi" }, "a.txt"], [new Blob(["hi"]), "upload"], [new TextEncoder().encode("hi").buffer, "upload"], [Buffer.from("hi"), "upload"]])(
+      "uploads a file given on its own (%#)",
+      async (file, name) => {
+        const sent = ((await run(file)) as FormData).getAll("file") as File[];
+        expect(await Promise.all(sent.map(async (f) => [f.name, await f.text()]))).toEqual([[name, "hi"]]);
+      },
+    );
+
+    test.each([[undefined], [null], [[]]])("sends no form without a file (%#)", async (file) => {
+      expect(await run(file)).toEqual(expect.any(String));
+    });
+
+    test.each([[Readable.from(["hi"])], [0], [false]])("refuses a value on its own that is not a file (%#)", async (file) => {
+      await expect(run(file)).rejects.toThrow(/a file must be a path/);
+    });
+  });
+
+  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ name: "a", data: ["hi"] }], [{ name: "a", data: Readable.from(["hi"]) }]])(
     "a value that is not a file is refused before anything is sent (%#)",
     async (value) => {
       const { fetch, calls } = fake(json(200, { status: true, result: {} }));
