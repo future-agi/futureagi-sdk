@@ -300,12 +300,13 @@ def test_non_ascii_utf8_local_instructions_still_plan_diff_export_and_apply(proj
     # "é" (C3 A9) split across the managed block: each side alone is not UTF-8, the two joined are.
     (b"Team rules \xc3", b"\xa9quipe\n"),
 ], ids=["invalid-suffix", "invalid-prefix", "character-split-across-block"])
-def test_non_utf8_text_around_the_block_survives_update_and_remove(project, prefix, suffix):
+def test_non_utf8_text_around_the_block_survives_update_restore_and_remove(project, prefix, suffix):
     apply(plan(bundle(), project))
     agents = project / "AGENTS.md"
     agents.write_bytes(prefix + agents.read_bytes() + suffix)
     for make in (
         lambda: plan(bundle(version=2), project, operation="update"),
+        lambda: plan(bundle(), project, operation="restore"),
         lambda: plan_remove(project=project),
     ):
         prepared = make()
