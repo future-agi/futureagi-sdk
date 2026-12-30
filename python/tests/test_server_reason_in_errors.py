@@ -60,6 +60,13 @@ def test_the_error_is_still_an_http_error_with_its_response(handler):
 
 
 @pytest.mark.parametrize("handler", HTTP_ERRORS)
+def test_the_name_of_the_status_stays_in_the_text(handler):
+    response = _response(503, {"result": {"code": "job_unavailable"}})
+    response.reason = "Service Unavailable"
+    assert str(_refusal(handler, response)) == 'HTTP 503 Service Unavailable: {"code": "job_unavailable"}'
+
+
+@pytest.mark.parametrize("handler", HTTP_ERRORS)
 def test_a_pickled_error_holds_no_keys(handler):
     error = _refusal(handler, _response(402, {"message": "Credits limit reached"}))
     stored = pickle.dumps(error)
