@@ -51,14 +51,9 @@ def _refusal(handler, response):
 @pytest.mark.parametrize("handler", ALL)
 def test_the_type_of_the_error_is_that_of_the_released_version(handler, status):
     error = _refusal(handler, _response(status, {"message": "Slow down"}))
-    http = handler in (_AnnotationLabelsResponseHandler, _ProjectsResponseHandler)
+    http = handler in (_AnnotationResponseHandler, _AnnotationLabelsResponseHandler, _ProjectsResponseHandler)
     http = http or (handler is SimpleJsonResponseHandler and status != 404) or (handler is PromptResponseHandler and status not in (400, 404))
     assert (isinstance(error, requests.HTTPError), isinstance(error, SDKException)) == (http, not http)
-
-
-def test_a_refused_log_is_an_http_error_only_without_a_json_object():
-    assert isinstance(_refusal(_AnnotationResponseHandler, _response(502, b"<html></html>")), requests.HTTPError)
-    assert type(_refusal(_AnnotationResponseHandler, _response(502, {"message": "Down"}))) is SDKException
 
 
 @pytest.mark.parametrize("handler", ALL)

@@ -95,13 +95,8 @@ def auth_error(response: requests.Response) -> InvalidAuthError:
     return InvalidAuthError()
 
 
-def refusal_text(response: requests.Response) -> str:
-    """The status and the reason of the server."""
-    phrase = getattr(response, "reason", None)
-    status = f"HTTP {response.status_code} {phrase}" if isinstance(phrase, str) and phrase else f"HTTP {response.status_code}"
-    return f"{status}: {server_reason(response) or 'the server gave no reason'}"
-
-
 def request_refused(response: requests.Response) -> RequestRefused:
     """The error of any other status, where the client raises ``requests.HTTPError``."""
-    return RequestRefused(refusal_text(response), response)
+    phrase = getattr(response, "reason", None)
+    status = f"HTTP {response.status_code} {phrase}" if isinstance(phrase, str) and phrase else f"HTTP {response.status_code}"
+    return RequestRefused(f"{status}: {server_reason(response) or 'the server gave no reason'}", response)
