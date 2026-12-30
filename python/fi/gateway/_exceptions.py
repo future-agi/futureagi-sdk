@@ -152,7 +152,7 @@ class APIStatusError(AgentCCError):
         if isinstance(exc, (GuardrailBlockedError,)) and hasattr(response, "headers"):
             exc._parse_guardrail_headers(response.headers)
             if status_code == 403:
-                exc._parse_guardrail_text(message)
+                exc._parse_guardrail_text(str(message))  # a proxy may send a list or an object
 
         return exc
 

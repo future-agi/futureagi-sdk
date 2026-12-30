@@ -27,7 +27,7 @@ REPLY = {
 }
 
 
-def _refusal(status: int, kind: str, code: str, message: str) -> httpx.Response:
+def _refusal(status: int, kind: str, code: str, message: object) -> httpx.Response:
     return httpx.Response(status, json={"error": {"message": message, "type": kind, "param": None, "code": code}})
 
 
@@ -83,6 +83,20 @@ def test_block_whose_text_names_no_check() -> None:
         _client(_refusal(403, "guardrail_error", "answer_unavailable", text)).chat.completions.create(**CALL)
     assert raised.value.guardrail_name is None
     assert raised.value.guardrail_message == text
+
+
+@pytest.mark.parametrize("message", [["a", "b"], {"name": ["required"]}, 5])
+async def test_block_whose_message_is_no_text(message: object) -> None:
+    answers = [_refusal(403, "guardrail_error", "content_blocked", message) for _ in range(2)]
+    with pytest.raises(GuardrailBlockedError) as raised:
+        _client(answers[0]).chat.completions.create(**CALL)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: answers[1]))
+    client = AsyncAgentCC(api_key="sk-agentcc-test", base_url=BASE, http_client=http, max_retries=0)
+    with pytest.raises(GuardrailBlockedError) as raised_async:
+        await client.chat.completions.create(**CALL)
+    for error in (raised.value, raised_async.value):
+        assert str(error) == f"Error code: 403 - {message}"
+        assert (error.guardrail_name, error.guardrail_message) == (None, str(message))
 
 
 @pytest.mark.parametrize(
