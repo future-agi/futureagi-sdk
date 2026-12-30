@@ -13,7 +13,7 @@ import re
 import time
 import warnings
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import (
     Any,
@@ -268,7 +268,13 @@ def _trace_mapping(evals, name, template_id, mapping, config, options):
         return complete, _unknown_inputs(name)
     # With a mapping, an input that has a default was left out on purpose.
     doubtful = [key for key in missing if mapping is None or key in inputs.unsure]
-    return complete, _doubtful_inputs(name, doubtful) if doubtful else None
+    notes = [_doubtful_inputs(name, doubtful)] if doubtful else []
+    if mapping is None:
+        by_name = [key for key in _open_settings(inputs, complete, config) if key in _OUTPUT_KEYS or key in _INPUT_KEYS]
+        if by_name:
+            complete.update(_default_mapping(name, by_name))
+            notes.append(_named_like_settings(name, by_name, True, "value in the span"))
+    return complete, " ".join(notes) or None
 
 
 def _unknown_inputs(name: str) -> str:
@@ -282,7 +288,14 @@ def _doubtful_inputs(name: str, keys: Iterable[str]) -> str:
     return f"Eval template {name!r} runs without a value for {quoted(keys)}. Add it to mapping if the score needs it."
 
 
-def _same_mapping(stored: Any,wanted: Mapping[str, str]) -> bool:
+def _named_like_settings(name: str, keys: Iterable[str], used: bool, source: str = "column of the dataset") -> str:
+    what = f"Eval template {name!r} has a default for {quoted(keys)}, and there is a {source} for it. "
+    if used:
+        return what + 'That value is used. Pass mapping to choose the inputs, or config={"params": {...}} to set a value.'
+    return what + "The evaluation is attached without it, so the default is used. Add it to mapping to use the column."
+
+
+def _same_mapping(stored: Any, wanted: Mapping[str, str]) -> bool:
     have = stored if isinstance(stored, Mapping) else {}
     return len(have) == len(wanted) and all(have.get(k) == v for k, v in wanted.items())
 
@@ -774,7 +787,22 @@ def _template_inputs(evals, metric, template, options):
         return inputs
     version = yield from _running_version(
         evals, template.id, (metric or {}).get("pinned_version_id"), template, options)
-    return version_inputs(version, code, template.code_language)
+    inputs = version_inputs(version, code, template.code_language)
+    # In a system evaluator the value of a setting wins over a mapped column.
+    return replace(inputs, settings={}) if template.owner == "system" else inputs
+
+
+def _open_settings(inputs: EvalInputs, mapping, config, attached=None) -> List[str]:
+    """Parameters with a default that nobody chose a value for: not this call, not an attached evaluation."""
+    chosen, saved = (((c or {}).get("params") or {}) for c in (config, attached))
+    return [
+        key for key, default in inputs.settings.items()
+        if key not in mapping and key not in chosen and saved.get(key, default) == default
+    ]
+
+
+def _column_ids(columns, name: str) -> List[str]:
+    return [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == name and _column_value(c, "id")]
 
 
 def _drive(steps):
@@ -851,7 +879,7 @@ def _complete_mapping(name, columns, inputs, mapping, needed) -> Dict[str, str]:
     complete = dict(mapping)
     missing = []
     for key in _open_inputs(inputs, mapping):
-        ids = [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == key and _column_value(c, "id")]
+        ids = _column_ids(columns, key)
         if len(ids) == 1:
             complete[key] = ids[0]
         elif key in needed or (ids and needed):
@@ -998,8 +1026,12 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             requested_mapping = config.get("mapping")
         current = metric.get("config") if metric and isinstance(metric.get("config"), Mapping) else {}
         attached_mapping = current.get("mapping") if isinstance(current.get("mapping"), Mapping) else {}
-        # An attached evaluation keeps its own settings unless this call replaces its mapping.
-        settings = dict(current if metric and requested_mapping is None else config or {})
+        # The server replaces the whole config of an attached evaluation: start from the one it has.
+        settings = dict(current)
+        if not metric or requested_mapping is not None:
+            for key, value in (config or {}).items():
+                nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
+                settings[key] = {**settings[key], **value} if nested else value
         inputs = yield from _template_inputs(evals, metric, details[name], options)
         used_mapping = {key: value for key, value in attached_mapping.items() if value}
         if requested_mapping is not None:
@@ -1024,6 +1056,17 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             elif (needs_values and inputs.any_name and not inputs.names
                   and not used_mapping and requested_mapping is None):
                 warnings.warn(_unknown_inputs(name), UserWarning, stacklevel=4)
+            open_settings = _open_settings(inputs, used_mapping, config, current) if needs_values else []
+            if open_settings and requested_mapping is None:
+                if columns is None:
+                    columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+                by_name = {key: ids[0] for key in open_settings for ids in [_column_ids(columns, key)] if len(ids) == 1}
+                if by_name:
+                    # A mapping that is on the platform already is not changed without being asked.
+                    if not any(attached_mapping.values()):
+                        used_mapping = {**used_mapping, **by_name}
+                    warnings.warn(_named_like_settings(name, by_name, by_name.keys() <= used_mapping.keys()),
+                                  UserWarning, stacklevel=4)
         settings["mapping"] = used_mapping
 
         if metric:
@@ -1137,7 +1180,12 @@ class Evals(EvalsResource):
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         options: Optional[RequestOptions] = None,
     ) -> Union[List[TraceScore], ScoreTracesTask]:
-        """Score traces with an eval template in one call so results land on the trace Evals tab."""
+        """Score traces with an eval template in one call so results land on the trace Evals tab.
+
+        Without ``mapping``, inputs with a name such as ``output``, ``text``, ``input`` or ``question`` read
+        the output or the input of the span. For a parameter of a code evaluator with a text, number or
+        boolean as default that happens with a warning; under any other name its default counts.
+        """
         deduped = _check_params(
             trace_ids, eval_template, project, mapping, config, model, config_name, timeout_s, poll_interval_s
         )
@@ -1331,7 +1379,16 @@ class Evals(EvalsResource):
         pass_threshold: Optional[float] = None,
         options: Optional[RequestOptions] = None,
     ) -> EvalRunResult:
-        """Execute one or more eval templates over a dataset, poll completion, and return per-row scores + summary."""
+        """Execute one or more eval templates over a dataset, poll completion, and return per-row scores + summary.
+
+        ``mapping`` gives inputs of the templates their columns, by name or ID. Without it each input takes
+        the column with its name. For a parameter of a code evaluator with a text, number or boolean as
+        default, such as ``reference=""``, that happens with a warning; without such a column its default
+        counts. ``config={"params": {"reference": "..."}}`` sets a value for all rows.
+
+        An evaluation that is attached to the dataset already keeps its settings. ``mapping`` replaces only
+        its mapping, and a ``config`` in the same call only the settings it names.
+        """
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")
         templates = _normalize_eval_templates(eval_templates)
@@ -1380,7 +1437,12 @@ class AsyncEvals(AsyncEvalsResource):
         poll_interval_s: float = DEFAULT_POLL_INTERVAL_S,
         options: Optional[RequestOptions] = None,
     ) -> Union[List[TraceScore], AsyncScoreTracesTask]:
-        """Score traces with an eval template in one call so results land on the trace Evals tab."""
+        """Score traces with an eval template in one call so results land on the trace Evals tab.
+
+        Without ``mapping``, inputs with a name such as ``output``, ``text``, ``input`` or ``question`` read
+        the output or the input of the span. For a parameter of a code evaluator with a text, number or
+        boolean as default that happens with a warning; under any other name its default counts.
+        """
         deduped = _check_params(
             trace_ids, eval_template, project, mapping, config, model, config_name, timeout_s, poll_interval_s
         )

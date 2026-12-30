@@ -280,6 +280,70 @@ def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(code) -> None:
     assert by_template.run() == {"mapping": sent}
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_new_mapping_keeps_the_other_settings_of_an_attached_evaluation(is_async) -> None:
+    attached = {"mapping": {"output": "output-id", "expected": "output-id"}, "run_config": {"pass_threshold": 0.9, "model": "m"},
+                "params": {"limit": 5}, "reason_column": True}
+    mapping = {"output": "output", "expected": "answer"}
+    sent = {**attached, "mapping": {"output": "output-id", "expected": "answer-id"}}
+    assert _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping=mapping) == sent
+    assert _CodeEvalServer(BOTH, attached=attached).run(is_async, config={"mapping": mapping}) == sent
+    # A setting in the same call replaces only itself.
+    changed = _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping=mapping, config={"run_config": {"pass_threshold": 0.5}})
+    assert changed == {**sent, "run_config": {"pass_threshold": 0.5, "model": "m"}}
+
+
+TEXT_DEFAULT = "def evaluate(output, reference='', limit=3):\n    return output == reference\n"
+JS_TEXT_DEFAULT = "function evaluate({ output, reference = '', limit = 3 }) { return output === reference; }"
+WITH_REFERENCE = {"output": "output-id", "reference": "reference-id"}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": {}, "params": {"reference": "", "limit": 3}}])
+@pytest.mark.parametrize("code,language", [(TEXT_DEFAULT, "python"), (JS_TEXT_DEFAULT, "javascript")])
+def test_a_parameter_with_a_default_takes_the_column_with_its_name(code, language, attached, is_async) -> None:
+    server = _CodeEvalServer(code, columns=("output", "reference"), language=language, attached=attached)
+    with pytest.warns(UserWarning, match="default for 'reference', and there is a column of the dataset") as caught:
+        assert server.run(is_async)["mapping"] == WITH_REFERENCE
+    assert len(caught) == 1
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize("columns,call,attached,sent", [
+    (("output", "answer"), {}, None, {"mapping": {"output": "output-id"}}),
+    (("output", "reference"), {"mapping": {"output": "output"}}, None, {"mapping": {"output": "output-id"}}),
+    (("output", "reference"), {"config": {"params": {"reference": ""}}}, None,
+     {"params": {"reference": ""}, "mapping": {"output": "output-id"}}),
+    (("output", "reference"), {}, {"mapping": {"output": "output-id"}, "params": {"reference": "x"}}, None),
+    (("output", "reference"), {}, {"mapping": WITH_REFERENCE}, None),
+])
+def test_a_default_counts_without_a_word_when_it_was_chosen_or_no_column_has_its_name(recwarn, columns, call, attached, sent) -> None:
+    assert _CodeEvalServer(TEXT_DEFAULT, columns=columns, attached=attached).run(**call) == sent
+    assert not recwarn.list
+
+
+def test_a_default_that_an_attached_evaluation_uses_is_named_and_not_changed() -> None:
+    server = _CodeEvalServer(TEXT_DEFAULT, columns=("output", "reference"), attached={"mapping": {"output": "output-id"}})
+    with pytest.warns(UserWarning, match="so the default is used. Add it to mapping"):
+        assert server.run() is None
+
+
+def test_a_setting_of_a_system_evaluator_takes_no_column(recwarn) -> None:
+    """There the server uses the setting and not the mapped column."""
+    server = _CodeEvalServer(TEXT_DEFAULT, columns=("output", "reference"), template={"owner": "system"})
+    assert server.run() == {"mapping": {"output": "output-id"}}
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("code", [BOTH, POSITIONAL, TEXT_DEFAULT])
+@pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
+def test_a_template_that_asks_for_the_whole_row_runs_without_a_mapping(recwarn, code, flag) -> None:
+    template = {"config": {"data_injection": {flag: True}}}
+    server = _CodeEvalServer(code, columns=("q", "reference"), template=template)
+    assert server.run() == {"mapping": {}}
+    assert not recwarn.list
+
+
 def test_the_inputs_are_those_of_the_version_that_runs() -> None:
     versions = [
         {"id": "v1", "version_number": 1, "is_default": True, "config_snapshot": {"code": OPTIONAL, "language": "python"}},

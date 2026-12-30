@@ -155,6 +155,9 @@ WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
     ("def evaluate(**kwargs): return kwargs", {}, {}, "cannot be read from its code"),
     ("def evaluate(**kwargs): return kwargs", {"mapping": OUTPUT}, OUTPUT, None),
     ("def evaluate(:", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(text='', limit=3): ...", {}, {"text": "output.value"}, "default for 'text', and there is a value in the span"),
+    ("def evaluate(text='', limit=3): ...", {"config": {"params": {"text": "x"}}}, {}, None),
+    ("def evaluate(text='', limit=3): ...", {"mapping": {}}, {}, None),
 ])
 def test_score_traces_never_leaves_out_a_required_input(code, call, expected, warning, is_async) -> None:
     handler, calls = _make_mock_api(required_keys=[])
