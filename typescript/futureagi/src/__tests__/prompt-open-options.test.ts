@@ -670,16 +670,20 @@ describe("Prompt.getTemplateByName() with neither a version nor a label uses the
     expect(warningsFor(warn, `'${name}-other'`)).toHaveLength(1);
   });
 
-  test("a chain without allowDefaultFallback, and a version or label that does not exist, get no other version", async () => {
-    for (const lookup of [{ fallbackChain: [{ label: "staging" }] }, { label: "staging" }, { version: "v9" }, { environment: "staging" }]) {
-      const { error, result } = await getByNameOutcome(labelThenByName(LABEL_MISSING), lookup);
-      expect({ rejected: result.rejected, defaultFetched: result.received.includes(`GET ${BY_NAME_ROUTE}`), warnings: result.warnings }).toEqual({
-        rejected: true,
-        defaultFetched: false,
-        warnings: 0,
-      });
-      expect(error).toBeInstanceOf(SDKException);
-    }
+  // One case for each test: the listeners of a test are closed after it.
+  test.each([
+    { fallbackChain: [{ label: "staging" }] },
+    { label: "staging" },
+    { version: "v9" },
+    { environment: "staging" },
+  ])("a chain without allowDefaultFallback, or a version or label that does not exist, gets no other version: %j", async (lookup) => {
+    const { error, result } = await getByNameOutcome(labelThenByName(LABEL_MISSING), lookup);
+    expect({ rejected: result.rejected, defaultFetched: result.received.includes(`GET ${BY_NAME_ROUTE}`), warnings: result.warnings }).toEqual({
+      rejected: true,
+      defaultFetched: false,
+      warnings: 0,
+    });
+    expect(error).toBeInstanceOf(SDKException);
   });
 
   test("a name the server does not have rejects with TemplateNotFound for the name", async () => {
