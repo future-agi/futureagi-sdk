@@ -704,6 +704,13 @@ def _check_control(mode: str, target_kind: str, reason: Optional[str]) -> None:
         _refuse_arguments("Pausing or resuming an agent of the workforce", {"reason": reason})
 
 
+def _texts(value: Optional[Sequence[str]]) -> Optional[List[str]]:
+    """The texts of a list argument. One text on its own is a list of one, not its letters."""
+    if value is None:
+        return None
+    return [value] if isinstance(value, str) else list(value)
+
+
 def _agent_requests(
     mode: str,
     *,
@@ -725,6 +732,9 @@ def _agent_requests(
         )
     if mode == "studio":
         raise _no_agents_here("creates no agents: its entries come from the project")
+    # Two requests may read them.
+    responsibilities = _texts(responsibilities)
+    connector_binding_ids = _texts(connector_binding_ids)
     workforce_only = {
         "work_mode": work_mode,
         "connector_binding_ids": connector_binding_ids,
