@@ -38,6 +38,12 @@ _RESULT_KEYS = frozenset(
     }
 )
 
+# The platform accepts only scores of its own evaluators, so an upload leaves these out.
+_LOCAL_SCORES_NOTE = (
+    "Note: local scores (score/passed) are evaluated locally only and are not uploaded to FutureAGI; "
+    "attach platform evaluators to score runs on the platform."
+)
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -902,6 +908,12 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         if args.experiment_id:
             run_record["experiment_id"] = args.experiment_id
         runs_out.append(run_record)
+
+    if uploading and any(
+        "score" in entry or "passed" in entry for run in runs_out for entry in run["rows"]
+    ):
+        # stderr: stdout holds only the JSON report.
+        print(_LOCAL_SCORES_NOTE, file=sys.stderr, flush=True)
 
     report = {"exit_code": worst, "runs": runs_out}
     sys.stdout.write(json.dumps(report) + "\n")
