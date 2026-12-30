@@ -73,9 +73,9 @@ def server_reason(response: requests.Response) -> Optional[str]:
     reasons = [body.get(key) for key in ("message", "detail", "error", "result")] if isinstance(body, dict) else []
     # Without one of these keys the answer itself is the reason, for example {"name": ["This field is required."]}.
     value: Any = next((reason for reason in reasons if reason), None) or body
-    if not value:
+    if body is None:
         value = str(getattr(response, "text", "") or "").strip()
-        if value.startswith("<"):  # a page and not a sentence
+        if value.startswith("<") or value == "null":  # a page or JSON's nothing, and not a sentence
             return None
     if not value:
         return None

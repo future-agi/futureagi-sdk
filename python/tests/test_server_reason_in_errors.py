@@ -100,6 +100,13 @@ def test_a_page_of_a_proxy_is_not_the_error_text(handler):
     assert "<html>" not in str(_refusal(handler, _response(502, b"<html><h1>Bad Gateway</h1></html>")))
 
 
+@pytest.mark.parametrize("handler", ALL)
+@pytest.mark.parametrize("body", [{}, [], b"", b"null"], ids=["object", "list", "nothing", "null"])
+def test_an_empty_answer_is_not_the_error_text(handler, body):
+    text = str(_refusal(handler, _response(418, body)))
+    assert not {"{}", "[]", "null"} & set(text.replace(":", " ").split())
+
+
 def test_a_not_found_answer_keeps_the_name_and_the_reason():
     error = _refusal(SimpleJsonResponseHandler, _response(404, {"message": "Prompt label resource not found"}))
     assert isinstance(error, TemplateNotFound)
