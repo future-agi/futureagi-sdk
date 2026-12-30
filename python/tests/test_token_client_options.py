@@ -30,17 +30,11 @@ def _async(handler, call, **settings):
 CLIENTS = pytest.mark.parametrize("run", [_sync, _async], ids=["sync", "async"])
 
 
-@pytest.fixture(autouse=True)
-def no_waiting(monkeypatch):
-    monkeypatch.setattr("fi.futureagi_client._backoff", lambda *_: 0.0)
-    monkeypatch.setattr("fi.futureagi_async_client._backoff", lambda *_: 0.0)
-
-
 class _Server:
     """Keeps each request and answers with the next status (200 when none is left)."""
 
     def __init__(self, *statuses, headers=None):
-        self.requests, self._statuses, self._headers = [], list(statuses), headers
+        self.requests, self._statuses, self._headers = [], list(statuses), headers or {"retry-after": "0"}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
