@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import posixpath
 import shlex
 import sys
 import time
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, TextIO
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from fi.sandbox import ExecResult, Sandboxes
@@ -338,10 +340,22 @@ def _cmd_rm(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     return _exec_file_op(api, args.id, f"rm {flag_str}-- {shlex.quote(args.path)}", out)
 
 
+_MAX_COMMAND_BYTES = 16 * 1024  # what the service takes as one command
+
+
+def _file_route(action: str, sandbox_id: str, path: str) -> str:
+    """The route for a file that does not fit in a command or its output. It serves the files under /workspace, where
+    commands start."""
+    relative = posixpath.relpath(posixpath.join("/workspace", path), "/workspace")
+    if relative.split("/")[0] in ("..", "."):
+        raise ValueError(f"{path} is too large to copy from or to a place outside /workspace; copy it under /workspace")
+    return f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/{action}/{quote(relative)}"
+
+
 def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     src = args.src
     dst = args.dst
-    from fi.sandbox import Sandbox
+    from fi.sandbox import ExecResult, Sandbox
 
     sb = Sandbox(args.id, api)
     if src.startswith("local:"):
@@ -353,7 +367,12 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
                 f"import base64, pathlib; p=pathlib.Path({dst!r}); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(base64.b64decode({encoded!r}))"
             )
         )
-        res = sb.exec(cmd)
+        if len(cmd.encode()) > _MAX_COMMAND_BYTES:
+            with sb._target():
+                api._raw("PUT", _file_route("files", args.id, dst), body={"content": encoded, "encoding": "base64"})
+            res = ExecResult()
+        else:
+            res = sb.exec(cmd)
         exit_code = _exit_code(res)
         if out.json:
             out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": exit_code})
@@ -368,16 +387,18 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             f"import base64, pathlib, sys; sys.stdout.write(base64.b64encode(pathlib.Path({src!r}).read_bytes()).decode('ascii'))"
         )
         res = sb.exec(cmd)
-        exit_code = _exit_code(res)
-        if exit_code != 0:
-            if res.stderr:
-                sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
-            return exit_code
         if res.truncated:
-            sys.stderr.write(f"error: {src} is too large to copy, so {local_path} was not written\n")
-            return 1
+            with sb._target():
+                content = api._client._transport.raw("GET", _file_route("download", args.id, src), decode="bytes") or b""
+        else:
+            exit_code = _exit_code(res)
+            if exit_code != 0:
+                if res.stderr:
+                    sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
+                return exit_code
+            content = base64.b64decode(res.stdout.strip().encode("ascii"))
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        local_path.write_bytes(base64.b64decode(res.stdout.strip().encode("ascii")))
+        local_path.write_bytes(content)
         if out.json:
             out.record({"copied": "sandbox_to_local", "src": src, "dst": str(local_path), "exit_code": 0})
         else:
