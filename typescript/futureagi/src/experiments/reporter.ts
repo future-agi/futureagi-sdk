@@ -171,33 +171,72 @@ let ownAttachmentsFile: string | undefined;
 let receivedDir: string | undefined;
 const receivedBytes = new Map<string, number>();
 
+let handOverWarned = false;
+
+/** JSON of any value: a BigInt is written as text, and a reference to an object it is part of as "[Circular]". */
+function toJson(value: unknown, indent?: number): string {
+  const parents: unknown[] = [];
+  return JSON.stringify(
+    value,
+    function (this: unknown, _key, item: unknown) {
+      if (typeof item === "bigint") return item.toString();
+      if (typeof item !== "object" || item === null) return item;
+      while (parents.length > 0 && parents[parents.length - 1] !== this) parents.pop();
+      if (parents.includes(item)) return "[Circular]";
+      parents.push(item);
+      return item;
+    },
+    indent,
+  );
+}
+
+/** Run a step of the hand-over. It never fails a test or the test run: what is lost is a part of the report. */
+function handOver(step: () => void): void {
+  try {
+    step();
+  } catch (error) {
+    if (handOverWarned) return;
+    handOverWarned = true;
+    console.warn(`The experiment report misses results recorded by tests: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
 function sendAttachment(key: string, data: ExperimentAttachment): void {
   const dir = process.env[ATTACHMENTS_DIR_ENV];
   if (!dir || dir === receivedDir) return;
-  ownAttachmentsFile ??= `${defaultRunId()}.jsonl`;
-  fs.appendFileSync(path.join(dir, ownAttachmentsFile), `${JSON.stringify([key, data])}\n`, { mode: 0o600 });
+  handOver(() => {
+    ownAttachmentsFile ??= `${defaultRunId()}.jsonl`;
+    // JSON has no NaN and no Infinity: the scores are normalized before they are written.
+    const line = toJson([key, { ...data, scores: normalizeScores(data.scores) }]);
+    fs.appendFileSync(path.join(dir, ownAttachmentsFile), `${line}\n`, { mode: 0o600 });
+  });
 }
 
 function openAttachmentsDir(): void {
   if (receivedDir) return;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "futureagi-experiments-"));
-  receivedDir = dir;
-  process.env[ATTACHMENTS_DIR_ENV] = dir;
-  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  handOver(() => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "futureagi-experiments-"));
+    receivedDir = dir;
+    process.env[ATTACHMENTS_DIR_ENV] = dir;
+    process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  });
 }
 
 /** Take in what tests have recorded since the last call. */
 function receiveAttachments(): void {
-  if (!receivedDir) return;
-  for (const file of fs.readdirSync(receivedDir)) {
-    const written = fs.readFileSync(path.join(receivedDir, file));
-    const from = receivedBytes.get(file) ?? 0;
-    const end = written.lastIndexOf("\n") + 1;
-    receivedBytes.set(file, end);
-    for (const line of written.subarray(from, end).toString("utf8").split("\n")) {
-      if (line) mergeAttachment(...(JSON.parse(line) as [string, ExperimentAttachment]));
+  const dir = receivedDir;
+  if (!dir) return;
+  handOver(() => {
+    for (const file of fs.readdirSync(dir)) {
+      const written = fs.readFileSync(path.join(dir, file));
+      const from = receivedBytes.get(file) ?? 0;
+      const end = written.lastIndexOf("\n") + 1;
+      receivedBytes.set(file, end);
+      for (const line of written.subarray(from, end).toString("utf8").split("\n")) {
+        if (line) mergeAttachment(...(JSON.parse(line) as [string, ExperimentAttachment]));
+      }
     }
-  }
+  });
 }
 
 /** Jest joins suite and test names with a space, Vitest with " > ". */
@@ -211,10 +250,14 @@ function attachmentFor(testId: string, name = testId, file?: string): Experiment
   const location = file === undefined ? undefined : `/${file.replace(/\\/g, "/")}`;
   let byName: ExperimentAttachment | undefined;
   for (const [key, data] of attachmentStore()) {
+    // A name may itself contain "::".
+    if (plainName(key) === plainName(name)) {
+      byName = data;
+      continue;
+    }
     const at = key.indexOf("::");
-    if (plainName(at < 0 ? key : key.slice(at + 2)) !== plainName(name)) continue;
-    if (at < 0) byName = data;
-    else if (location?.endsWith(`/${key.slice(0, at)}`)) return data;
+    if (at < 0 || plainName(key.slice(at + 2)) !== plainName(name)) continue;
+    if (location?.endsWith(`/${key.slice(0, at)}`)) return data;
   }
   return byName;
 }
@@ -228,7 +271,10 @@ export function clearExperimentAttachments(testId?: string): void {
   }
 }
 
-function normalizeScoreValue(raw: ExperimentScoreInput): ExperimentTestScore {
+function normalizeScoreValue(raw: ExperimentScoreInput | null | undefined): ExperimentTestScore {
+  if (raw === null || raw === undefined) {
+    return { score: 0.0 };
+  }
   if (typeof raw === "boolean") {
     return { score: raw ? 1.0 : 0.0, passed: raw };
   }
@@ -480,7 +526,7 @@ export class ExperimentTestReporter {
     const report = this._lastReport ?? this.buildReport();
     const resolved = path.resolve(target);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    fs.writeFileSync(resolved, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    fs.writeFileSync(resolved, `${toJson(report, 2)}\n`, "utf8");
     return resolved;
   }
 

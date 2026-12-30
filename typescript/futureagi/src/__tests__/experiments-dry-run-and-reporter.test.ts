@@ -380,6 +380,92 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
     expect(other.output).toBeUndefined();
   });
 
+  describe("values that JSON cannot hold", () => {
+    // Runs in a process of its own, as the tests of Vitest and Jest do.
+    const recordElsewhere = (key: string, data: () => unknown, env = process.env) => {
+      const shared = Symbol.for("futureagi.experiments.testAttachments");
+      const globals = globalThis as { [shared]?: unknown };
+      const own = globals[shared];
+      const ownEnv = process.env;
+      globals[shared] = undefined;
+      process.env = env;
+      try {
+        jest.isolateModules(() => {
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          require("../experiments/reporter").recordExperimentResult(key, data());
+        });
+      } finally {
+        globals[shared] = own;
+        process.env = ownEnv;
+      }
+    };
+    const loop = () => {
+      const value: Record<string, unknown> = { a: 1 };
+      return { ...value, twice: [value, value], self: Object.assign(value, { value }) };
+    };
+
+    test("a recorded score that is not a number counts as 0, as in one process", async () => {
+      const reporter = createVitestExperimentReporter();
+      const scores = { nan: NaN, infinite: Infinity, nothing: null, inside: { score: NaN, reason: "r" }, good: 0.5 };
+      recordElsewhere("t", () => ({ scores }));
+      reporter.onTestCaseResult({ id: "x", name: "t" });
+      const [elsewhere] = (await reporter.onTestRunEnd()).results;
+      const here = new ExperimentTestReporter().record({ testId: "t", scores: scores as never });
+      expect(elsewhere.scores).toEqual(here.scores);
+      expect(elsewhere.scores).toEqual({
+        nan: { score: 0 },
+        infinite: { score: 0 },
+        nothing: { score: 0 },
+        inside: { score: 0, reason: "r" },
+        good: { score: 0.5 },
+      });
+    });
+
+    test("BigInt and circular values are written as text", async () => {
+      const reporter = createVitestExperimentReporter();
+      recordElsewhere("t", () => ({ output: { big: BigInt(10),...loop() } }));
+      reporter.onTestCaseResult({ id: "x", name: "t" });
+      const [record] = (await reporter.onTestRunEnd()).results;
+      const inner = { a: 1, value: "[Circular]" };
+      expect(record.output).toEqual({ big: "10", a: 1, twice: [inner, inner], self: inner });
+
+      const outputFile = path.join(os.tmpdir(), `fi-rep-${Date.now()}-${Math.random()}.json`);
+      try {
+        const local = new ExperimentTestReporter({ outputFile });
+        local.record({ testId: "t", output: { big: BigInt(10),...loop() } });
+        await local.finalize();
+        expect(JSON.parse(fs.readFileSync(outputFile, "utf8")).results[0].output).toEqual(record.output);
+      } finally {
+        fs.rmSync(outputFile, { force: true });
+      }
+    });
+
+    test("what cannot be handed over is a warning, not an error in the test", () => {
+      createVitestExperimentReporter();
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const gone = { ...process.env, FI_EXPERIMENT_ATTACHMENTS_DIR: path.join(os.tmpdir(), "fi-no-such-folder", "x") };
+        recordElsewhere("t", () => ({ output: 1 }), gone);
+        expect(warn).toHaveBeenCalledTimes(1);
+        const refuses = { toJSON: () => { throw new Error("no JSON"); } };
+        recordElsewhere("t", () => ({ output: refuses }));
+        expect(warn).toHaveBeenLastCalledWith(expect.stringContaining("no JSON"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+
+  test("a name that contains :: is found as a name", () => {
+    recordExperimentResult("colon A::b", { output: 7 });
+    recordExperimentResult("qa.spec.ts::colon C::d", { output: 8 });
+    const reporter = createVitestExperimentReporter();
+    for (const name of ["colon A::b", "colon C::d"]) {
+      reporter.onTestCaseResult({ id: name.slice(0, 7), name, module: { moduleId: "/repo/qa.spec.ts" } });
+    }
+    expect(reporter.getReport().results.map((result) => result.output)).toEqual([7, 8]);
+  });
+
   test("an upload refuses tests without a row UUID before any request, and the report file stays", async () => {
     const outputFile = path.join(os.tmpdir(), `fi-rep-${Date.now()}-${Math.random()}.json`);
     const uploadResults = jest.fn(async (_items: ReadonlyArray<Record<string, unknown>>) => ({}));
