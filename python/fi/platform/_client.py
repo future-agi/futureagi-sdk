@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Dict, Mapping
 
+from fi.utils._default_property import default_property
 from fi.utils.constants import API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url
 
 from ._resource import ResourceSet
@@ -158,7 +159,7 @@ class Client(_SyncClientBase):
         self._insights_resource: Any = None
         self._init_resources(self._transport)
 
-    @property
+    @default_property
     def insights(self) -> Insights:
         """Read-only Insights resource (`fi.platform.resources.insights.Insights`)."""
         if self._insights_resource is None:
@@ -167,7 +168,7 @@ class Client(_SyncClientBase):
             self._insights_resource = Insights(self._transport)
         return self._insights_resource
 
-    @property
+    @default_property
     def fleet(self) -> Any:
         """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server."""
         if self._fleet_client is None:
@@ -257,7 +258,7 @@ class AsyncClient(_AsyncClientBase):
         self._insights_resource: Any = None
         self._init_resources(self._transport)
 
-    @property
+    @default_property
     def insights(self) -> AsyncInsights:
         """Read-only async Insights resource (`fi.platform.resources.insights.AsyncInsights`)."""
         if self._insights_resource is None:
@@ -266,7 +267,7 @@ class AsyncClient(_AsyncClientBase):
             self._insights_resource = AsyncInsights(self._transport)
         return self._insights_resource
 
-    @property
+    @default_property
     def fleet(self) -> Any:
         """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server."""
         if self._fleet_client is None:

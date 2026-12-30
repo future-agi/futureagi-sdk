@@ -12,6 +12,7 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._default_property import default_property as _default_property
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
@@ -854,7 +855,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         self._apply_generation_response(improved_response)
         return self
 
-    @property
+    @_default_property
     def last_generation_id(self) -> Optional[str]:
         """Job ID from the latest successful generate/improve response, if present."""
         return self._last_generation_id
@@ -1154,6 +1155,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     def _current_version_is_draft(self) -> bool:
         """Check backend state to know if the current version is still draft."""
+        if not self.template.id:
+            return True  # not created yet: a label waits for the first commit
         # One filtered lookup (server-side ``template_version``), not a walk of the whole history.
         entry = self._find_version_entry(str(self.template.id), str(self.template.version))
         if entry is not None:
