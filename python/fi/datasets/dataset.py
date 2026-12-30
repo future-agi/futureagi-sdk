@@ -661,14 +661,16 @@ class Dataset(APIKeyAuth):
             template_id = template_details["id"]
             required_keys = template_details["config"]["required_keys"]
 
-        mapping = {}
-
         for key in required_keys:
             if key not in required_keys_to_column_names:
                 raise DatasetValidationError(
                     f"Required key '{key}' not found in required_keys_to_column_names for template '{eval_template}'"
                 )
-            column_name = required_keys_to_column_names[key]
+
+        # Every key is sent: a code evaluator does not declare its inputs as required keys,
+        # and it scores a row without them instead of failing.
+        mapping = {}
+        for key, column_name in required_keys_to_column_names.items():
             if not column_name:
                 raise DatasetValidationError(f"Column name mapping for key '{key}' cannot be empty.")
             column_id = self.get_column_id(column_name)
