@@ -7,7 +7,7 @@ from typing import Any, Dict, Mapping, Optional
 
 import httpx
 
-from fi.futureagi_client import _bearer_answer, _is_loopback_origin, _resolve_sandbox_base_url
+from fi.futureagi_client import _BAD_HEADER, _bearer_answer, _is_loopback_origin, _resolve_sandbox_base_url
 from fi.platform import APIConnectionError, APIError, AsyncClient, RequestOptions
 from fi.sandbox import (
     AsyncSandbox,
@@ -78,9 +78,9 @@ class _AsyncBearerSandboxTransportClient:
         url = f"{self._base_url}/{path.lstrip('/')}"
         _guard.judge_httpx_send(self._http, self._owns_client, url, headers, self._allow_insecure_http, ValueError)
         try:
-            resp = await self._http.request(
-                method, url, params=query, json=body, headers=headers, follow_redirects=False
-            )
+            resp = await self._http.request(method, url, params=query, json=body, headers=headers)
+        except httpx.LocalProtocolError:
+            raise APIConnectionError(_BAD_HEADER) from None
         except httpx.TransportError as exc:
             raise APIConnectionError(str(exc)) from exc
         return _bearer_answer(resp)

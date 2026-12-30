@@ -90,6 +90,28 @@ def test_the_platform_client_passes_its_opt_in_to_its_fleet_client() -> None:
         client.fleet.list()
 
 
+def test_a_client_that_follows_redirects_takes_no_token_to_plain_http() -> None:
+    seen: list[tuple[str, bool]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.scheme, "authorization" in request.headers))
+        if request.url.scheme == "https":
+            return httpx.Response(302, headers={"location": str(request.url.copy_with(scheme="http"))})
+        return httpx.Response(200, json={"sandboxes": []})
+
+    transport = httpx.MockTransport(handler)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=transport, follow_redirects=True) as http:
+            await AsyncFutureAGIClient(**make, http_client=http).sandboxes.list()
+
+    make = {"platform_token": "synthetic", "platform_base_url": "https://console.example.invalid", "allow_custom_base_url": True}
+    with httpx.Client(transport=transport, follow_redirects=True) as http:
+        FutureAGIClient(**make, http_client=http).sandboxes.list()
+    asyncio.run(run())
+    assert seen == [("https", True), ("http", False)] * 2
+
+
 def test_plain_http_goes_through_no_environment_proxy(monkeypatch) -> None:
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.invalid:3128")
     make = {"platform_token": "synthetic", "platform_base_url": LOOPBACK}
