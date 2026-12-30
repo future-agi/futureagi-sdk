@@ -13,9 +13,12 @@ def print_json(value: object) -> None:
     """Print one JSON document, with escapes when the console cannot show a letter."""
     text = json.dumps(value, ensure_ascii=False)
     try:
-        text.encode(sys.stdout.encoding or "utf-8")
+        # Standard output is None when it is closed, and a program's own writer need not have an encoding.
+        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
     except UnicodeEncodeError:
         text = json.dumps(value)
+    except LookupError:
+        pass  # an encoding that Python does not know: the writer gets the text as it is
     print(text)
 
 

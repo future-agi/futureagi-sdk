@@ -27,6 +27,37 @@ def test_a_console_that_cannot_show_a_letter_still_gets_the_answer(monkeypatch, 
     assert json.loads(text) == {"path": "docs/日本.md"}
 
 
+def test_an_answer_is_no_error_when_standard_output_is_closed(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", None)
+    print_json({"path": "docs/日本.md"})
+
+
+@pytest.mark.skipif(os.name != "posix", reason="closes a file descriptor in the shell")
+def test_a_command_with_closed_standard_output_ends_without_an_error(tmp_path):
+    code = ("from pathlib import Path; from fi.context._output import print_json, write_private_json; import sys; "
+            "assert sys.stdout is None; write_private_json(Path(sys.argv[1]), {'plan': 1}); print_json({'plan': 1})")
+    path = tmp_path / "plan.json"
+    result = subprocess.run(["/bin/sh", "-c", 'exec "$@" >&-', "sh", sys.executable, "-c", code, str(path)],
+                            stderr=subprocess.PIPE, timeout=60)
+    assert (result.returncode, result.stderr) == (0, b"")
+    assert json.loads(path.read_text()) == {"plan": 1}
+
+
+@pytest.mark.parametrize("attributes", [{}, {"encoding": None}, {"encoding": "no-such-encoding"}], ids=["none", "None", "unknown"])
+def test_a_writer_of_the_program_gets_the_answer(monkeypatch, attributes):
+    class Writer:
+        def __init__(self):
+            self.text = ""
+            self.__dict__.update(attributes)
+
+        def write(self, text):
+            self.text += text
+
+    monkeypatch.setattr(sys, "stdout", Writer())
+    print_json({"path": "docs/日本.md"})
+    assert sys.stdout.text == '{"path": "docs/日本.md"}\n'
+
+
 @pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
 @pytest.mark.parametrize("before", [None, "x" * 500], ids=["new", "existing"])
 def test_a_plan_is_private_before_it_has_content(tmp_path, monkeypatch, before):
