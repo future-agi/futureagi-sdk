@@ -388,6 +388,10 @@ class BaseClient(ABC):
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
 
+        from fi.gateway._env import check_header
+
+        for name, value in headers.items():
+            check_header(name, value)
         return headers
 
     @staticmethod

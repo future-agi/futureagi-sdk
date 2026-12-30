@@ -13,6 +13,37 @@ def env_api_key() -> str:
     return os.environ.get("FI_GATEWAY_API_KEY") or os.environ.get("AGENTCC_API_KEY") or ""
 
 
+def _check_header_text(what: str, text: object) -> None:
+    """Raise ``AgentCCError`` when ``text`` cannot be part of an HTTP header. The error names the place of the
+    character and not the text, which can be a key."""
+    from fi.gateway._exceptions import AgentCCError
+
+    for position, character in enumerate(text if isinstance(text, str) else "", start=1):
+        if character in "\r\n":
+            problem = "a line break"
+        elif character in "\0\v\f":
+            problem = "a control character"
+        elif not character.isascii():
+            problem = "a character that is not ASCII"
+        else:
+            continue
+        raise AgentCCError(f"{what} cannot be sent: character {position} is {problem}.")
+
+
+def check_header(name: str, value: object) -> None:
+    """Raise ``AgentCCError`` for a header that httpx would refuse, without its value."""
+    _check_header_text("The name of a header", name)
+    _check_header_text(f"The header {name}", value)
+
+
+def clean_api_key(key: str) -> str:
+    """The key without the white space around it, such as the line break at the end of the file it was read from.
+    Raises ``AgentCCError`` when what is left cannot be sent."""
+    key = key.strip() if isinstance(key, str) else key
+    _check_header_text("api_key", key)
+    return key
+
+
 def env_base_url() -> str:
     return os.environ.get("FI_GATEWAY_URL") or os.environ.get("AGENTCC_BASE_URL") or ""
 

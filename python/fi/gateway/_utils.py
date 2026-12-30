@@ -134,9 +134,13 @@ def health_check(
         AgentCCError: code ``insecure_http_origin``, when the key may not be sent to ``base_url`` over plain http;
             ``FI_ALLOW_INSECURE_HTTP=1`` allows it.
     """
-    from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+    from fi.gateway._env import clean_api_key, clean_base_url, env_api_key, env_base_url
+    from fi.gateway._exceptions import AgentCCError
 
-    resolved_key = api_key or env_api_key()
+    try:
+        resolved_key = clean_api_key(api_key or env_api_key())
+    except AgentCCError as exc:
+        return {"status": "error", "error": str(exc)}
     resolved_url = clean_base_url(base_url or env_base_url())
     if not resolved_url:
         return {"status": "error", "error": "base_url is required"}
@@ -190,10 +194,14 @@ def check_valid_key(api_key: str, base_url: str) -> bool:
     ``insecure_http_origin``) when the key may not be sent to ``base_url`` over plain http; ``FI_ALLOW_INSECURE_HTTP=1``
     allows it. A trailing ``/v1`` on ``base_url`` is removed, as for the clients.
     """
-    from fi.gateway._env import clean_base_url
+    from fi.gateway._env import clean_api_key, clean_base_url
+    from fi.gateway._exceptions import AgentCCError
 
     base_url = clean_base_url(base_url)
-    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        headers = {"Authorization": f"Bearer {clean_api_key(api_key)}"}
+    except AgentCCError:
+        return False
     direct = _direct_kwargs(base_url, headers)
     try:
         response = httpx.get(

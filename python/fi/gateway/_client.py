@@ -13,7 +13,7 @@ from fi.gateway._constants import (
     DEFAULT_MAX_RETRIES,
     NOT_GIVEN,
 )
-from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+from fi.gateway._env import clean_api_key, clean_base_url, env_api_key, env_base_url
 
 
 class AgentCC:
@@ -63,7 +63,7 @@ class AgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "
@@ -76,6 +76,9 @@ class AgentCC:
                 "base_url is required. Pass it as a parameter or set the FI_GATEWAY_URL "
                 "(or AGENTCC_BASE_URL) environment variable."
             )
+
+        if retry_policy is None and isinstance(max_retries, int) and max_retries < 0:
+            raise AgentCCError(f"max_retries must be 0 or more, got {max_retries}")
 
         self._timeout = timeout
         self._max_retries = max_retries
@@ -423,7 +426,7 @@ class AsyncAgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "
@@ -436,6 +439,9 @@ class AsyncAgentCC:
                 "base_url is required. Pass it as a parameter or set the FI_GATEWAY_URL "
                 "(or AGENTCC_BASE_URL) environment variable."
             )
+
+        if retry_policy is None and isinstance(max_retries, int) and max_retries < 0:
+            raise AgentCCError(f"max_retries must be 0 or more, got {max_retries}")
 
         self._timeout = timeout
         self._max_retries = max_retries
