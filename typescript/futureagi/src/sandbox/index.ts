@@ -3,6 +3,7 @@
 import { APIConnectionError, APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
 import type { FetchLike } from "../platform/transport";
 import { insecureHttpCause, plainHttpRoute } from "../utils/plain-http";
+import { ExecResult, execOptions, readExecAnswer } from "./exec";
 
 export class SandboxError extends Error {
   constructor(message: string) {
@@ -32,27 +33,37 @@ export class SandboxConnectionError extends SandboxError {
   }
 }
 
-export class CommandIncompleteError extends SandboxError {
-  constructor(message: string) {
+/** A command whose end is not known. It holds what arrived before. */
+class CommandError extends SandboxError {
+  readonly execId?: string;
+  readonly stdout: string;
+  readonly stderr: string;
+
+  constructor(message: string, result?: ExecResult) {
     super(message);
+    this.execId = result?.execId;
+    this.stdout = result?.stdout ?? "";
+    this.stderr = result?.stderr ?? "";
+  }
+}
+
+/** The answer ended without the command's exit status: it may or may not have run to its end. */
+export class CommandIncompleteError extends CommandError {
+  constructor(message: string, result?: ExecResult) {
+    super(message, result);
     this.name = "CommandIncompleteError";
   }
 }
 
-export class CommandFailedError extends SandboxError {
-  constructor(message: string) {
-    super(message);
+/** The service failed after the command started. A command that ends with a non-zero exit code does not throw. */
+export class CommandFailedError extends CommandError {
+  constructor(message: string, result?: ExecResult) {
+    super(message, result);
     this.name = "CommandFailedError";
   }
 }
 
-export interface ExecResult {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly exitCode: number;
-  readonly raw: Record<string, unknown>;
-}
-
+export type { ExecResult };
 export type CommandResult = ExecResult;
 export type SandboxInfo = Record<string, unknown>;
 export type SandboxList = Record<string, unknown>;
@@ -79,6 +90,8 @@ export type CreateSandboxOptions = SandboxCreateOptions;
 export interface SandboxExecOptions {
   readonly cwd?: string;
   readonly env?: Record<string, string>;
+  /** Whole seconds after which the service stops the command (its default is 60). The request waits at least that
+   * long, unless `options` has a `timeout`. */
   readonly timeoutSeconds?: number;
   readonly options?: RequestOptions;
 }
@@ -107,18 +120,20 @@ function unwrapSandboxRecord(payload: unknown, fallbackId = ""): Record<string, 
   return fallbackId ? { id: fallbackId } : {};
 }
 
-function parseExecResult(payload: unknown): ExecResult {
-  if (!isRecord(payload)) {
-    return { stdout: payload == null ? "" : String(payload), stderr: "", exitCode: 0, raw: {} };
+function commandResult(payload: unknown, sandboxId: string): ExecResult {
+  const answer = readExecAnswer(payload);
+  if (answer.ended) return answer.result;
+  const target = `sandbox ${sandboxId}`;
+  if (answer.failure !== undefined) {
+    throw new CommandFailedError(`${target}: the service failed while the command ran: ${answer.failure}`, answer.result);
   }
-  const rawExit = payload.exit_code ?? payload.exitCode ?? payload.code ?? 0;
-  const parsedExit = Number(rawExit);
-  return {
-    stdout: String(payload.stdout ?? ""),
-    stderr: String(payload.stderr ?? ""),
-    exitCode: Number.isFinite(parsedExit) ? parsedExit : 0,
-    raw: { ...payload },
-  };
+  if (!answer.started) {
+    throw new SandboxError(`${target}: the server did not answer with the output of a command. Check the base URL.`);
+  }
+  throw new CommandIncompleteError(
+    `${target}: the answer ended before the exit status, so the command may not have run to its end`,
+    answer.result,
+  );
 }
 
 function normalizeActivityPage(payload: unknown): SandboxActivityPage {
@@ -162,9 +177,14 @@ export interface SandboxTransportLike {
   request(
     method: string,
     path: string,
-    args?: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null },
+    args?: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null; decode?: "auto" },
     options?: RequestOptions,
   ): Promise<unknown>;
+}
+
+function timeoutOf(client: SandboxTransportLike): number | undefined {
+  if (client instanceof BearerSandboxTransport) return client.timeout;
+  return client instanceof Client ? client.transport.config.timeout : undefined;
 }
 
 export class Sandboxes {
@@ -222,13 +242,13 @@ export class Sandboxes {
     if (params.cwd !== undefined) body.cwd = params.cwd;
     if (params.env !== undefined) body.env = { ...params.env };
     if (params.timeoutSeconds !== undefined) body.timeoutSeconds = params.timeoutSeconds;
-    const res = await this._raw(
+    const res = await this._client.request(
       "POST",
       `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/exec`,
-      { body },
-      params.options,
+      { body, unwrap: null, decode: "auto" },
+      execOptions(timeoutOf(this._client), params.options, params.timeoutSeconds),
     );
-    return parseExecResult(res);
+    return commandResult(res, sandboxId);
   }
 
   async delete(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -530,7 +550,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
   private readonly _organizationId?: string;
   private readonly _extraHeaders: Record<string, string>;
   private readonly _allowInsecureHttp?: boolean;
-  private readonly _timeout?: number;
+  readonly timeout?: number;
   private readonly _fetch: FetchLike;
 
   constructor(opts: {
@@ -544,7 +564,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
     fetch?: FetchLike;
   }) {
     this._allowInsecureHttp = opts.allowInsecureHttp;
-    this._timeout = opts.timeout;
+    this.timeout = opts.timeout;
     this._baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this._token = opts.token;
     this._workspaceId = opts.workspaceId;
@@ -564,7 +584,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
   async request(
     method: string,
     path: string,
-    args: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null } = {},
+    args: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null; decode?: "auto" } = {},
     options?: RequestOptions,
   ): Promise<unknown> {
     const url = new URL(`${this._baseUrl}/${path.replace(/^\/+/, "")}`);
@@ -598,7 +618,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
     // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and not to the target
     // of a redirect that leaves it.
     plainHttpRoute(url.toString(), true, this._allowInsecureHttp);
-    const timeout = Math.ceil(options?.timeout ?? this._timeout ?? 0);
+    const timeout = Math.ceil(options?.timeout ?? this.timeout ?? 0);
     // Timers take 31 bits: a longer limit, like Infinity, is none.
     const signal = timeout > 0 && timeout <= MAX_TIMER ? AbortSignal.timeout(timeout) : undefined;
     let target = url;
@@ -629,6 +649,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
       }
       target = next;
     }
+    if (res.ok && args.decode === "auto" && !(res.headers.get("content-type") ?? "").includes("json")) return text;
     let parsed: unknown = {};
     if (text) {
       try {
