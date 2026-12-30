@@ -412,24 +412,33 @@ class APIKeyManager(APIKeyAuth):
         self._api_keys: Dict[ApiKeyName, Optional[str]] = {
             key: os.getenv(key.value) for key in ApiKeyName
         }
+        self._set_here: set[ApiKeyName] = set()
+
+    def _key(self, provider: ApiKeyName) -> Optional[str]:
+        """The key of ``provider``, an ``ApiKeyName`` or its text. One that was not set when this process-wide
+        manager was created is looked up again; a value given to ``set_api_key`` stays, also an empty one."""
+        key = self._api_keys.get(provider)
+        if key or provider in self._set_here:
+            return key
+        return os.getenv(getattr(provider, "value", provider), key)
 
     def get_api_key(self, provider: ApiKeyName) -> Optional[str]:
         if provider not in self._api_keys:
             raise ValueError(f"Provider {provider} not found in API keys")  # noqa: E713
-        # The variable may have been set after this process-wide manager was created.
-        return self._api_keys[provider] or os.getenv(provider.value)
+        return self._key(provider)
 
     def set_api_key(self, provider: ApiKeyName, key: str) -> None:
         self._api_keys[provider] = key
+        self._set_here.add(provider)
 
     def validate_required_keys(self, required_providers: list[ApiKeyName]) -> bool:
         if not required_providers:
             return True
 
         missing_keys = [
-            provider.value
+            str(getattr(provider, "value", provider))
             for provider in required_providers
-            if not (self._api_keys.get(provider) or os.getenv(provider.value))
+            if not self._key(provider)
         ]
 
         if missing_keys:

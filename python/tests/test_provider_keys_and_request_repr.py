@@ -42,6 +42,42 @@ def test_a_provider_key_exported_after_the_manager_was_created_is_not_missing(ma
     assert manager.get_api_key(ApiKeyName.ANTHROPIC_API_KEY) == "synthetic-own"
 
 
+def test_a_provider_may_be_given_as_text(manager, monkeypatch) -> None:
+    assert manager.get_api_key("OPENAI_API_KEY") == "synthetic-openai"
+    assert manager.get_api_key("ANTHROPIC_API_KEY") is None
+    assert manager.get_api_key("COHERE_API_KEY") == ""
+    assert manager.validate_required_keys(["OPENAI_API_KEY"]) is True
+    with pytest.raises(ValueError, match="^Missing required API keys: ANTHROPIC_API_KEY$"):
+        manager.validate_required_keys(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
+    assert manager.get_api_key("ANTHROPIC_API_KEY") == "synthetic-anthropic"
+    manager.set_api_key("ANTHROPIC_API_KEY", "synthetic-own")
+    assert manager.get_api_key(ApiKeyName.ANTHROPIC_API_KEY) == "synthetic-own"
+
+    with pytest.raises(ValueError, match="Provider MY_KEY not found"):
+        manager.get_api_key("MY_KEY")
+    manager.set_api_key("MY_KEY", "synthetic-mine")
+    assert manager.get_api_key("MY_KEY") == "synthetic-mine"
+    assert manager.validate_required_keys(["MY_KEY"]) is True
+
+
+@pytest.mark.parametrize("provider", [ApiKeyName.OPENAI_API_KEY, "OPENAI_API_KEY"], ids=["name", "text"])
+@pytest.mark.parametrize("empty", ["", None])
+def test_an_empty_key_set_on_purpose_stays_empty(manager, provider, empty) -> None:
+    manager.set_api_key(provider, empty)
+    assert manager.get_api_key(provider) == empty
+    with pytest.raises(ValueError, match="Missing required API keys: OPENAI_API_KEY"):
+        manager.validate_required_keys([provider])
+    manager.set_api_key(provider, "synthetic-again")
+    assert manager.validate_required_keys([provider]) is True
+
+
+def test_a_key_that_is_removed_from_the_environment_stays(manager, monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY")
+    assert manager.get_api_key(ApiKeyName.OPENAI_API_KEY) == "synthetic-openai"
+
+
 def test_a_request_config_does_not_show_its_headers_and_body() -> None:
     config = RequestConfig(
         method=HttpMethod.POST,
