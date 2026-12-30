@@ -144,3 +144,83 @@ test('a large Buffer is sent with its length, also after a redirect', async () =
     expect(bodies.map((body) => body.length > large.length)).toEqual([true, true]);
     expect(lengths.every((length) => Number(length) > large.length)).toBe(true);
 });
+
+/** A File as in jsdom: not a class of the platform, and in older versions only a FileReader reads it. */
+class DomFile {
+    readonly type = 'text/plain';
+    readonly size: number;
+    constructor(readonly text: string, readonly name: string) {
+        this.size = text.length;
+    }
+    slice() {
+        return this;
+    }
+}
+
+class DomFileReader {
+    result?: ArrayBuffer;
+    onload?: () => void;
+    readAsArrayBuffer(blob: DomFile) {
+        this.result = new TextEncoder().encode(blob.text).buffer as ArrayBuffer;
+        setImmediate(() => this.onload?.());
+    }
+}
+
+test('uploads work where ReadableStream is missing and File is another class, as in a jsdom test', async () => {
+    const globals = globalThis as any;
+    const { ReadableStream: platformStream, FileReader: platformReader } = globals;
+    delete globals.ReadableStream;
+    globals.FileReader = DomFileReader;
+    try {
+        const files = {
+            text: 'text',
+            file: new FileClass(['1'], 'a.txt'),
+            dom: new DomFile('2', 'b.txt'),
+            list: [new DomFile('3', 'c.txt')],
+            buffer: Buffer.from('4'),
+        };
+        const parts =
+            part('name="text"', undefined, 'text') +
+            part('name="file"; filename="a.txt"', 'application/octet-stream', '1') +
+            part('name="dom"; filename="b.txt"', 'text/plain', '2') +
+            part('name="list"; filename="c.txt"', 'text/plain', '3') +
+            part('name="buffer"', 'application/octet-stream', '4');
+        expect(await sent(files)).toBe(parts);
+        bodies = [];
+        // The stream of a polyfill is not one of the platform's class either.
+        const chunks: unknown[] = ['5', new Uint8Array([54])];
+        const read = async () => ({ done: chunks.length === 0, value: chunks.shift() });
+        const web = { getReader: () => ({ read, cancel: async () => undefined }) };
+        expect(await sent({ ...files, web })).toBe(parts + part('name="web"', 'application/octet-stream', '56'));
+        bodies = [];
+        expect(await sent({ text: 'text' })).toBe(part('name="text"', undefined, 'text'));
+        bodies = [];
+        expect(await sent({ dom: new DomFile('2', 'b.txt') })).toBe(part('name="dom"; filename="b.txt"', 'text/plain', '2'));
+    } finally {
+        globals.ReadableStream = platformStream;
+        globals.FileReader = platformReader;
+    }
+});
+
+test('a stream is sent with its content in a bundle for a worker, where form-data is the FormData of the platform', async () => {
+    jest.resetModules();
+    jest.doMock('form-data', () => FormData);
+    try {
+        const { HttpClient: BundledClient } = require('../api/auth');
+        client = new BundledClient({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeout: 5000 });
+        const files = { web: new Blob(['streamed']).stream(), file: new FileClass(['1'], 'a.txt') };
+        expect(await sent(files, { on: true })).toBe(
+            part('name="web"', 'application/octet-stream', 'streamed') +
+                part('name="file"; filename="a.txt"', 'application/octet-stream', '1') +
+                part('name="on"', undefined, 'true'),
+        );
+    } finally {
+        jest.dontMock('form-data');
+    }
+});
+
+test('a web stream that fails ends the upload with its error', async () => {
+    const web = { getReader: () => ({ read: () => Promise.reject(new Error('source failed')), cancel: async () => undefined }) };
+    await expect(client.request({ method: HttpMethod.POST, url: '/up', files: { web } })).rejects.toThrow('source failed');
+    expect(bodies).toEqual([]);
+});
