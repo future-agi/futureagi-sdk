@@ -24,7 +24,7 @@ from fi.gateway import AgentCCError, APIStatusError, AsyncGateway, Gateway
 from fi.gateway._utils import check_valid_key, health_check
 from fi.platform import Client
 from fi.utils import _http_guard
-from fi.utils.errors import DatasetError, SDKException
+from fi.utils.errors import ChangedWriteError, DatasetError, SDKException
 from tests.test_plain_http_key_guards import CODE, KEY, PLAIN, SECRET, _attempt, _marker_forms, net, refused  # noqa: F401
 
 KEYED = {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -558,6 +558,29 @@ def test_a_request_that_the_redirect_to_https_does_not_change_is_followed(net, s
     assert net.target.connections >= 1, net.report()
     assert net.target.marker_bytes() == 0
     assert getattr(exc, "code", None) != CODE
+
+
+@pytest.mark.parametrize("name, target", [("127.0.0.1", "localhost"), ("localhost", "127.0.0.1"), ("localhost", "localhost")])
+def test_the_same_holds_between_loopback_names_without_the_opt_in(net, sites, name, target):
+    status = 302
+    site = sites(lambda method, path: (status, {"Location": f"https://{target}:{net.target.port}/x"}, b""))
+    base = f"http://{name}:{site.port}"
+    client = HttpClient(base_url=base, default_headers=KEYED)
+
+    for write in (lambda: _kb(base).delete_kb(kb_ids=KB_ID), lambda: send(client, base + "/x", method=HttpMethod.POST, json={"a": 1})):
+        exc = _attempt(write)
+        refused(exc, ChangedWriteError)
+        assert f"https://{target}:{net.target.port} with HTTP 302" in str(exc)
+    net.nothing_sent()
+    assert len(site.requests) == 2
+
+    # A read, and a write that is passed on as it was sent, connect to the listener, which speaks no TLS.
+    assert getattr(_attempt(lambda: send(client, base + "/x")), "code", None) != CODE
+    read = net.target.connections
+    assert read >= 1, net.report()
+    status = 307
+    assert getattr(_attempt(lambda: send(client, base + "/x", method=HttpMethod.POST, json={"a": 1})), "code", None) != CODE
+    assert net.target.connections > read, net.report()
 
 
 @pytest.mark.parametrize("status", [301, 302, 303])
