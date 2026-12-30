@@ -73,7 +73,7 @@ def build_extra_headers(
 
     A request takes 64 metadata names in all. What ``request_metadata`` and the ``metadata`` of the body
     leave goes to ``properties`` (each one name), the session's name and path, and ``request_id``, in this
-    order, up to 16 KB of them. The client leaves out the rest with one warning.
+    order, up to 12 KB of them. The client leaves out the rest with one warning.
     """
     from fi.gateway._base_client import _put_headers
     from fi.gateway._header_contract import tracking_headers

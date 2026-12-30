@@ -472,7 +472,7 @@ def create_headers(
     raises ``ValueError``. ``session_name``, ``session_path``, ``request_id`` and ``properties`` are
     recorded in the request's metadata by the gateway (v1.68.0 or later). A request takes 64 metadata
     names in all. What ``metadata`` leaves goes to ``properties`` (each one name), ``session_name``,
-    ``session_path`` and ``request_id``, in this order, up to 16 KB of them; the rest is left out with one
+    ``session_path`` and ``request_id``, in this order, up to 12 KB of them; the rest is left out with one
     warning. The ``metadata`` you give in a request itself counts too and is not known here: leave room
     for it, because the gateway answers 400 to more than 64 names. ``user_id`` is accepted but
     not sent: pass ``user`` in the request instead. The gateway applies the ``fallback``, ``retry`` and

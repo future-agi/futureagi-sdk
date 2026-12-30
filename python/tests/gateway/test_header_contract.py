@@ -516,13 +516,13 @@ def test_labels_the_caller_wrote_go_before_those_of_parameters() -> None:
     assert _labels_sent(request) == ["property-b"]
 
 
-def test_labels_have_16_kb_of_a_request() -> None:
+def test_labels_have_12_kb_of_a_request() -> None:
     """A proxy in front of the gateway may take 32 KB of headers, and the gateway 1 MB."""
     request = _send(properties=_named(64, value="v" * 1000), request_id="r")
     names = _agentcc_names(request)
-    assert names == sorted([*(f"x-agentcc-property-k{i}" for i in range(15)), "x-agentcc-request-id"])
-    assert sum(len(name) + len(request.headers[name]) + 4 for name in names) <= 16 * 1024
-    assert len(_agentcc_names(_send(properties=_named(64, value="v" * 200)))) == 64
+    assert names == sorted([*(f"x-agentcc-property-k{i}" for i in range(11)), "x-agentcc-request-id"])
+    assert sum(len(name) + len(request.headers[name]) + 4 for name in names) <= 12 * 1024
+    assert len(_agentcc_names(_send(properties=_named(64, value="v" * 150)))) == 64
     own = {f"x-agentcc-property-own{i}": "v" * 1000 for i in range(40)}
     assert len(_labels_sent(_send(extra_headers=own))) == 40
 

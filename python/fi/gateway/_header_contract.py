@@ -128,7 +128,9 @@ def tracking_headers(
 
 
 MAX_METADATA_NAMES = 64
-MAX_LABEL_BYTES = 16 << 10  # The gateway takes more, but a proxy in front of it may take only 32 KB of headers in all.
+# The gateway takes more, but a proxy in front of it may take only four headers or groups of headers of 8 KB. Metadata
+# and x-agentcc-config can each fill one.
+MAX_LABEL_BYTES = 12 << 10
 MAX_HEADER_BYTES = 1 << 20  # The gateway's default for all headers of a request.
 
 _PROPERTY_PREFIX = "x-agentcc-property-"
