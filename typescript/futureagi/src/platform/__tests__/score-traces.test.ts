@@ -72,6 +72,8 @@ interface Backend {
   /** Template list items. */
   templates?: Json[];
   requiredKeys?: string[];
+  /** More fields of the template. */
+  template?: Json;
   /** Task status per task read; the last one repeats. */
   taskStatus?: string[];
   /** Root-span eval rows per trace, one entry per readback after the task is created; the last one repeats. */
@@ -137,7 +139,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       return json(200, ok({ items, total: items.length, page: 0, page_size: 100 }));
     }
     if (method === "GET" && u.pathname === `/model-hub/eval-templates/${TEMPLATE}/detail/`) {
-      return json(200, ok({ id: TEMPLATE, name: "is_json", required_keys: state.requiredKeys ?? ["text"] }));
+      return json(200, ok({ id: TEMPLATE, name: "is_json", required_keys: state.requiredKeys ?? ["text"], ...state.template }));
     }
     if (method === "GET" && u.pathname === "/tracer/custom-eval-config/") {
       return json(200, { count: state.configs.length, next: null, previous: null, results: state.configs, total_pages: 1, current_page: 1 });
@@ -704,6 +706,53 @@ describe("client.evals.scoreTraces", () => {
       }
       const [first] = await twoReads({ earlier: { [T1]: [good] }, scores: { [T1]: [[good]] }, written });
       expect(first).toMatchObject({ status: "completed", result: ["good"] });
+    });
+
+    test.each([
+      ["deterministic", '{"score": 1.0, "choice": "good"}', ["good"]],
+      ["deterministic", '{"score": 0.75, "choices": ["good", "fine", "good"]}', ["good", "fine"]],
+      ["choices", '["good", "fine"]', ["good", "fine"]],
+      ["choices", '[{"choice": "good"}, {"choices": ["fine", "good"]}]', ["good", "fine"]],
+      ["choices", "good", ["good"]],
+      ["choices", "42", ["42"]],
+      ["choices", "None", ["None"]],
+      [null, "good", ["good"]],
+      [null, "None", ["None"]],
+      [null, '{"score": 1.0, "choice": "good"}', ["good"]],
+    ])("a choice is a list at once, whatever the trace shows: %s %s", async (output_type, output_str, result) => {
+      // An evaluator of the form for custom evaluators has no output type in the list, but its template has.
+      const template = { output_type: null, config: { output: "choices" } };
+      const next = row({ result: ["bad"], output_type: "choices" });
+      for (const rows of [[], [next]]) {
+        const { scores, after } = await run({ template, earlier: { [T1]: rows }, scores: { [T1]: [rows] }, written: [[wrote(T1, { output_type, output_str })]] });
+        expect(scores[0]).toMatchObject({ status: "completed", result, score: null, passed: null, error: null });
+        expect(after).not.toContain(TRACE);
+      }
+    });
+
+    test("a score made from a choice has its text and its number, whatever the trace shows", async () => {
+      const text = '{"score": 0.5, "choice": "fine"}';
+      const next = row({ result: '{"score": 0.0, "choice": "bad"}', score: 0 });
+      const written = [[wrote(T1, { output_type: "percentage", output_float: 0.5, output_str: text })]];
+      for (const rows of [[], [next]]) {
+        const { scores } = await run({ scores: { [T1]: [rows] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result: text, score: 50, passed: null, error: null });
+      }
+    });
+
+    test("a choice that the task shows only in part is read from the trace", async () => {
+      const written = [[wrote(T1, { output_type: "choices", output_str: "a long cho [truncated]" })]];
+      const { scores } = await run({ scores: { [T1]: [[row({ result: ["bad"] })], [row({ result: ["a long choice"] })]] }, written });
+      expect(scores[0]).toMatchObject({ status: "completed", result: ["a long choice"] });
+    });
+
+    test("without an answer about the template, a choice counts when the trace says the same", async () => {
+      const path = `GET /model-hub/eval-templates/${TEMPLATE}/detail/`;
+      const { scores } = await run(
+        { fail: { [path]: { status: 503, body: { detail: "busy" } } }, scores: { [T1]: [[], [row({ result: ["good"] })]] }, written: [[wrote(T1, { output_type: null, output_str: "good" })]] },
+        { mapping: { text: "output.value" } },
+      );
+      expect(scores[0]).toMatchObject({ status: "completed", result: ["good"] });
     });
 
     test("a text that the trace never shows is returned as the task has written it, also when it is cut", async () => {

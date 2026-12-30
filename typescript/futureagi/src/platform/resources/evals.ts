@@ -306,6 +306,9 @@ interface Scoring {
   settledAt: Map<number, number>;
   /** The server has no list of the scores of a task. */
   listsNoScores?: boolean;
+  templateId: string;
+  /** Whether the template gives choices, once it is read. */
+  givesChoices?: boolean;
 }
 
 /** This config's rows on the span, from a trace detail read. */
@@ -386,6 +389,40 @@ function isTraceCurrent(s: Scoring, index: number): boolean {
   return clockMs() - s.settledAt.get(index)! >= TRACE_LAG_MS;
 }
 
+/** The choices in `{"choice": "good"}`, `{"choices": ["good", "fine"]}`, or a list of texts and of these; else none. */
+function choicesOf(value: unknown): string[] {
+  if (Array.isArray(value)) return [...new Set(value.flatMap((part) => (typeof part === "string" ? [part] : isRecord(part) ? choicesOf(part) : [])))];
+  if (!isRecord(value)) return [];
+  if (nonEmpty(value.choice)) return [value.choice];
+  return Array.isArray(value.choices) ? choicesOf(value.choices) : [];
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const CHOICE_TYPES = new Set(["choice", "choices", "deterministic"]);
+
+/** Whether the evaluator gives choices. The list has no output type for one of the form, so its template tells. */
+async function givesChoices(s: Scoring, type: unknown, options: RequestOptions | undefined): Promise<boolean> {
+  if (nonEmpty(type)) return CHOICE_TYPES.has(type.toLowerCase());
+  if (s.givesChoices === undefined) {
+    try {
+      const template = await s.evals.templates.get(s.templateId, options);
+      const output = isRecord(template?.config) ? template.config.output : undefined;
+      s.givesChoices = [template?.output_type, output].some((kind) => nonEmpty(kind) && CHOICE_TYPES.has(kind.toLowerCase()));
+    } catch (error) {
+      if (!(error instanceof APIError)) throw error;
+      return false;
+    }
+  }
+  return s.givesChoices;
+}
+
 /**
  * A result that the task has written, as the trace shows it. Composite evaluators, and those of the form for custom
  * evaluators, have no output type here, so the values decide.
@@ -398,7 +435,17 @@ async function writtenScore(s: Scoring, index: number, item: Json, options: Requ
   if (!isChoice && type !== "percentage" && typeof passed === "boolean") return { ...done, result: passed, score: passed ? 100 : 0, passed };
   if (!isChoice && typeof score === "number") return { ...done, score: Number((score * 100).toFixed(2)) };
 
-  // Only the trace has a choice or a text in full. It counts when it says the same as the task.
+  // The trace shows a choice as a list. It can lag behind, or show that of the next task, so what the task wrote decides.
+  if (nonEmpty(text) && !text.endsWith(CUT) && (await givesChoices(s, type, options))) {
+    const choices = choicesOf(parsed(text));
+    return { ...done, result: choices.length ? choices : [text] };
+  }
+  // A score that is made from a choice comes with its text, and the trace shows both.
+  if (nonEmpty(text) && !text.endsWith(CUT) && typeof score === "number") {
+    return { ...done, result: text, score: Number((score * 100).toFixed(2)), passed: verdict(text) };
+  }
+
+  // Only the trace has a text in full. It counts when it says the same as the task.
   const rows = (await traceRows(s, index, options)) ?? [];
   const shown = rows.map((row) => fromRow(base, row)).find((row) => row.status === "completed" && saysSame(row.result, text));
   const empty = { ...done, ...NO_RESULT, ...(nonEmpty(item.reason) ? { error: `${NO_RESULT.error}: ${item.reason}` } : {}) };
@@ -550,7 +597,7 @@ export class Evals extends EvalsResource {
     }
 
     const scoring: Scoring = {
-      evals: this, traces, transport: this._t, projectId, configId, taskId: created.id, evalName, traceIds, spanIds, before, settledAt: new Map(),
+      evals: this, traces, transport: this._t, projectId, templateId, configId, taskId: created.id, evalName, traceIds, spanIds, before, settledAt: new Map(),
     };
     const defaults = { timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS, pollIntervalMs: params.pollIntervalMs ?? DEFAULT_POLL_MS };
     const task: ScoreTracesTask = {
