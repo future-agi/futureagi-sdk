@@ -18,8 +18,8 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 include = [
-    { path = "LICENSE", format = ["sdist", "wheel"] },
-    { path = "NOTICE", format = ["sdist", "wheel"] },
+    { path = "LICENSE", format = "sdist" },
+    { path = "NOTICE", format = "sdist" },
 ]
 packages = [
     { include = "fi" }

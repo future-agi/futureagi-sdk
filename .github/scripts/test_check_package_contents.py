@@ -32,12 +32,16 @@ class PackageContentsTests(unittest.TestCase):
             "peerDependenciesMeta": {"@opentelemetry/api": {"optional": True}},
         }
 
-    def wheel(self, modules=MODULES):
+    def wheel(self, modules=MODULES, legal=("LICENSE", "NOTICE"), extra=()):
         path = self.root / "sdk.whl"
         with zipfile.ZipFile(path, "w") as archive:
             for module in modules:
                 archive.writestr(f"fi/{module}/__init__.py", "")
             archive.writestr("fi/experiments/reporter.py", "")
+            for name in legal:
+                archive.writestr(f"futureagi-1.0.0.dist-info/licenses/{name}", "")
+            for name in extra:
+                archive.writestr(name, "")
         return path
 
     def tarball(self, omit=None):
@@ -68,6 +72,14 @@ class PackageContentsTests(unittest.TestCase):
 
     def test_missing_wheel_package(self):
         self.check("--wheel", self.wheel(("skills", "context")), error="fi/telemetry")
+
+    def test_legal_files_ship_in_dist_info_only(self):
+        self.check("--wheel", self.wheel(legal=("LICENSE",)), error="missing NOTICE in dist-info/licenses")
+        self.check(
+            "--wheel",
+            self.wheel(extra=("LICENSE", "NOTICE")),
+            error="files outside fi/ and dist-info: LICENSE, NOTICE",
+        )
 
     def test_missing_npm_export(self):
         del self.manifest["exports"]["./telemetry"]
