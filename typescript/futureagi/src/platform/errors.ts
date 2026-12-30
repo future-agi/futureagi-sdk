@@ -14,13 +14,21 @@ export class FutureAGIError extends Error {
  * used.
  */
 export class APIConnectionError extends FutureAGIError {
-  /** What the runtime reported, when the request failed below HTTP. */
-  readonly cause?: unknown;
+  /** What the runtime (or the caller's `fetch`) reported, when the request failed below HTTP. */
+  declare readonly cause?: ConnectionErrorCause;
 
-  constructor(message: string, cause?: unknown) {
+  constructor(message: string, cause?: ConnectionErrorCause) {
     super(message);
-    if (cause !== undefined) this.cause = cause;
+    // Not enumerable, as the `cause` of any error: JSON and copies leave it out.
+    if (cause !== undefined) Object.defineProperty(this, "cause", { value: cause, configurable: true, writable: true });
   }
+}
+
+export interface ConnectionErrorCause {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string;
+  readonly cause?: ConnectionErrorCause;
 }
 
 /**
@@ -85,13 +93,25 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Only these fields of an error and its causes: the whole object can hold the request with its keys (an axios error) or
+ * a certificate that refers to itself (a TLS error). */
+function describeCause(error: unknown, depth = 3): ConnectionErrorCause {
+  if (!isRecord(error)) return { name: "Error", message: String(error) };
+  return {
+    name: String(error.name ?? "Error"),
+    message: String(error.message ?? ""),
+    ...(typeof error.code === "string" ? { code: error.code } : {}),
+    ...(isRecord(error.cause) && depth > 1 ? { cause: describeCause(error.cause, depth - 1) } : {}),
+  };
+}
+
 /** The error for a request that got no response. fetch itself says only "fetch failed"; the reason (DNS, TLS, refused
  * connection) is in the `cause` it sets, whose message can be empty while its code is not. */
 export function connectionError(error: unknown): APIConnectionError {
-  const { message, cause } = error instanceof Error ? (error as Error & { cause?: unknown }) : { message: String(error), cause: undefined };
-  const code = isRecord(cause) && typeof cause.code === "string" ? cause.code : null;
-  const reason = code === null ? "" : `: ${(cause as { message?: string }).message || code}`;
-  return new APIConnectionError(message + reason, error);
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = describeCause(error);
+  const reason = cause.cause?.code === undefined ? "" : (cause.cause.message || cause.cause.code).trim();
+  return new APIConnectionError(message.includes(reason) ? message : `${message}: ${reason}`, cause);
 }
 
 /** Build the typed error for a non-2xx response whose body has already been read. */
