@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import functools
 import hmac
 import json
 import os
@@ -14,6 +15,7 @@ import uuid
 from typing import (
     Any,
     AsyncIterator,
+    Callable,
     Dict,
     Iterable,
     Iterator,
@@ -21,6 +23,7 @@ from typing import (
     Literal,
     Mapping,
     Optional,
+    TypeVar,
     Sequence,
     Tuple,
 )
@@ -244,13 +247,37 @@ def _render_agent_markdown(
 
 
 def _is_route_missing_error(exc: FleetError) -> bool:
-    return exc.status_code in (404, 405, 501)
+    """Whether another kind of route may answer: this one is not there, or the console keeps ``/os`` from the caller
+    (its agents belong to a team, those of ``/workspace`` to anyone)."""
+    return exc.status_code in (404, 405, 501) or (
+        exc.status_code == 403 and exc.code == "scope_denied"
+    )
 
 
-def _is_workspace_envelope_error(exc: FleetError) -> bool:
-    return isinstance(exc.details, dict) and str(
-        exc.details.get("schemaVersion", "")
-    ).startswith("omega-")
+_Method = TypeVar("_Method", bound=Callable[..., Any])
+
+
+def _knows_server(method: _Method) -> _Method:
+    """With ``mode="auto"``, find out before the first such call whether an agent server answers: it has its own routes
+    for ``method``. The parent of a sub-client is asked."""
+
+    @functools.wraps(method)
+    def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+        getattr(self, "_parent", self)._is_agent_server()
+        return method(self, *args, **kwargs)
+
+    return call  # type: ignore[return-value]
+
+
+def _knows_server_async(method: _Method) -> _Method:
+    """:func:`_knows_server` for a coroutine method."""
+
+    @functools.wraps(method)
+    async def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+        await getattr(self, "_parent", self)._is_agent_server()
+        return await method(self, *args, **kwargs)
+
+    return call  # type: ignore[return-value]
 
 
 def _extract_list(data: Any, *keys: str) -> List[Any]:
@@ -790,6 +817,7 @@ class FleetSchedulesClient:
     def __init__(self, parent: "FleetClient") -> None:
         self._parent = parent
 
+    @_knows_server
     def list(self) -> List[FleetSchedule]:
         path = (
             "/studio/v1/crons"
@@ -802,6 +830,7 @@ class FleetSchedulesClient:
             for item in _extract_list(data, "schedules", "crons")
         ]
 
+    @_knows_server
     def create(
         self,
         prompt: str,
@@ -845,6 +874,7 @@ class FleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server
     def get(self, schedule_id: str) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -856,6 +886,7 @@ class FleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server
     def update(self, schedule_id: str, **patch: Any) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -867,6 +898,7 @@ class FleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server
     def run_now(
         self, schedule_id: str, *, idempotency_key: Optional[str] = None
     ) -> FleetRun:
@@ -884,6 +916,7 @@ class FleetSchedulesClient:
         )
         return _parse_run(data)
 
+    @_knows_server
     def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
             "/studio/v1/crons"
@@ -1040,6 +1073,7 @@ class AsyncFleetSchedulesClient:
     def __init__(self, parent: "AsyncFleetClient") -> None:
         self._parent = parent
 
+    @_knows_server_async
     async def list(self) -> List[FleetSchedule]:
         path = (
             "/studio/v1/crons"
@@ -1052,6 +1086,7 @@ class AsyncFleetSchedulesClient:
             for item in _extract_list(data, "schedules", "crons")
         ]
 
+    @_knows_server_async
     async def create(
         self,
         prompt: str,
@@ -1095,6 +1130,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def get(self, schedule_id: str) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -1106,6 +1142,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def update(self, schedule_id: str, **patch: Any) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -1117,6 +1154,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def run_now(
         self, schedule_id: str, *, idempotency_key: Optional[str] = None
     ) -> FleetRun:
@@ -1134,6 +1172,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_run(data)
 
+    @_knows_server_async
     async def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
             "/studio/v1/crons"
@@ -1254,6 +1293,22 @@ class FleetClient:
 
     def _effective_mode(self) -> FleetMode:
         return self._resolved_mode or self.mode
+
+    _no_agent_server = False  # what a look at the server said
+
+    def _is_agent_server(self) -> bool:
+        """Whether an agent server answers. With ``mode="auto"`` this asks it once, when nothing told it before."""
+        if self._effective_mode() == "auto" and not self._no_agent_server:
+            try:
+                answer = self._request_json("GET", "/studio/v1/entries")
+            except FleetError as exc:
+                if exc.status_code in (None, 408):  # no server answers at all
+                    raise
+                self._no_agent_server = _is_route_missing_error(exc)
+            else:
+                if _extract_list(answer, "entries"):
+                    self._resolved_mode = "studio"
+        return self._effective_mode() == "studio"
 
     def _compose_headers(
         self,
@@ -1411,12 +1466,13 @@ class FleetClient:
                     self._request_json("GET", f"/workspace/workforce/agents/{seg}")
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(exc2):
+                if not _is_route_missing_error(exc2) or not self._is_agent_server():
                     raise
                 return _parse_agent(
                     self._request_json("GET", f"/studio/v1/entries/{seg}")
                 )
 
+    @_knows_server
     def create(
         self,
         name: Optional[str] = None,
@@ -1531,6 +1587,7 @@ class FleetClient:
         )
         return _parse_agent(data)
 
+    @_knows_server
     def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
     ) -> FleetAgent:
@@ -1618,9 +1675,7 @@ class FleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                if not _is_route_missing_error(exc2) or not self._is_agent_server():
                     raise
                 studio_headers = dict(req_headers)
                 if prefer_async:
@@ -1710,6 +1765,8 @@ class FleetClient:
         last_event_id: Optional[str | int] = None,
         surface: InvokeSurface = "auto",
     ) -> Iterator[FleetEvent]:
+        if surface == "auto":
+            self._is_agent_server()
         effective = surface if surface != "auto" else self._effective_mode()
         if effective == "studio":
             path = f"/studio/v1/runs/{_quote_seg(run_id)}/stream"
@@ -1817,6 +1874,7 @@ class FleetClient:
                 secrets=secrets,
             ) from exc
 
+    @_knows_server
     def runs(
         self,
         agent: Optional[str] = None,
@@ -1883,6 +1941,7 @@ class FleetClient:
                 for item in _extract_list(data, "conversations", "runs")
             ]
 
+    @_knows_server
     def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
@@ -1913,6 +1972,7 @@ class FleetClient:
             default_agent=agent,
         )
 
+    @_knows_server
     def logs(
         self,
         run_id: str,
@@ -1956,6 +2016,7 @@ class FleetClient:
                     raise
         return []
 
+    @_knows_server
     def fork(
         self,
         run_id: str,
@@ -2002,6 +2063,7 @@ class FleetClient:
 
     # --- Approvals ---
 
+    @_knows_server
     def approvals(
         self,
         *,
@@ -2019,6 +2081,7 @@ class FleetClient:
             for item in _extract_list(data, "approvals", "pending", "decided")
         ]
 
+    @_knows_server
     def approve(
         self,
         approval_id: str,
@@ -2044,6 +2107,7 @@ class FleetClient:
             data, approval_id=approval_id, default_decision="approve"
         )
 
+    @_knows_server
     def reject(
         self,
         approval_id: str,
@@ -2066,6 +2130,7 @@ class FleetClient:
 
     # --- Control (Pause / Resume) ---
 
+    @_knows_server
     def pause(
         self,
         target: str,
@@ -2136,6 +2201,7 @@ class FleetClient:
                 data, action="pause", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server
     def resume(
         self,
         target: str,
@@ -2206,6 +2272,7 @@ class FleetClient:
                 data, action="resume", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server
     def delete(self, agent: str) -> Dict[str, Any]:
         seg = _quote_seg(agent)
         mode = self._effective_mode()
@@ -2301,6 +2368,22 @@ class AsyncFleetClient:
 
     def _effective_mode(self) -> FleetMode:
         return self._resolved_mode or self.mode
+
+    _no_agent_server = False  # what a look at the server said
+
+    async def _is_agent_server(self) -> bool:
+        """See :meth:`FleetClient._is_agent_server`."""
+        if self._effective_mode() == "auto" and not self._no_agent_server:
+            try:
+                answer = await self._request_json("GET", "/studio/v1/entries")
+            except FleetError as exc:
+                if exc.status_code in (None, 408):  # no server answers at all
+                    raise
+                self._no_agent_server = _is_route_missing_error(exc)
+            else:
+                if _extract_list(answer, "entries"):
+                    self._resolved_mode = "studio"
+        return self._effective_mode() == "studio"
 
     def _compose_headers(
         self,
@@ -2462,14 +2545,13 @@ class AsyncFleetClient:
                     )
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
                     raise
                 return _parse_agent(
                     await self._request_json("GET", f"/studio/v1/entries/{seg}")
                 )
 
+    @_knows_server_async
     async def create(
         self,
         name: Optional[str] = None,
@@ -2583,6 +2665,7 @@ class AsyncFleetClient:
         )
         return _parse_agent(data)
 
+    @_knows_server_async
     async def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
     ) -> FleetAgent:
@@ -2671,9 +2754,7 @@ class AsyncFleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
                     raise
                 studio_headers = dict(req_headers)
                 if prefer_async:
@@ -2763,6 +2844,8 @@ class AsyncFleetClient:
         last_event_id: Optional[str | int] = None,
         surface: InvokeSurface = "auto",
     ) -> AsyncIterator[FleetEvent]:
+        if surface == "auto":
+            await self._is_agent_server()
         effective = surface if surface != "auto" else self._effective_mode()
         if effective == "studio":
             path = f"/studio/v1/runs/{_quote_seg(run_id)}/stream"
@@ -2870,6 +2953,7 @@ class AsyncFleetClient:
                 secrets=secrets,
             ) from exc
 
+    @_knows_server_async
     async def runs(
         self,
         agent: Optional[str] = None,
@@ -2936,6 +3020,7 @@ class AsyncFleetClient:
                 for item in _extract_list(data, "conversations", "runs")
             ]
 
+    @_knows_server_async
     async def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
@@ -2966,6 +3051,7 @@ class AsyncFleetClient:
             default_agent=agent,
         )
 
+    @_knows_server_async
     async def logs(
         self,
         run_id: str,
@@ -3009,6 +3095,7 @@ class AsyncFleetClient:
                     raise
         return []
 
+    @_knows_server_async
     async def fork(
         self,
         run_id: str,
@@ -3055,6 +3142,7 @@ class AsyncFleetClient:
 
     # --- Approvals ---
 
+    @_knows_server_async
     async def approvals(
         self,
         *,
@@ -3072,6 +3160,7 @@ class AsyncFleetClient:
             for item in _extract_list(data, "approvals", "pending", "decided")
         ]
 
+    @_knows_server_async
     async def approve(
         self,
         approval_id: str,
@@ -3097,6 +3186,7 @@ class AsyncFleetClient:
             data, approval_id=approval_id, default_decision="approve"
         )
 
+    @_knows_server_async
     async def reject(
         self,
         approval_id: str,
@@ -3119,6 +3209,7 @@ class AsyncFleetClient:
 
     # --- Control (Pause / Resume) ---
 
+    @_knows_server_async
     async def pause(
         self,
         target: str,
@@ -3189,6 +3280,7 @@ class AsyncFleetClient:
                 data, action="pause", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server_async
     async def resume(
         self,
         target: str,
@@ -3259,6 +3351,7 @@ class AsyncFleetClient:
                 data, action="resume", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server_async
     async def delete(self, agent: str) -> Dict[str, Any]:
         seg = _quote_seg(agent)
         mode = self._effective_mode()
