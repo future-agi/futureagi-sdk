@@ -20,7 +20,7 @@ class RequestConfig(BaseModel):
     # Headers and bodies can hold keys, so they are left out of the repr.
     headers: Optional[Dict[str, str]] = Field(default={}, repr=False)
     params: Optional[Dict[str, Any]] = {}
-    files: Optional[Dict[str, Any]] = {}
+    files: Optional[Dict[str, Any]] = Field(default={}, repr=False)
     data: Optional[Dict[str, Any]] = Field(default={}, repr=False)
     json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json", repr=False)
     timeout: Optional[int] = None

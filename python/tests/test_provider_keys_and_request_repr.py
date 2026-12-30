@@ -33,6 +33,15 @@ def test_a_provider_key_set_later_is_not_missing(manager) -> None:
     assert manager.validate_required_keys([ApiKeyName.ANTHROPIC_API_KEY]) is True
 
 
+def test_a_provider_key_exported_after_the_manager_was_created_is_not_missing(manager, monkeypatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
+    monkeypatch.setenv("COHERE_API_KEY", "synthetic-cohere")
+    assert manager.validate_required_keys([ApiKeyName.ANTHROPIC_API_KEY, ApiKeyName.COHERE_API_KEY]) is True
+    assert manager.get_api_key(ApiKeyName.ANTHROPIC_API_KEY) == "synthetic-anthropic"
+    manager.set_api_key(ApiKeyName.ANTHROPIC_API_KEY, "synthetic-own")
+    assert manager.get_api_key(ApiKeyName.ANTHROPIC_API_KEY) == "synthetic-own"
+
+
 def test_a_request_config_does_not_show_its_headers_and_body() -> None:
     config = RequestConfig(
         method=HttpMethod.POST,
@@ -40,8 +49,10 @@ def test_a_request_config_does_not_show_its_headers_and_body() -> None:
         headers={"X-Api-Key": "synthetic-key"},
         json={"key": "synthetic-provider-key"},
         data={"token": "synthetic-token"},
+        files={"file": ("rows.csv", b"synthetic-rows")},
     )
     assert "https://api.example.invalid/keys" in repr(config)
     assert "synthetic" not in repr(config) + str(config)
     assert config.headers == {"X-Api-Key": "synthetic-key"}
     assert config.json == {"key": "synthetic-provider-key"}
+    assert config.files == {"file": ("rows.csv", b"synthetic-rows")}

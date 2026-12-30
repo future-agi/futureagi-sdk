@@ -416,7 +416,8 @@ class APIKeyManager(APIKeyAuth):
     def get_api_key(self, provider: ApiKeyName) -> Optional[str]:
         if provider not in self._api_keys:
             raise ValueError(f"Provider {provider} not found in API keys")  # noqa: E713
-        return self._api_keys[provider]
+        # The variable may have been set after this process-wide manager was created.
+        return self._api_keys[provider] or os.getenv(provider.value)
 
     def set_api_key(self, provider: ApiKeyName, key: str) -> None:
         self._api_keys[provider] = key
@@ -428,7 +429,7 @@ class APIKeyManager(APIKeyAuth):
         missing_keys = [
             provider.value
             for provider in required_providers
-            if not self._api_keys.get(provider)
+            if not (self._api_keys.get(provider) or os.getenv(provider.value))
         ]
 
         if missing_keys:
