@@ -587,6 +587,59 @@ else:
     hold.settle(charge(reply.agentcc.cost if reply.agentcc is not None else None))
 ```
 
+### 🛸 Fleet (Omega agents)
+
+`fi.fleet` creates, runs and schedules agents on an Omega console or agent server that you or your company run. The Future AGI platform itself has no Fleet routes, so `FI_API_KEY` and `FI_BASE_URL` do not reach one. Set these two:
+
+| Variable | Omega console | Omega agent server |
+|---|---|---|
+| `OMEGA_CONSOLE_URL` | the address you open the console with, without a path | the address of the server, such as `http://127.0.0.1:4100` |
+| `OMEGA_API_KEY` | the operator key: the `OMEGA_OS_API_KEY` the console was started with. Ask the person who runs it | the token of the server; in the Docker stack `docker compose exec omega-server cat /data/serve-token` shows it |
+
+The operator key may do everything on the console, so keep it on a server and out of code. This creates an agent on a console, asks it something and prints the answer:
+
+```python
+from fi.fleet import FleetClient
+
+fleet = FleetClient()  # reads OMEGA_CONSOLE_URL and OMEGA_API_KEY
+
+fleet.create(
+    "triage",
+    purpose="Triage of new issues",
+    markdown="Label each issue as bug, feature or question.",
+)
+fleet.deploy("triage")
+
+run = fleet.invoke("triage", "The app crashes when I open the settings.")
+print(run.status, run.output)
+```
+
+`run.is_waiting` is true when the agent asks for an approval: `fleet.approvals()` lists what waits, and `approve(id)` or `reject(id, reason=...)` decides. A name can be used once: `create` with the name of an agent that is there, or was deleted, raises `FleetConflictError`. To remove the agent, stop it first:
+
+```python
+fleet.undeploy("triage")
+fleet.delete("triage")
+```
+
+An agent server takes its agents from your project: `fleet.list()` names them, `invoke` runs them, and `create` is refused. `AsyncFleetClient` has the same methods for `await`.
+
+A schedule gives the default agent a prompt again and again:
+
+```python
+schedule = fleet.schedules.create("Label the issues of today.", "weekdays")
+print(schedule.id, schedule.cadence)
+```
+
+| `cadence` | Runs |
+|---|---|
+| `"hourly"` | at the start of each hour |
+| `"daily"`, `"weekdays"`, `"weekly"`, `"monthly"` | at 09:00 UTC: each day, Monday to Friday, on Monday, on the first of the month |
+| `"15m"`, `"every 6h"`, `"1d"` | each time after this many minutes, hours or days, at least one minute |
+| `"30 8 * * 1-5"` | a cron line with five fields, in UTC; days are numbers, 0 is Sunday |
+| `{"kind": "cron", "expr": "30 8 * * 1-5", "tz": "Europe/Berlin"}` | the same in a time zone |
+
+An agent server takes the cron line.
+
 ---
 
 ## 🎯 Core Use Cases

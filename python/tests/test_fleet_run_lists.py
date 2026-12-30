@@ -55,13 +55,15 @@ def test_an_unknown_agent_is_an_error_and_not_an_empty_list(mode: str) -> None:
     assert (page, len(sent)) == ([], 1)
 
 
-def test_an_operator_who_cannot_ask_for_an_agent_gets_the_empty_list() -> None:
+def test_an_operator_gets_the_answer_of_the_console_for_an_unknown_agent() -> None:
     def operator(request: httpx.Request) -> Any:
         refused = 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required."}}
+        if "/os/" in request.url.path:
+            return 404, {"code": "not_found", "message": "Unknown agent: nope."}
         return refused if "workforce" in request.url.path else workforce(request)
 
-    page, _ = on_both("runs", operator, "nope", mode="auto")
-    assert page == []
+    error, _ = on_both("runs", operator, "nope", mode="auto")
+    assert (type(error), error.message) == (FleetNotFoundError, "Unknown agent: nope.")
 
 
 def test_a_run_of_the_console_names_its_conversation() -> None:

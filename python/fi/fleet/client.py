@@ -1246,6 +1246,10 @@ class FleetSchedulesClient:
         On a console ``agent_id`` is the id of an agent of the workspace (``mode="workspace"``). A console without
         accounts has no such agents and refuses every ``agent_id``, also the names that ``list()`` returns. On an
         agent server it is an entry of the project; ``title``, ``kind`` and ``automation`` are refused there.
+
+        ``cadence`` is a cron line with five fields in UTC, such as ``"30 8 * * 1-5"``. A console also takes
+        ``"hourly"``, ``"daily"``, ``"weekdays"``, ``"weekly"``, ``"monthly"``, a time between two runs such as
+        ``"15m"``, ``"6h"`` or ``"1d"``, and ``{"kind": "cron", "expr": "30 8 * * 1-5", "tz": "Europe/Berlin"}``.
         """
         key = idempotency_key or f"sched_{uuid.uuid4().hex}"
         headers = {"Idempotency-Key": key}
@@ -1615,7 +1619,11 @@ class AsyncFleetBudgetsClient:
 
 
 class FleetClient:
-    """Synchronous client for Omega Console, Workforce, and Core Agent Server fleets."""
+    """Synchronous client for Omega Console, Workforce, and Core Agent Server fleets.
+
+    ``url`` is the address of an Omega console or agent server, not of the Future AGI platform. Without ``url`` and
+    ``api_key`` they are read from ``OMEGA_CONSOLE_URL`` and ``OMEGA_API_KEY``.
+    """
 
     def __init__(
         self,
@@ -1819,6 +1827,14 @@ class FleetClient:
             except ValueError:
                 return {"raw": response.text}
 
+    def _ask_workforce(self, refused: Optional[FleetError], method: str, path: str, **request: Any) -> Any:
+        """The answer of the workforce, asked after the console answered ``refused``. That is raised when the workforce
+        is closed to the key: the console said what is wrong, and the key is not."""
+        try:
+            return self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if refused and _is_not_for_workspace(exc) else exc) from None
+
     # --- Agent Registry & Lifecycle ---
 
     def list(self, include_archived: bool = False) -> List[FleetAgent]:
@@ -1871,7 +1887,7 @@ class FleetClient:
                 raise
             try:
                 return _parse_agent(
-                    self._request_json("GET", f"/workspace/workforce/agents/{seg}")
+                    self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
                 )
             except FleetError as exc2:
                 if not _is_route_missing_error(exc2):
@@ -1960,7 +1976,8 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -2254,18 +2271,20 @@ class FleetClient:
         requests = _run_list_requests(
             self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
         )
+        refused = None
         for path, params in requests[:-1]:
             try:
                 return _parse_run_page(self._request_json("GET", path, params=params), agent)
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
+                refused = exc
         path, params = requests[-1]
         page = _parse_run_page(self._request_json("GET", path, params=params), agent)
         if agent is not None and not page and cursor is None and path == "/workspace/conversations":
             # The list of an agent that is not there is empty too.
             try:
-                self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                self._ask_workforce(refused, "GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -2520,7 +2539,8 @@ class FleetClient:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
             _check_control("workspace", target_kind, reason)
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "pause"},
@@ -2596,7 +2616,8 @@ class FleetClient:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
             _check_control("workspace", target_kind, reason)
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -2622,7 +2643,7 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = self._request_json("DELETE", f"/workspace/workforce/agents/{seg}")
+            data = self._ask_workforce(exc, "DELETE", f"/workspace/workforce/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
 
 
@@ -2632,7 +2653,7 @@ class FleetClient:
 
 
 class AsyncFleetClient:
-    """Asynchronous client for Omega Console, Workforce, and Core Agent Server fleets."""
+    """Asynchronous client for Omega Console, Workforce, and Core Agent Server fleets. See :class:`FleetClient`."""
 
     def __init__(
         self,
@@ -2835,6 +2856,13 @@ class AsyncFleetClient:
             except ValueError:
                 return {"raw": response.text}
 
+    async def _ask_workforce(self, refused: Optional[FleetError], method: str, path: str, **request: Any) -> Any:
+        """See :meth:`FleetClient._ask_workforce`."""
+        try:
+            return await self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if refused and _is_not_for_workspace(exc) else exc) from None
+
     # --- Agent Registry & Lifecycle ---
 
     async def list(self, include_archived: bool = False) -> List[FleetAgent]:
@@ -2889,8 +2917,8 @@ class AsyncFleetClient:
                 raise
             try:
                 return _parse_agent(
-                    await self._request_json(
-                        "GET", f"/workspace/workforce/agents/{seg}"
+                    await self._ask_workforce(
+                        exc, "GET", f"/workspace/workforce/agents/{seg}"
                     )
                 )
             except FleetError as exc2:
@@ -2984,7 +3012,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -3263,6 +3292,7 @@ class AsyncFleetClient:
         requests = _run_list_requests(
             self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
         )
+        refused = None
         for path, params in requests[:-1]:
             try:
                 return _parse_run_page(
@@ -3271,12 +3301,13 @@ class AsyncFleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
+                refused = exc
         path, params = requests[-1]
         page = _parse_run_page(await self._request_json("GET", path, params=params), agent)
         if agent is not None and not page and cursor is None and path == "/workspace/conversations":
             # The list of an agent that is not there is empty too.
             try:
-                await self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                await self._ask_workforce(refused, "GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -3531,7 +3562,8 @@ class AsyncFleetClient:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
             _check_control("workspace", target_kind, reason)
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "pause"},
@@ -3607,7 +3639,8 @@ class AsyncFleetClient:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
             _check_control("workspace", target_kind, reason)
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -3634,8 +3667,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = await self._request_json(
-                "DELETE", f"/workspace/workforce/agents/{seg}"
+            data = await self._ask_workforce(
+                exc, "DELETE", f"/workspace/workforce/agents/{seg}"
             )
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
 

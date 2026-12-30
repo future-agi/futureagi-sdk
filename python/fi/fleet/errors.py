@@ -217,7 +217,12 @@ def error_from_response(
             details = body.get("detail") or body.get("details") or body
     elif isinstance(body, str) and body.strip():
         message = body.strip()
-        details = {"raw": body.strip()}
+        details = {"raw": message}
+        if status_code in (404, 405) and message[:14].lower().startswith(("<!doctype html", "<html")):
+            message = (
+                "This address has no Fleet routes, it answered with a web page. Set OMEGA_CONSOLE_URL and "
+                "OMEGA_API_KEY to the address and the key of an Omega console or agent server."
+            )
 
     exc_cls = _STATUS_CLASS_MAP.get(status_code)
     if exc_cls is None:

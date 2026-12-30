@@ -169,7 +169,9 @@ class Client(_SyncClientBase):
 
     @property
     def fleet(self) -> Any:
-        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server."""
+        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server.
+
+        It needs `OMEGA_CONSOLE_URL` and `OMEGA_API_KEY`: the platform itself has no Fleet routes."""
         if self._fleet_client is None:
             from fi.fleet import FleetClient
 
