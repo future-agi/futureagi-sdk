@@ -238,6 +238,12 @@ function platformForm(parts: Array<[string, any]>): FormData | undefined {
     return parts.some(([, value], index) => isBlob(value) && typeof held[index] === 'string') ? undefined : form;
 }
 
+/** `body` that a logger writes as its size, not as its content: the error of a failed request holds it in its config. */
+function loggedAsSize<T extends object>(body: T, size?: number): T {
+    const value = () => `[request body${size === undefined ? '' : `, ${size} bytes`}]`;
+    return Object.defineProperties(body, { toJSON: { value }, [Symbol.for('nodejs.util.inspect.custom')]: { value } });
+}
+
 /** A form in memory, in the format of the platform's FormData. */
 async function encodedForm(parts: Array<[string, any]>): Promise<{ body: Buffer; headers: Record<string, string> }> {
     const boundary = `----futureagi-${randomUUID()}`;
@@ -254,7 +260,7 @@ async function encodedForm(parts: Array<[string, any]>): Promise<{ body: Buffer;
         );
     }
     const body = Buffer.concat([...chunks, Buffer.from(`--${boundary}--\r\n`)]);
-    return { body, headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` } };
+    return { body: loggedAsSize(body, body.length), headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` } };
 }
 
 /**
@@ -270,7 +276,7 @@ async function multipartBody(fields: Array<[string, any]>): Promise<{ body: unkn
         const body = streams ? undefined : platformForm(parts);
         return body ? { body, headers: { 'Content-Type': 'multipart/form-data' } } : encodedForm(parts);
     }
-    const form = new FormDataNode();
+    const form = loggedAsSize(new FormDataNode());
     for (const [key, value] of parts) {
         if (isStream(value) || Buffer.isBuffer(value)) {
             form.append(key, value);
@@ -339,7 +345,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
             // Over the copy limit: the rest of the body is passed on as it arrives, with no copy.
             cleanup();
             stream.pause?.();
-            const rest = new PassThrough();
+            const rest = loggedAsSize(new PassThrough());
             for (const held of chunks) {
                 rest.write(held);
             }
@@ -351,7 +357,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
         };
         const onEnd = () => {
             cleanup();
-            resolve(Buffer.concat(chunks));
+            resolve(loggedAsSize(Buffer.concat(chunks), size));
         };
         const onError = (error: unknown) => {
             cleanup();

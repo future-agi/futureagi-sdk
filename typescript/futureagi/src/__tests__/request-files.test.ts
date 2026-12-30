@@ -1,9 +1,11 @@
 /** What `request({ files, data })` of the HTTP client puts on the wire, for every kind of value it takes. */
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { inspect } from 'node:util';
 import { HttpClient } from '../api/auth';
 import { HttpMethod } from '../api/types';
 
@@ -143,6 +145,51 @@ test('a large Buffer is sent with its length, also after a redirect', async () =
     await client.request({ method: HttpMethod.POST, url: '/up', files: { bytes: large } });
     expect(bodies.map((body) => body.length > large.length)).toEqual([true, true]);
     expect(lengths.every((length) => Number(length) > large.length)).toBe(true);
+});
+
+const megabyte = 1024 * 1024;
+
+test.each<[string, (dir: string) => Record<string, unknown>]>([
+    ['bytes', () => ({ bytes: Buffer.alloc(megabyte, 'content') })],
+    ['bytes and a File', () => ({ bytes: Buffer.alloc(megabyte, 'content'), file: file() })],
+    ['a web stream', () => ({ web: new Blob([Buffer.alloc(megabyte, 'content')]).stream() })],
+    ['a file stream over the copy limit', (dir) => {
+        fs.writeFileSync(path.join(dir, 'large.txt'), Buffer.alloc(12 * megabyte, 'content'));
+        return { stream: fs.createReadStream(path.join(dir, 'large.txt')) };
+    }],
+    ['bytes and a stream that hangs', () => ({
+        bytes: Buffer.alloc(megabyte, 'content'),
+        stream: Readable.from((async function* () {
+            yield Buffer.from('content');
+            await new Promise((resolve) => setTimeout(resolve, 5000).unref());
+        })()),
+    })],
+])('the error of a failed upload of %s has no content of it, whatever writes it', async (_name, files) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fi-files-'));
+    // Reads nothing and never answers.
+    const silent = net.createServer((socket) => socket.on('error', () => undefined));
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    try {
+        client = new HttpClient({ baseUrl: `http://127.0.0.1:${(silent.address() as AddressInfo).port}`, timeout: 200 });
+        const error: any = await client.request({ method: HttpMethod.POST, url: '/up', files: files(dir) }).then(
+            () => undefined,
+            (reason) => reason,
+        );
+        expect(error.code).toBe('ECONNABORTED');
+        const inspected = inspect(error, { depth: 12, maxStringLength: Infinity });
+        const written = [JSON.stringify(error), JSON.stringify(error.config.data), inspected];
+        const bytes = Buffer.from('content');
+        for (const text of written) {
+            expect(text.length).toBeLessThan(100_000);
+            for (const form of ['content'.repeat(2), [...bytes].join(','), bytes.toString('hex').replace(/..(?=.)/g, '$& ')]) {
+                expect(text).not.toContain(form);
+            }
+        }
+        expect(written[1]).toMatch(/^"\[request body(, \d+ bytes)?\]"$/);
+    } finally {
+        silent.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 /** A File as in jsdom: not a class of the platform, and in older versions only a FileReader reads it. */
