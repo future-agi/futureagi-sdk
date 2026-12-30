@@ -40,6 +40,8 @@ def api(monkeypatch) -> _Api:
         (["python3", "-c", "print('a b')"], "python3 -c 'print('\"'\"'a b'\"'\"')'"),
         (["ls -la | wc -l"], "ls -la | wc -l"),
         (["pytest", "-q"], "pytest -q"),
+        (["ls", "-la", "|", "wc", "-l"], "ls -la | wc -l"),
+        (["echo", "$HOME", ">", "out.txt"], "echo $HOME > out.txt"),
     ],
 )
 def test_exec_keeps_arguments_whole(api, arguments, command) -> None:
@@ -89,11 +91,11 @@ def test_an_upload_of_a_missing_file_is_a_plain_error(api, tmp_path, capsys) -> 
     "group, action", [(["sandbox"], "fork"), (["sandbox", "snapshot"], "restore"), (["evals"], "run"), (["experiments"], "gate")]
 )
 def test_a_group_without_an_action_shows_its_actions(group, action, capsys) -> None:
-    assert main(group) == 2
+    assert main(group) == 0
     printed = capsys.readouterr()
-    assert printed.out == ""
-    assert f"usage: futureagi {' '.join(group)}" in printed.err
-    assert action in printed.err
+    assert printed.err == ""
+    assert f"usage: futureagi {' '.join(group)}" in printed.out
+    assert action in printed.out
 
 
 def test_version(capsys) -> None:

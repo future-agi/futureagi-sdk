@@ -44,13 +44,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _show_help_without_an_action(parser: argparse.ArgumentParser) -> None:
-    """Give every command group, such as `futureagi sandbox`, its own help and exit status 2."""
+    """Give every command group, such as `futureagi sandbox`, its own help."""
     for action in parser._actions:
         if not isinstance(action, argparse._SubParsersAction):
             continue
         for group in action.choices.values():
             if group._subparsers is not None:
-                group.set_defaults(handler=lambda _args, group=group: group.print_help(sys.stderr) or 2)
+                group.set_defaults(handler=lambda _args, group=group: group.print_help() or 0)
                 _show_help_without_an_action(group)
 
 

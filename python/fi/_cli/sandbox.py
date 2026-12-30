@@ -122,9 +122,11 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
     if cmd_parts and cmd_parts[0] == "--":
         cmd_parts = cmd_parts[1:]
-    # One argument is a shell line; several are one command whose arguments stay as given.
-    command_str = cmd_parts[0] if len(cmd_parts) == 1 else shlex.join(cmd_parts)
-    if not command_str.strip():
+    # The words form a shell line, so `ls '|' wc -l` is a pipeline. One of several that holds a space stays one word.
+    if len(cmd_parts) > 1:
+        cmd_parts = [shlex.quote(part) if any(char.isspace() for char in part) else part for part in cmd_parts]
+    command_str = " ".join(cmd_parts).strip()
+    if not command_str:
         raise ValueError("command is required")
     from fi.sandbox import Sandbox
 
