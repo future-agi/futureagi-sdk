@@ -153,7 +153,8 @@ class KnowledgeBase(APIKeyAuth):
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_path Union[str, List[str]]: List of file paths or a directory path
+            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
+                (its files, without hidden ones such as .DS_Store) or a list of file paths
         
         Returns:
             self for chaining
@@ -176,11 +177,11 @@ class KnowledgeBase(APIKeyAuth):
                 try:
                     valid_file_paths = self._check_file_paths(file_paths)
                 except (FileNotFoundException, UnsupportedFileType) as e:
-                    raise SDKException("Knowledge Base update failed due to a file processing issue.", cause=e)
+                    raise SDKException(f"Knowledge Base update failed due to a file processing issue: {e}", cause=e)
                 except SDKException as e:
-                    raise SDKException("Knowledge Base update failed due to invalid file path arguments.", cause=e)
+                    raise SDKException(f"Knowledge Base update failed due to invalid file path arguments: {e}", cause=e)
                 except Exception as e:
-                    raise SDKException("An unexpected error occurred during file path validation for update.", cause=e)
+                    raise SDKException(f"An unexpected error occurred during file path validation for update: {e}", cause=e)
             
             url = self._base_url + "/" + Routes.knowledge_base.value
             
@@ -380,7 +381,8 @@ class KnowledgeBase(APIKeyAuth):
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: List of file paths or a directory path
+            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
+                (its files, without hidden ones such as .DS_Store) or a list of file paths
         
         Returns:
             self for chaining
@@ -472,20 +474,22 @@ class KnowledgeBase(APIKeyAuth):
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
     def _check_file_paths(self, file_paths: Union[str, List[str]]) -> List[str]:
-        """Resolve the files for this upload from a list of paths or a directory."""
+        """Resolve the files for this upload from a file path, a directory or a list of file paths."""
 
         if isinstance(file_paths, str):
+            if os.path.isfile(file_paths):
+                return [file_paths]
             if os.path.isdir(file_paths):
                 all_files = [
                     os.path.join(file_paths, f)
                     for f in os.listdir(file_paths)
-                    if os.path.isfile(os.path.join(file_paths, f))
+                    if not f.startswith(".") and os.path.isfile(os.path.join(file_paths, f))
                 ]
                 if not all_files:
                     raise FileNotFoundException(file_path=file_paths, message=f"The directory '{file_paths}' is empty or contains no files.")
                 return all_files
             else:
-                raise FileNotFoundException(file_path=file_paths, message=f"The provided path '{file_paths}' is not a valid directory.")
+                raise FileNotFoundException(file_path=file_paths, message=f"The provided path '{file_paths}' is not a valid file or directory.")
         
         elif isinstance(file_paths, list):
             if not file_paths:

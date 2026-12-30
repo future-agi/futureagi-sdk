@@ -1,6 +1,9 @@
 import { Datasets } from "../platform/resources/datasets";
 import { runExperiment } from "../experiments/runner";
 
+const ROW_1 = "00000000-0000-4000-8000-000000000001";
+const ROW_2 = "00000000-0000-4000-8000-000000000002";
+
 describe("dataset-backed code-first experiments", () => {
   test("client.datasets.getExamples flattens table cells and follows pages", async () => {
     const calls: Array<{ method: string; path: string; query?: Record<string, unknown> }> = [];
@@ -85,8 +88,8 @@ describe("dataset-backed code-first experiments", () => {
         datasets: {
           getExamples: async () => ({
             examples: [
-              { row_id: "source-row-7", values: { prompt: "hello" } },
-              { row_id: "source-row-8", values: { prompt: "world" } },
+              { row_id: ROW_1, values: { prompt: "hello" } },
+              { row_id: ROW_2, values: { prompt: "world" } },
             ],
             total: 2,
             has_more: false,
@@ -101,13 +104,13 @@ describe("dataset-backed code-first experiments", () => {
       },
     });
 
-    expect(result.rows.map((row) => row.rowId)).toEqual(["source-row-7", "source-row-8"]);
+    expect(result.rows.map((row) => row.rowId)).toEqual([ROW_1, ROW_2]);
     expect(result.uploadResult).toEqual({ run_id: "run-1", uploaded_count: 2 });
     expect(uploads).toHaveLength(1);
     expect(uploads[0].options).toEqual({ datasetId: "dataset-1", name: "fetched-run" });
     expect(uploads[0].items).toEqual([
-      expect.objectContaining({ row_id: "source-row-7", output: "echo:hello" }),
-      expect.objectContaining({ row_id: "source-row-8", output: "echo:world" }),
+      expect.objectContaining({ row_id: ROW_1, output: "echo:hello" }),
+      expect.objectContaining({ row_id: ROW_2, output: "echo:world" }),
     ]);
   });
 
@@ -117,7 +120,7 @@ describe("dataset-backed code-first experiments", () => {
       name: "pinned-run",
       datasetId: "dataset-1",
       datasetVersionId: "ver-99",
-      dataset: [{ row_id: "r-1", prompt: "hi" }],
+      dataset: [{ row_id: ROW_1, prompt: "hi" }],
       task: (row) => String(row.prompt),
       upload: true,
       client: {

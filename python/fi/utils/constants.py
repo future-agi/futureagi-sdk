@@ -28,12 +28,13 @@ def get_base_url():
     """Get the base URL from environment variable at runtime.
     
     This ensures that changes to the FI_BASE_URL environment variable
-    are picked up even after the module has been imported.
+    are picked up even after the module has been imported. An empty value
+    counts as unset.
     
     Returns:
         str: The base URL for the FutureAGI API
     """
-    return os.getenv("FI_BASE_URL", "https://api.futureagi.com")
+    return os.getenv("FI_BASE_URL") or "https://api.futureagi.com"
 
 # Session settings
 DEFAULT_TIMEOUT = 200

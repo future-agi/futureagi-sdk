@@ -1,0 +1,154 @@
+import { runExperiment, type LocalExperimentResult, type RunExperimentParams } from "../index";
+import { Datasets } from "../platform/resources/datasets";
+import { Experiments } from "../platform/resources/experiments";
+
+const ROW_1 = "00000000-0000-4000-8000-000000000001";
+const ROW_2 = "00000000-0000-4000-8000-000000000002";
+
+type UploadItems = ReadonlyArray<Record<string, unknown>>;
+
+function recordingClient() {
+  const uploads: UploadItems[] = [];
+  const client = {
+    experiments: {
+      uploadResults: async (items: UploadItems) => {
+        uploads.push(items);
+        return { run_id: "run-1" };
+      },
+    },
+  };
+  return { uploads, client };
+}
+
+describe("runExperiment rows and gates", () => {
+  test("an evaluator that throws keeps the output and the other scores", async () => {
+    const { uploads, client } = recordingClient();
+    const params: RunExperimentParams<string> = {
+      dataset: [{ row_id: ROW_1 }],
+      datasetId: "ds-1",
+      task: () => "answer",
+      evaluators: {
+        broken: () => {
+          throw new Error("judge is down");
+        },
+        exact: ({ output }) => output === "answer",
+      },
+      upload: true,
+      client,
+    };
+    const res: LocalExperimentResult<string> = await runExperiment(params);
+
+    const row = res.rows[0]!;
+    expect(row.output).toBe("answer");
+    expect(row.error).toBeUndefined();
+    expect(row.scores).toEqual({ exact: { score: 1, passed: true } });
+    expect(row.evaluatorErrors).toEqual({ broken: "judge is down" });
+    expect(res.summary).toMatchObject({
+      succeededRows: 1,
+      failedRows: 0,
+      errorRate: 0,
+      evaluatorErrorRows: 1,
+      meanScore: 1,
+      passed: false,
+    });
+    expect(uploads[0]![0]).toMatchObject({ row_id: ROW_1, output: "answer" });
+    expect(uploads[0]![0]!.error).toBeUndefined();
+    expect((await runExperiment({ ...params, maxErrorRate: 1 })).summary.passed).toBe(true);
+  });
+
+  test("failUnder does not hide failed rows", async () => {
+    const params = {
+      dataset: [{ ok: true }, { ok: false }],
+      task: (row: Record<string, unknown>) => {
+        if (!row.ok) throw new Error("boom");
+        return "good";
+      },
+      evaluators: { exact: () => 1 },
+      failUnder: 0.9,
+    };
+    expect((await runExperiment(params)).summary).toMatchObject({ failedRows: 1, meanScore: 1, passed: false });
+    expect((await runExperiment({ ...params, maxErrorRate: 0.5 })).summary.passed).toBe(true);
+    expect((await runExperiment({ ...params, maxErrorRate: 0.4 })).summary.passed).toBe(false);
+  });
+
+  test.each([
+    ["no id", [{ row_id: ROW_1 }, { q: "a" }], "row 2: no row_id"],
+    ["text id", [{ id: "ex-1" }], 'row 1: "ex-1"'],
+  ])("upload refuses rows without a platform UUID before running (%s)", async (_name, dataset, named) => {
+    const { uploads, client } = recordingClient();
+    const task = jest.fn(() => "x");
+    const params = { dataset, datasetId: "ds-1", task, upload: true, client };
+
+    await expect(runExperiment(params)).rejects.toThrow(named);
+    expect(task).not.toHaveBeenCalled();
+    expect(uploads).toHaveLength(0);
+
+    await expect(runExperiment({ ...params, dryRun: true })).resolves.toBeDefined();
+  });
+
+  test("uploads each row's latency", async () => {
+    const { uploads, client } = recordingClient();
+    const res = await runExperiment({
+      dataset: [{ row_id: ROW_1 }, { row_id: ROW_2 }],
+      datasetId: "ds-1",
+      task: () => "x",
+      upload: true,
+      client,
+    });
+    expect(uploads[0]!.map((item) => item.latency_ms)).toEqual(res.rows.map((row) => row.latencyMs));
+    expect(typeof uploads[0]![0]!.latency_ms).toBe("number");
+  });
+});
+
+describe("dataset table reads", () => {
+  const columns = [{ id: "c1", name: "prompt" }, { id: "c2", name: "answer" }];
+
+  test("getExamples reads metadata.total_rows", async () => {
+    const transport = {
+      raw: async () => ({
+        result: {
+          column_config: columns,
+          table: [{ row_id: ROW_1, c1: { cell_value: "hi" } }],
+          metadata: { total_rows: 7, total_pages: 7 },
+        },
+      }),
+    };
+    const res = await new Datasets(transport as never).getExamples("ds-1", { limit: 1, pageSize: 1 });
+    expect(res.total).toBe(7);
+    expect(res.has_more).toBe(true);
+  });
+
+  test.each([
+    ["flat", { c1: { cell_value: "hi" }, c2: { cell_value: null } }],
+    ["flat, undefined", { c1: { cell_value: "hi" }, c2: { cell_value: undefined } }],
+    ["keyed", { cells: { c1: { cell_value: "hi" }, c2: { cell_value: null } } }],
+  ])("an empty cell stays null in examples and live snapshots (%s)", async (_name, cells) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const transport = {
+      raw: async (method: string, path: string, args?: { body?: Record<string, unknown> }) => {
+        if (method === "GET") {
+          return {
+            result: {
+              column_config: columns,
+              table: [{ row_id: ROW_1, ...cells }],
+              metadata: { has_more: false },
+            },
+          };
+        }
+        bodies.push(args!.body!);
+        if (path === "/model-hub/experiment-runs/" && !args!.body!.dataset_version_id) {
+          throw Object.assign(new Error("dataset_version_id is required"), { status: 400 });
+        }
+        return { result: { id: "11111111-1111-4111-8111-111111111111" } };
+      },
+    };
+    const values = { prompt: "hi", answer: null };
+
+    const res = await new Datasets(transport as never).getExamples("ds-1");
+    expect(res.examples).toStrictEqual([{ row_id: ROW_1, values }]);
+
+    await new Experiments(transport as never).uploadResults([{ row_id: ROW_1, output: "x" }], { datasetId: "ds-1" });
+    const snapshot = bodies.find((body) => Array.isArray(body.items) && "input" in (body.items[0] as object))!;
+    expect(snapshot.items).toStrictEqual([{ input: { values }, legacy_row_id: ROW_1 }]);
+  });
+});

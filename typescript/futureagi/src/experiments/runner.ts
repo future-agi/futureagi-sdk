@@ -45,7 +45,10 @@ export interface RunExperimentParams<TOutput = unknown> {
     experiments?: Pick<Experiments, "uploadResults">;
     datasets?: Pick<Datasets, "getExamples">;
   };
-  /** Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local). */
+  /**
+   * Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local).
+   * Every row needs its platform dataset row UUID in `row_id` (or `id`); omit `dataset` to run the platform rows.
+   */
   upload?: boolean;
   /** Preview / dry-run mode: executes locally without uploading or issuing any POST requests. */
   dryRun?: boolean;
@@ -55,9 +58,12 @@ export interface RunExperimentParams<TOutput = unknown> {
   preview?: boolean;
   /** Optional concurrency limit (default: 4). */
   concurrency?: number;
-  /** Minimum mean score required for `passed` to be true. */
+  /** Minimum mean score required for `passed` to be true. Failed rows have no score; see `maxErrorRate`. */
   failUnder?: number;
-  /** Maximum error fraction allowed (0.0 to 1.0) for `passed` to be true. */
+  /**
+   * Maximum fraction of rows (0.0 to 1.0) whose task or an evaluator threw for `passed` to be true.
+   * Without it, any such row makes `passed` false.
+   */
   maxErrorRate?: number;
 }
 
@@ -68,6 +74,8 @@ export interface LocalExperimentRowResult<TOutput = unknown> {
   output?: TOutput;
   error?: string;
   scores: Record<string, { score: number; passed?: boolean; reason?: string }>;
+  /** Message of each evaluator that threw, by evaluator name. The row keeps its `output`. */
+  evaluatorErrors?: Record<string, string>;
   latencyMs: number;
 }
 
@@ -76,6 +84,8 @@ export interface LocalExperimentSummary {
   succeededRows: number;
   failedRows: number;
   errorRate: number;
+  /** Rows on which at least one evaluator threw. They count in the `passed` gate, not in `failedRows`. */
+  evaluatorErrorRows: number;
   meanScore: number | null;
   perEvaluator: Record<string, { meanScore: number | null; count: number }>;
   passed: boolean;
@@ -127,6 +137,32 @@ function normalizeScore(raw: number | boolean | EvaluatorOutput): {
   return { score: raw.score, passed: raw.passed, reason: raw.reason };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The server accepts only row UUIDs, and an upload refused half-way leaves an unused
+ * dataset version behind, so this runs before any task or request.
+ */
+function assertUploadableRowIds(rowIds: ReadonlyArray<string | undefined>): void {
+  const bad: string[] = [];
+  rowIds.forEach((id, idx) => {
+    if (id === undefined || !UUID_RE.test(id.trim())) {
+      bad.push(`row ${idx + 1}: ${id === undefined ? "no row_id" : JSON.stringify(id)}`);
+    }
+  });
+  if (bad.length === 0) return;
+  const shown = bad.slice(0, 3).join(", ") + (bad.length > 3 ? ", ..." : "");
+  throw new Error(
+    `${bad.length} of ${rowIds.length} rows have no platform row UUID (${shown}). Uploaded results are attached ` +
+      "to platform dataset rows: set each row's `row_id` to its row UUID in the dataset, or omit `dataset` to run " +
+      "the rows of `datasetId`, or run without `upload`.",
+  );
+}
+
 /**
  * Run a code-first experiment over local dataset rows with evaluators and optional platform upload.
  */
@@ -154,6 +190,18 @@ export async function runExperiment<TOutput = unknown>(
     throw new Error("runExperiment requires `dataset`, or `datasetId` with a client that provides datasets.getExamples");
   }
   const evaluators = normalizeEvaluators(params.evaluators);
+  const rowIds = rows.map(
+    (row, idx) =>
+      fetchedRowIds?.[idx] ??
+      (typeof row.row_id === "string" ? row.row_id : typeof row.id === "string" ? row.id : undefined),
+  );
+  const isDryRun = Boolean(params.dryRun || params.noUpload || params.preview);
+  if (params.upload && !isDryRun) {
+    if (!params.client?.experiments || !params.datasetId) {
+      throw new Error("runExperiment upload requires both `client` and `datasetId`");
+    }
+    assertUploadableRowIds(rowIds);
+  }
   const concurrency = Math.max(1, Math.floor(params.concurrency ?? 4));
   const results: LocalExperimentRowResult<TOutput>[] = new Array(rows.length);
 
@@ -163,39 +211,42 @@ export async function runExperiment<TOutput = unknown>(
       const idx = cursor++;
       if (idx >= rows.length) break;
       const row = rows[idx];
-      const rowId =
-        fetchedRowIds?.[idx] ??
-        (typeof row.row_id === "string"
-          ? row.row_id
-          : typeof row.id === "string"
-            ? row.id
-            : undefined);
+      const rowId = rowIds[idx];
       const start = Date.now();
       const scores: Record<string, { score: number; passed?: boolean; reason?: string }> = {};
+      let output: TOutput;
       try {
-        const output = await params.task(row, idx);
-        for (const ev of evaluators) {
-          const rawScore = await ev.evaluate({ row, output, index: idx });
-          scores[ev.name] = normalizeScore(rawScore);
-        }
-        results[idx] = {
-          index: idx,
-          rowId,
-          input: row,
-          output,
-          scores,
-          latencyMs: Date.now() - start,
-        };
+        output = await params.task(row, idx);
       } catch (err) {
         results[idx] = {
           index: idx,
           rowId,
           input: row,
-          error: err instanceof Error ? err.message : String(err),
+          error: errorMessage(err),
           scores,
           latencyMs: Date.now() - start,
         };
+        continue;
       }
+      // The task's own time: `latency_ms` of the uploaded result.
+      const latencyMs = Date.now() - start;
+      const evaluatorErrors: Record<string, string> = {};
+      for (const ev of evaluators) {
+        try {
+          scores[ev.name] = normalizeScore(await ev.evaluate({ row, output, index: idx }));
+        } catch (err) {
+          evaluatorErrors[ev.name] = errorMessage(err);
+        }
+      }
+      results[idx] = {
+        index: idx,
+        rowId,
+        input: row,
+        output,
+        scores,
+        ...(Object.keys(evaluatorErrors).length > 0 ? { evaluatorErrors } : {}),
+        latencyMs,
+      };
     }
   }
 
@@ -206,6 +257,10 @@ export async function runExperiment<TOutput = unknown>(
   const failedRows = results.filter((r) => r.error !== undefined).length;
   const succeededRows = totalRows - failedRows;
   const errorRate = totalRows > 0 ? failedRows / totalRows : 0;
+  const evaluatorErrorRows = results.filter((r) => r.evaluatorErrors !== undefined).length;
+  // A row is in at most one of the two groups: evaluators run only after the task succeeds.
+  const erroredRows = failedRows + evaluatorErrorRows;
+  const erroredRate = totalRows > 0 ? erroredRows / totalRows : 0;
 
   const perEvaluator: Record<string, { meanScore: number | null; count: number }> = {};
   const allScores: number[] = [];
@@ -230,11 +285,11 @@ export async function runExperiment<TOutput = unknown>(
   if (params.failUnder !== undefined && (meanScore === null || meanScore < params.failUnder)) {
     passed = false;
   }
-  if (params.maxErrorRate !== undefined && errorRate > params.maxErrorRate) {
+  if (erroredRate > (params.maxErrorRate ?? 0)) {
+    // Errored rows have no score, so the `failUnder` mean does not show them.
     passed = false;
   }
 
-  const isDryRun = Boolean(params.dryRun || params.noUpload || params.preview);
   let uploadResult: Record<string, unknown> | undefined;
   if (isDryRun) {
     uploadResult = {
@@ -251,10 +306,11 @@ export async function runExperiment<TOutput = unknown>(
     }
     uploadResult = await params.client.experiments.uploadResults(
       results.map((r) => ({
-        row_id: r.rowId ?? String(r.index),
+        row_id: r.rowId,
         output: r.output,
         error: r.error,
         scores: r.scores,
+        latency_ms: r.latencyMs,
       })),
       {
         datasetId: params.datasetId,
@@ -272,6 +328,7 @@ export async function runExperiment<TOutput = unknown>(
       succeededRows,
       failedRows,
       errorRate,
+      evaluatorErrorRows,
       meanScore,
       perEvaluator,
       passed,
