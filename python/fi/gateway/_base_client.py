@@ -8,7 +8,6 @@ import json
 import logging
 import math
 import random
-import threading
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
@@ -82,9 +81,9 @@ class RequestOptions:
     idempotent: bool = True  # False: resent only when the server did not act on it
 
 
-# Set by a sync batch helper for the requests it starts, in the context each of them runs in. The event is set when the
-# helper returns: from then on nobody waits for their answers, and the caller may have closed the client.
-helper_returned: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("helper_returned", default=None)
+# A `threading.Event` that a sync batch helper gives the requests it starts, in the context each of them runs in. It is
+# set when the helper returns: from then on nobody waits for their answers, and the caller may have closed the client.
+helper_returned: contextvars.ContextVar[Any] = contextvars.ContextVar("helper_returned", default=None)
 
 
 def _refuse_after_helper() -> None:
