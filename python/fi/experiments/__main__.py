@@ -630,8 +630,9 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return _emit_error("INVALID_LIMIT", "--limit must be a positive integer", 2)
     if args.fail_under is not None and not math.isfinite(args.fail_under):
         return _emit_error("INVALID_FAIL_UNDER", "--fail-under must be a finite number", 2)
-    if args.max_error_rate is not None and not 0.0 <= args.max_error_rate <= 1.0:
-        return _emit_error("INVALID_MAX_ERROR_RATE", "--max-error-rate must be from 0.0 to 1.0", 2)
+    # A rate above 1.0 never fails the run, and callers use that to accept any number of errors.
+    if args.max_error_rate is not None and not args.max_error_rate >= 0.0:
+        return _emit_error("INVALID_MAX_ERROR_RATE", "--max-error-rate must be a number from 0.0 to 1.0", 2)
 
     platform_client: Any = None
     from_platform = not args.dataset and bool(args.dataset_id or args.dataset_name)

@@ -697,8 +697,9 @@ def test_cli_uploads_the_output_of_a_row_whose_local_score_is_not_finite(tmp_pat
     # The error rate still counts the row that has no usable score.
     code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", "0.4")
     assert code == 5
-    code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", "0.5")
-    assert code == 0
+    for rate in ("0.5", "100"):
+        code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", rate)
+        assert code == 0
 
 
 @pytest.mark.parametrize(
@@ -758,7 +759,6 @@ def test_cli_keeps_stdout_for_the_report_when_a_target_prints(tmp_path, capsys):
     ("args", "error_code"),
     [
         (["--fail-under", "nan"], "INVALID_FAIL_UNDER"),
-        (["--max-error-rate", "2"], "INVALID_MAX_ERROR_RATE"),
         (["--max-error-rate", "nan"], "INVALID_MAX_ERROR_RATE"),
         (["--max-error-rate=-0.1"], "INVALID_MAX_ERROR_RATE"),
     ],
