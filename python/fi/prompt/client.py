@@ -788,6 +788,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Labels requested for a draft, by template id; they are assigned on commit
         self._pending_labels: Dict[str, List[str]] = {}
+        # and those of templates that are not created yet, with the template object
+        self._new_template_labels: List[Tuple[PromptTemplate, List[str]]] = []
         self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
 
@@ -884,6 +886,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         if self.template.id:
             raise TemplateAlreadyExists(self.template.name)
+        template = self.template
 
         if self.template.name:
             # Only a definite "not found" lets the create go ahead. A name the server holds more than once is
@@ -940,15 +943,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 raise TemplateAlreadyExists(self.template.name) from exc
             raise
 
-        waiting = self._pending_labels.pop(str(self.template.id), [])  # assigned before the template had an id
-        self.template.id = response["id"]
-        self.template.name = response["name"]
-        self.template.version = response.get("template_version") or response.get("created_version") or "v1"
-        self.template.metadata = response.get("metadata", {})
+        template.id = response["id"]
+        template.name = response["name"]
+        template.version = response.get("template_version") or response.get("created_version") or "v1"
+        template.metadata = response.get("metadata", {})
 
-        # Remember label for assignment on commit (cannot assign on drafts)
-        for name in waiting if label is None else [*waiting, label]:
-            self._queue_label(name)
+        # Remember labels for assignment on commit (cannot assign on drafts)
+        self._move_waiting_labels(template, template)
+        if label is not None:
+            self._queue_label(label, template)
 
         return self
 
@@ -1415,6 +1418,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         has_custom = fallback_selector is not None or bool(fallback_chain)
         resolved_default = (not has_custom) if allow_default_fallback is None else bool(allow_default_fallback)
         had_existing_template = bool(self.template.id)
+        before = self.template
         if name:
             try:
                 self.template = _fetch_template(
@@ -1427,6 +1431,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     fallback_selector=fallback_selector,
                     fallback_chain=fallback_chain,
                 )
+                self._move_waiting_labels(before, self.template)
                 return self
             except TemplateNotFound as exc:
                 # An explicitly selected label/version is a lookup on an existing

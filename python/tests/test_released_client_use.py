@@ -1,14 +1,17 @@
 """Code written for version 0.9.0 that later names and lookups of this package must not stop."""
 
 import asyncio
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import fi.prompt.client as prompt_client
 from fi.platform import AsyncClient, Client
 from fi.platform.resources.gateway import AsyncGateway, Gateway
 from fi.prompt import Prompt
 from fi.prompt.types import PromptTemplate
-from fi.utils.errors import TemplateNotFound
+from fi.utils.errors import TemplateAlreadyExists, TemplateNotFound
 from fi.utils.routes import Routes
 
 KEYS = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.invalid"}
@@ -63,29 +66,138 @@ def test_without_a_value_of_its_own_a_client_has_the_resources_of_the_package():
     assert "Insights" in Client.insights.__doc__
 
 
+class _Server:
+    """Creates prompts, except those in ``taken``, and keeps the labels that a commit assigns, by prompt name."""
+
+    def __init__(self, monkeypatch):
+        self.asked, self.labels, self.taken, self.stored = [], {}, set(), {}
+        server = self
+
+        def request(self, config, **kwargs):
+            server.asked.append(config.url)
+            if config.url.endswith(Routes.get_template_by_name.value):
+                raise server.stored.get(config.params["name"]) or TemplateNotFound(config.params["name"])
+            if config.method.value == "GET":
+                return {"results": [{"template_version": "v1", "is_draft": True}]}
+            if config.url.endswith(Routes.create_template.value):
+                name = config.json["name"]
+                if name in server.taken:
+                    raise TemplateAlreadyExists(name)
+                return {"id": f"id-{name}", "name": name, "template_version": "v1"}
+            return {}
+
+        def assign(self, label, **kwargs):
+            server.labels.setdefault(self.template.name, []).append(label)
+
+        monkeypatch.setattr(Prompt, "request", request)
+        monkeypatch.setattr(Prompt, "_assign_label_by_name", assign)
+
+
+@pytest.fixture
+def server(monkeypatch):
+    return _Server(monkeypatch)
+
+
+def _new(name):
+    return PromptTemplate(name=name, messages=[{"role": "user", "content": "hi"}])
+
+
+def _prompt(template=None):
+    return Prompt(template=template, fi_api_key="k", fi_secret_key="s", fi_base_url=KEYS["base_url"])
+
+
 @pytest.mark.parametrize("label,assigned", [(None, ["Staging"]), ("Production", ["Staging", "Production"])])
-def test_a_label_given_before_create_waits_for_the_first_commit(monkeypatch, label, assigned):
-    asked, labels = [], []
-
-    def request(self, config, **kwargs):
-        asked.append(config.url)
-        if config.url.endswith(Routes.get_template_by_name.value):
-            raise TemplateNotFound("greeting")
-        if config.method.value == "GET":
-            return {"results": [{"template_version": "v1", "is_draft": not labels}]}
-        return {"id": "t-1", "name": "greeting", "template_version": "v1"}
-
-    monkeypatch.setattr(Prompt, "request", request)
-    monkeypatch.setattr(Prompt, "_assign_label_by_name", lambda self, name, **kwargs: labels.append(name))
-    prompt = Prompt(
-        template=PromptTemplate(name="greeting", messages=[{"role": "user", "content": "hi"}]),
-        fi_api_key="k", fi_secret_key="s", fi_base_url=KEYS["base_url"],
-    )
-    asked.clear()
+def test_a_label_given_before_create_waits_for_the_first_commit(server, label, assigned):
+    prompt = _prompt(_new("greeting"))
+    server.asked.clear()
     assert prompt.assign_label("Staging") == {"detail": "Label will be assigned after commit", "queued": True}
     # The server is not asked for a template that it does not have.
-    assert asked == []
+    assert server.asked == []
     prompt.create(label=label)
-    assert labels == []
+    assert server.labels == {}
     prompt.commit_current_version()
-    assert labels == assigned
+    assert server.labels == {"greeting": assigned}
+
+
+def test_the_label_of_a_refused_prompt_does_not_go_to_the_next_one(server):
+    server.taken = {"checkout"}
+    prompt, checkout = _prompt(), _new("checkout")
+    prompt.template = checkout
+    prompt.assign_label("Production")
+    with pytest.raises(TemplateAlreadyExists):
+        prompt.create()
+    prompt.template = _new("trial")
+    prompt.assign_label("Staging")
+    prompt.create().commit_current_version()
+    prompt.template = _new("without a label")
+    prompt.create().commit_current_version()
+    assert server.labels == {"trial": ["Staging"]}
+    # The same object, created after the refusal, still has its label.
+    server.taken = set()
+    prompt.template = checkout
+    prompt.create().commit_current_version()
+    assert server.labels == {"trial": ["Staging"], "checkout": ["Production"]}
+
+
+def test_two_prompts_labelled_before_either_is_created_keep_their_own_label(server):
+    # Equal templates are two prompts all the same.
+    prompt, first, second = _prompt(), _new("same"), _new("same")
+    for template, label in ((first, "Production"), (second, "Staging")):
+        prompt.template = template
+        prompt.assign_label(label)
+    second.name = "other"
+    for template in (second, first):
+        prompt.template = template
+        prompt.create().commit_current_version()
+    assert server.labels == {"other": ["Staging"], "same": ["Production"]}
+
+
+def test_threads_that_share_a_client_keep_the_labels_of_their_prompts(server):
+    prompt = _prompt()
+    templates = [_new(f"p{number}") for number in range(40)]
+
+    def label_and_create(number):
+        # The template is the state of the client, so each thread holds the client for one step at a time.
+        for step in (lambda: prompt.assign_label(f"l{number}"), prompt.create, prompt.commit_current_version):
+            with turn:
+                prompt.template = templates[number]
+                step()
+
+    turn = threading.Lock()
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(label_and_create, range(40)))
+    assert server.labels == {f"p{number}": [f"l{number}"] for number in range(40)}
+
+
+def test_a_create_that_another_thread_overtakes_keeps_its_own_label(server, monkeypatch):
+    prompt, first, second = _prompt(), _new("first"), _new("second")
+    prompt.template = first
+    prompt.assign_label("Production")
+    answer = Prompt.request
+
+    def overtaken(self, config, **kwargs):
+        if config.url.endswith(Routes.create_template.value):
+            self.template = second  # another thread turns to its own prompt while the server creates this one
+            self.assign_label("Staging")
+        return answer(self, config, **kwargs)
+
+    monkeypatch.setattr(Prompt, "request", overtaken)
+    prompt.create()
+    monkeypatch.setattr(Prompt, "request", answer)
+    assert first.id == "id-first" and second.id is None
+    for template in (first, second):
+        prompt.template = template
+        if template.id is None:
+            prompt.create()
+        prompt.commit_current_version()
+    assert server.labels == {"first": ["Production"], "second": ["Staging"]}
+
+
+def test_a_label_moves_to_the_prompt_that_open_finds(server, monkeypatch):
+    server.stored = {"greeting": ConnectionError("no answer")}  # the constructor cannot tell whether it exists
+    prompt = _prompt(_new("greeting"))
+    prompt.assign_label("Staging")
+    found = _new("greeting").model_copy(update={"id": "id-greeting", "version": "v1"})
+    monkeypatch.setattr(prompt_client, "_fetch_template", lambda *args, **kwargs: found)
+    prompt.open().commit_current_version()
+    assert server.labels == {"greeting": ["Staging"]}
