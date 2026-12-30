@@ -32,16 +32,23 @@ def test_typescript_sdk_dependency_floors():
     assert deps["uuid"] == "^11.1.1"
 
 
-def test_python_pyproject_declares_updated_floors():
-    pyproject = (REPO_ROOT / "python" / "pyproject.toml").read_text(encoding="utf-8")
-    for expected in (
-        "certifi = \">=2026.10.18\"",
-        "idna = \">=3.15\"",
-        "version = \">=2.33.0\", python = \">=3.10\"",
-        "version = \">=2.8.0\", python = \">=3.10\"",
-        "version = \">=4.14.2,<5.0\", python = \">=3.10\"",
-    ):
-        assert expected in pyproject, f"Missing constraint {expected!r} in python/pyproject.toml"
+@pytest.mark.parametrize(
+    ("package", "version", "accepted"),
+    [
+        # A company that fixes the versions of 2024 can install the SDK.
+        ("requests", "2.32.2", True),
+        ("urllib3", "2.2.0", True),
+        ("idna", "3.7", True),
+        ("anyio", "4.0.0", True),
+        # The first certifi without the certificate authority of GHSA-6q48-6c7w-9gw2.
+        ("certifi", "2026.7.22", False),
+        ("certifi", "2026.10.18", True),
+    ],
+)
+def test_python_dependency_minimums(package, version, accepted):
+    needed = [r.specifier for r in map(Requirement, requires("futureagi")) if r.name == package]
+    assert needed
+    assert all(specifier.contains(version) for specifier in needed) == accepted
 
 
 @pytest.mark.parametrize("extra", ["otel", "gateway-otel"])
