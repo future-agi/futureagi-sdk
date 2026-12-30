@@ -148,7 +148,8 @@ function normalizeScore(raw: number | boolean | EvaluatorOutput): {
 }
 
 function assertNumber(name: string, value: number | undefined): void {
-  if (value !== undefined && (typeof value !== "number" || Number.isNaN(value))) {
+  // A number as text, for example from an environment variable, works as a number.
+  if (value !== undefined && Number.isNaN(Number(value))) {
     throw new Error(`runExperiment \`${name}\` must be a number, got ${String(value)}`);
   }
 }

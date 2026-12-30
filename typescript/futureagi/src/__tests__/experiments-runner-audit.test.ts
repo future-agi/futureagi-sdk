@@ -83,6 +83,12 @@ describe("runExperiment rows and gates", () => {
     expect(task).not.toHaveBeenCalled();
   });
 
+  test("a gate that is given as text works as a number", async () => {
+    const params = { dataset: [{}], task: () => 1, evaluators: { judge: () => 0.5 }, concurrency: "2" as any };
+    expect((await runExperiment({ ...params, failUnder: "0.4" as any })).summary.passed).toBe(true);
+    expect((await runExperiment({ ...params, failUnder: "0.6" as any })).summary.passed).toBe(false);
+  });
+
   test.each([
     ["rows.json", JSON.stringify({ rows: [{ q: 1 }, { q: 2 }] }, null, 2)],
     ["list.json", JSON.stringify([{ q: 1 }, { q: 2 }], null, 2)],
