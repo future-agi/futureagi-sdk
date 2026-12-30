@@ -12,10 +12,13 @@ if __package__ in (None, ""):
     _pkg_root = str(pathlib.Path(__file__).resolve().parents[2])
     if _pkg_root not in sys.path:
         sys.path.insert(0, _pkg_root)
+    import fi
     from fi._cli import evals as evals_cmd
     from fi._cli import experiments as experiments_cmd
     from fi._cli import sandbox as sandbox_cmd
 else:
+    import fi
+
     from . import evals as evals_cmd
     from . import experiments as experiments_cmd
     from . import sandbox as sandbox_cmd
@@ -30,11 +33,25 @@ def build_parser() -> argparse.ArgumentParser:
             "FI_SECRET_KEY), distinct from Omega local or server runtime workflows."
         ),
     )
-    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {fi.__version__}")
+    # Not "command": `sandbox exec` has an argument of that name, and Python 3.9.8 keeps only the outer value.
+    subparsers = parser.add_subparsers(dest="command_group", metavar="COMMAND")
     sandbox_cmd.register(subparsers)
     evals_cmd.register(subparsers)
     experiments_cmd.register(subparsers)
+    _show_help_without_an_action(parser)
     return parser
+
+
+def _show_help_without_an_action(parser: argparse.ArgumentParser) -> None:
+    """Give every command group, such as `futureagi sandbox`, its own help."""
+    for action in parser._actions:
+        if not isinstance(action, argparse._SubParsersAction):
+            continue
+        for group in action.choices.values():
+            if group._subparsers is not None:
+                group.set_defaults(handler=lambda _args, group=group: group.print_help() or 0)
+                _show_help_without_an_action(group)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
