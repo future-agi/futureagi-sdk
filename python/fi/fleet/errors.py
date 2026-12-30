@@ -33,13 +33,18 @@ _KV_SECRET_RE = re.compile(
     r"(?i)(\b(?:authorization|x-api-key|x-secret-key|x-omega-trigger-signature|"
     r"api[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|"
     r"trigger[_-]?secret|signing[_-]?secret|password|passwd|private[_-]?key|"
-    r"client[_-]?secret|runAuthorization)\s*[:=]\s*[\"']?)([^\"'\s,;}\]]+)"
+    r"client[_-]?secret|runAuthorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,;}\]]+)"
+)
+_VENDOR_KEY_RE = re.compile(
+    r"\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35})(?![0-9A-Za-z_\-])"
 )
 _QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:api_key|apikey|token|secret|access_token|auth|key)=)([^&\s]+)"
 )
 _KNOWN_TOKEN_RE = re.compile(
-    r"\b(?:sk|pk|fi|omega|om|ghp|gho|ghu|ghs|ghr|xox[baprs]|AIza|AKIA)[-_][A-Za-z0-9_.\-]{8,}\b"
+    # Error codes and field names start with fi_ and omega_ as well: a key has a digit somewhere.
+    r"\b(?:(?:fi|omega|om)[-_](?=[A-Za-z_.\-]*[0-9])|(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_])"
+    r"[A-Za-z0-9_.\-]{8,}\b"
 )
 _JWT_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
@@ -52,15 +57,16 @@ def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
         return text
 
     masked = text
-    for secret in extra_secrets:
-        if isinstance(secret, str) and len(secret) >= 4:
-            masked = masked.replace(secret, REDACTED)
+    known = [secret for secret in extra_secrets if isinstance(secret, str) and len(secret) >= 4]
+    for secret in sorted(known, key=len, reverse=True):  # one may contain another
+        masked = masked.replace(secret, REDACTED)
 
     masked = _BEARER_OR_BASIC_RE.sub(rf"\1 {REDACTED}", masked)
     masked = _KV_SECRET_RE.sub(rf"\1{REDACTED}", masked)
     masked = _QUERY_SECRET_RE.sub(rf"\1{REDACTED}", masked)
     masked = _JWT_RE.sub(REDACTED, masked)
     masked = _KNOWN_TOKEN_RE.sub(REDACTED, masked)
+    masked = _VENDOR_KEY_RE.sub(REDACTED, masked)
     return masked
 
 
@@ -73,12 +79,15 @@ def mask_value(value: Any, extra_secrets: Iterable[str] = ()) -> Any:
     """Recursively redact secrets inside structured error details."""
     if value is None:
         return None
+    extra_secrets = tuple(extra_secrets)
     if isinstance(value, str):
         return mask_secrets(value, extra_secrets=extra_secrets)
     if isinstance(value, dict):
         sanitized: dict[Any, Any] = {}
         for k, v in value.items():
-            if isinstance(k, str) and _is_sensitive_key(k):
+            if isinstance(k, str) and "token" in k.lower() and isinstance(v, (int, float)):
+                sanitized[k] = v  # a count of tokens
+            elif isinstance(k, str) and _is_sensitive_key(k):
                 sanitized[k] = REDACTED
             else:
                 sanitized[k] = mask_value(v, extra_secrets=extra_secrets)
@@ -110,6 +119,7 @@ class FleetError(SDKException):
         request_id: Optional[str] = None,
     ) -> None:
         self.status_code = status_code
+        secrets = tuple(secrets)
         self.code = mask_secrets(str(code), extra_secrets=secrets)
         self.message = mask_secrets(str(message), extra_secrets=secrets)
         self.details = mask_value(details, extra_secrets=secrets)
