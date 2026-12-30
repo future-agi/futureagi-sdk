@@ -198,7 +198,7 @@ def __getattr__(name: str) -> object:
         return function_to_dict
 
     if name == "ConnectionLostError":
-        from fi.gateway._connection_lost import ConnectionLostError
+        from fi.gateway._transport_errors import ConnectionLostError
 
         globals()["ConnectionLostError"] = ConnectionLostError
         return ConnectionLostError
