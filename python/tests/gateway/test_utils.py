@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 
+from fi.utils.constants import MAX_CONNECT_TIMEOUT
+
 
 def test_parse_timeout_float() -> None:
     from fi.gateway._utils import parse_timeout
 
     t = parse_timeout(30.0)
-    assert t.connect == 30.0
+    assert t.connect == MAX_CONNECT_TIMEOUT
     assert t.read == 30.0
 
 
@@ -17,7 +19,7 @@ def test_parse_timeout_int() -> None:
     from fi.gateway._utils import parse_timeout
 
     t = parse_timeout(60)
-    assert t.connect == 60.0
+    assert t.read == 60.0
 
 
 def test_parse_timeout_none_uses_default() -> None:
@@ -25,7 +27,8 @@ def test_parse_timeout_none_uses_default() -> None:
     from fi.gateway._utils import parse_timeout
 
     t = parse_timeout(None)
-    assert t.connect == DEFAULT_TIMEOUT
+    assert t.connect == MAX_CONNECT_TIMEOUT
+    assert t.read == DEFAULT_TIMEOUT
 
 
 def test_parse_timeout_dataclass() -> None:

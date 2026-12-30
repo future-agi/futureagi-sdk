@@ -36,8 +36,9 @@ def get_base_url():
     """
     return os.getenv("FI_BASE_URL") or "https://api.futureagi.com"
 
-# Session settings
+# Session settings, in seconds
 DEFAULT_TIMEOUT = 200
+MAX_CONNECT_TIMEOUT = 10
 DEFAULT_MAX_WORKERS = 8
 DEFAULT_MAX_QUEUE = 5000
 

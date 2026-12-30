@@ -28,6 +28,8 @@ from urllib.parse import quote
 
 import httpx
 
+from fi.utils._timeouts import limit_connect
+
 from .errors import (
     FleetError,
     FleetValidationError,
@@ -1227,7 +1229,7 @@ class FleetClient:
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -1298,7 +1300,7 @@ class FleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout),
                 }
                 if params:
                     kwargs["params"] = {
@@ -1735,7 +1737,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout)
             ) as response:
                 if response.status_code >= 400:
                     response.read()
@@ -1795,7 +1797,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout)
             ) as response:
                 if response.status_code >= 400:
                     response.read()
@@ -2274,7 +2276,7 @@ class AsyncFleetClient:
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -2345,7 +2347,7 @@ class AsyncFleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout),
                 }
                 if params:
                     kwargs["params"] = {
@@ -2788,7 +2790,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout)
             ) as response:
                 if response.status_code >= 400:
                     await response.aread()
@@ -2848,7 +2850,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout)
             ) as response:
                 if response.status_code >= 400:
                     await response.aread()
