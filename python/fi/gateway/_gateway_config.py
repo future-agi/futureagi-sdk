@@ -59,9 +59,9 @@ class FallbackTarget:
 class FallbackConfig:
     """Configuration for automatic model fallback on errors of a chat completion.
 
-    The targets are tried in order, up to 15; a text is a model name. Without ``on_status_codes`` the
-    organisation's or the gateway's own list applies, which can hold more codes
-    than the ones shown here. ``override_params`` of a target are not sent.
+    The targets are tried in order, up to 15; a text is a model name. Without
+    ``on_status_codes`` the organisation's or the gateway's own list applies,
+    which can hold more codes than the ones shown here. ``override_params`` of a target are not sent.
     """
 
     targets: list[FallbackTarget] = field(default_factory=list)
@@ -204,7 +204,8 @@ class ConditionalRoutingConfig:
 class TrafficMirrorConfig:
     """Configuration for traffic mirroring (shadow traffic): the gateway sends a copy of
     ``sample_rate`` of the chat completions to the target too, and each copy costs a model
-    call. A call with ``stream=True`` is not mirrored. ``enabled=False`` turns the organisation's mirroring off for the request."""
+    call. A call with ``stream=True`` is not mirrored. ``enabled=False`` turns the
+    organisation's mirroring off for the request."""
 
     enabled: bool = True
     target_model: str | None = None

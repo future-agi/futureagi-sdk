@@ -98,9 +98,9 @@ Changes from upstream:
   - `GatewayConfig.to_headers()` (dataclass and Pydantic) sends `x-agentcc-config` with the
     sections gateway v1.68.0 reads (fallback, gateway retries, mirroring), in the gateway's
     names and within its limits. A client sends them with chat completions only, the only
-    endpoint the gateway applies them to, and warns once on another one. Load balancing, routing, guardrails and the cache and timeout
-    fields without a header are key or organisation configuration; setting one logs a warning
-    once per field. `cache.enabled=False` is sent as
+    endpoint the gateway applies them to, and warns once on another one. Load balancing,
+    routing, guardrails and the cache and timeout fields without a header are key or
+    organisation configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
     longer sent. `create_headers(guardrail_policy=)` and per-request `guardrail_policy=` send

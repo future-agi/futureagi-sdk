@@ -250,7 +250,7 @@ def headers_for_request(headers: Dict[str, str], method: str, path: str, stream:
     idle = ("mirror",) if is_chat and stream else () if is_chat else ("fallback", "retry", "mirror")
     try:
         sections = dict(json.loads(headers.get(HEADER_CONFIG, "{}")))
-    except (TypeError, ValueError):  # a config class of the caller's own: sent as given
+    except (AttributeError, TypeError, ValueError):  # a config class of the caller's own: sent as given
         return headers
     dropped = {name: sections.pop(name) for name in idle if name in sections}
     if not dropped:
