@@ -17,6 +17,7 @@ from fi.sandbox import (
     SandboxNotFoundError,
 )
 from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
+from fi.utils._timeouts import limit_connect
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -41,7 +42,7 @@ class _AsyncBearerSandboxTransportClient:
         self._owns_client = http_client is None
         self._transport = self
         self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self._http = http_client or httpx.AsyncClient(timeout=limit_connect(timeout))
 
     async def close(self) -> None:
         if self._owns_client:

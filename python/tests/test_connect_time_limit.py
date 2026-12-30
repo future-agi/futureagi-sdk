@@ -6,6 +6,7 @@ import asyncio
 
 import httpx
 import pytest
+from fi import AsyncFutureAGIClient, FutureAGIClient
 from fi.fleet import AsyncFleetClient, FleetClient
 from fi.gateway import AgentCC, AsyncAgentCC, Timeout
 from fi.platform import AsyncClient, Client, RequestOptions
@@ -58,7 +59,24 @@ def test_gateway(is_async, timeout, expected) -> None:
 
 
 @BOTH
-def test_fleet(is_async) -> None:
+@pytest.mark.parametrize(
+    "options, expected",
+    [({}, (10, 45)), ({"timeout": 5}, (5, 5)), ({"timeout": httpx.Timeout(60, connect=30)}, (30, 60))],
+    ids=["default", "shorter-than-the-connect-limit", "own-limits"],
+)
+def test_fleet(is_async, options, expected) -> None:
     cls = AsyncFleetClient if is_async else FleetClient
     make = {"url": "https://console.example.invalid", "api_key": "synthetic-key"}
-    assert _limits(lambda http: cls(**make, http_client=http).list(), is_async) == (10, 45)
+    assert _limits(lambda http: cls(**make, http_client=http, **options).list(), is_async) == expected
+
+
+@pytest.mark.parametrize("cls", [FutureAGIClient, AsyncFutureAGIClient], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "options, expected",
+    [({}, (10, 60)), ({"timeout": httpx.Timeout(60, connect=30)}, (30, 60))],
+    ids=["default", "own-limits"],
+)
+def test_token_sandboxes(cls, options, expected) -> None:
+    client = cls(platform_token="synthetic-token", platform_base_url="http://127.0.0.1:4100", **options)
+    limits = client._sandbox_transport._http.timeout
+    assert (limits.connect, limits.read) == expected
