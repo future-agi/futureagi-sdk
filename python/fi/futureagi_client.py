@@ -23,21 +23,18 @@ def _resolve_sandbox_base_url(
     platform_base_url: Optional[str],
     base_url: Optional[str],
 ) -> Optional[str]:
-    if platform_base_url:
-        return platform_base_url.rstrip("/")
-    env_platform = (os.getenv("FI_PLATFORM_BASE_URL") or "").strip()
-    if env_platform:
-        return env_platform.rstrip("/")
-    env_omega = (os.getenv("OMEGA_BASE_URL") or "").strip()
-    if env_omega:
-        return env_omega.rstrip("/")
-    if base_url:
-        cleaned = base_url.rstrip("/")
-        return cleaned if cleaned.endswith("/omega/api") else f"{cleaned}/omega/api"
-    env_base = (os.getenv("FI_BASE_URL") or "").strip()
-    if env_base:
-        cleaned = env_base.rstrip("/")
-        return cleaned if cleaned.endswith("/omega/api") else f"{cleaned}/omega/api"
+    """The address of the sandbox API: what the caller passed, else what the environment names. A platform
+    (``base_url``, ``FI_BASE_URL``) serves it under ``/omega/api``."""
+    for sandbox_url, platform_url in (
+        (platform_base_url, base_url),
+        (os.getenv("FI_PLATFORM_BASE_URL"), None),
+        (os.getenv("OMEGA_BASE_URL"), os.getenv("FI_BASE_URL")),
+    ):
+        if sandbox_url and sandbox_url.strip():
+            return sandbox_url.strip().rstrip("/")
+        if platform_url and platform_url.strip():
+            cleaned = platform_url.strip().rstrip("/")
+            return cleaned if cleaned.endswith("/omega/api") else f"{cleaned}/omega/api"
     return None
 
 
@@ -244,7 +241,9 @@ class FutureAGIClient:
                 platform_kwargs["allow_insecure_http"] = allow_insecure_http
             self._platform_client = Client(**platform_kwargs)
 
-            if sandbox_url and sandbox_url != (self._platform_client._transport.config.base_url if hasattr(self._platform_client, "_transport") else None):
+            platform_url = self._platform_client._transport.config.base_url
+            sandbox_url = sandbox_url or _resolve_sandbox_base_url(platform_base_url=None, base_url=platform_url)
+            if sandbox_url != platform_url:
                 sb_kwargs = dict(platform_kwargs)
                 sb_kwargs["base_url"] = sandbox_url
                 self._sandbox_transport = Client(**sb_kwargs)

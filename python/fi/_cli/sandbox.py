@@ -80,10 +80,9 @@ def _build_api(args: argparse.Namespace) -> Sandboxes:
     factory = getattr(args, "_sandbox_api_factory", None)
     if callable(factory):
         return factory()
-    from fi.platform import Client
     from fi.sandbox import Sandboxes
 
-    return Sandboxes(Client())
+    return Sandboxes()
 
 
 def _cmd_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
