@@ -2,10 +2,8 @@
 
 import httpx
 import pytest
-
 from fi.platform import AsyncClient, Client
 from fi.platform.models import SkillsContextReleasePacket
-
 
 BASE = "https://skills.example.test"
 

@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 from .. import _operations as _ops
 from .. import models
-from .._transport import FileInput, NotGiven, RequestOptions, NOT_GIVEN
+from .._transport import NOT_GIVEN, FileInput, NotGiven, RequestOptions
 from .base import AsyncFileKnowledgeBasesResource, FileKnowledgeBasesResource
 
 _DEFAULT_KB_PAGE_SIZE = 100
