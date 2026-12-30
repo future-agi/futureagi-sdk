@@ -594,32 +594,6 @@ def _make_handler(state: _FakeConsoleState) -> type[BaseHTTPRequestHandler]:
 
             if len(segs) == 4 and segs[:2] == ["workspace", "conversations"]:
                 run_id, action = segs[2], segs[3]
-                if action == "transcript" and method == "GET":
-                    entries = [
-                        {
-                            "id": "m1",
-                            "seq": 1,
-                            "role": "user",
-                            "content": "Start audit",
-                            "createdAt": "2026-12-03T00:00:01Z",
-                        },
-                        {
-                            "id": "m2",
-                            "seq": 2,
-                            "role": "assistant",
-                            "content": "Running step 1",
-                            "createdAt": "2026-12-03T00:00:02Z",
-                        },
-                        {
-                            "id": "m3",
-                            "seq": 3,
-                            "role": "assistant",
-                            "content": "Audit complete",
-                            "createdAt": "2026-12-03T00:00:03Z",
-                        },
-                    ]
-                    self._send_json(200, {"transcript": entries})
-                    return
                 if action == "fork" and method == "POST":
                     with state.lock:
                         new_id = state.next_id("fork")
@@ -1388,11 +1362,8 @@ def _studio_mock_handler(request: httpx.Request) -> httpx.Response:
     if method == "GET" and path == "/studio/v1/runs":
         return httpx.Response(200, json={"runs": [{"id": "srun_1", "status": "succeeded"}]})
     if method == "GET" and path == "/studio/v1/runs/srun_1":
-        return httpx.Response(200, json={"id": "srun_1", "status": "succeeded"})
-    if method == "GET" and path == "/studio/v1/runs/srun_1/calls":
-        return httpx.Response(
-            200, json={"calls": [{"id": "c1", "type": "llm", "message": "hello"}]}
-        )
+        steps = [{"nodeId": "greeter", "kind": "agent", "status": "succeeded"}]
+        return httpx.Response(200, json={"id": "srun_1", "status": "succeeded", "steps": steps})
     if method == "GET" and path == "/studio/v1/runs/srun_1/stream":
         sse = (
             'id: 1\nevent: message_delta\ndata: {"type":"message_delta","delta":"studio"}\n\n'
@@ -1449,7 +1420,7 @@ def test_studio_mode_sync() -> None:
 
         assert len(client.runs("greet")) == 1
         assert client.get_run("srun_1").id == "srun_1"
-        assert client.logs("srun_1")[0].message == "hello"
+        assert client.logs("srun_1")[0].message == "greeter (succeeded)"
         assert client.fork("srun_1", step=1).id == "srun_fork"
         assert client.approvals()[0].id == "int_1"
         assert client.approve("int_1").decision == "approve"
@@ -1807,7 +1778,7 @@ async def test_studio_mode_async_and_auto_fallback() -> None:
 
         events = [ev async for ev in client.stream("greet", {"name": "Grace"})]
         assert [e.type for e in events] == ["message_delta", "done"]
-        assert (await client.logs("srun_1"))[0].message == "hello"
+        assert (await client.logs("srun_1"))[0].message == "greeter (succeeded)"
         assert (await client.fork("srun_1", step=1)).id == "srun_fork"
         assert (await client.approve("int_1")).decision == "approve"
         assert (await client.reject("int_1", reason="blocked")).decision == "deny"
@@ -1843,34 +1814,9 @@ def test_invoke_timeout_and_validation_guards() -> None:
             client.create()
 
 
-def test_logs_fallback_and_stream_run_sync(
+def test_stream_run_sync(
     console_server: Tuple[str, _FakeConsoleState],
 ) -> None:
-    # Verify logs fallback when /transcript returns 404 and /logs succeeds.
-    def logs_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/transcript"):
-            return httpx.Response(404, json={"error": {"code": "not_found", "message": "no transcript"}})
-        if request.url.path.endswith("/logs"):
-            return httpx.Response(
-                200,
-                json={
-                    "logs": [
-                        {"id": "l1", "seq": 1, "level": "info", "message": "boot"},
-                        {"id": "l2", "seq": 2, "level": "info", "message": "done"},
-                    ]
-                },
-            )
-        return httpx.Response(404, json={"error": {"code": "not_found", "message": "missing"}})
-
-    with FleetClient(
-        url="http://fleet.local",
-        mode="console",
-        transport=httpx.MockTransport(logs_handler),
-    ) as client:
-        entries = client.logs("run_99", since=1, limit=5)
-        assert len(entries) == 1
-        assert entries[0].message == "done"
-
     # Verify stream_run against real SSE server.
     base_url, state = console_server
     with FleetClient(url=base_url, api_key=state.expected_bearer) as client:
