@@ -407,24 +407,26 @@ class _TaskScores:
         missing = {score.span_id for score in scores if _without_value(score)}
         query = {"eval_task_id": self.task_id, "eval_id": self.config_id, "include_summary": "false",
                  "period": "365d", "page_size": 100}
-        details: Dict[Any, Dict[str, Any]] = {}
+        later = [replace(score, status="pending") if _without_value(score) else score for score in scores]
+        rows: Dict[Any, Dict[str, Any]] = {}
         for page in range(1, _LOG_PAGES + 1):
             answer = yield self._read(_TASK_VALUES, {**query, "page": page}, options)
             if answer is None:  # the server cannot give it now
-                return [replace(score, status="pending") if _without_value(score) else score for score in scores]
+                return later
             log = _as_dict(_as_dict(answer).get("logs"))
             for row in map(_as_dict, log.get("results") or []):  # the newest first
-                details.setdefault(row.get("span_id"), _as_dict(row.get("detail")))
-            if missing <= details.keys() or not log.get("has_more"):
+                rows.setdefault(row.get("span_id"), row)
+            if missing <= rows.keys() or not log.get("has_more"):
                 break
 
-        found = {span_id: _logged_value(details.get(span_id, {})) for span_id in missing}
+        found = {span_id: _logged_value(_as_dict(rows.get(span_id, {}).get("detail"))) for span_id in missing}
+        template: Any = {}
         if any(isinstance(value, str) for value in found.values()):
             template = yield self._read(f"/model-hub/eval-templates/{self.template_id}/detail/", {}, options)
-            if _as_dict(template).get("output_type") == "deterministic":
-                found = {span_id: _labels(value) if isinstance(value, str) else value for span_id, value in found.items()}
+            if template is None:  # a text can be a choice or not
+                return later
         return [
-            _valued(replace(score, error=None if found[score.span_id] is not None else _NO_VALUE), found[score.span_id])
+            _with_logged(score, found[score.span_id], rows.get(score.span_id, {}).get("reason"), _as_dict(template))
             if _without_value(score) else score
             for score in scores
         ]
@@ -457,6 +459,17 @@ def _valued(score: TraceScore, value: Any) -> TraceScore:
 
 def _without_value(score: TraceScore) -> bool:
     return score.status == "completed" and score.score is None and score.result is None
+
+
+def _with_logged(score: TraceScore, value: Any, reason: Any, template: Dict[str, Any]) -> TraceScore:
+    """``score`` with the value of its log row, whose evaluator has the details ``template``."""
+    is_choice = template.get("output_type") == "deterministic"
+    if value == "None" and not (is_choice and "None" in (template.get("choices") or [])):
+        # The text of an evaluation without a result, such as a composite evaluator whose parts all failed.
+        return replace(score, status="failed", error="the evaluation gave no result" + (f": {reason}" if reason else ""))
+    if is_choice and isinstance(value, str):
+        value = _labels(value)
+    return replace(score, error=_NO_VALUE) if value is None else _valued(score, value)
 
 
 def _logged_value(detail: Dict[str, Any]) -> Any:

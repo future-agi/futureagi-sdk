@@ -57,7 +57,8 @@ def _make_mock_api(
         if request.method == "GET" and path == f"/model-hub/eval-templates/{TEMPLATE_ID}/detail/":
             return httpx.Response(
                 200,
-                json={"result": {"id": TEMPLATE_ID, "name": "is_json", "required_keys": req_keys, "output_type": output_type}},
+                json={"result": {"id": TEMPLATE_ID, "name": "is_json", "required_keys": req_keys,
+                                 "output_type": output_type.split(", ")[0], "choices": output_type.split(", ")[1:]}},
             )
         if request.method == "GET" and path == "/tracer/custom-eval-config/":
             return httpx.Response(200, json={"results": configs, "next": None})
@@ -104,7 +105,7 @@ def _make_mock_api(
                 rows = log_pages[page - 1]
                 if isinstance(rows, int):
                     return httpx.Response(rows, json={"message": "not now"})
-                results = [{"span_id": span, "eval_id": CONFIG_ID, "detail": detail} for span, detail in rows]
+                results = [{"span_id": span, "eval_id": CONFIG_ID, "reason": "part 1 failed", "detail": detail} for span, detail in rows]
                 return httpx.Response(200, json={"result": {"logs": {"results": results, "has_more": page < len(log_pages)}}})
             assert query == {"eval_task_id": TASK_ID, "eval_id": CONFIG_ID, "span_aggregation": "true"}
             answer = values.pop(0) if len(values) > 1 else values[0]
@@ -250,6 +251,10 @@ NO_VALUE = ("completed", None, None, None, "the evaluation succeeded, but its ta
         (None, {"output_str": '{"score": 0.5, "choices": ["2", "3"]}'}, "deterministic", ("completed", ["2", "3"], None, None, None)),
         (None, {"output_str": '[{"choice": "a"}, "b", {"choices": ["a", "c"]}]'}, "deterministic", ("completed", ["a", "b", "c"], None, None, None)),
         ([], {"output_float": 0.5, "output_str": ""}, "deterministic", ("completed", None, 50.0, None, None)),
+        # The server writes the text None for an evaluation without a result: all parts of a composite evaluator failed.
+        (None, {"output_str": "None"}, "percentage", ("failed", None, None, None, "the evaluation gave no result: part 1 failed")),
+        (None, {"output_str": "None"}, "deterministic", ("failed", None, None, None, "the evaluation gave no result: part 1 failed")),
+        (None, {"output_str": "None"}, "deterministic, None", ("completed", ["None"], None, None, None)),
         # The server has the value nowhere in the task: that is said, and not passed over.
         (None, {"output_str": ""}, "deterministic", NO_VALUE),
         (None, {"output_str": '{"score": 0.5, "choi [truncated]'}, "deterministic", NO_VALUE),
