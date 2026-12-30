@@ -214,6 +214,8 @@ Any other keyed plain-`http://` request is refused before a connection is made, 
 
 A keyed plain-`http://` request goes directly to the host and not through `HTTP_PROXY`, `ALL_PROXY`, a session `proxies` setting or an `httpx` proxy. When you pass your own `httpx` client as `http_client` to `fi.platform` or `fi.gateway`, the transport it selects for the URL (from its `proxy=`, its `mounts`, and the environment proxies it read under `trust_env`) must go through no proxy; otherwise the request is refused with the same error. A transport counts as going through no proxy only when its connection pool is exactly `httpcore.ConnectionPool` or `httpcore.AsyncConnectionPool` with httpcore's own network backend; any other pool or backend is treated as one that may use a proxy. `https://` requests use your proxy settings as configured. These rules apply to the `fi` package in this distribution; see the [changelog](https://github.com/future-agi/futureagi-sdk/blob/main/python/CHANGELOG.md) for the full list.
 
+A keyed request does not follow a redirect to another origin (scheme, host or port), with or without the opt-in; only the clients built on `requests` (such as `Dataset`, `Prompt` and `KnowledgeBase`) follow one between `localhost`, `127.0.0.1` and `::1`. If your server redirects `http://` to `https://`, use the `https://` address as the base URL.
+
 ---
 
 ## 🎯 Quick Start
