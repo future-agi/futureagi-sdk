@@ -373,10 +373,12 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
       require("../experiments/reporter").recordExperimentResult(key, { output: 4, scores: { s: 1 } });
     });
     globals[shared] = own;
-    reporter.onTestCaseResult({ id: "x_0", name: "adds", fullName: "math > adds", module: { moduleId: "/repo/src/qa.spec.ts" } });
+    const parent = { type: "suite", name: "math" };
+    reporter.onTestCaseResult({ id: "x_0", name: "adds", fullName: "math > adds", parent, module: { moduleId: "/repo/src/qa.spec.ts" } });
     reporter.onTestCaseResult({ id: "x_1", name: "adds", fullName: "math > adds more", module: { moduleId: "/repo/src/qa.spec.ts" } });
     const [adds, other] = (await reporter.onTestRunEnd()).results;
     expect(adds.output).toBe(4);
+    expect(adds.provenance.suite).toBe("math");
     expect(other.output).toBeUndefined();
   });
 

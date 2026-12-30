@@ -587,6 +587,8 @@ export interface VitestTestCaseLike {
   readonly name: string;
   readonly fullName?: string;
   readonly module?: { readonly moduleId?: string };
+  /** The suite of the test, or its module. */
+  readonly parent?: { readonly type?: string; readonly name?: string };
   readonly location?: { readonly line?: number };
   readonly meta?: () => Record<string, unknown>;
   readonly result?: () => {
@@ -697,6 +699,7 @@ export class VitestExperimentReporter {
     this.reporter.record({
       testId,
       name: fullName,
+      suite: testCase.parent?.type === "suite" ? testCase.parent.name : undefined,
       file,
       line: testCase.location?.line,
       status: normalizeStatus(res?.state),
