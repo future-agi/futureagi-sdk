@@ -389,6 +389,19 @@ def test_an_input_with_a_value_for_all_rows_needs_no_column(recwarn, params, is_
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("pin", ["v1", None, ""])
+def test_an_edit_keeps_the_version_that_an_attached_evaluation_is_bound_to(pin, is_async) -> None:
+    """Without the field the server saves a new version of the evaluator and binds the evaluation to it."""
+    attached = {"mapping": {"output": "output-id", "expected": "output-id"}, "run_config": {"pass_threshold": 0.9}}
+    versions = [{"id": "v1", "version_number": 1, "config_snapshot": {"code": BOTH}}, {"id": "v2", "version_number": 2, "is_default": True}]
+    server = _CodeEvalServer(BOTH, attached=attached, versions=versions)
+    server.metrics[0]["pinned_version_id"] = pin
+    server.run(is_async, mapping={"output": "output", "expected": "answer"})
+    [body] = [body for step, body in server.changes if step == "edit_and_run_user_eval"]
+    assert body["pinned_version_id"] == (pin or None)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 def test_a_config_reaches_an_evaluation_that_has_the_mapping_already(is_async) -> None:
     attached = {"mapping": {"output": "output-id"}, "params": {"reference": "", "limit": 3}, "reason_column": True}
     config = {"params": {"reference": "c"}}
