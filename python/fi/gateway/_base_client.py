@@ -185,11 +185,13 @@ def _payload(options: RequestOptions) -> dict[str, Any]:
     return {"data": data, "files": options.files}
 
 
-def _is_transcript_text(response: httpx.Response) -> bool:
-    """Whether the answer is a transcript as text, srt or vtt. The gateway passes the provider's content type on,
-    and providers name these formats differently, so it is what JSON, a web page and an event stream are not."""
+def _is_transcript_text(options: RequestOptions, response: httpx.Response) -> bool:
+    """Whether the caller asked for a transcript as text, srt or vtt and the answer is one. Its content type does not
+    say so: it is the provider's own, and the gateway labels an answer without one as JSON."""
+    if (options.body or {}).get("response_format") not in ("text", "srt", "vtt"):
+        return False
     content_type = response.headers.get("content-type", "").lower()
-    if any(other in content_type for other in ("json", "html", "event-stream")):
+    if "html" in content_type or "event-stream" in content_type:
         return False
     try:
         return not isinstance(response.json(), dict)
@@ -573,11 +575,11 @@ class BaseClient(ABC):
         object.__setattr__(result, "agentcc", metadata)
         return result
 
-    def _process_response_body(self, response: httpx.Response, response_cls: type[T]) -> T:
+    def _process_response_body(self, response: httpx.Response, response_cls: type[T], options: RequestOptions) -> T:
         """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
         from fi.gateway.types.audio import Transcription, Translation
 
-        if response_cls in (Transcription, Translation) and _is_transcript_text(response):
+        if response_cls in (Transcription, Translation) and _is_transcript_text(options, response):
             return self._transcript_from_text(response, response_cls)
 
         from fi.gateway.types.agentcc_metadata import AgentCCMetadata
@@ -673,7 +675,7 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls), response
+        return self._process_response_body(response, response_cls, options), response
 
     def _request(
         self,
@@ -1061,7 +1063,7 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls), response
+        return self._process_response_body(response, response_cls, options), response
 
     async def _request(
         self,

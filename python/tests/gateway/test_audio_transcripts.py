@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import email
 import email.policy
+import json
 from typing import Any
 
 import httpx
@@ -53,6 +54,7 @@ def _async(gateway: _Gateway) -> AsyncAgentCC:
         ("srt", "application/x-subrip", SRT),
         ("srt", "application/octet-stream", SRT),
         ("text", "text/plain", "2026"),
+        ("text", "application/json", "Hello wörld\n"),  # what the gateway says when the provider names no type
         ("vtt", "text/vtt; charset=utf-8", "WEBVTT\n\n00:00.000 --> 00:01.000\nHello wörld\n"),
     ],
 )
@@ -73,16 +75,28 @@ async def test_text_formats_return_the_transcript(
     assert client.current_cost == 0.006
 
 
-def test_json_that_is_labelled_as_text_is_still_read_as_json() -> None:
+@pytest.mark.parametrize("asked", [{}, {"response_format": "text"}])
+def test_a_json_transcript_is_read_as_json(asked: dict[str, str]) -> None:
     gateway = _Gateway(content=b'{"text": "Hello", "duration": 1.0}', headers={"content-type": "text/plain"})
-    result = _sync(gateway).audio.transcriptions.create(file=AUDIO, model="whisper-1")
+    result = _sync(gateway).audio.transcriptions.create(file=AUDIO, model="whisper-1", **asked)
     assert (result.text, result.duration) == ("Hello", 1.0)
+
+
+@pytest.mark.parametrize("resource", ["transcriptions", "translations"])
+@pytest.mark.parametrize("asked", [{}, {"response_format": "json"}, {"response_format": "verbose_json"}])
+async def test_text_is_no_answer_to_a_call_for_json(resource: str, asked: dict[str, str]) -> None:
+    gateway = _Gateway(content=b"warming up, try again\n", headers={"content-type": "text/plain"})
+    call: Any = {"file": AUDIO, "model": "whisper-1", **asked}
+    with pytest.raises(json.JSONDecodeError):
+        getattr(_sync(gateway).audio, resource).create(**call)
+    with pytest.raises(json.JSONDecodeError):
+        await getattr(_async(gateway).audio, resource).create(**call)
 
 
 @pytest.mark.parametrize("content_type", ["text/html", "text/event-stream"])
 def test_a_web_page_or_an_event_stream_is_not_a_transcript(content_type: str) -> None:
     gateway = _Gateway(content=b"<html>Sign in</html>", headers={"content-type": content_type})
-    with pytest.raises(Exception):  # noqa: B017 - the type of this error is not part of this change
+    with pytest.raises(json.JSONDecodeError):
         _sync(gateway).audio.transcriptions.create(file=AUDIO, model="whisper-1", response_format="text")
 
 
