@@ -16,6 +16,16 @@ from fi.gateway._constants import (
 from fi.gateway._env import clean_base_url, env_api_key, env_base_url
 
 
+def _timeout_of_a_copy(timeout: Any, client_timeout: Any) -> Any:
+    """The timeout of a client made by ``with_options()``: a number keeps the client's own connect limit."""
+    if timeout is NOT_GIVEN:
+        return client_timeout
+    from fi.gateway._utils import parse_timeout
+    from fi.utils._timeouts import for_call
+
+    return for_call(parse_timeout(timeout), parse_timeout(client_timeout))
+
+
 class AgentCC:
     """Synchronous client for the AgentCC LLM Gateway.
 
@@ -331,7 +341,7 @@ class AgentCC:
         new = AgentCC(
             api_key=self._api_key,
             base_url=self._base_url,
-            timeout=timeout if timeout is not NOT_GIVEN else self._timeout,
+            timeout=_timeout_of_a_copy(timeout, self._timeout),
             max_retries=max_retries if max_retries is not NOT_GIVEN else self._max_retries,
             default_headers=new_headers or None,
             default_query=new_query or None,
@@ -688,7 +698,7 @@ class AsyncAgentCC:
         new = AsyncAgentCC(
             api_key=self._api_key,
             base_url=self._base_url,
-            timeout=timeout if timeout is not NOT_GIVEN else self._timeout,
+            timeout=_timeout_of_a_copy(timeout, self._timeout),
             max_retries=max_retries if max_retries is not NOT_GIVEN else self._max_retries,
             default_headers=new_headers or None,
             default_query=new_query or None,
