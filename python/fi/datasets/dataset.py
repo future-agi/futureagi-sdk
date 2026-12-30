@@ -770,20 +770,23 @@ class Dataset(APIKeyAuth):
             try:
                 # Get all evaluations for this dataset
                 eval_stats = self.get_eval_stats()
-                if isinstance(eval_stats, dict) and "result" in eval_stats:
-                    eval_template_ids = [metric["id"] for metric in eval_stats["result"] if isinstance(metric, dict) and metric.get("id")]
-                elif isinstance(eval_stats, list):
-                    eval_template_ids = [metric["id"] for metric in eval_stats if isinstance(metric, dict) and metric.get("id")]
-                
-                print(f"Found {len(eval_template_ids)} evaluation templates in dataset")
+                templates = eval_stats.get("result") if isinstance(eval_stats, dict) else eval_stats
+                # Each entry is an eval template; the evaluations of the dataset are in its "result".
+                eval_template_ids = [
+                    evaluation["id"]
+                    for template in templates or []
+                    for evaluation in template.get("result") or []
+                    if evaluation.get("id")
+                ]
+                print(f"Found {len(eval_template_ids)} evaluations in dataset")
                 
             except Exception as e:
                 print(f"Warning: Could not get evaluation stats ({e})")
 
         if not eval_template_ids:
             raise DatasetError(
-                f"No evaluation templates found for optimization in dataset '{self.dataset_config.name}'. "
-                f"Please ensure you have added evaluations to the dataset before setting up optimization. "
+                f"No finished evaluations found for optimization in dataset '{self.dataset_config.name}'. "
+                f"Add an evaluation to the dataset, or wait for it to finish, before setting up optimization. "
                 f"The column '{prompt_column_name}' needs to be referenced by at least one evaluation."
             )
 
