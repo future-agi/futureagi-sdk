@@ -6,14 +6,16 @@ import asyncio
 import contextvars
 import json
 import logging
+import os
 import pickle
+import signal
 import sys
 import threading
 
 import httpx
 import pytest
 
-from fi.gateway import AsyncGateway, Gateway, InternalServerError, Session
+from fi.gateway import AsyncGateway, Gateway, InternalServerError, RetryPolicy, Session, _session
 from fi.gateway._batch import (
     abatch_completion,
     abatch_completion_models,
@@ -22,6 +24,7 @@ from fi.gateway._batch import (
     batch_completion_models,
     batch_completion_models_all,
 )
+from fi.gateway.callbacks.base import CallbackHandler
 
 MSG = [{"role": "user", "content": "q"}]
 WAIT = 5  # seconds; only a helper that waits for the slow request needs them
@@ -133,6 +136,88 @@ def test_a_limit_below_one_is_refused(client, helper, args, limit):
         helper(client, *args, max_concurrency=limit)
 
 
+@pytest.mark.parametrize("limit", [None, 1])
+def test_without_a_limit_python_chooses_the_number_of_threads(client, limit):
+    assert len(batch_completion(client, "m", [MSG, MSG], max_concurrency=limit)) == 2
+    assert batch_completion_models(client, ["m"], MSG, max_concurrency=limit).model == "m"
+    assert len(batch_completion_models_all(client, ["m", "n"], MSG, max_concurrency=limit)) == 2
+
+
+class _Busy:
+    """The model "busy" gets 503 whenever it asks; "good" is answered once "busy" has asked."""
+
+    def __init__(self):
+        self.asked = threading.Event()
+        self.models = []
+        self.errors = []
+        self.done = threading.Event()
+
+    def __call__(self, request):
+        model = json.loads(request.content)["model"]
+        self.models.append(model)
+        if model == "busy":
+            self.asked.set()
+            return _answer(request, 503)
+        assert self.asked.wait(WAIT)
+        return _answer(request)
+
+    def on_error(self, request, error):
+        self.errors.append(error)
+        self.done.set()
+
+
+@pytest.fixture
+def busy(monkeypatch):
+    server = _Busy()
+
+    class Client(httpx.Client):
+        def __init__(self, **kwargs):
+            super().__init__(**{**kwargs, "mounts": None}, transport=httpx.MockTransport(server))
+
+    monkeypatch.setattr("fi.gateway._base_client.httpx.Client", Client)
+    return server
+
+
+class _OnError(CallbackHandler):
+    def __init__(self, server):
+        self.on_error = server.on_error
+
+
+@pytest.mark.parametrize("close", [True, False], ids=["closed", "open"])
+def test_a_request_is_not_sent_again_after_the_helper_has_returned(busy, close):
+    policy = RetryPolicy(ServiceUnavailableRetries=5)
+    client = Gateway(api_key="test", base_url="https://gateway.test", retry_policy=policy, callbacks=[_OnError(busy)])
+    client._get_base_client()._calculate_delay = lambda *_: 0.5
+    assert batch_completion_models(client, ["busy", "good"], MSG).model == "good"
+    if close:
+        client.close()
+    assert busy.done.wait(WAIT)
+    assert sorted(busy.models) == ["busy", "good"]
+    assert [error.status_code for error in busy.errors] == [503]
+    assert (client._get_base_client()._client is None) == close
+    assert client.chat.completions.create(model="again", messages=MSG).model == "again"  # the client can still be used
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_request_that_was_not_sent_when_the_helper_returned_is_not_sent(busy, stream):
+    returned = threading.Event()
+
+    def late(model, messages, kwargs):
+        if model == "late":
+            busy.asked.set()
+            assert returned.wait(WAIT)
+        return True
+
+    client = Gateway(api_key="test", base_url="https://gateway.test", pre_call_rules=[late], callbacks=[_OnError(busy)])
+    batch_completion_models(client, ["late", "good"], MSG, stream=stream)
+    client.close()
+    returned.set()
+    assert busy.done.wait(WAIT)
+    assert busy.models == ["good"]
+    assert "the batch helper that started it has returned" in str(busy.errors[0])
+    assert client._get_base_client()._client is None
+
+
 def test_an_empty_list_is_answered_before_the_limit_is_checked(client):
     assert batch_completion(client, "m", [], max_concurrency=0) == []
     assert batch_completion_models_all(client, [], MSG, max_concurrency=0) == []
@@ -195,6 +280,57 @@ def test_a_session_counts_every_request_of_several_threads():
     finally:
         sys.setswitchinterval(interval)
     assert (session.request_count, session.total_tokens, session.total_cost) == (40000, 120000, 20000.0)
+
+
+def _forked(call):
+    """The exit code of a child process that makes the call: 0 when it ends, a signal when it hangs."""
+    pid = os.fork()
+    if pid == 0:
+        signal.alarm(WAIT)
+        try:
+            call()
+            os._exit(0)
+        finally:
+            os._exit(1)
+    return os.waitpid(pid, 0)[1]
+
+
+forks = pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+
+
+@forks
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_a_child_process_can_count_when_the_fork_came_while_a_thread_counted():
+    with _session._counters_lock:
+        assert _forked(lambda: Session().track_request(0.5, 3)) == 0
+    Session().track_request(0.5, 3)
+
+
+@forks
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_a_child_process_can_send_when_the_fork_came_while_a_thread_made_the_pool(monkeypatch):
+    parent, making, release = os.getpid(), threading.Event(), threading.Event()
+
+    class Client(httpx.Client):
+        def __init__(self, **kwargs):
+            if os.getpid() == parent:
+                making.set()
+                release.wait(WAIT)
+            super().__init__(**{**kwargs, "mounts": None}, transport=httpx.MockTransport(_answer))
+
+    monkeypatch.setattr("fi.gateway._base_client.httpx.Client", Client)
+    client = Gateway(api_key="test", base_url="https://gateway.test")
+
+    def send():
+        client.chat.completions.create(model="m", messages=MSG)
+
+    thread = threading.Thread(target=send)
+    thread.start()
+    assert making.wait(WAIT)
+    code = _forked(send)
+    release.set()
+    thread.join()
+    assert code == 0
 
 
 def test_async_helpers_stay_in_the_session():

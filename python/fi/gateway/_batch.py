@@ -9,33 +9,43 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from fi.gateway.types.chat.chat_completion import ChatCompletion
 
 
-def _check_limit(max_concurrency: int) -> None:
-    if max_concurrency < 1:
+def _check_limit(max_concurrency: int | None) -> None:
+    if max_concurrency is not None and max_concurrency < 1:
         raise ValueError(f"max_concurrency must be 1 or more, got {max_concurrency}")
 
 
 @contextmanager
-def _threads(max_concurrency: int) -> Iterator[Callable[..., Future[Any]]]:
+def _threads(client: Any, max_concurrency: int | None) -> Iterator[Callable[..., Future[Any]]]:
     """A `submit` that runs calls in threads, each in a copy of the caller's context, which holds the
     active session. Leaving the block drops the calls that have not started and does not wait for the
-    running ones."""
+    running ones, whose requests are not sent again. `max_concurrency=None` leaves the number to Python."""
+    from fi.gateway._base_client import helper_returned
+
     _check_limit(max_concurrency)
+    with suppress(Exception):  # what is wrong with the client is raised by the requests
+        # One connection pool for all threads: a client without one makes it in each thread that finds none.
+        client._get_base_client()._ensure_client()
+    returned = threading.Event()
     executor = ThreadPoolExecutor(max_workers=max_concurrency)
 
     def submit(call: Callable[..., Any], *args: Any) -> Future[Any]:
-        return executor.submit(contextvars.copy_context().run, call, *args)
+        context = contextvars.copy_context()
+        context.run(helper_returned.set, returned)
+        return executor.submit(context.run, call, *args)
 
     try:
         yield submit
     finally:
+        returned.set()
         executor.shutdown(wait=False, cancel_futures=True)
 
 
@@ -87,7 +97,7 @@ def batch_completion(
         resp = client.chat.completions.create(model=model, messages=messages, **kwargs)
         return index, resp
 
-    with _threads(max_concurrency) as submit:
+    with _threads(client, max_concurrency) as submit:
         futures: dict[Future[tuple[int, ChatCompletion]], int] = {}
         for idx, msgs in enumerate(messages_list):
             fut = submit(_call, idx, msgs)
@@ -155,8 +165,8 @@ def batch_completion_models(
 
     This is a latency optimisation — all models are queried in parallel and
     the first successful response is returned.  Requests that have not
-    started are dropped; those already sent finish in the background, and
-    their cost is added when they do.
+    started are dropped; those already sent finish in the background
+    without another attempt, and their cost is added when they do.
 
     Raises the last exception if **all** models fail.
     """
@@ -168,7 +178,7 @@ def batch_completion_models(
 
     last_exc: Exception | None = None
 
-    with _threads(max_concurrency) as submit:
+    with _threads(client, max_concurrency) as submit:
         for fut in as_completed([submit(_call, model) for model in models]):
             try:
                 return fut.result()
@@ -260,7 +270,7 @@ def batch_completion_models_all(
         resp = client.chat.completions.create(model=model, messages=messages, **kwargs)
         return index, resp
 
-    with _threads(max_concurrency) as submit:
+    with _threads(client, max_concurrency) as submit:
         futures: dict[Future[tuple[int, ChatCompletion]], int] = {}
         for idx, model in enumerate(models):
             fut = submit(_call, idx, model)

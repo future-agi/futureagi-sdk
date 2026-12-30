@@ -153,31 +153,25 @@ class AgentCC:
 
     def _get_base_client(self) -> Any:
         if self._base_client is None:
-            with self._lock:
-                if self._base_client is None:
-                    self._base_client = self._make_base_client()
+            from fi.gateway._base_client import SyncBaseClient
+
+            self._base_client = SyncBaseClient(
+                api_key=self._api_key,
+                base_url=self._base_url,
+                timeout=self._timeout,
+                max_retries=self._max_retries,
+                default_headers=self._default_headers,
+                default_query=self._default_query,
+                session_id=self._session_id,
+                metadata=self._metadata,
+                config=self._config,
+                callbacks=self._callbacks,
+                http_client=self._http_client,
+                retry_policy=self._retry_policy,
+                allow_insecure_http=self._allow_insecure_http,
+            )
+            self._base_client._owner = self  # lets responses update the active session
         return self._base_client
-
-    def _make_base_client(self) -> Any:
-        from fi.gateway._base_client import SyncBaseClient
-
-        base_client = SyncBaseClient(
-            api_key=self._api_key,
-            base_url=self._base_url,
-            timeout=self._timeout,
-            max_retries=self._max_retries,
-            default_headers=self._default_headers,
-            default_query=self._default_query,
-            session_id=self._session_id,
-            metadata=self._metadata,
-            config=self._config,
-            callbacks=self._callbacks,
-            http_client=self._http_client,
-            retry_policy=self._retry_policy,
-            allow_insecure_http=self._allow_insecure_http,
-        )
-        base_client._owner = self  # lets responses update the active session
-        return base_client
 
     @property
     def chat(self) -> Any:

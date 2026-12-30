@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import inspect
 import json
 import logging
@@ -79,6 +80,28 @@ class RequestOptions:
     timeout: httpx.Timeout | None = None
     max_retries: int | None = None
     idempotent: bool = True  # False: resent only when the server did not act on it
+
+
+# Set by a sync batch helper for the requests it starts, in the context each of them runs in. The event is set when the
+# helper returns: from then on nobody waits for their answers, and the caller may have closed the client.
+helper_returned: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("helper_returned", default=None)
+
+
+def _refuse_after_helper() -> None:
+    returned = helper_returned.get()
+    if returned is not None and returned.is_set():
+        from fi.gateway._exceptions import AgentCCError
+
+        raise AgentCCError("The request was not sent: the batch helper that started it has returned")
+
+
+def _wait_to_resend(delay: float) -> bool:
+    """Wait before a request is sent again. False, at once, when the batch helper that started it returns."""
+    returned = helper_returned.get()
+    if returned is None:
+        time.sleep(delay)
+        return True
+    return not returned.wait(delay)
 
 
 def _callback_response(
@@ -589,22 +612,20 @@ class SyncBaseClient(BaseClient):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._client = None
-        self._client_lock = threading.Lock()  # threads that share the client share one connection pool
         self._owns_client = True
         if self._custom_http_client is not None:
             self._client = self._custom_http_client
             self._owns_client = False
 
     def _ensure_client(self) -> httpx.Client:
-        with self._client_lock:
-            if self._client is None:
-                self._client = httpx.Client(
-                    mounts=_guard.direct_mounts(self._limits()),
-                    timeout=self._timeout,
-                    limits=self._limits(),
-                )
-                self._owns_client = True
-            return self._client
+        if self._client is None:
+            self._client = httpx.Client(
+                mounts=_guard.direct_mounts(self._limits()),
+                timeout=self._timeout,
+                limits=self._limits(),
+            )
+            self._owns_client = True
+        return self._client
 
     def _request_with_response(
         self,
@@ -613,10 +634,12 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> tuple[T, httpx.Response]:
         """Execute a single HTTP request and return ``(parsed_response, http_response)``."""
+        _refuse_after_helper()  # before the client: one that was closed makes new connections
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
+        _refuse_after_helper()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
@@ -710,8 +733,8 @@ class SyncBaseClient(BaseClient):
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
                 except APITimeoutError as exc:
                     last_exc = exc
@@ -721,8 +744,8 @@ class SyncBaseClient(BaseClient):
                     if attempt < effective_max and self._prepare_resend(options, exc, marks):
                         delay = self._calculate_delay(attempt)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
                 except APIConnectionError as exc:
                     last_exc = exc
@@ -734,8 +757,8 @@ class SyncBaseClient(BaseClient):
                     if attempt < effective_max and self._prepare_resend(options, exc, marks):
                         delay = self._calculate_delay(attempt)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
 
             if last_exc is not None:
@@ -875,10 +898,12 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         """Execute a streaming request and return the raw response."""
+        _refuse_after_helper()
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = options.timeout or self._timeout
         client = self._ensure_client()
+        _refuse_after_helper()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
