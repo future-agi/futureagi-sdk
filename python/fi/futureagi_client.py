@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import os
+import time
+from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, Optional
 from urllib.parse import urlparse
 
@@ -10,6 +13,16 @@ import httpx
 
 from fi.platform import APIConnectionError, APIError, Client, NotFoundError, RequestOptions
 from fi.platform._errors import error_from_response
+from fi.platform._transport import (
+    Operation,
+    _backoff,
+    _can_retry,
+    _decode,
+    _header_token,
+    _merge_headers,
+    _retry_after_exceeds_budget,
+    raw_operation,
+)
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
 from fi.utils import _http_guard as _guard
 from fi.utils._timeouts import limit_connect
@@ -51,24 +64,51 @@ _BAD_HEADER = (
 )
 
 
-def _bearer_answer(resp: httpx.Response, route: str) -> Any:
-    """The JSON of a sandbox answer, or the platform client's typed error. A 404 without a JSON body, which is how
-    a server answers a route it does not have, names ``route`` (``GET /path``)."""
+def _bearer_answer(op: Operation, resp: httpx.Response) -> Any:
+    """The result of a sandbox answer, or the platform client's typed error. A 404 without a JSON body, which is how
+    a server answers a route it does not have, names the route (``GET /path``)."""
     if resp.status_code >= 300:
         error = error_from_response(resp)
         if resp.status_code == 404 and isinstance(error.body, str):
-            text = f"404 The server has no route for {route}. It may be an older release than this SDK expects, or an id in the path may be malformed."
+            text = f"404 The server has no route for {op.method} {op.path}. It may be an older release than this SDK expects, or an id in the path may be malformed."
             raise NotFoundError(text, response=resp, body=error.body)
         raise error
-    if not resp.content:
-        return {}
-    try:
-        return resp.json()
-    except ValueError:
-        content_type = resp.headers.get("content-type", "unknown")
-        raise APIError(
-            f"{resp.status_code} non-JSON response ({content_type})", response=resp, body=resp.text
-        ) from None
+    return _decode(op, resp)
+
+
+@dataclass(frozen=True)
+class _BearerConfig:
+    """What a token client sends with each request, as ``fi.platform`` keeps it for API keys."""
+
+    secret_key: str = field(repr=False)  # the token
+    timeout: float
+    max_retries: int
+    workspace_id: Optional[str] = None
+    organization_id: Optional[str] = None
+    extra_headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+
+    def headers(self, options: Optional[RequestOptions]) -> Dict[str, str]:
+        scope = {"x-omega-workspace": self.workspace_id, "x-omega-org": self.organization_id}
+        headers = _merge_headers(
+            self.extra_headers,
+            {"Authorization": f"Bearer {self.secret_key}"},
+            {name: value for name, value in scope.items() if value},
+            options.headers if options else None,
+        )
+        if options and options.idempotency_key is not None:
+            headers = _merge_headers(headers, {"Idempotency-Key": _header_token(options.idempotency_key, "Idempotency-Key")})
+        return headers
+
+    def timeout_for(self, options: Optional[RequestOptions]) -> Any:
+        return limit_connect(options.timeout if options and options.timeout is not None else self.timeout)
+
+    def sends_again(
+        self, op: Operation, resp: Optional[httpx.Response], attempt: int, options: Optional[RequestOptions]
+    ) -> bool:
+        """Whether to repeat a request that got ``resp`` (None: no answer), by the rules for API keys."""
+        retries = options.max_retries if options and options.max_retries is not None else self.max_retries
+        status = None if resp is None else resp.status_code
+        return _can_retry(op, status, attempt, retries) and not _retry_after_exceeds_budget(resp)
 
 
 class _BearerSandboxTransportClient:
@@ -83,19 +123,16 @@ class _BearerSandboxTransportClient:
         organization_id: Optional[str] = None,
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
+        max_retries: int = 2,
         http_client: Optional[httpx.Client] = None,
         allow_insecure_http: Optional[bool] = None,
     ) -> None:
         self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
-        self._token = token
-        self._workspace_id = workspace_id
-        self._organization_id = organization_id
-        self._extra_headers = dict(extra_headers or {})
         self._owns_client = http_client is None
         self._transport = self
-        self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.Client(timeout=limit_connect(timeout))
+        self.config = _BearerConfig(token, timeout, max_retries, workspace_id, organization_id, dict(extra_headers or {}))
+        self._http = http_client or httpx.Client()
 
     def close(self) -> None:
         if self._owns_client:
@@ -112,29 +149,25 @@ class _BearerSandboxTransportClient:
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         unwrap: Any = None,
+        decode: str = "json",
         options: Optional[RequestOptions] = None,
     ) -> Any:
-        _ = unwrap
-        headers: Dict[str, str] = {
-            **self._extra_headers,
-            "Authorization": f"Bearer {self._token}",
-        }
-        if self._workspace_id:
-            headers["x-omega-workspace"] = self._workspace_id
-        if self._organization_id:
-            headers["x-omega-org"] = self._organization_id
-        if options is not None and getattr(options, "headers", None):
-            headers.update(options.headers)
-
+        op = raw_operation(method, path, unwrap=unwrap, decode=decode)
+        headers, timeout = self.config.headers(options), self.config.timeout_for(options)
         url = f"{self._base_url}/{path.lstrip('/')}"
-        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
-        try:
-            resp = self._http.request(method, url, params=query, json=body, headers=headers)
-        except httpx.LocalProtocolError:
-            raise APIConnectionError(_BAD_HEADER) from None
-        except httpx.TransportError as exc:
-            raise APIConnectionError(str(exc)) from exc
-        return _bearer_answer(resp, f"{method} {path}")
+        for attempt in itertools.count():
+            _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
+            resp = None
+            try:
+                resp = self._http.request(method, url, params=query, json=body, headers=headers, timeout=timeout)
+            except httpx.LocalProtocolError:
+                raise APIConnectionError(_BAD_HEADER) from None
+            except httpx.TransportError as exc:
+                if not self.config.sends_again(op, None, attempt, options):
+                    raise APIConnectionError(str(exc)) from exc
+            if resp is not None and not self.config.sends_again(op, resp, attempt, options):
+                return _bearer_answer(op, resp)
+            time.sleep(_backoff(attempt, resp))
 
 
 class _ClientSandboxes:
@@ -255,6 +288,7 @@ class FutureAGIClient:
                 organization_id=resolved_org,
                 extra_headers=extra_headers,
                 timeout=timeout,
+                max_retries=max_retries,
                 http_client=http_client,
                 allow_insecure_http=allow_insecure_http,
             )
