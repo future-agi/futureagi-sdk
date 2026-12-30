@@ -13,7 +13,15 @@ export class FutureAGIError extends Error {
  * (RedirectNotFollowedError, and the refusal of a redirect to another origin), where an answer arrived but was not
  * used.
  */
-export class APIConnectionError extends FutureAGIError {}
+export class APIConnectionError extends FutureAGIError {
+  /** What the runtime reported, when the request failed below HTTP. */
+  readonly cause?: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    if (cause !== undefined) this.cause = cause;
+  }
+}
 
 /**
  * The server answered with a redirect that the runtime does not expose: a browser fetch made with redirect "manual"
@@ -77,6 +85,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The error for a request that got no response. fetch itself says only "fetch failed"; the reason (DNS, TLS, refused
+ * connection) is in the `cause` it sets, whose message can be empty while its code is not. */
+export function connectionError(error: unknown): APIConnectionError {
+  const { message, cause } = error instanceof Error ? (error as Error & { cause?: unknown }) : { message: String(error), cause: undefined };
+  const code = isRecord(cause) && typeof cause.code === "string" ? cause.code : null;
+  const reason = code === null ? "" : `: ${(cause as { message?: string }).message || code}`;
+  return new APIConnectionError(message + reason, error);
+}
+
 /** Build the typed error for a non-2xx response whose body has already been read. */
 export function errorFromResponse(status: number, text: string, requestId: string | null): APIError {
   let body: unknown = text;
@@ -87,8 +104,8 @@ export function errorFromResponse(status: number, text: string, requestId: strin
   }
   let message: string | null = null;
   if (isRecord(body)) {
-    const candidate = body.message ?? body.error ?? body.detail;
-    if (candidate !== undefined && candidate !== null) {
+    const candidate = body.message || body.error || body.detail;
+    if (candidate) {
       message = typeof candidate === "string" ? candidate : JSON.stringify(candidate); // DRF field errors: {"field": ["..."]}
     }
   }

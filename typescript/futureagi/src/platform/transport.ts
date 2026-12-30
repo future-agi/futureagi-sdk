@@ -1,7 +1,7 @@
 // The one HTTP layer every resource uses: auth, retries, envelope unwrap, errors.
 // Mirrors the Python `fi/platform/_transport.py`; the same catalog drives both.
 
-import { APIConnectionError, APIError, RedirectNotFollowedError, errorFromResponse, isRecord } from "./errors";
+import { APIConnectionError, APIError, RedirectNotFollowedError, connectionError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
 import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
@@ -649,7 +649,7 @@ export class Transport {
           attempt++;
           continue;
         }
-        throw new APIConnectionError(error instanceof Error ? error.message : String(error));
+        throw connectionError(error);
       }
       if (response.status >= 300) {
         // a redirect without a target is not a result

@@ -108,6 +108,26 @@ describe("errors", () => {
     expect(error.detail).toEqual({ new_dataset_name: ["This field may not be blank."] });
   });
 
+  test.each([
+    [{ message: "", error: "the real reason" }, "400 the real reason"],
+    [{ message: "", detail: { name: ["required"] } }, '400 {"name":["required"]}'],
+    [{ message: "" }, "400 HTTP 400"],
+  ])("an empty field does not hide the reason in the next one (%#)", async (body, message) => {
+    const { fetch } = fake(json(400, body));
+    await expect(client(fetch).datasets.get("d1")).rejects.toMatchObject({ message, body });
+  });
+
+  test.each([
+    [{ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND api.test" }, "fetch failed: getaddrinfo ENOTFOUND api.test"],
+    [{ code: "ECONNREFUSED", message: "" }, "fetch failed: ECONNREFUSED"],
+    [undefined, "fetch failed"],
+  ])("a request without a response says why (%#)", async (reason, message) => {
+    const failure = Object.assign(new TypeError("fetch failed"), { cause: reason && Object.assign(new Error(reason.message), { code: reason.code }) });
+    const error = await client(fake(failure).fetch).datasets.get("d1").catch((e) => e);
+    expect(error).toBeInstanceOf(APIConnectionError);
+    expect(error).toMatchObject({ message, cause: failure });
+  });
+
   test("a redirect without a target is an error, not an empty result", async () => {
     const { fetch } = fake(new Response(null, { status: 301 }));
     const error = await client(fetch).datasets.list().firstPage().catch((e) => e);
