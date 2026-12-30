@@ -17,6 +17,7 @@ from fi.sandbox import (
     SandboxNotFoundError,
 )
 from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
+from fi.utils import _http_guard as _guard
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -32,7 +33,9 @@ class _AsyncBearerSandboxTransportClient:
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
         http_client: Optional[httpx.AsyncClient] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._workspace_id = workspace_id
@@ -73,6 +76,7 @@ class _AsyncBearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
+        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
         try:
             resp = await self._http.request(method, url, params=query, json=body, headers=headers)
         except httpx.LocalProtocolError:
@@ -246,6 +250,7 @@ class AsyncFutureAGIClient:
                 extra_headers=extra_headers,
                 timeout=timeout,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _AsyncClientSandboxes(AsyncSandboxes(self._sandbox_transport))
         else:

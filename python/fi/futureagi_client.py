@@ -11,6 +11,7 @@ import httpx
 from fi.platform import APIConnectionError, APIError, Client, NotFoundError, RequestOptions
 from fi.platform._errors import error_from_response
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+from fi.utils import _http_guard as _guard
 
 
 def _is_loopback_origin(url: str) -> bool:
@@ -82,7 +83,9 @@ class _BearerSandboxTransportClient:
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
         http_client: Optional[httpx.Client] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._workspace_id = workspace_id
@@ -123,6 +126,7 @@ class _BearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
+        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
         try:
             resp = self._http.request(method, url, params=query, json=body, headers=headers)
         except httpx.LocalProtocolError:
@@ -251,6 +255,7 @@ class FutureAGIClient:
                 extra_headers=extra_headers,
                 timeout=timeout,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _ClientSandboxes(Sandboxes(self._sandbox_transport))
         else:
