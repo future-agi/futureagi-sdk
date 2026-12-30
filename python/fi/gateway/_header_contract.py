@@ -11,16 +11,25 @@ What the gateway reads per request: ``x-agentcc-trace-id``, ``x-agentcc-session-
 milliseconds), ``x-agentcc-cache-ttl`` (a duration such as ``300s`` or ``10m``),
 ``x-agentcc-cache-namespace``, ``x-agentcc-cache-force-refresh: true``,
 ``Cache-Control`` (``no-store``, ``no-cache``) and ``X-Guardrail-Policy``
-(``log-only``, ``disabled`` or ``strict``). Fallback, load balancing, routing,
-mirroring, gateway retries and guardrail policies are key or organisation
-configuration; no header sets them.
+(``log-only``, ``disabled`` or ``strict``). From v1.68.0 it also reads
+``x-agentcc-request-id``, ``x-agentcc-session-name``, ``x-agentcc-session-path``
+and ``x-agentcc-property-<name>``, which it records in the request's metadata, and
+the ``fallback``, ``retry`` and ``mirror`` sections of ``x-agentcc-config`` (JSON).
+An older gateway ignores these. Load balancing, conditional routing and guardrail
+policies are key or organisation configuration; no header sets them.
+
+The gateway answers 400 to a value outside its limits, so such a value is brought to
+the limit or left out here, with one warning.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import math
+import re
 import threading
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 logger = logging.getLogger("agentcc")
 
@@ -30,6 +39,7 @@ HEADER_CACHE_FORCE_REFRESH = "x-agentcc-cache-force-refresh"
 HEADER_CACHE_CONTROL = "Cache-Control"
 HEADER_GUARDRAIL_POLICY = "X-Guardrail-Policy"
 HEADER_REQUEST_TIMEOUT = "x-agentcc-request-timeout"
+HEADER_CONFIG = "x-agentcc-config"
 
 GUARDRAIL_MODES = frozenset({"log-only", "disabled", "strict"})
 """The only values the gateway accepts in ``X-Guardrail-Policy``; any other value is a 400."""
@@ -61,31 +71,151 @@ def warn_not_sent(param: str, header: str, hint: str = "") -> None:
     warn_once(param, message)
 
 
-def warn_unsent_request_params(
+def tracking_headers(
     *,
+    request_id: Optional[str] = None,
+    session_name: Optional[str] = None,
+    session_path: Optional[str] = None,
     properties: Optional[Dict[str, str]] = None,
     user_id: Optional[str] = None,
-    request_id: Optional[str] = None,
-) -> None:
-    """The per-request parameters that have no gateway reader: accepted, not sent, warned about once."""
-    if properties:
-        warn_not_sent(
-            "properties",
-            "x-agentcc-property-*",
-            "request_metadata (sent as x-agentcc-metadata) is the per-request attribution the gateway reads.",
-        )
-    if user_id is not None:
-        warn_not_sent(
-            "user_id",
-            "x-agentcc-user-id",
-            "The gateway takes the end user from the request body's user field.",
-        )
+) -> Dict[str, str]:
+    """The headers of the parameters the gateway records in the request's metadata. ``user_id`` is
+    accepted and not sent; it logs a warning."""
+    headers: Dict[str, str] = {}
+
+    def add(param: str, header: str, value: Any, limit: int) -> None:
+        text = str(value)
+        if text and text.isascii() and text.isprintable() and len(text) <= limit:
+            headers[header] = text
+        elif text:
+            warn_once(
+                param,
+                f"fi.gateway: {param} is not sent: the gateway takes up to {limit} printable ASCII "
+                "characters. request_metadata takes any text.",
+            )
+
     if request_id is not None:
-        warn_not_sent(
-            "request_id",
-            "x-agentcc-request-id",
-            "The gateway assigns its own request id and returns it in the x-agentcc-request-id response header.",
+        add("request_id", "x-agentcc-request-id", request_id, 255)
+    if session_name is not None:
+        add("session name", "x-agentcc-session-name", session_name, 255)
+    if session_path is not None:
+        add("session path", "x-agentcc-session-path", session_path, 1024)
+    for name, value in (properties or {}).items():
+        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
+            add(f"properties[{name!r}]", f"x-agentcc-property-{name.lower()}", value, 1024)
+        else:
+            warn_once(
+                f"properties[{name!r}]",
+                f"fi.gateway: properties[{name!r}] is not sent: a name is 1 to 64 letters, digits, '-', '_' or '.'.",
+            )
+    if user_id is not None:
+        warn_once(
+            "user_id",
+            "fi.gateway: user_id is not sent. Use the user parameter: the gateway takes the end user from "
+            "the request body.",
         )
+    return headers
+
+
+MAX_RETRIES = 4
+MAX_RETRY_DELAY_SECONDS = 60.0
+MAX_FALLBACK_TARGETS = 15
+
+
+def _at_most(owner: str, field: str, value: float, limit: float) -> float:
+    if value <= limit:
+        return value
+    warn_once(f"{owner}.{field}>", f"fi.gateway: {owner}.{field}={value} is sent as {limit}, the most the gateway takes.")
+    return limit
+
+
+def _is_number(value: Any, low: float, high: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
+def _target(model: Any, provider: Any) -> Optional[Dict[str, str]]:
+    """One model and provider as the gateway takes them, or None when it would refuse them."""
+    for text, limit in ((model, 256), (provider, 128)):
+        if text is not None and not (isinstance(text, str) and text.strip() and text.isprintable() and len(text.encode()) <= limit):
+            return None
+    if "/" in (provider or "") or not (model or provider):
+        return None
+    return {key: text for key, text in (("model", model), ("provider", provider)) if text}
+
+
+def _status_codes(owner: str, field: str, codes: Optional[Iterable[int]]) -> Dict[str, Any]:
+    if codes is None:
+        return {}
+    listed = list(codes)
+    if len(listed) <= 32 and all(isinstance(code, int) and 400 <= code <= 599 for code in listed):
+        return {"on_status_codes": listed}
+    warn_once(
+        f"{owner}.{field}", f"fi.gateway: {owner}.{field} is not sent: the gateway takes up to 32 codes from 400 to 599."
+    )
+    return {}
+
+
+def fallback_section(
+    owner: str, targets: Iterable[Tuple[Optional[str], Optional[str]]], status_codes: Optional[Iterable[int]]
+) -> Dict[str, Any]:
+    """``fallback`` of ``x-agentcc-config`` from (model, provider) pairs; empty when there is no target.
+    ``status_codes`` is None when the caller chose none: the gateway's or organisation's list then applies."""
+    entries = [_target(model, provider) for model, provider in targets]
+    usable = [entry for entry in entries if entry]
+    if len(usable) < len(entries):
+        warn_once(
+            f"{owner}.fallback.targets",
+            f"fi.gateway: a target of {owner}.fallback is not sent: it needs a model of up to 256 characters or a "
+            "provider without '/' of up to 128.",
+        )
+    if not usable:
+        return {}
+    kept = usable[: int(_at_most(owner, "number of fallback targets", len(usable), MAX_FALLBACK_TARGETS))]
+    return {"targets": kept, **_status_codes(owner, "fallback.on_status_codes", status_codes)}
+
+
+def retry_section(
+    owner: str,
+    max_retries: Any,
+    status_codes: Optional[Iterable[int]],
+    delays: Optional[Tuple[float, float]],
+) -> Dict[str, Any]:
+    """``retry`` of ``x-agentcc-config``. ``delays`` is (backoff_factor, backoff_max) in seconds with the
+    meaning they have in this client: the first delay, doubled on each retry, up to the second. None
+    leaves the delays to the gateway."""
+    section = _status_codes(owner, "retry.on_status_codes", status_codes)
+    if _is_number(max_retries, 0, math.inf):
+        section["max_retries"] = int(_at_most(owner, "retry.max_retries", max_retries, MAX_RETRIES))
+    else:
+        warn_once(f"{owner}.retry.max_retries", f"fi.gateway: {owner}.retry.max_retries={max_retries!r} is not sent.")
+    if delays is not None and all(_is_number(delay, 0, math.inf) for delay in delays):
+        first, longest = (
+            _at_most(owner, f"retry.{name}", delay, MAX_RETRY_DELAY_SECONDS)
+            for name, delay in zip(("backoff_factor", "backoff_max"), delays)
+        )
+        section.update(backoff="exponential", multiplier=2, initial_delay=first, max_delay=longest)
+    return section
+
+
+def mirror_section(owner: str, enabled: bool, model: Any, provider: Any, sample_rate: Any) -> Dict[str, Any]:
+    """``mirror`` of ``x-agentcc-config``; empty when there is nothing the gateway can mirror to."""
+    if not enabled:
+        return {"enabled": False}
+    target = _target(model, provider)
+    if target is None or not _is_number(sample_rate, 0, 1):
+        warn_once(
+            f"{owner}.mirror",
+            f"fi.gateway: {owner}.mirror is not sent: it needs a target_model of up to 256 characters or a "
+            "target_provider without '/' of up to 128, and a sample_rate from 0 to 1.",
+        )
+        return {}
+    return {"enabled": True, "sample_rate": sample_rate, **{f"target_{key}": text for key, text in target.items()}}
+
+
+def config_headers(**sections: Dict[str, Any]) -> Dict[str, str]:
+    """``x-agentcc-config`` with the sections that hold something; no header when none does."""
+    held = {name: section for name, section in sections.items() if section}
+    return {HEADER_CONFIG: json.dumps(held, separators=(",", ":"))} if held else {}
 
 
 def warn_ignored_config(owner: str, fields: Iterable[str]) -> None:
@@ -111,23 +241,31 @@ def cache_ttl_value(value: Any) -> str:
 
     A number is seconds and gets an ``s`` (``300`` -> ``"300s"``, ``1.5`` -> ``"1.5s"``), and so does a
     string that is only a number; a bare number does not parse on the gateway and is ignored. Any
-    other string (``"10m"``) is sent as given."""
+    other string (``"10m"``) is sent as given. A text that is no duration logs a warning."""
     if isinstance(value, bool):
-        return str(value)
-    if isinstance(value, int):
-        return f"{value}s"
-    if isinstance(value, float):
-        return f"{int(value)}s" if value.is_integer() else f"{value}s"
-    text = str(value).strip()
-    return f"{text}s" if _is_plain_number(text) else text
+        text = str(value)
+    elif isinstance(value, int):
+        text = f"{value}s"
+    elif isinstance(value, float):
+        text = f"{int(value)}s" if value.is_integer() else f"{value}s"
+    else:
+        text = str(value).strip()
+        text = f"{text}s" if _is_plain_number(text) else text
+    if not re.fullmatch(r"([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+", text):
+        warn_once("cache_ttl", f"fi.gateway: the gateway ignores cache_ttl={value!r}. Give seconds (300) or a duration (\"10m\").")
+    return text
 
 
 def request_timeout_value(value: Any) -> str:
     """``x-agentcc-request-timeout`` as the gateway parses it: whole milliseconds. A float is truncated
-    (``30000.5`` -> ``"30000"``); the gateway ignores a value with a decimal point."""
-    if isinstance(value, float):
-        return str(int(value))
-    return str(value)
+    (``30000.5`` -> ``"30000"``); the gateway ignores a value with a decimal point. A value that is not
+    a whole number from 1 logs a warning."""
+    text = str(int(value)) if isinstance(value, float) and math.isfinite(value) else str(value)
+    if not re.fullmatch(r"0*[1-9][0-9]*", text):
+        warn_once(
+            "request_timeout", f"fi.gateway: the gateway ignores request_timeout={value!r}. Give whole milliseconds, at least 1."
+        )
+    return text
 
 
 def reject_per_request_guardrails(owner: str, guardrails: Any) -> None:

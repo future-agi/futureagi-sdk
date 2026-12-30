@@ -43,7 +43,7 @@ class Target(BaseModel):
     provider: str
     model: str | None = None
     weight: float | None = None
-    virtual_key: str | None = None
+    virtual_key: str | None = Field(default=None, repr=False)
 
 
 class LoadBalanceStrategy(BaseModel):
@@ -81,7 +81,8 @@ class FallbackStrategy(BaseModel):
 
 
 class RetryConfig(BaseModel):
-    """Client-side retry configuration sent to the gateway."""
+    """How the gateway retries failed requests; see ``RetryConfig`` in ``_gateway_config.py``. The gateway
+    retries up to 4 times: a higher ``max_retries`` is sent as 4, with a warning."""
 
     max_retries: int = Field(default=2, ge=0, le=10)
     retry_on_status: list[int] = Field(default=[429, 500, 502, 503])
@@ -135,6 +136,12 @@ class ConditionalRoute(BaseModel):
     target: Target
 
 
+def _changed(config: BaseModel, *names: str) -> list[str]:
+    """Those of the fields that differ from their default. (Not ``model_fields_set``: a config loaded
+    from ``to_json()`` has every field set and must send what the original sends.)"""
+    return [name for name in names if getattr(config, name) != type(config).model_fields[name].default]
+
+
 class GatewayConfig(BaseModel):
     """Top-level gateway configuration object (Pydantic version).
 
@@ -157,8 +164,9 @@ class GatewayConfig(BaseModel):
         (``CacheConfig(ttl="1h")`` is sent; a ``CacheConfig()`` that leaves the ``"1h"`` default sends
         no TTL, and the gateway then uses the key's or organisation's TTL, or its own default);
         ``cache.force_refresh`` -> ``x-agentcc-cache-force-refresh``;
-        ``cache.enabled=False`` -> ``Cache-Control: no-store``. Nothing else is sent (no
-        ``x-agentcc-config``): ``routing``, ``fallback``, ``retry``, ``guardrails``,
+        ``cache.enabled=False`` -> ``Cache-Control: no-store``; ``fallback`` and ``retry`` ->
+        ``x-agentcc-config`` (a JSON object, read by gateways from v1.68.0 on), with the status codes and
+        the backoff only when they differ from the defaults. Nothing else is sent: ``routing``,
         ``conditional_routes``, ``cache.mode`` and ``cache.semantic_threshold`` have no per-request
         form on the gateway. Setting one logs a warning, once per field.
         """
@@ -168,17 +176,31 @@ class GatewayConfig(BaseModel):
             HEADER_CACHE_NAMESPACE,
             HEADER_CACHE_TTL,
             cache_ttl_value,
+            config_headers,
+            fallback_section,
             reject_per_request_guardrails,
+            retry_section,
             warn_ignored_config,
         )
 
-        reject_per_request_guardrails("config.GatewayConfig", self.guardrails)
-        headers: dict[str, str] = {}
-        ignored: list[str] = [
-            name for name in ("routing", "fallback", "retry") if getattr(self, name) is not None
-        ]
+        owner = "config.GatewayConfig"
+        reject_per_request_guardrails(owner, self.guardrails)
+        ignored: list[str] = ["routing"] if self.routing is not None else []
         if self.conditional_routes:
             ignored.append("conditional_routes")
+
+        sections = {}
+        if self.fallback is not None:
+            fallback = self.fallback
+            codes = fallback.on_status_codes if _changed(fallback, "on_status_codes") else None
+            sections["fallback"] = fallback_section(owner, [(t.model, t.provider) for t in fallback.targets], codes)
+        if self.retry is not None:
+            retry = self.retry
+            codes = retry.retry_on_status if _changed(retry, "retry_on_status") else None
+            delays = (retry.backoff_factor, retry.backoff_max) if _changed(retry, "backoff_factor", "backoff_max") else None
+            sections["retry"] = retry_section(owner, retry.max_retries, codes, delays)
+            ignored.extend(f"retry.{name}" for name in _changed(retry, "backoff_jitter", "respect_retry_after"))
+        headers = config_headers(**sections)
 
         cache = self.cache
         if cache is not None:
@@ -197,7 +219,7 @@ class GatewayConfig(BaseModel):
             if cache.semantic_threshold != 0.92:
                 ignored.append("cache.semantic_threshold")
 
-        warn_ignored_config("config.GatewayConfig", ignored)
+        warn_ignored_config(owner, ignored)
         return headers
 
     def to_json(self) -> str:

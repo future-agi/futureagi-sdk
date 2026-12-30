@@ -5,10 +5,10 @@ Pins, on the wire (respx), each header decision and the base-URL handling:
 - the gateway reads trace id, session id, the JSON metadata header, the request timeout (integer
   milliseconds), the cache TTL as a duration (``300s``), cache namespace / force refresh,
   ``Cache-Control`` and ``X-Guardrail-Policy`` (``log-only`` / ``disabled`` / ``strict`` only);
-- it reads no ``x-agentcc-config``, ``x-agentcc-guardrail-policy``, ``x-agentcc-session-name`` /
-  ``-path``, ``x-agentcc-metadata-{key}``, ``x-agentcc-user-id``, ``x-agentcc-property-*``,
-  request ``x-agentcc-request-id``, ``x-agentcc-cache-enabled`` or ``x-agentcc-sdk-version``: the
-  parameters behind them are accepted, not sent, and warned about once on the ``agentcc`` logger;
+- it reads ``x-agentcc-request-id``, ``x-agentcc-session-name`` / ``-path``, ``x-agentcc-property-*``
+  and the ``fallback``, ``retry`` and ``mirror`` sections of ``x-agentcc-config``, and answers 400 to a
+  value outside its limits: such a value is brought to the limit or left out, with one warning;
+- the other settings are accepted, not sent, and warned about once on the ``agentcc`` logger;
 - one trailing ``/v1`` is removed from a base URL before the client adds its own (once, also for
   ``Gateway`` and for a client made by ``with_options()``);
 - header layers merge case-insensitively: a later layer replaces an earlier one, and each header is
@@ -30,12 +30,16 @@ from fi.gateway import AgentCC, AsyncAgentCC, AsyncGateway, Gateway
 from fi.gateway._env import clean_base_url, openai_base_url
 from fi.gateway._gateway_config import (
     CacheConfig,
+    ConditionalRoutingConfig,
     FallbackConfig,
     FallbackTarget,
     GatewayConfig,
     GuardrailConfig,
+    LoadBalanceConfig,
+    LoadBalanceTarget,
     RetryConfig,
     TimeoutConfig,
+    TrafficMirrorConfig,
     create_headers,
 )
 from fi.gateway._header_contract import reset_warnings
@@ -359,26 +363,149 @@ def test_extra_headers_as_pairs_are_sent(extra_headers: Any) -> None:
         assert route.calls.last.request.headers.get_list("x-caller") == ["pairs"]
 
 
-# ----------------------------------------------------------------------------- headers the gateway does not read
+# ----------------------------------------------------------------------------- what the gateway records
 
 
-def test_unread_request_params_are_not_sent_and_warn_once(caplog: pytest.LogCaptureFixture) -> None:
+def test_properties_and_request_id_are_sent(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="agentcc")
     for _ in range(2):
         request = _send(properties={"env": "prod"}, user_id="user-1", request_id="req-1")
-        assert _agentcc_names(request) == []
+        assert _agentcc_names(request) == ["x-agentcc-property-env", "x-agentcc-request-id"]
+        assert request.headers["x-agentcc-property-env"] == "prod"
+        assert request.headers["x-agentcc-request-id"] == "req-1"
         assert "user" not in json.loads(request.content)  # user_id is not copied into the body
+    (message,) = _warnings(caplog)  # once, not once per call
+    assert "user_id is not sent" in message
+
+
+def test_a_label_the_gateway_would_refuse_is_left_out(caplog: pytest.LogCaptureFixture) -> None:
+    """The gateway answers 400 to these; the request goes out without them, as it did before they were sent."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    properties = {"ok": "x" * 1024, "long": "x" * 1025, "city": "Zürich", "bad name": "x", "n" * 65: "x", "line": "a\nb", "empty": ""}
+    request = _send(properties=properties, request_id="r" * 256)
+    assert _agentcc_names(request) == ["x-agentcc-property-ok"]
     messages = _warnings(caplog)
-    assert len(messages) == 3  # once per parameter, not once per call
-    for param, header in (
-        ("properties", "x-agentcc-property-*"),
-        ("user_id", "x-agentcc-user-id"),
-        ("request_id", "x-agentcc-request-id"),
-    ):
-        assert sum(param in m and header in m for m in messages) == 1
+    assert len(messages) == 6
+    for name in ("long", "city", "bad name", "line", "request_id"):
+        assert sum(name in message for message in messages) == 1
+    assert create_headers(session_name="n" * 256, session_path="/" + "p" * 1024) == {}
 
 
-def test_session_sends_its_id_only_and_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+# ----------------------------------------------------------------------------- x-agentcc-config
+
+
+def _config(**sections: Any) -> Any:
+    headers = GatewayConfig(**sections).to_headers()
+    return json.loads(headers["x-agentcc-config"]) if "x-agentcc-config" in headers else None
+
+
+def test_fallback_retry_and_mirror_go_out_in_the_gateways_names(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    sections = {
+        "fallback": FallbackConfig([FallbackTarget("m2"), FallbackTarget("m3", provider="openai")], on_status_codes=[429]),
+        "retry": RetryConfig(max_retries=3, on_status_codes=[503], backoff_factor=0.1, backoff_max=2),
+        "mirror": TrafficMirrorConfig(target_model="m4", target_provider="azure", sample_rate=0.5),
+    }
+    sent = json.loads(_send({"config": GatewayConfig(**sections)}).headers["x-agentcc-config"])
+    assert sent == {
+        "fallback": {"targets": [{"model": "m2"}, {"model": "m3", "provider": "openai"}], "on_status_codes": [429]},
+        "retry": {
+            "max_retries": 3,
+            "on_status_codes": [503],
+            "backoff": "exponential",
+            "multiplier": 2,
+            "initial_delay": 0.1,
+            "max_delay": 2,
+        },
+        "mirror": {"enabled": True, "sample_rate": 0.5, "target_model": "m4", "target_provider": "azure"},
+    }
+    assert _config(mirror=TrafficMirrorConfig(enabled=False)) == {"mirror": {"enabled": False}}
+    assert _warnings(caplog) == []
+
+
+def test_defaults_leave_status_codes_and_backoff_to_the_gateway() -> None:
+    assert _config(fallback=FallbackConfig([FallbackTarget("m2")]), retry=RetryConfig()) == {
+        "fallback": {"targets": [{"model": "m2"}]},
+        "retry": {"max_retries": 2},
+    }
+    # The same list, given by the caller or changed later, is the caller's choice.
+    explicit = FallbackConfig([FallbackTarget("m2")], on_status_codes=[429, 500, 502, 503, 504])
+    assert _config(fallback=explicit)["fallback"]["on_status_codes"] == [429, 500, 502, 503, 504]
+    changed = RetryConfig()
+    changed.on_status_codes.append(504)
+    assert _config(retry=changed)["retry"]["on_status_codes"] == [429, 500, 502, 503, 504]
+
+
+@pytest.mark.parametrize(
+    ("sections", "sent", "named"),
+    [
+        ({"retry": RetryConfig(max_retries=9)}, {"retry": {"max_retries": 4}}, "retry.max_retries=9 is sent as 4"),
+        ({"retry": RetryConfig(max_retries=-1)}, None, "retry.max_retries=-1 is not sent"),
+        ({"retry": RetryConfig(on_status_codes=[200])}, {"retry": {"max_retries": 2}}, "codes from 400 to 599"),
+        ({"fallback": FallbackConfig()}, None, "fallback (without targets)"),
+        ({"fallback": FallbackConfig([FallbackTarget("")])}, None, "a target of GatewayConfig.fallback is not sent"),
+        (
+            {"fallback": FallbackConfig([FallbackTarget("m2"), FallbackTarget("m3", provider="a/b")])},
+            {"fallback": {"targets": [{"model": "m2"}]}},
+            "a target of GatewayConfig.fallback is not sent",
+        ),
+        (
+            {"fallback": FallbackConfig([FallbackTarget("m2")] * 16)},
+            {"fallback": {"targets": [{"model": "m2"}] * 15}},
+            "fallback targets=16 is sent as 15",
+        ),
+        (
+            {"fallback": FallbackConfig([FallbackTarget("m2", override_params={"temperature": 0})])},
+            {"fallback": {"targets": [{"model": "m2"}]}},
+            "fallback.targets.override_params",
+        ),
+        ({"mirror": TrafficMirrorConfig()}, None, "mirror is not sent"),
+        ({"mirror": TrafficMirrorConfig(target_model="m4", sample_rate=2)}, None, "mirror is not sent"),
+    ],
+)
+def test_config_outside_the_gateways_limits(
+    sections: dict[str, Any], sent: Any, named: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    for _ in range(2):
+        assert _config(**sections) == sent
+    (message,) = _warnings(caplog)
+    assert named in message
+
+
+def test_long_delays_go_out_as_the_gateways_longest() -> None:
+    sent = _config(retry=RetryConfig(backoff_factor=90, backoff_max=float("inf")))
+    assert (sent["retry"]["initial_delay"], sent["retry"]["max_delay"]) == (60, 60)
+
+
+@pytest.mark.parametrize("value", ["soon", True, -5, "", float("nan")])
+def test_a_cache_ttl_the_gateway_ignores_is_named(value: Any, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    create_headers(cache_ttl=value)
+    (message,) = _warnings(caplog)
+    assert "cache_ttl" in message and repr(value) in message
+
+
+@pytest.mark.parametrize("value", ["30s", True, 0, -1, 0.5])
+def test_a_request_timeout_the_gateway_ignores_is_named(value: Any, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    _send(request_timeout=value)
+    (message,) = _warnings(caplog)
+    assert "request_timeout" in message and repr(value) in message
+    assert GatewayConfig(timeout=TimeoutConfig(total=float("inf"))).to_headers() == {"x-agentcc-request-timeout": "inf"}
+
+
+def test_printing_a_config_leaves_out_the_provider_key() -> None:
+    from fi.gateway.config import Target
+
+    for target in (LoadBalanceTarget("m", virtual_key="vk-1234"), Target(provider="p", virtual_key="vk-1234")):
+        assert "vk-1234" not in repr(target) and target.virtual_key == "vk-1234"
+
+
+# ----------------------------------------------------------------------------- headers the gateway does not read
+
+
+def test_session_sends_id_name_and_path(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="agentcc")
     with respx.mock:
         route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
@@ -389,20 +516,19 @@ def test_session_sends_its_id_only_and_warns_once(caplog: pytest.LogCaptureFixtu
             client.chat.completions.create(model="gpt-4o-mini", messages=MSG)
         assert route.call_count == 2
         for call in route.calls:
-            assert _agentcc_names(call.request) == ["x-agentcc-session-id"]
+            assert _agentcc_names(call.request) == [f"x-agentcc-session-{part}" for part in ("id", "name", "path")]
             assert call.request.headers["x-agentcc-session-id"] == "sess-1"
-    messages = _warnings(caplog)
-    assert len(messages) == 3
-    assert any("session name" in m for m in messages)
-    assert any("session path" in m for m in messages)
-    assert any("session metadata" in m for m in messages)
+            assert call.request.headers["x-agentcc-session-name"] == "research"
+            assert call.request.headers["x-agentcc-session-path"] == "/search"
+    (message,) = _warnings(caplog)
+    assert "session metadata" in message
 
 
 def test_gateway_config_sections_without_a_header_are_not_sent(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="agentcc")
     cfg = GatewayConfig(
-        fallback=FallbackConfig(targets=[FallbackTarget(model="m2")]),
-        retry=RetryConfig(max_retries=3),
+        load_balance=LoadBalanceConfig(targets=[LoadBalanceTarget("m2")]),
+        routing=ConditionalRoutingConfig(default_target="m2"),
         cache=CacheConfig(strategy="semantic"),
         timeout=TimeoutConfig(connect=5.0),
     )
@@ -411,7 +537,7 @@ def test_gateway_config_sections_without_a_header_are_not_sent(caplog: pytest.Lo
     assert cfg.to_headers() == {}
     messages = _warnings(caplog)
     assert len(messages) == 1  # one message for the fields, given once
-    for name in ("fallback", "retry", "cache.strategy", "timeout.connect"):
+    for name in ("load_balance", "routing", "cache.strategy", "timeout.connect"):
         assert name in messages[0]
 
 
@@ -481,30 +607,51 @@ def test_create_headers_sends_only_what_the_gateway_reads(caplog: pytest.LogCapt
         "x-agentcc-trace-id": "t",
         "x-agentcc-session-id": "s",
         "x-agentcc-metadata": '{"k":"v"}',
+        "x-agentcc-request-id": "r",
+        "x-agentcc-session-name": "n",
+        "x-agentcc-session-path": "/p",
+        "x-agentcc-property-org": "o",
         "x-agentcc-cache-ttl": "120s",
+        "x-agentcc-config": '{"retry":{"max_retries":2}}',
         "Cache-Control": "no-store",
     }
-    messages = " ".join(_warnings(caplog))
-    for name in ("session_name", "session_path", "user_id", "request_id", "properties", "retry"):
-        assert name in messages
+    (message,) = _warnings(caplog)
+    assert "user_id" in message
 
 
 def test_pydantic_gateway_config_headers(caplog: pytest.LogCaptureFixture) -> None:
     from fi.gateway.config import CacheConfig as PydanticCacheConfig
+    from fi.gateway.config import FallbackStrategy, Target
     from fi.gateway.config import GatewayConfig as PydanticGatewayConfig
     from fi.gateway.config import RetryConfig as PydanticRetryConfig
 
     caplog.set_level(logging.WARNING, logger="agentcc")
     cfg = PydanticGatewayConfig(
         cache=PydanticCacheConfig(ttl="300", namespace="ns", enabled=False),
-        retry=PydanticRetryConfig(max_retries=3),
+        retry=PydanticRetryConfig(max_retries=3, retry_on_status=[503], backoff_factor=1),
+        fallback=FallbackStrategy(targets=[Target(provider="openai", model="m2", virtual_key="vk-1234")]),
     )
-    assert cfg.to_headers() == {
+    headers = cfg.to_headers()
+    assert json.loads(headers["x-agentcc-config"]) == {
+        "fallback": {"targets": [{"model": "m2", "provider": "openai"}]},
+        "retry": {
+            "on_status_codes": [503],
+            "max_retries": 3,
+            "backoff": "exponential",
+            "multiplier": 2,
+            "initial_delay": 1,
+            "max_delay": 30,
+        },
+    }
+    assert {name: value for name, value in headers.items() if name != "x-agentcc-config"} == {
         "x-agentcc-cache-ttl": "300s",
         "x-agentcc-cache-namespace": "ns",
         "Cache-Control": "no-store",
     }
-    assert "retry" in " ".join(_warnings(caplog))
+    assert _warnings(caplog) == []
+    defaults = PydanticGatewayConfig(retry=PydanticRetryConfig(), fallback=cfg.fallback)
+    assert PydanticGatewayConfig.model_validate_json(defaults.to_json()).to_headers() == defaults.to_headers()
+    assert '"retry":{"max_retries":2}' in defaults.to_headers()["x-agentcc-config"]
 
 
 def test_pydantic_cache_config_sends_what_the_caller_set() -> None:
