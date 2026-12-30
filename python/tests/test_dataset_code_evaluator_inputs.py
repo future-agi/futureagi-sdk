@@ -1,7 +1,7 @@
 """``Dataset.add_evaluation`` refuses a mapping that certainly leaves out an input of a code evaluator."""
 
 import pytest
-from fi.utils.errors import DatasetValidationError
+from fi.utils.errors import DatasetError, DatasetValidationError
 
 from .test_dataset_add_rows_and_eval import _dataset, _sent
 
@@ -21,16 +21,78 @@ ROW = (
 )
 
 
-def _add_evaluation(monkeypatch, code, mapping, *more_answers, config=None):
+COLUMNS = {name: f"id-of-{name}" for name in ("answer", "truth", "note")}
+
+
+def _add_evaluation(monkeypatch, code, mapping, *more_answers, config=None, language="python", call_config=None):
     """The requests of a dataset, and a call that adds an evaluation with an evaluator that runs ``code``."""
     dataset = _dataset()
-    monkeypatch.setattr(dataset, "get_column_id", lambda name: f"id-of-{name}")
-    config = {"required_keys": [], "code": code, "language": "python", **(config or {})}
+    monkeypatch.setattr(dataset, "get_column_id", COLUMNS.get)
+    config = {"required_keys": [], "code": code, "language": language, **(config or {})}
     evaluator = {"name": "same", "eval_id": 0, "id": "t-1", "config": config}
-    sent = _sent(monkeypatch, dataset, answers=[[evaluator], *more_answers])
+    detail = {"code": code, "code_language": language, "version_count": 1}
+    sent = _sent(monkeypatch, dataset, answers=[[evaluator], *(more_answers or [detail])])
     return sent, lambda: dataset.add_evaluation(
-        name="same", eval_template="same", required_keys_to_column_names=mapping, model="turing_flash"
+        name="same", eval_template="same", required_keys_to_column_names=mapping, model="turing_flash", config=call_config
     )
+
+
+NAMED = {"output": "id-of-answer"}
+FULL_ROW = {"data_injection": {"full_row": True}}
+
+
+@pytest.mark.parametrize(
+    ("code", "language", "config", "mapping", "sent_mapping", "warned"),
+    [
+        # Python refuses a call with an argument that the function does not have.
+        ("def evaluate(output):\n    return output == 'a'\n", "python", {}, {"output": "answer", "expected": "truth"}, NAMED, "expected"),
+        ("def evaluate(output, limit=3):\n    return output\n", "python", {}, {"output": "answer", "limit": "note"}, {**NAMED, "limit": "id-of-note"}, None),
+        ("def evaluate(output, context):\n    return context\n", "python", {}, {"output": "answer", "context": "note"}, {**NAMED, "context": "id-of-note"}, None),
+        ("def evaluate(output, **kwargs):\n    return kwargs\n", "python", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
+        ("function evaluate({ output }) { return output; }", "javascript", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
+        ("evaluate = other\n", "python", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
+        # The runner gives the row itself. The mapping may not be empty, so it names some column.
+        ("def evaluate(row_context):\n    return row_context\n", "python", FULL_ROW, {"output": "answer"}, {}, "output"),
+        ("def evaluate(row_context):\n    return row_context\n", "python", FULL_ROW, {"row_context": "answer"}, {}, "row_context"),
+        ("def evaluate(row_context):\n    return row_context\n", "python", FULL_ROW, {"row": "no such column"}, {}, "row"),
+        ("evaluate = lambda row_context: True\n", "python", FULL_ROW, {"output": "answer"}, {}, "output"),
+        (ROW, "python", FULL_ROW, {"output": "answer"}, NAMED, None),
+        (ROW, "python", FULL_ROW, {"expected": "no such column"}, {}, "expected"),
+    ],
+)
+def test_an_evaluator_gets_only_the_keys_that_its_function_takes(monkeypatch, caplog, code, language, config, mapping, sent_mapping, warned):
+    sent, add = _add_evaluation(monkeypatch, code, mapping, config=config, language=language)
+    add()
+    assert sent[-1].json["config"]["mapping"] == sent_mapping
+    assert len(caplog.records) == (1 if warned else 0)
+    assert not warned or f"'{warned}'" in caplog.text
+
+
+def test_the_keys_are_those_of_the_version_that_runs(monkeypatch):
+    """The draft takes ``expected`` already; the version that runs would fail with it."""
+    versions = {"versions": [{"id": "v1", "is_default": True, "config_snapshot": {"code": "def evaluate(output):\n    return output\n"}}]}
+    sent, add = _add_evaluation(
+        monkeypatch, POSITIONAL, {"output": "answer", "expected": "truth"}, {"code": POSITIONAL, "has_unsaved_changes": True}, versions
+    )
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
+
+
+def test_the_code_of_the_call_says_which_keys_it_takes(monkeypatch):
+    """As custom_code_evaluation, whose template has no code."""
+    for code, mapping in (("def main(output):\n    return output\n", NAMED), ("def main(**kwargs):\n    return kwargs\n", {**NAMED, "x": "id-of-note"})):
+        sent, add = _add_evaluation(monkeypatch, None, {"output": "answer", "x": "note"}, None, call_config={"code": code})
+        add()
+        assert sent[-1].json["config"]["mapping"] == mapping
+
+
+def test_a_column_that_the_code_needs_must_exist(monkeypatch):
+    sent, add = _add_evaluation(monkeypatch, POSITIONAL, {"output": "answer", "expected": "trth"})
+    with pytest.raises(DatasetError, match="Column 'trth' \\(mapped from key 'expected'\\) not found"):
+        add()
+    sent, add = _add_evaluation(monkeypatch, WITH_DEFAULT, {"output": "answer", "expected": "trth"})
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
 
 
 @pytest.mark.parametrize("mapping", [{"output": "answer"}, {"output": "answer", "expected": None}], ids=["absent", "none"])
@@ -47,7 +109,7 @@ def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(monkeypatch, code
     """The mapping may not be empty, so it names some column."""
     sent, add = _add_evaluation(monkeypatch, code, {"output": "answer"}, config={"data_injection": {flag: True}})
     add()
-    assert len(sent) == 2
+    assert sent[-1].url.endswith("/add_user_eval/")
 
 
 @pytest.mark.parametrize(
@@ -75,4 +137,4 @@ def test_the_call_goes_on_when_no_input_is_certainly_missing(monkeypatch, code, 
     sent, add = _add_evaluation(monkeypatch, code, mapping, *answers)
     add()
     assert sent[-1].url.endswith("/add_user_eval/")
-    assert len(sent) == 2 + len(answers)
+    assert len(sent) == 2 + (len(answers) or 1)

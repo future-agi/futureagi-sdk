@@ -196,23 +196,35 @@ def test_an_optional_input_may_be_none(monkeypatch, keys):
     assert add["config"]["mapping"] == {"output": "c-answer"}
 
 
+@pytest.mark.parametrize("keys", [{"required_keys": []}, {"required_keys": ["output"], "optional_keys": ["expected"]}], ids=str)
+@pytest.mark.parametrize("column", ["trth", ""])
+def test_a_column_that_does_not_exist_is_left_out_when_nothing_needs_it(monkeypatch, caplog, keys, column):
+    """The released version ignores it, and the evaluator may score right without it."""
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": column}, {**CODE_EVALUATOR, "config": keys})
+    assert add["config"]["mapping"] == {"output": "c-answer"}
+    assert f"has no column '{column}' for the input 'expected'" in caplog.text
+
+
 @pytest.mark.parametrize(
-    ("mapping", "error", "message"),
+    ("column", "error", "message"),
     [
-        ({"output": "answer", "expected": "trth"}, DatasetError, "Column 'trth' \\(mapped from key 'expected'\\) not found"),
-        ({"output": "answer", "expected": ""}, DatasetValidationError, "key 'expected' cannot be empty"),
+        ("trth", DatasetError, "Column 'trth' \\(mapped from key 'expected'\\) not found"),
+        ("", DatasetValidationError, "key 'expected' cannot be empty"),
     ],
-    ids=["unknown-column", "empty-column"],
 )
-def test_a_mapping_that_names_no_column_is_refused(monkeypatch, mapping, error, message):
-    dataset = _dataset()
-    monkeypatch.setattr(dataset, "get_column_id", {"answer": "c-answer"}.get)
-    sent = _sent(monkeypatch, dataset, answers=[[CODE_EVALUATOR]])
+def test_a_required_key_needs_a_column(monkeypatch, column, error, message):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": ["output", "expected"]}}
     with pytest.raises(error, match=message):
-        dataset.add_evaluation(
-            name="same", eval_template="same_answer", required_keys_to_column_names=mapping, model="gpt-4o-mini"
-        )
-    assert not [config for config in sent if config.url.endswith("/add_user_eval/")]
+        _add_code_evaluation(monkeypatch, {"output": "answer", "expected": column}, evaluator)
+
+
+@pytest.mark.parametrize("kind", ["CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator"])
+@pytest.mark.parametrize("mapping", [{"output": "answer"}, {"row": "no such column"}, {"model": "truth"}], ids=str)
+def test_an_evaluator_with_a_prompt_and_no_variables_gets_no_mapping(monkeypatch, caplog, kind, mapping):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": [], "eval_type_id": kind}}
+    [add] = _add_code_evaluation(monkeypatch, mapping, evaluator)
+    assert add["config"]["mapping"] == {}
+    assert f"has no input '{next(iter(mapping))}'" in caplog.text
 
 
 def test_the_dataset_module_imports_nothing_from_ai_evaluation():

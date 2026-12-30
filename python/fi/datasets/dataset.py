@@ -3,7 +3,8 @@ import json
 import os
 import re
 import shutil
-from typing import Any, Dict, List, Optional, Union
+from dataclasses import replace as _replace
+from typing import Any, Dict, List, Optional, Tuple, Union
 import time
 import logging
 from urllib.parse import parse_qs, urlparse
@@ -46,11 +47,21 @@ from fi.utils.errors import (
     UnexpectedDataFormatError
 )
 from fi.utils import _http_guard as _guard
-from fi.utils._eval_inputs import EvalInputs, code_inputs, gets_whole_row, quoted, running_version, version_inputs
+from fi.utils._eval_inputs import (
+    NO_INPUTS,
+    EvalInputs,
+    code_inputs,
+    gets_whole_row,
+    quoted,
+    running_version,
+    version_inputs,
+)
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
 DEFAULT_API_TIMEOUT = 30  # seconds
+# These read the variables of their prompt, which they declare as required keys.
+_PROMPT_EVALUATORS = ("CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator")
 
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
@@ -672,24 +683,38 @@ class Dataset(APIKeyAuth):
                 )
 
         # A code evaluator does not declare its inputs as required keys, and it scores a row without them
-        # instead of failing, so every key is sent. An evaluator that declares its keys may read another
-        # one as a setting of the run.
-        declared = set(required_keys or ()) | set(optional_keys or ())
+        # instead of failing. Its function says which keys it takes; any other key makes the run fail.
+        needed, whole_row = set(required_keys), False
+        inputs = EvalInputs(accepted=frozenset(required_keys) | frozenset(optional_keys or ()))
+        if not required_keys:
+            inputs, whole_row = self._code_evaluator(eval_template, template_id, matched_eval.get("config"), config)
+            needed = set() if whole_row else set(inputs.required)
         mapping = {}
         for key, column_name in required_keys_to_column_names.items():
-            if required_keys and key not in declared:
+            if not inputs.takes(key, whole_row):
                 logging.warning("Evaluation '%s': template '%s' has no input '%s'; it is not sent.", name, eval_template, key)
                 continue
             if column_name is None and key not in required_keys:
-                continue  # an optional input that is left out
-            if not column_name:
+                continue  # an input that is left out
+            if not column_name and key in needed:
                 raise DatasetValidationError(f"Column name mapping for key '{key}' cannot be empty.")
-            column_id = self.get_column_id(column_name)
-            if not column_id:
+            column_id = self.get_column_id(column_name) if column_name else None
+            if column_id:
+                mapping[key] = column_id
+            elif key in needed:
                 raise DatasetError(f"Column '{column_name}' (mapped from key '{key}') not found in dataset '{self.dataset_config.name}'.")
-            mapping[key] = column_id
+            else:
+                logging.warning(
+                    "Evaluation '%s': the dataset has no column '%s' for the input '%s'; it is not sent.", name, column_name, key
+                )
 
-        self._check_code_inputs(eval_template, template_id, matched_eval.get("config"), required_keys_to_column_names)
+        left_out = [key for key in inputs.names if key in needed and key not in mapping]
+        if left_out:
+            # The server would score each of them as empty.
+            raise DatasetValidationError(
+                f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
+                "Add it to required_keys_to_column_names."
+            )
         eval_config = {
             "template_id": template_id,
             "run": run,
@@ -718,39 +743,32 @@ class Dataset(APIKeyAuth):
 
         return self
 
-    def _check_code_inputs(
-        self, eval_template: str, template_id: Any, config: Optional[Dict[str, Any]], columns: Dict[str, Any]
-    ) -> None:
-        """Refuse a mapping that leaves out an input of a code evaluator that has no default.
+    def _code_evaluator(
+        self, eval_template: str, template_id: Any, template_config: Optional[Dict[str, Any]], config: Optional[Dict[str, Any]]
+    ) -> Tuple[EvalInputs, bool]:
+        """The inputs of an evaluator that declares none, and whether the runner gives it the whole row."""
+        template_config = template_config or {}
+        if template_config.get("eval_type_id") in _PROMPT_EVALUATORS:
+            return NO_INPUTS, False
+        whole_row = gets_whole_row(template_config, None)
+        code = template_config.get("code")
+        if not code:
+            own_code = (config or {}).get("code")  # custom_code_evaluation takes the code from the call
+            return code_inputs(own_code if isinstance(own_code, str) else "", None), whole_row
 
-        Such an evaluator lists no required keys, and the server scores a missing input as empty.
-        One that gets the whole row needs no mapping.
-        """
-        config = config or {}
-        if config.get("required_keys") or not config.get("code") or gets_whole_row(config, None):
-            return
-
-        def missing(inputs: EvalInputs) -> List[str]:
-            return [key for key in inputs.names if key in inputs.required and not columns.get(key)]
-
-        if not missing(code_inputs(config["code"], config.get("language"))):
-            return
-        # This may be the code of a draft. Only the version that runs can refuse the call.
+        # This may be the code of a draft. The version that runs decides.
         url = f"{self._base_url}/model-hub/eval-templates/{template_id}"
         try:
             detail = self._get_eval_info(f"{url}/detail/")
             version = None
             if detail.get("has_unsaved_changes") or (detail.get("version_count") or 0) > 1:
                 version = running_version(self._get_eval_info(f"{url}/versions/")["versions"])
-            left_out = missing(version_inputs(version, detail.get("code") or config["code"], detail.get("code_language")))
+            snapshot = (version or {}).get("config_snapshot")
+            whole_row = whole_row or gets_whole_row(detail.get("config"), None) or gets_whole_row(snapshot, None)
+            return version_inputs(version, detail.get("code") or code, detail.get("code_language")), whole_row
         except (SDKException, RequestException, AttributeError, KeyError, TypeError) as error:
             logging.warning("The inputs of evaluation template '%s' could not be checked: %s", eval_template, error)
-            return
-        if left_out:
-            raise DatasetValidationError(
-                f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
-                "Add it to required_keys_to_column_names."
-            )
+            return _replace(code_inputs(code, template_config.get("language")), required=frozenset()), whole_row
 
     def _get_eval_info(self, url: str) -> Dict[str, Any]:
         return self.request_with_retry(

@@ -44,9 +44,20 @@ class EvalInputs:
     settings: Mapping[str, Any] = field(default_factory=dict)
     # The code uses ``row_context``, which it gets only with ``data_injection``.
     reads_row: bool = False
+    # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
+    accepted: Optional[FrozenSet[str]] = None
+    readable: bool = True
+
+    def takes(self, key: str, whole_row: bool = False) -> bool:
+        """Whether a value for ``key`` can be sent. With ``whole_row`` the runner fills the context by itself."""
+        if whole_row and (key in _NOT_INPUTS or not self.readable):
+            return False
+        return self.accepted is None or key in self.accepted
 
 
-_UNREADABLE = EvalInputs(any_name=True)
+_UNREADABLE = EvalInputs(any_name=True, readable=False)
+# An evaluator with a prompt: it reads its variables, which it declares, and nothing else.
+NO_INPUTS = EvalInputs(accepted=frozenset())
 
 
 def _is_setting(name: str, default: Any) -> bool:
@@ -93,7 +104,10 @@ def _python_inputs(code: str) -> EvalInputs:
         elif default is None:
             required.add(arg.arg)
     any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
-    return EvalInputs(tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings)
+    accepted = None if args.kwarg else frozenset(arg.arg for arg, _ in parameters)
+    return EvalInputs(
+        tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings, accepted=accepted
+    )
 
 
 def _javascript_inputs(code: str) -> EvalInputs:
