@@ -6,12 +6,14 @@ import asyncio
 import contextvars
 import json
 import logging
+import pickle
+import sys
 import threading
 
 import httpx
 import pytest
 
-from fi.gateway import AsyncGateway, Gateway, InternalServerError
+from fi.gateway import AsyncGateway, Gateway, InternalServerError, Session
 from fi.gateway._batch import (
     abatch_completion,
     abatch_completion_models,
@@ -175,6 +177,24 @@ def test_threads_that_make_the_first_requests_share_one_connection_pool(monkeypa
     with Gateway(api_key="test", base_url="https://gateway.test", pre_call_rules=[together]) as client:
         batch_completion(client, "m", [MSG] * 8, max_concurrency=8)
     assert [http_client.is_closed for http_client in made] == [True]
+
+
+def test_a_session_counts_every_request_of_several_threads():
+    session = Session()
+    pickle.dumps(session)
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [
+            threading.Thread(target=lambda: [session.track_request(0.5, 3) for _ in range(5000)]) for _ in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+    assert (session.request_count, session.total_tokens, session.total_cost) == (40000, 120000, 20000.0)
 
 
 def test_async_helpers_stay_in_the_session():
