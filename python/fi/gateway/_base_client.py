@@ -10,7 +10,7 @@ import random
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, TypeVar
@@ -33,16 +33,9 @@ from fi.gateway._constants import (
     RETRYABLE_STATUS_CODES,
     __version__,
 )
-from fi.gateway._connection_lost import ConnectionLostError
-from fi.gateway._exceptions import (
-    AgentCCError,
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    UnexpectedAnswerError,
-    shape_problem,
-)
-from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
+from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
+from fi.gateway._transport_errors import not_json_error, transport_errors, unexpected_answer_error
+from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
 logger = logging.getLogger("agentcc")
@@ -281,47 +274,6 @@ def _is_pre_dispatch_error(
         has_response_hooks = bool(getattr(client, "event_hooks", {}).get("response"))
         return not (has_response_hooks and not _raised_in_transport(exc))
     return False
-
-
-@contextmanager
-def _transport_errors() -> Iterator[None]:
-    """Raise the httpx failures the retry loops do not handle as errors of this package. It wraps the
-    loops, so such a request is not sent again: the gateway may have run it. Only a request that did
-    not reach the gateway is an ``APIConnectionError``."""
-    try:
-        yield
-    except httpx.TimeoutException as exc:
-        raise APITimeoutError(f"Request timed out: {exc}") from exc
-    except (httpx.UnsupportedProtocol, httpx.ProxyError) as exc:
-        raise APIConnectionError(f"Connection error: {exc}") from exc
-    except httpx.LocalProtocolError:
-        # The httpx error quotes the header value, which can be the API key.
-        raise AgentCCError(
-            "The request is not valid HTTP. Check the API key and the headers for a line break or another "
-            "character that a header cannot hold."
-        ) from None
-    except httpx.TransportError as exc:
-        lost = ConnectionLostError(f"Connection lost: {exc}")
-        with suppress(RuntimeError):  # raised without a request
-            lost.request = request_for_error(exc.request)
-        raise lost from exc
-
-
-def _is_html(response: httpx.Response) -> bool:
-    return response.headers.get("content-type", "").lower().startswith("text/html")
-
-
-def _unexpected_answer(response: httpx.Response, problem: str | None = None) -> APIStatusError:
-    """A success status whose body did not come from the gateway, such as a proxy's sign-in page. ``problem`` says
-    what is wrong with a body that is JSON."""
-    content_type = response.headers.get("content-type", "no content type")
-    expected = f"as expected ({problem})" if problem else f"JSON ({content_type})"
-    return UnexpectedAnswerError(
-        f"The answer is not {expected}. Check that base_url is the address of the gateway.",
-        status_code=response.status_code,
-        response=response,
-        request_id=response.headers.get("x-agentcc-request-id"),
-    )
 
 
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
@@ -601,7 +553,7 @@ class BaseClient(ABC):
         """Report one start and only errors that escape the entire retry loop."""
         self._dispatch_callback("on_request_start", request)
         try:
-            with _transport_errors():
+            with transport_errors():
                 yield
         except Exception as exc:
             self._dispatch_callback("on_error", request, self._for_callback_error(exc))
@@ -614,7 +566,7 @@ class BaseClient(ABC):
         try:
             body = response.json()
         except ValueError:
-            raise _unexpected_answer(response) from None
+            raise not_json_error(response) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
@@ -623,7 +575,7 @@ class BaseClient(ABC):
         try:
             result = response_cls.model_validate(body)  # type: ignore[union-attr]
         except ValidationError as exc:
-            raise _unexpected_answer(response, shape_problem(exc)) from exc
+            raise unexpected_answer_error(response, exc) from exc
 
         # Attach AgentCCMetadata
         metadata = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
@@ -966,11 +918,9 @@ class SyncBaseClient(BaseClient):
             err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
-        if response.status_code >= 300 or response.status_code == 246 or _is_html(response):
+        if response.status_code >= 300 or response.status_code == 246:
             try:
                 response.read()
-                if response.status_code < 300 and _is_html(response):
-                    raise _unexpected_answer(response)
                 if response.status_code == 246:
                     self._process_guardrail_warning(response)
                 self._process_error(response)
@@ -993,7 +943,7 @@ class SyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            with _transport_errors():
+            with transport_errors():
                 response = self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
@@ -1359,11 +1309,9 @@ class AsyncBaseClient(BaseClient):
             err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
-        if response.status_code >= 300 or response.status_code == 246 or _is_html(response):
+        if response.status_code >= 300 or response.status_code == 246:
             try:
                 await response.aread()
-                if response.status_code < 300 and _is_html(response):
-                    raise _unexpected_answer(response)
                 if response.status_code == 246:
                     self._process_guardrail_warning(response)
                 self._process_error(response)
@@ -1381,7 +1329,7 @@ class AsyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            with _transport_errors():
+            with transport_errors():
                 response = await self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))

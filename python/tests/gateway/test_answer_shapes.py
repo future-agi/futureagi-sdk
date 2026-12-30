@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import pickle
 
 import httpx
@@ -76,12 +77,16 @@ def test_the_error_names_the_field(mode):
 
 @both
 @pytest.mark.parametrize(
-    ("content", "said"),
-    [(b'{"id": ', "not valid JSON"), (b"[1]", "another structure"), (b'{"choices": [{"index": "x"}]}', "index: ")],
+    ("content", "said", "earlier"),
+    [
+        (b'{"id": ', "not valid JSON", json.JSONDecodeError),
+        (b"[1]", "another structure", ValueError),
+        (b'{"choices": [{"index": "x"}]}', "index: ", ValueError),
+    ],
 )
-def test_a_json_answer_to_a_stream_request_that_is_unusable_is_a_stream_error(mode, content, said):
+def test_a_json_answer_to_a_stream_request_that_is_unusable_is_a_stream_error(mode, content, said, earlier):
     error = _call(mode, _first_chunk, content, JSON)
-    assert isinstance(error, StreamError) and isinstance(error, ValueError)
+    assert isinstance(error, StreamError) and isinstance(error, earlier)
     assert said in str(error)
 
 

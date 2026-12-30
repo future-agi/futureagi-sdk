@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from fi.gateway._exceptions import EmptyStreamError, StreamError, UnreadableStreamError, shape_problem
+from fi.gateway._exceptions import APIStatusError, StreamError
 from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 from fi.gateway.types.chat.chat_completion import ChatCompletion, Choice
 from fi.gateway.types.chat.chat_completion_chunk import (
@@ -170,6 +170,34 @@ class AsyncSSEParser:
             yield SSEEvent(data="\n".join(buf_data), event=buf_event, id=buf_id, retry=buf_retry)
 
 
+_PAGE_LIMIT = 65_536
+
+
+def _is_html(response: Any) -> bool:
+    return response.headers.get("content-type", "").lower().startswith("text/html")
+
+
+def _recorded(chunks: Iterator[bytes], page: bytearray) -> Iterator[bytes]:
+    for chunk in chunks:
+        page.extend(chunk[: _PAGE_LIMIT - len(page)])
+        yield chunk
+
+
+async def _arecorded(chunks: AsyncIterator[bytes], page: bytearray) -> AsyncIterator[bytes]:
+    async for chunk in chunks:
+        page.extend(chunk[: _PAGE_LIMIT - len(page)])
+        yield chunk
+
+
+def _refuse_page(response: Any, page: bytearray, chunk_count: int) -> None:
+    """Raise when a body labelled as HTML held no event and is a page, such as a proxy's sign-in page. An event
+    stream with that label is read like any other."""
+    if not chunk_count and page.lstrip().startswith(b"<"):
+        from fi.gateway._transport_errors import not_json_error
+
+        raise not_json_error(response, bytes(page))
+
+
 def _note_cost(chunk: Any, metadata: AgentCCMetadata) -> None:
     """Prefer the gateway's event price to the initial response header, including a zero price."""
     event_meta = getattr(chunk, "agentcc_metadata", None)
@@ -207,24 +235,20 @@ def _usage_of(chunk: Any) -> Usage | None:
         return None
 
 
-def _json_body(content: bytes) -> Any:
-    """The answer to a stream request that came as JSON instead of events."""
+def _convert(step: Callable[[Any], Any], answer: Any) -> Any:
+    """One step from the JSON answer to a stream request to the one chunk it is turned into."""
     try:
-        return _json.loads(content)
-    except ValueError as e:
-        raise UnreadableStreamError(f"The answer is not valid JSON: {e}") from e
-
-
-def _only_chunk(convert: Callable[[Any], Any], body: Any) -> Any:
-    """The one chunk a JSON answer to a stream request is turned into."""
-    try:
-        return convert(body)
+        return step(answer)
     except (AttributeError, TypeError, ValueError) as e:
-        raise UnreadableStreamError(f"The answer is not as expected ({shape_problem(e)}).") from e
+        from fi.gateway._transport_errors import unexpected_stream_answer_error
+
+        raise unexpected_stream_answer_error(e) from e
 
 
 def _final_message(completion: ChatCompletion) -> ChatCompletionMessage:
     if not completion.choices:
+        from fi.gateway._transport_errors import EmptyStreamError
+
         raise EmptyStreamError("The stream ended without a message")
     return completion.choices[0].message
 
@@ -287,7 +311,7 @@ class Stream:
         if "application/json" in content_type:
             self._is_cache_hit = True
             try:
-                body = _json_body(response.read())
+                body = _convert(_json.loads, response.read())
             except BaseException as e:  # noqa: BLE001 - an interrupt must also close the response and report the request
                 # An interrupt (KeyboardInterrupt) during the read is reported like a stream
                 # closed before its end, and still propagates.
@@ -298,8 +322,9 @@ class Stream:
                 raise
             self._iterator: Iterator[ChatCompletionChunk] = self._cache_hit_iterator(body)
         else:
-            parser = SSEParser(response.iter_bytes())
-            self._iterator = self._iterate_chunks(parser)
+            self._page = bytearray()
+            chunks = _recorded(response.iter_bytes(), self._page) if _is_html(response) else response.iter_bytes()
+            self._iterator = self._iterate_chunks(SSEParser(chunks))
 
     @property
     def agentcc(self) -> AgentCCMetadata:
@@ -353,9 +378,10 @@ class Stream:
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
+            _refuse_page(self._response, self._page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
-        except StreamError as e:
+        except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
@@ -374,7 +400,7 @@ class Stream:
     def _cache_hit_iterator(self, body: dict[str, Any]) -> Iterator[Any]:
         """Convert a JSON cache-hit response into a single chunk."""
         try:
-            chunk = self._note(_only_chunk(self._cache_hit_chunk, body))
+            chunk = self._note(_convert(self._cache_hit_chunk, body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:
@@ -509,7 +535,9 @@ class AsyncStream:
         return chunk
 
     async def _async_iterate_chunks(self) -> AsyncIterator[Any]:
-        parser = AsyncSSEParser(self._response.aiter_bytes())
+        page = bytearray()
+        chunks = self._response.aiter_bytes()
+        parser = AsyncSSEParser(_arecorded(chunks, page) if _is_html(self._response) else chunks)
         try:
             async for event in parser:
                 if event.data is None:
@@ -528,9 +556,10 @@ class AsyncStream:
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
+            _refuse_page(self._response, page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
-        except StreamError as e:
+        except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
@@ -546,7 +575,8 @@ class AsyncStream:
 
     async def _async_cache_hit_iterator(self) -> AsyncIterator[Any]:
         try:
-            chunk = self._note(_only_chunk(self._cache_hit_chunk, _json_body(await self._response.aread())))
+            body = _convert(_json.loads, await self._response.aread())
+            chunk = self._note(_convert(self._cache_hit_chunk, body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
         except Exception as e:

@@ -616,7 +616,10 @@ def test_readme_budget_recipe_settles_or_releases(monkeypatch, effect, raised, c
         else:
             with pytest.raises(raised) as excinfo:
                 exec(recipe, namespace)
-            assert type(excinfo.value) is raised
+            if raised is ConnectionLostError:  # raised as the class for the httpx error it stands for
+                assert isinstance(excinfo.value, (raised, effect)) and not isinstance(excinfo.value, APIConnectionError)
+            else:
+                assert type(excinfo.value) is raised
         assert route.call_count == 1  # one attempt per reservation; respx resets the count on exit
     budget = namespace["budget"]
     expected = namespace["estimate"] if charged == "estimate" else charged
