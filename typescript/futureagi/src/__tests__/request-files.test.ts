@@ -185,7 +185,8 @@ test.each<[string, (dir: string) => Record<string, unknown>]>([
                 expect(text).not.toContain(form);
             }
         }
-        expect(written[1]).toMatch(/^"\[request body(, \d+ bytes)?\]"$/);
+        // The size, or nothing at all where the client leaves every body out of its errors.
+        expect(written[1]).toMatch(/^"\[(request body(, \d+ bytes)?|REDACTED)\]"$/);
     } finally {
         silent.close();
         fs.rmSync(dir, { recursive: true, force: true });
