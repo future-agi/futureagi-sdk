@@ -30,6 +30,7 @@ import httpx
 
 from .errors import (
     FleetError,
+    FleetNotFoundError,
     FleetValidationError,
     error_from_response,
     mask_secrets,
@@ -44,6 +45,7 @@ from .models import (
     FleetForkResult,
     FleetLogEntry,
     FleetRun,
+    FleetRunPage,
     FleetSchedule,
     FleetTrigger,
     FleetTriggerReceipt,
@@ -300,17 +302,57 @@ def _parse_run(data: Any, *, default_agent: Optional[str] = None) -> FleetRun:
                 if passthrough in data and passthrough not in merged:
                     merged[passthrough] = data[passthrough]
             if default_agent and not any(
-                k in merged for k in ("agentId", "agent_id", "agentName", "entry")
+                merged.get(k) for k in ("agentId", "agent_id", "agentName", "entry", "entryId")
             ):
                 merged["agentId"] = default_agent
             return FleetRun.model_validate(merged)
         merged = dict(data)
         if default_agent and not any(
-            k in merged for k in ("agentId", "agent_id", "agentName", "entry")
+            merged.get(k) for k in ("agentId", "agent_id", "agentName", "entry", "entryId")
         ):
             merged["agentId"] = default_agent
         return FleetRun.model_validate(merged)
     return FleetRun(agent_id=default_agent)
+
+
+def _run_of(agent: Optional[str], data: Any) -> FleetRun:
+    """The run in ``data``, refused when it is a run of another agent than the one asked for."""
+    run = _parse_run(data, default_agent=agent)
+    if agent is not None and run.agent_id != agent:
+        raise FleetNotFoundError(
+            404, "not_found", f"Run {run.id} is a run of {run.agent_id}, not of {agent}."
+        )
+    return run
+
+
+def _run_list_requests(
+    mode: str,
+    agent: Optional[str],
+    *,
+    status: Optional[str],
+    limit: Optional[int],
+    cursor: Optional[str],
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Where to read a page of runs, in the order to try."""
+    params: Dict[str, Any] = {"status": status, "limit": limit}
+    if mode == "studio":  # pages by the number of runs to leave out
+        return [("/studio/v1/runs", {**params, "entry": agent, "offset": cursor})]
+    params["cursor"] = cursor
+    requests = [("/workspace/conversations", {**params, "agentId": agent})]
+    if agent is not None and mode != "workspace":
+        requests.insert(0, (f"/os/agents/{_quote_seg(agent)}/runs", params))
+    return requests
+
+
+def _parse_run_page(data: Any, agent: Optional[str]) -> FleetRunPage:
+    page = FleetRunPage(
+        _parse_run(item, default_agent=agent)
+        for item in _extract_list(data, "runs", "conversations")
+    )
+    if isinstance(data, dict):
+        following = data.get("nextCursor", data.get("nextOffset"))
+        page.next_cursor = None if following is None else str(following)
+    return page
 
 
 def _parse_trigger(data: Any) -> FleetTrigger:
@@ -1824,82 +1866,41 @@ class FleetClient:
         status: Optional[str] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
-    ) -> List[FleetRun]:
-        mode = self._effective_mode()
-        params: Dict[str, Any] = {}
-        if status is not None:
-            params["status"] = status
-        if limit is not None:
-            params["limit"] = limit
-        if cursor is not None:
-            params["cursor"] = cursor
+    ) -> FleetRunPage:
+        """One page of runs, newest first: all of them, or those of one agent.
 
-        if mode == "studio":
-            if agent is not None:
-                params["entry"] = agent
-            data = self._request_json("GET", "/studio/v1/runs", params=params)
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs")
-            ]
+        The page is a list. ``next_cursor`` is the ``cursor`` of the next page, or ``None`` after the last one::
 
-        if agent is None:
-            data = self._request_json(
-                "GET", "/workspace/conversations", params=params
-            )
-            return [
-                _parse_run(item)
-                for item in _extract_list(data, "conversations", "runs")
-            ]
+            page = client.runs("triage", limit=50)
+            while True:
+                for run in page:
+                    print(run.id, run.status)
+                if page.next_cursor is None:
+                    break
+                page = client.runs("triage", limit=50, cursor=page.next_cursor)
 
-        seg = _quote_seg(agent)
-        if mode == "workspace":
-            data = self._request_json(
-                "GET", f"/workspace/workforce/agents/{seg}/runs", params=params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs", "conversations")
-            ]
-
-        try:
-            data = self._request_json(
-                "GET", f"/os/agents/{seg}/runs", params=params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs", "conversations")
-            ]
-        except FleetError as exc:
-            if self.mode != "auto" or not _is_route_missing_error(exc):
-                raise
-            ws_params = dict(params)
-            ws_params["agentId"] = agent
-            data = self._request_json(
-                "GET", "/workspace/conversations", params=ws_params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "conversations", "runs")
-            ]
+        ``status`` is a status as the server names it, such as ``"done"`` on the console and ``"succeeded"`` on an
+        agent server.
+        """
+        requests = _run_list_requests(
+            self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
+        )
+        for path, params in requests[:-1]:
+            try:
+                return _parse_run_page(self._request_json("GET", path, params=params), agent)
+            except FleetError as exc:
+                if self.mode != "auto" or not _is_route_missing_error(exc):
+                    raise
+        path, params = requests[-1]
+        return _parse_run_page(self._request_json("GET", path, params=params), agent)
 
     def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
         if mode == "studio":
-            return _parse_run(
-                self._request_json("GET", f"/studio/v1/runs/{rseg}"),
-                default_agent=agent,
-            )
-        if agent is not None:
+            return _run_of(agent, self._request_json("GET", f"/studio/v1/runs/{rseg}"))
+        if agent is not None and mode != "workspace":
             aseg = _quote_seg(agent)
-            if mode == "workspace":
-                return _parse_run(
-                    self._request_json(
-                        "GET", f"/workspace/workforce/agents/{aseg}/runs/{rseg}"
-                    ),
-                    default_agent=agent,
-                )
             try:
                 return _parse_run(
                     self._request_json("GET", f"/os/agents/{aseg}/runs/{rseg}"),
@@ -1908,10 +1909,7 @@ class FleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
-        return _parse_run(
-            self._request_json("GET", f"/workspace/conversations/{rseg}"),
-            default_agent=agent,
-        )
+        return _run_of(agent, self._request_json("GET", f"/workspace/conversations/{rseg}"))
 
     def logs(
         self,
@@ -2877,82 +2875,29 @@ class AsyncFleetClient:
         status: Optional[str] = None,
         limit: Optional[int] = None,
         cursor: Optional[str] = None,
-    ) -> List[FleetRun]:
-        mode = self._effective_mode()
-        params: Dict[str, Any] = {}
-        if status is not None:
-            params["status"] = status
-        if limit is not None:
-            params["limit"] = limit
-        if cursor is not None:
-            params["cursor"] = cursor
-
-        if mode == "studio":
-            if agent is not None:
-                params["entry"] = agent
-            data = await self._request_json("GET", "/studio/v1/runs", params=params)
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs")
-            ]
-
-        if agent is None:
-            data = await self._request_json(
-                "GET", "/workspace/conversations", params=params
-            )
-            return [
-                _parse_run(item)
-                for item in _extract_list(data, "conversations", "runs")
-            ]
-
-        seg = _quote_seg(agent)
-        if mode == "workspace":
-            data = await self._request_json(
-                "GET", f"/workspace/workforce/agents/{seg}/runs", params=params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs", "conversations")
-            ]
-
-        try:
-            data = await self._request_json(
-                "GET", f"/os/agents/{seg}/runs", params=params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "runs", "conversations")
-            ]
-        except FleetError as exc:
-            if self.mode != "auto" or not _is_route_missing_error(exc):
-                raise
-            ws_params = dict(params)
-            ws_params["agentId"] = agent
-            data = await self._request_json(
-                "GET", "/workspace/conversations", params=ws_params
-            )
-            return [
-                _parse_run(item, default_agent=agent)
-                for item in _extract_list(data, "conversations", "runs")
-            ]
+    ) -> FleetRunPage:
+        """One page of runs, newest first. See :meth:`FleetClient.runs`."""
+        requests = _run_list_requests(
+            self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
+        )
+        for path, params in requests[:-1]:
+            try:
+                return _parse_run_page(
+                    await self._request_json("GET", path, params=params), agent
+                )
+            except FleetError as exc:
+                if self.mode != "auto" or not _is_route_missing_error(exc):
+                    raise
+        path, params = requests[-1]
+        return _parse_run_page(await self._request_json("GET", path, params=params), agent)
 
     async def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
         if mode == "studio":
-            return _parse_run(
-                await self._request_json("GET", f"/studio/v1/runs/{rseg}"),
-                default_agent=agent,
-            )
-        if agent is not None:
+            return _run_of(agent, await self._request_json("GET", f"/studio/v1/runs/{rseg}"))
+        if agent is not None and mode != "workspace":
             aseg = _quote_seg(agent)
-            if mode == "workspace":
-                return _parse_run(
-                    await self._request_json(
-                        "GET", f"/workspace/workforce/agents/{aseg}/runs/{rseg}"
-                    ),
-                    default_agent=agent,
-                )
             try:
                 return _parse_run(
                     await self._request_json("GET", f"/os/agents/{aseg}/runs/{rseg}"),
@@ -2961,9 +2906,8 @@ class AsyncFleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
-        return _parse_run(
-            await self._request_json("GET", f"/workspace/conversations/{rseg}"),
-            default_agent=agent,
+        return _run_of(
+            agent, await self._request_json("GET", f"/workspace/conversations/{rseg}")
         )
 
     async def logs(
