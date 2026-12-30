@@ -1092,7 +1092,6 @@ class Dataset(APIKeyAuth):
             raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
-        max_pages = 10_000
         # Only the extension of the caller's path is used, never its directory.
         staged = get_tempfile_path(DATASET_TEMP_FILE_PREFIX, extension)
         columns: Optional[List[str]] = None
@@ -1100,7 +1099,7 @@ class Dataset(APIKeyAuth):
         frames: List[pd.DataFrame] = []
         try:
             with tqdm(desc="Downloading dataset") as pbar:
-                while params["current_page_index"] < max_pages:
+                while True:
                     pbar.set_postfix({"page": params["current_page_index"] + 1})
                     dataset_table = self.request_with_retry(
                         config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),

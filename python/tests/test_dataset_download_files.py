@@ -152,6 +152,21 @@ def test_later_pages_add_rows_without_a_second_header(monkeypatch, workdir):
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
 
 
+def test_download_reads_every_page_of_a_dataset_with_more_than_ten_thousand_pages(
+    monkeypatch, workdir
+):
+    work, _ = workdir
+    total_pages = 10_002
+    dataset = _dataset(ID_A, "a")
+    page = _page(ID_A, ["row"], total_pages=total_pages)
+    remaining = _serve(monkeypatch, dataset, [page] * total_pages)
+
+    dataset.download(file_path=str(work / "out.jsonl"))
+
+    assert remaining == []
+    assert len((work / "out.jsonl").read_text().splitlines()) == total_pages
+
+
 def _two_pages(dataset_id):
     return [
         _page(dataset_id, ["row-1", "row-2"], total_pages=2),
