@@ -1478,22 +1478,23 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if label:
             self._queue_label(label)
         labels, self._pending_labels = self._pending_labels, []
-        label_failure: Optional[PromptLabelAssignmentFailed] = None
+        failures: Dict[str, Exception] = {}
         for label_to_assign in labels:
             try:
                 self._assign_label_by_name(label_to_assign)
             except Exception as exc:
                 logger.error("Failed to assign label '%s' to version %s after commit: %s", label_to_assign, self.template.version, exc)
-                label_failure = label_failure or PromptLabelAssignmentFailed(
-                    label_to_assign, self.template.version, cause=exc
-                )
+                failures[label_to_assign] = exc
 
         # After successful commit we refresh status info using history
         if not self._current_version_is_draft():
             self.template.status = "committed"
-        if label_failure is not None:
-            # The commit went through; do not report plain success while the label is missing.
-            raise label_failure
+        if failures:
+            # The commit went through; do not report plain success while a label is missing.
+            first = next(iter(failures))
+            raise PromptLabelAssignmentFailed(
+                first, self.template.version, cause=failures[first], failed_labels=list(failures)
+            )
         return True
 
     def create_new_version(
@@ -1537,6 +1538,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 label_failure.version,
                 cause=label_failure.__cause__,
                 draft_error=draft_exc,
+                failed_labels=label_failure.failed_labels,
             ) from draft_exc
         if label_failure is not None:
             raise PromptLabelAssignmentFailed(
@@ -1544,6 +1546,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 label_failure.version,
                 cause=label_failure.__cause__,
                 new_draft_open=True,
+                failed_labels=label_failure.failed_labels,
             )
         return self
 

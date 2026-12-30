@@ -111,8 +111,20 @@ class LabelManagementMixin:
         if label.lower() not in (queued.lower() for queued in self._pending_labels):
             self._pending_labels.append(label)
 
+    def _unqueue_label(self, label: str, version: Optional[str]) -> bool:
+        """Forget a label that waits for the commit of the current draft. False when it does not wait."""
+        kept = [queued for queued in self._pending_labels if queued.lower() != label.lower()]
+        if version != self.template.version or len(kept) == len(self._pending_labels):
+            return False
+        self._pending_labels = kept
+        return True
+
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:
-        """Assign a label by name to the given or current version (creates the label if missing)."""
+        """Assign a label by name to the given or current version (creates the label if missing).
+
+        A draft gets its labels when it is committed: every label assigned to it before, and the one given to
+        ``commit_current_version``. ``remove_label`` takes a waiting label back.
+        """
         # Prevent assignment to drafts
         is_current = version is None or version == (self.template.version if self.template else None)
         if is_current and self._current_version_is_draft():
@@ -124,6 +136,8 @@ class LabelManagementMixin:
         """Detach a label by name from the client's current version."""
         if not self.template or not self.template.id or not self.template.version:
             raise ValueError("Template and current version must be loaded")
+        if self._unqueue_label(label, self.template.version):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, self.template.version)
 
     def remove_label(self, label: str, *, version: Optional[str] = None) -> Dict:
@@ -133,6 +147,8 @@ class LabelManagementMixin:
         version_name = version or self.template.version
         if not version_name:
             raise ValueError("Version must be specified or available on the client")
+        if self._unqueue_label(label, version_name):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, version_name)
 
     @classmethod

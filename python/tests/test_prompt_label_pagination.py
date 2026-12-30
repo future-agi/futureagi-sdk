@@ -223,6 +223,34 @@ def test_every_label_queued_on_a_draft_is_assigned_by_the_commit(monkeypatch):
     assert client._pending_labels == []
 
 
+def test_every_label_that_fails_is_named(monkeypatch):
+    server = FakeServer(label_names=["Production"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v1", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+    monkeypatch.setattr(client, "_create_new_draft", lambda: None)
+    for label in ("Missing-1", "Production", "Missing-2"):
+        client.assign_label(label)
+
+    with pytest.raises(PromptLabelAssignmentFailed, match="'Missing-1' could not .*missing too: 'Missing-2'") as error:
+        client.create_new_version()
+    assert (error.value.label, error.value.failed_labels) == ("Missing-1", ["Missing-1", "Missing-2"])
+
+
+@pytest.mark.parametrize("remove", ["remove_label", "remove_label_from_current_version"])
+def test_a_waiting_label_can_be_taken_back(monkeypatch, remove):
+    server = FakeServer(label_names=["Production", "Staging"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v2", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+    client.assign_label("Production")
+
+    assert getattr(client, remove)("production")["queued"] is False
+    assert server.posts() == []
+    client.commit_current_version("msg", label="Staging")
+    assert [path for _, path, _, _ in server.posts()][1:] == [
+        f"model-hub/prompt-labels/{TEMPLATE_ID}/label-1/assign-label-by-id/"
+    ]
+
+
 def test_commit_with_resolvable_label_on_later_page_succeeds():
     server = FakeServer(
         label_names=labels_with_target_on_page_two(), version_names=["v1"]
