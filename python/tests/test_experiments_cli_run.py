@@ -617,6 +617,93 @@ def test_cli_wait_failure_keeps_the_uploaded_run(tmp_path, capsys, monkeypatch):
     ) == 1
 
 
+@pytest.mark.parametrize("score", ["nan", "inf"])
+def test_cli_score_that_is_not_finite_fails_its_row(tmp_path, capsys, score):
+    source = f"def run(row):\n    return {{'output': float('nan'), 'score': float('{score}') if row['n'] else 1.0}}\n"
+    target = tmp_path / "eval_t.py"
+    target.write_text(source, encoding="utf-8")
+    dataset = tmp_path / "rows.json"
+    dataset.write_text(json.dumps([{"n": 0}, {"n": 1}]), encoding="utf-8")
+
+    code = experiments_cli_main(["run", str(target), "--dataset", str(dataset), "--fail-under", "0.9"])
+
+    def refuse(constant):
+        raise AssertionError(f"{constant} is not valid JSON")
+
+    rows = json.loads(capsys.readouterr().out, parse_constant=refuse)["runs"][0]["rows"]
+    assert code == 5
+    assert [row["status"] for row in rows] == ["completed", "failed"]
+    assert rows[1]["error"] == f"ValueError: score is not a finite number: {score}"
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["np.float32(1)", "np.int64(1)", "np.bool_(True)", "{'score': np.float32(1)}", "{'passed': np.bool_(True)}"],
+)
+def test_cli_counts_numpy_scores(tmp_path, capsys, result):
+    source = f"import numpy as np\ndef run(row):\n    return {result}\n"
+    code, report = _run(tmp_path, capsys, source, [{"id": "a"}], "--fail-under", "0.9")
+    assert code == 0
+    row = report["runs"][0]["rows"][0]
+    assert row["score"] == 1.0
+    assert row["passed"] is True
+
+
+def test_cli_reports_numpy_outputs_as_json_values(tmp_path, capsys):
+    source = "import numpy as np\ndef run(row):\n    return {'output': [np.int64(3), np.array([1.5, 2.5])]}\n"
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["output"] == [3, [1.5, 2.5]]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("rows.csv", "question\nhello\n"),
+        ("rows.json", '[{"question": "hello"}]'),
+        ("rows.jsonl", '{"question": "hello"}\n'),
+    ],
+)
+def test_cli_reads_a_dataset_with_a_byte_order_mark(tmp_path, capsys, name, text):
+    dataset = tmp_path / name
+    dataset.write_text(text, encoding="utf-8-sig")
+    source = "def run(row):\n    return {'output': row['question']}\n"
+    code, report = _run(tmp_path, capsys, source, None, "--dataset", str(dataset))
+    assert code == 0
+    assert report["runs"][0]["rows"][0]["output"] == "hello"
+
+
+def test_cli_jsonl_line_ends_only_at_a_newline(tmp_path, capsys):
+    text = "one\u2028two\u0085three"
+    dataset = tmp_path / "rows.jsonl"
+    dataset.write_text(json.dumps({"question": text}, ensure_ascii=False) + "\n", encoding="utf-8")
+    source = "def run(row):\n    return {'output': row['question']}\n"
+    code, report = _run(tmp_path, capsys, source, None, "--dataset", str(dataset))
+    assert code == 0
+    assert [row["output"] for row in report["runs"][0]["rows"]] == [text]
+
+
+def test_cli_keeps_stdout_for_the_report_when_a_target_prints(tmp_path, capsys):
+    source = "print('loading')\ndef run(row):\n    print('running')\n    return 1.0\n"
+    code, _, err = _run_captured(tmp_path, capsys, source, [{"id": "a"}])
+    assert code == 0
+    assert err == "loading\nrunning\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "error_code"),
+    [
+        (["--fail-under", "nan"], "INVALID_FAIL_UNDER"),
+        (["--max-error-rate", "2"], "INVALID_MAX_ERROR_RATE"),
+        (["--max-error-rate", "nan"], "INVALID_MAX_ERROR_RATE"),
+        (["--max-error-rate=-0.1"], "INVALID_MAX_ERROR_RATE"),
+    ],
+)
+def test_cli_refuses_a_threshold_out_of_range(tmp_path, capsys, args, error_code):
+    code, report = _run(tmp_path, capsys, _ECHO, [{"id": "a"}], *args)
+    assert code == 2
+    assert report["error"]["code"] == error_code
+
+
 def test_cli_limit_applies_to_a_local_dataset(tmp_path, capsys):
     rows = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
     code, report = _run(tmp_path, capsys, _ECHO, rows, "--limit", "2")

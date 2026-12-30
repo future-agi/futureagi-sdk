@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import importlib
 import importlib.util
 import inspect
 import json
+import math
 import os
 import sys
 import time
@@ -149,7 +151,7 @@ def _load_env_file(env_path: Optional[str], *, no_env_file: bool) -> None:
         default_p = Path(".env")
         paths = [default_p] if default_p.is_file() else []
     for candidate in paths:
-        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+        for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -175,21 +177,24 @@ def _load_dataset(path_str: Optional[str]) -> List[Dict[str, Any]]:
     suffix = p.suffix.lower()
     if suffix == ".jsonl":
         rows: List[Dict[str, Any]] = []
-        for line in p.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped:
-                obj = json.loads(stripped)
-                rows.append(obj if isinstance(obj, dict) else {"input": obj})
+        # Iterating the file ends a line only at a newline. str.splitlines() also breaks at
+        # characters such as U+2028, which JSON allows inside a string.
+        with p.open("r", encoding="utf-8-sig") as fh:
+            for line in fh:
+                stripped = line.strip()
+                if stripped:
+                    obj = json.loads(stripped)
+                    rows.append(obj if isinstance(obj, dict) else {"input": obj})
         return rows
     if suffix == ".json":
-        parsed = json.loads(p.read_text(encoding="utf-8"))
+        parsed = json.loads(p.read_text(encoding="utf-8-sig"))
         if isinstance(parsed, list):
             return [r if isinstance(r, dict) else {"input": r} for r in parsed]
         if isinstance(parsed, dict):
             return [parsed]
         return [{"input": parsed}]
     if suffix == ".csv":
-        with p.open("r", encoding="utf-8", newline="") as fh:
+        with p.open("r", encoding="utf-8-sig", newline="") as fh:
             return [dict(row) for row in csv.DictReader(fh)]
     raise ValueError(f"unsupported dataset format: {p.suffix}")
 
@@ -351,7 +356,15 @@ def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
     return found
 
 
+def _to_builtin(value: Any) -> Any:
+    """A numpy scalar or array (or a tensor with the same methods) as Python values."""
+    if hasattr(value, "ndim") and callable(getattr(value, "tolist", None)):
+        return value.tolist()
+    return value
+
+
 def _coerce_score(value: Any) -> Optional[float]:
+    value = _to_builtin(value)
     if isinstance(value, bool):
         return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
@@ -365,6 +378,10 @@ def _coerce_score(value: Any) -> Optional[float]:
 
 
 def _coerce_json_value(value: Any) -> Any:
+    value = _to_builtin(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON has no NaN or Infinity: a strict parser refuses the whole report.
+        return None
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, (list, tuple)):
@@ -602,6 +619,10 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
 
     if args.limit is not None and args.limit < 1:
         return _emit_error("INVALID_LIMIT", "--limit must be a positive integer", 2)
+    if args.fail_under is not None and not math.isfinite(args.fail_under):
+        return _emit_error("INVALID_FAIL_UNDER", "--fail-under must be a finite number", 2)
+    if args.max_error_rate is not None and not 0.0 <= args.max_error_rate <= 1.0:
+        return _emit_error("INVALID_MAX_ERROR_RATE", "--max-error-rate must be from 0.0 to 1.0", 2)
 
     platform_client: Any = None
     from_platform = not args.dataset and bool(args.dataset_id or args.dataset_name)
@@ -640,7 +661,8 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return _emit_error("EMPTY_DATASET", f"dataset has no rows: {source}", 2)
 
     try:
-        targets = _discover_targets(args.target)
+        with contextlib.redirect_stdout(sys.stderr):
+            targets = _discover_targets(args.target)
     except FileNotFoundError as exc:
         return _emit_error("NOT_FOUND", str(exc), 2)
     except Exception as exc:
@@ -678,21 +700,28 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             started = time.perf_counter()
             row_entry = _new_row_entry(row, idx, from_platform=from_platform)
             row_id_str = str(row_entry.get("row_id") or row_entry.get("example_id") or f"row-{idx}")
-            out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
-                fn,
-                row,
-                run_id=run_id,
-                row_id=row_id_str,
-                label=label,
-                enable_trace=enable_trace,
-            )
+            # stdout holds only the JSON report, so what a target prints goes to stderr.
+            with contextlib.redirect_stdout(sys.stderr):
+                out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
+                    fn,
+                    row,
+                    run_id=run_id,
+                    row_id=row_id_str,
+                    label=label,
+                    enable_trace=enable_trace,
+                )
             latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
             if row_trace_id:
                 row_entry["trace_id"] = row_trace_id
             if row_span_id:
                 row_entry["root_span_id"] = row_span_id
+            score: Optional[float] = None
             if row_exc is None:
                 score = _coerce_score(out)
+                if score is not None and not math.isfinite(score):
+                    # A NaN mean is never below --fail-under, so the gate would pass.
+                    row_exc = ValueError(f"score is not a finite number: {score}")
+            if row_exc is None:
                 if score is not None:
                     scores.append(score)
                 completed += 1
@@ -707,8 +736,9 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         row_entry["output"] = _coerce_json_value(out["result"])
                     else:
                         row_entry["output"] = _coerce_json_value(out)
-                    if "passed" in out and isinstance(out["passed"], bool):
-                        row_entry["passed"] = out["passed"]
+                    passed = _to_builtin(out.get("passed"))
+                    if isinstance(passed, bool):
+                        row_entry["passed"] = passed
                 else:
                     row_entry["output"] = _coerce_json_value(out)
                 if score is not None:
