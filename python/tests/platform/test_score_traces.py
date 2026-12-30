@@ -136,6 +136,50 @@ def test_score_traces_sync_end_to_end_and_dedup() -> None:
     assert ("POST", "/tracer/eval-task/") in calls
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,expected", [
+    ("def evaluate(output=None, input=None, limit=3, **kwargs): ...", {"output": "output.value", "input": "input.value"}),
+    ("def evaluate(): ...", {}),
+    ("def evaluate(output, reference=None): ...", "needs inputs reference"),
+    ("def evaluate(**kwargs): ...", "cannot be read from its code"),
+])
+def test_score_traces_maps_the_inputs_of_a_code_evaluator(code, expected, is_async) -> None:
+    handler, calls = _make_mock_api(required_keys=[])
+    sent: List[Dict[str, Any]] = []
+
+    def with_code(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        if request.url.path.endswith("/detail/"):
+            detail = {**response.json()["result"], "code": code, "code_language": "python"}
+            return httpx.Response(200, json={"result": detail})
+        if (request.method, request.url.path) == ("POST", "/tracer/custom-eval-config/"):
+            sent.append(json.loads(request.content))
+        return response
+
+    transport = httpx.MockTransport(with_code)
+    settings: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call: Dict[str, Any] = {"trace_ids": [TRACE_UUID], "eval_template": "is_json", "project": PROJECT_ID, "wait": False}
+
+    async def score_async() -> None:
+        async with httpx.AsyncClient(transport=transport) as http:
+            await AsyncClient(**settings, http_client=http).evals.score_traces(**call)
+
+    def score() -> None:
+        if is_async:
+            asyncio.run(score_async())
+            return
+        with httpx.Client(transport=transport) as http:
+            Client(**settings, http_client=http).evals.score_traces(**call)
+
+    if isinstance(expected, str):
+        with pytest.raises(ScoreTracesError, match=expected):
+            score()
+        assert not [path for method, path in calls if method == "POST" and path.startswith("/tracer/")]
+    else:
+        score()
+        assert sent[0]["mapping"] == expected
+
+
 def test_score_traces_sync_reuses_config_and_refuses_mismatch() -> None:
     existing = [
         {
