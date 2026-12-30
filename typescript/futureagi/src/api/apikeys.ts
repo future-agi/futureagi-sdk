@@ -1,4 +1,5 @@
-import { APIKeyAuth, ResponseHandler } from './auth';
+import { APIKeyAuth, ResponseHandler, responseReason } from './auth';
+import { SDKException } from '../utils/errors';
 import { handwrittenUserAgent } from './user-agent';
 import { AUTH_ENVVAR_NAME, get_base_url } from '../utils/constants';
 import { ModelProvider, ApiKey, RequestConfig, HttpMethod } from './types';
@@ -61,10 +62,10 @@ class ProviderAPIKeyResponseHandler extends ResponseHandler<ApiKey | ApiKey[] | 
      */
     public static _handleError(response: AxiosResponse): never {
         if (response.status >= 400) {
-            const message = response.data?.message || response.statusText || 'API key operation failed';
-            throw new Error(`API Key Error [${response.status}]: ${message}`);
+            const message = responseReason(response) || response.statusText || 'API key operation failed';
+            throw new SDKException(`API Key Error [${response.status}]: ${message}`);
         }
-        throw new Error('Unknown API key error');
+        throw new SDKException('Unknown API key error');
     }
 }
 

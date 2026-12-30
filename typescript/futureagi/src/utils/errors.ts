@@ -39,7 +39,7 @@ class SDKException extends Error {
  */
 class DatasetError extends SDKException {
     public getMessage(): string {
-        return 'Invalid Dataset Operation.';
+        return this.customMessage || 'Invalid Dataset Operation.';
     }
 
     public getErrorCode(): string {
@@ -52,7 +52,7 @@ class DatasetError extends SDKException {
  */
 class DatasetNotFoundError extends DatasetError {
     public getMessage(): string {
-        return 'No Existing Dataset Found for Current Dataset Name.';
+        return this.customMessage || 'No Existing Dataset Found for Current Dataset Name.';
     }
 
     public getErrorCode(): string {
@@ -65,7 +65,7 @@ class DatasetNotFoundError extends DatasetError {
  */
 class DatasetAuthError extends DatasetError {
     public getMessage(): string {
-        return 'Invalid Dataset Authentication, please check your API key and Secret key.';
+        return this.customMessage || 'Invalid Dataset Authentication, please check your API key and Secret key.';
     }
 
     public getErrorCode(): string {
@@ -78,7 +78,7 @@ class DatasetAuthError extends DatasetError {
  */
 class DatasetValidationError extends DatasetError {
     public getMessage(): string {
-        return 'Invalid Dataset Validation, please check your input data.';
+        return this.customMessage || 'Invalid Dataset Validation, please check your input data.';
     }
 
     public getErrorCode(): string {
@@ -91,7 +91,7 @@ class DatasetValidationError extends DatasetError {
  */
 class RateLimitError extends DatasetError {
     public getMessage(): string {
-        return 'Rate Limit Exceeded, please contact FutureAGI support at support@futureagi.com or check your current plan.';
+        return this.customMessage || 'Rate Limit Exceeded, please contact FutureAGI support at support@futureagi.com or check your current plan.';
     }
 
     public getErrorCode(): string {
@@ -104,7 +104,7 @@ class RateLimitError extends DatasetError {
  */
 class ServerError extends DatasetError {
     public getMessage(): string {
-        return 'Internal Server Error, please contact FutureAGI support at support@futureagi.com.';
+        return this.customMessage || 'Internal Server Error, please contact FutureAGI support at support@futureagi.com.';
     }
 
     public getErrorCode(): string {
@@ -117,7 +117,7 @@ class ServerError extends DatasetError {
  */
 class ServiceUnavailableError extends DatasetError {
     public getMessage(): string {
-        return 'Service Unavailable, please try again later.';
+        return this.customMessage || 'Service Unavailable, please try again later.';
     }
 
     public getErrorCode(): string {

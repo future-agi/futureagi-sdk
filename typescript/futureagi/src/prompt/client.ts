@@ -3,6 +3,7 @@ import {
   APIKeyAuth,
   APIKeyAuthConfig,
   ResponseHandler,
+  authError,
 } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
@@ -66,7 +67,7 @@ class SimpleJsonResponseHandler extends ResponseHandler<Record<string, any>, Rec
 
   public static _handleError(response: AxiosResponse): never {
     if (response.status === 401 || response.status === 403) {
-      throw new InvalidAuthError();
+      throw authError(response);
     }
     if (response.status === 404) {
       throw new TemplateNotFound('unknown');
@@ -180,7 +181,7 @@ class PromptResponseHandler extends ResponseHandler<
     }
 
     if (response.status === 401 || response.status === 403) {
-      throw new InvalidAuthError();
+      throw authError(response);
     }
     if (response.status === 404) {
       // Attempt to parse the template name from query string if present

@@ -1,4 +1,4 @@
-import { APIKeyAuth, ResponseHandler } from '../api/auth';
+import { APIKeyAuth, ResponseHandler, authError } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { RequestConfig, HttpMethod } from '../api/types';
 import { Routes } from '../utils/routes';
@@ -108,7 +108,7 @@ class KBResponseHandler extends ResponseHandler<
      */
     public static _handleError(response: AxiosResponse): never {
         if (response.status === 401 || response.status === 403) {
-            throw new InvalidAuthError();
+            throw authError(response);
         }
 
         const extractMsg = () => {

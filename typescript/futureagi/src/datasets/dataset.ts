@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import * as fs from 'fs';
 import * as path from 'path';
 import FormData from 'form-data';
-import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler } from '../api/auth';
+import { APIKeyAuth, APIKeyAuthConfig, ResponseHandler, responseReason } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
@@ -186,17 +186,11 @@ export class DatasetResponseHandler extends ResponseHandler {
 
         const ErrorClass = errorMap[response.status as keyof typeof errorMap] || DatasetError;
 
-        if (response.status > 500 && response.status < 600 && ErrorClass === DatasetError) {
-            throw new ServerError(response.data?.message || response.statusText);
-        }
+        const message = responseReason(response) || response.statusText ||
+            `HTTP error ${response.status} with no descriptive message.`;
 
-        let message: string;
-        try {
-            const errorData = response.data;
-            message = errorData?.detail || errorData?.message || errorData?.error ||
-                     JSON.stringify(errorData) || response.statusText;
-        } catch {
-            message = response.statusText || `HTTP error ${response.status} with no descriptive message.`;
+        if (response.status > 500 && response.status < 600 && ErrorClass === DatasetError) {
+            throw new ServerError(message);
         }
 
         throw new ErrorClass(message);
