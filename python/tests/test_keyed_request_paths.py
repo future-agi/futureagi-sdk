@@ -465,7 +465,9 @@ def test_knowledge_base_update_follows_a_loopback_redirect(sites, status, tmp_pa
     site = sites(_kb_route(status))
     kb = _kb(site.base, kb_name="docs").update_kb(kb_name="docs", new_name="docs", file_paths=[str(tmp_path / "notes.txt")])
     assert str(kb.kb.id) == KB_ID
-    assert [entry for entry in site.requests if not entry[1].startswith(KB_LIST_PATH)] == [("PATCH", KB_PATH), ("PATCH", "/moved" + KB_PATH)]
+    # The lookups: the list, and the file listing the constructor reads the status from.
+    lookups = (KB_LIST_PATH, KB_PATH + "files/")
+    assert [entry for entry in site.requests if not entry[1].startswith(lookups)] == [("PATCH", KB_PATH), ("PATCH", "/moved" + KB_PATH)]
 
 
 def test_knowledge_base_create_redirect_to_a_named_plain_http_host_is_refused(net, sites):

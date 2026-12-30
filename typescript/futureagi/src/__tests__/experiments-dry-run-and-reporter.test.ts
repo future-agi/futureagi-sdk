@@ -143,7 +143,7 @@ describe("TypeScript dry-run / preview short-circuit", () => {
     let uploadCalls = 0;
     const res = await runExperiment({
       name: "local-preview",
-      datasetId: "ds-1",
+      datasetId: "00000000-0000-4000-8000-0000000000d1",
       dataset: [{ id: "r1", q: "hi" }],
       task: (row) => `reply:${String(row.q)}`,
       evaluators: { nonEmpty: ({ output }) => Boolean(output) },
@@ -165,7 +165,7 @@ describe("TypeScript dry-run / preview short-circuit", () => {
       preview: true,
       dry_run: true,
       uploaded: false,
-      dataset_id: "ds-1",
+      dataset_id: "00000000-0000-4000-8000-0000000000d1",
       name: "local-preview",
       item_count: 1,
     });

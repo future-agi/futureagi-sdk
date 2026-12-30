@@ -163,18 +163,33 @@ function assertUploadableRowIds(rowIds: ReadonlyArray<string | undefined>): void
   );
 }
 
+/** `value` as the server takes it in a URL (lower case, with hyphens), or an error before any task or request. */
+function platformId(name: string, value: string | undefined): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const id = String(value).trim().toLowerCase();
+  if (!UUID_RE.test(id) || id.length !== 36) {
+    throw new Error(
+      `runExperiment \`${name}\` must be a platform UUID such as 123e4567-e89b-12d3-a456-426614174000, ` +
+        `got ${JSON.stringify(value)}`,
+    );
+  }
+  return id;
+}
+
 /**
  * Run a code-first experiment over local dataset rows with evaluators and optional platform upload.
  */
 export async function runExperiment<TOutput = unknown>(
   params: RunExperimentParams<TOutput>,
 ): Promise<LocalExperimentResult<TOutput>> {
+  const datasetId = platformId("datasetId", params.datasetId);
+  const datasetVersionId = platformId("datasetVersionId", params.datasetVersionId);
   let rows: ExperimentDatasetRow[];
   let fetchedRowIds: Array<string | undefined> | undefined;
   if (params.dataset !== undefined) {
     rows = loadDatasetRows(params.dataset);
-  } else if (params.datasetId && params.client?.datasets?.getExamples) {
-    const fetched = await params.client.datasets.getExamples(params.datasetId);
+  } else if (datasetId && params.client?.datasets?.getExamples) {
+    const fetched = await params.client.datasets.getExamples(datasetId);
     fetchedRowIds = [];
     rows = fetched.examples.map((entry) => {
       if (entry && typeof entry === "object" && "values" in entry && entry.values && typeof entry.values === "object") {
@@ -197,7 +212,7 @@ export async function runExperiment<TOutput = unknown>(
   );
   const isDryRun = Boolean(params.dryRun || params.noUpload || params.preview);
   if (params.upload && !isDryRun) {
-    if (!params.client?.experiments || !params.datasetId) {
+    if (!params.client?.experiments || !datasetId) {
       throw new Error("runExperiment upload requires both `client` and `datasetId`");
     }
     assertUploadableRowIds(rowIds);
@@ -296,12 +311,12 @@ export async function runExperiment<TOutput = unknown>(
       preview: true,
       dry_run: true,
       uploaded: false,
-      dataset_id: params.datasetId ?? null,
+      dataset_id: datasetId ?? null,
       name: params.name ?? "sdk-local-experiment",
       item_count: results.length,
     };
   } else if (params.upload) {
-    if (!params.client?.experiments || !params.datasetId) {
+    if (!params.client?.experiments || !datasetId) {
       throw new Error("runExperiment upload requires both `client` and `datasetId`");
     }
     uploadResult = await params.client.experiments.uploadResults(
@@ -313,8 +328,8 @@ export async function runExperiment<TOutput = unknown>(
         latency_ms: r.latencyMs,
       })),
       {
-        datasetId: params.datasetId,
-        ...(params.datasetVersionId !== undefined ? { datasetVersionId: params.datasetVersionId } : {}),
+        datasetId,
+        ...(datasetVersionId !== undefined ? { datasetVersionId } : {}),
         name: params.name ?? "sdk-local-experiment",
       },
     );

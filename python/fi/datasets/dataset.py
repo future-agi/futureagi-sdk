@@ -25,6 +25,8 @@ from fi.datasets.types import (
     HuggingfaceDatasetConfig,
     Row,
     _json_records,
+    _serialize_structured_columns,
+    _write_excel,
 )
 from fi.utils.constants import (
     DATASET_TEMP_FILE_PREFIX,
@@ -47,18 +49,6 @@ from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
 DEFAULT_API_TIMEOUT = 30  # seconds
-
-
-def _serialize_csv_value(value: Any) -> Any:
-    """Represent structured cells as JSON when writing CSV.
-
-    ``str(dict)`` and ``repr(list)`` use Python quoting, which produces files
-    that are not valid JSON and cannot be consumed consistently by other SDKs.
-    Scalar values are left alone so pandas retains its normal CSV formatting.
-    """
-    if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False)
-    return value
 
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
@@ -1009,6 +999,7 @@ class Dataset(APIKeyAuth):
 
         temp_path = None
         structured_cells: Optional[Dict[str, List[Any]]] = None
+        text_cells: Optional[Dict[str, List[Any]]] = {} if load_to_pandas else None
         column_types: Dict[str, DataTypeChoices] = {}
         if not file_path and load_to_pandas:
             if format is None:
@@ -1032,6 +1023,7 @@ class Dataset(APIKeyAuth):
                 file_path,
                 format=format,
                 structured_cells=structured_cells,
+                text_cells=text_cells,
                 column_types=column_types,
             )
             if load_to_pandas:
@@ -1040,6 +1032,9 @@ class Dataset(APIKeyAuth):
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
                     )
+                frame = self._restore_text_cells(frame, text_cells or {})
+                if (extension or os.path.splitext(file_path)[1].lower()) != ".csv":
+                    frame = self._parse_datetime_cells(frame, column_types)
                 return self._restore_missing_cells(frame, column_types)
         finally:
             if temp_path and os.path.exists(temp_path):
@@ -1051,6 +1046,7 @@ class Dataset(APIKeyAuth):
         file_path: str,
         format: Optional[str] = None,
         structured_cells: Optional[Dict[str, List[Any]]] = None,
+        text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
     ) -> None:
         """Write every page of the dataset to ``file_path``.
@@ -1070,7 +1066,9 @@ class Dataset(APIKeyAuth):
 
         For CSV pages, a ``structured_cells`` dict is filled with the parsed
         values of every JSON and array column, in row order, by column name.
-        A ``column_types`` dict is filled with the type of every column by name.
+        For every file type, a ``text_cells`` dict is filled the same way with the
+        values of every text column, and a ``column_types`` dict with the type of
+        every column by name.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1114,6 +1112,10 @@ class Dataset(APIKeyAuth):
                             (column.name, column.data_type)
                             for column in dataset_table.columns
                         )
+                    if text_cells is not None:
+                        for column in dataset_table.columns:
+                            if column.data_type == DataTypeChoices.TEXT:
+                                text_cells.setdefault(column.name, []).extend(page[column.name])
                     if extension == ".csv":
                         # CSV rows are matched to the header by position, so
                         # later pages take page 1's column order.
@@ -1142,19 +1144,7 @@ class Dataset(APIKeyAuth):
                         # CSV has no native representation for arrays and objects.
                         # Encode those cells as JSON so a round trip never emits
                         # Python's single-quoted repr (for example ``{'x': [1]}``).
-                        # Only object columns can hold them, and they stay object:
-                        # Series.map would infer a dtype and write 42 as 42.0
-                        # next to a missing cell.
-                        page = page.assign(
-                            **{
-                                column_name: pd.Series(
-                                    [_serialize_csv_value(value) for value in page[column_name]],
-                                    index=page.index,
-                                    dtype=object,
-                                )
-                                for column_name in page.columns[page.dtypes == object]
-                            }
-                        )
+                        page = _serialize_structured_columns(page)
                         first = params["current_page_index"] == 0
                         page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
                     elif extension in (".json", ".jsonl"):
@@ -1182,12 +1172,51 @@ class Dataset(APIKeyAuth):
                     for record in records:
                         f.write(json.dumps(record) + "\n")
             elif extension in (".xlsx", ".xls"):
-                pd.concat(frames, ignore_index=True).to_excel(staged, index=False)
+                _write_excel(pd.concat(frames, ignore_index=True), staged)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
                 shutil.copyfileobj(source, target)
         finally:
             if os.path.exists(staged):
                 os.remove(staged)
+
+    @staticmethod
+    def _restore_text_cells(
+        frame: pd.DataFrame, text_cells: Dict[str, List[Any]]
+    ) -> pd.DataFrame:
+        """Put back the text that the pandas readers take for a missing cell.
+
+        ``read_csv`` reads "", "NaN", "None" and "null" as NaN, and ``read_json``
+        reads "NaN" so next to numbers. A column that lost text this way gets the
+        values of the dataset, with NaN for its missing cells; every other column
+        stays as pandas read it.
+        """
+        for column_name, values in text_cells.items():
+            if column_name not in frame.columns or len(values) != len(frame):
+                continue
+            missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
+            if (frame[column_name].isna() & ~missing).any():
+                frame[column_name] = pd.Series(
+                    [float("nan") if gone else value for value, gone in zip(values, missing)],
+                    index=frame.index,
+                )
+        return frame
+
+    @staticmethod
+    def _parse_datetime_cells(
+        frame: pd.DataFrame, column_types: Dict[str, DataTypeChoices]
+    ) -> pd.DataFrame:
+        """Read the ISO 8601 text of the datetime columns of a JSON file as datetimes.
+
+        ``read_json`` does so only for columns with a name such as ``created_at``.
+        """
+        for column_name, data_type in column_types.items():
+            if data_type == DataTypeChoices.DATETIME and column_name in frame.columns:
+                try:
+                    frame[column_name] = pd.to_datetime(frame[column_name], format="ISO8601")
+                except (ValueError, TypeError):
+                    # For example, some cells have a time zone and some do not.
+                    continue
+        return frame
 
     @staticmethod
     def _restore_missing_cells(
@@ -1234,7 +1263,7 @@ class Dataset(APIKeyAuth):
                 )
         elif extension == ".json":
             try:
-                # to_json writes one JSON array of row objects, not JSON Lines.
+                # The file holds one JSON array of row objects, not JSON Lines.
                 return pd.read_json(file_path)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()

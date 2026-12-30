@@ -4,6 +4,7 @@ import { Experiments } from "../platform/resources/experiments";
 
 const ROW_1 = "00000000-0000-4000-8000-000000000001";
 const ROW_2 = "00000000-0000-4000-8000-000000000002";
+const DATASET_ID = "00000000-0000-4000-8000-0000000000d1";
 
 type UploadItems = ReadonlyArray<Record<string, unknown>>;
 
@@ -25,7 +26,7 @@ describe("runExperiment rows and gates", () => {
     const { uploads, client } = recordingClient();
     const params: RunExperimentParams<string> = {
       dataset: [{ row_id: ROW_1 }],
-      datasetId: "ds-1",
+      datasetId: DATASET_ID,
       task: () => "answer",
       evaluators: {
         broken: () => {
@@ -77,7 +78,7 @@ describe("runExperiment rows and gates", () => {
   ])("upload refuses rows without a platform UUID before running (%s)", async (_name, dataset, named) => {
     const { uploads, client } = recordingClient();
     const task = jest.fn(() => "x");
-    const params = { dataset, datasetId: "ds-1", task, upload: true, client };
+    const params = { dataset, datasetId: DATASET_ID, task, upload: true, client };
 
     await expect(runExperiment(params)).rejects.toThrow(named);
     expect(task).not.toHaveBeenCalled();
@@ -86,11 +87,38 @@ describe("runExperiment rows and gates", () => {
     await expect(runExperiment({ ...params, dryRun: true })).resolves.toBeDefined();
   });
 
+  test.each([
+    ["datasetId", "not-a-uuid"],
+    ["datasetId", "   "],
+    ["datasetId", DATASET_ID.replace(/-/g, "")],
+    ["datasetVersionId", "ver-1"],
+  ])("a malformed %s (%j) is refused before any task or request", async (name, value) => {
+    const { uploads, client } = recordingClient();
+    const getExamples = jest.fn(async () => ({ examples: [], total: 0, has_more: false }));
+    const task = jest.fn(() => "x");
+    const params = { datasetId: DATASET_ID, [name]: value, task, client: { ...client, datasets: { getExamples } } };
+    const refusal = `\`${name}\` must be a platform UUID`;
+
+    // Platform rows, local rows with an upload, and a preview.
+    await expect(runExperiment({ ...params, upload: true })).rejects.toThrow(refusal);
+    await expect(runExperiment({ ...params, dataset: [{ row_id: ROW_1 }], upload: true })).rejects.toThrow(refusal);
+    await expect(runExperiment({ ...params, dataset: [{ q: "a" }], dryRun: true })).rejects.toThrow(refusal);
+    expect(getExamples).not.toHaveBeenCalled();
+    expect(task).not.toHaveBeenCalled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("a datasetId in upper case with spaces around it is sent as the server takes it", async () => {
+    const getExamples = jest.fn(async () => ({ examples: [], total: 0, has_more: false }));
+    await runExperiment({ datasetId: ` ${DATASET_ID.toUpperCase()} `, task: () => "x", client: { datasets: { getExamples } } });
+    expect(getExamples).toHaveBeenCalledWith(DATASET_ID);
+  });
+
   test("uploads each row's latency", async () => {
     const { uploads, client } = recordingClient();
     const res = await runExperiment({
       dataset: [{ row_id: ROW_1 }, { row_id: ROW_2 }],
-      datasetId: "ds-1",
+      datasetId: DATASET_ID,
       task: () => "x",
       upload: true,
       client,
