@@ -825,6 +825,7 @@ class SyncBaseClient(BaseClient):
                             cb,
                             self._for_callback_response(_callback_response(result, response=http_response)),
                         )
+                    _track_session(session, _callback_response(result, response=http_response))
                     return result
                 except APIStatusError as exc:
                     last_exc = exc
@@ -1213,6 +1214,7 @@ class AsyncBaseClient(BaseClient):
                             cb,
                             self._for_callback_response(_callback_response(result, response=http_response)),
                         )
+                    _track_session(session, _callback_response(result, response=http_response))
                     return result
                 except APIStatusError as exc:
                     last_exc = exc

@@ -326,7 +326,7 @@ class ChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -436,7 +436,7 @@ class ChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
         opts = RequestOptions(
@@ -564,7 +564,7 @@ class AsyncChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -674,7 +674,7 @@ class AsyncChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
         opts = RequestOptions(
