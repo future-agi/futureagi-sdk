@@ -166,6 +166,12 @@ class FleetRun(_FleetModel):
         return (self.status or "").lower() in WAITING_RUN_STATUSES
 
 
+class FleetRunPage(List[FleetRun]):
+    """A page of runs: a list, with the cursor of the next page or ``None`` when there is none."""
+
+    next_cursor: Optional[str] = None
+
+
 class FleetEvent(_FleetModel):
     """One streamed SSE event emitted by an active Fleet run."""
 
@@ -576,6 +582,7 @@ __all__ = [
     "FleetForkResult",
     "FleetLogEntry",
     "FleetRun",
+    "FleetRunPage",
     "FleetSchedule",
     "FleetTrigger",
     "FleetTriggerReceipt",
