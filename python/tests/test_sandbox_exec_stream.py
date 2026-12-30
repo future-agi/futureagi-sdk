@@ -99,6 +99,13 @@ def test_a_command_that_the_service_stopped(run) -> None:
 
 
 @RUNNERS
+def test_a_command_stopped_by_a_signal_has_no_exit_code(run) -> None:
+    ended = {**ENDED, "exitCode": None, "signal": "SIGKILL"}
+    result = run(_Service(_stream(STARTED, ("exit", ended))), KEYS, "x")
+    assert (result.exit_code, result.signal, result.timed_out, result.error) == (None, "SIGKILL", False, None)
+
+
+@RUNNERS
 def test_a_command_that_never_started_has_no_exit_code(run) -> None:
     ended = {**ENDED, "exitCode": None, "error": "could not start"}
     result = run(_Service(_stream(STARTED, ("exit", ended))), KEYS, "x")
@@ -180,6 +187,15 @@ def test_options_of_exec_before_and_after_the_id(monkeypatch, arguments, sent) -
     assert json.loads(service.requests[-1].content) == sent
 
 
+@pytest.mark.parametrize("arguments", [["sb-1", "--bogus"], ["sb-1", "--timeout", "1.5", "ls"], ["--timeout", "1.5", "sb-1", "ls"]])
+def test_an_option_that_exec_refuses(monkeypatch, capsys, arguments) -> None:
+    service = _Service(_stream(STARTED, ("exit", ENDED)))
+    with pytest.raises(SystemExit) as caught:
+        _cli(monkeypatch, None, "exec", *arguments, service=service)
+    assert caught.value.code == 2 and service.requests == []
+    assert "SANDBOX_ID" in capsys.readouterr().err
+
+
 def test_json_output_with_the_option_after_the_id(monkeypatch, capsys) -> None:
     answer = _stream(STARTED, ("stdout", {"data": "hi\n"}), ("exit", ENDED))
     assert _cli(monkeypatch, answer, "exec", "sb-1", "--json", "--", "echo", "hi") == 0
@@ -192,6 +208,7 @@ def test_json_output_with_the_option_after_the_id(monkeypatch, capsys) -> None:
         (ENDED, 0, ""),
         ({**ENDED, "exitCode": 3}, 3, ""),
         ({**ENDED, "exitCode": None, "signal": "SIGTERM", "timedOut": True}, 124, "error: the command reached its time limit"),
+        ({**ENDED, "exitCode": None, "signal": "SIGKILL"}, 1, "error: the command has no exit code: SIGKILL"),
         ({**ENDED, "exitCode": None, "error": "could not start"}, 1, "error: the command has no exit code: could not start"),
         ({**ENDED, "truncated": True}, 0, "warning: the output is cut"),
     ],
