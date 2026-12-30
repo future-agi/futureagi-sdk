@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List
 
 import httpx
 import pytest
 
-from fi.fleet import FleetAuthError, FleetNotFoundError
+from fi import AsyncClient, Client
+from fi.fleet import AsyncFleetClient, FleetAuthError, FleetClient, FleetError, FleetNotFoundError, FleetValidationError
 from tests._fleet_calls import on_both
 
 CLOSED = 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required for Workforce."}}
@@ -53,6 +57,146 @@ def test_an_address_without_fleet_routes_is_named(call: Any, page: str) -> None:
     assert "OMEGA_CONSOLE_URL and OMEGA_API_KEY" in error.message
     assert "<" not in error.message
     assert error.details == {"raw": page.strip()}
+
+
+class Recorder:
+    """A server on this machine that notes every request."""
+
+    def __init__(self, status: int = 200, **headers: str) -> None:
+        self.requests: List[Dict[str, str]] = []
+        recorder = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def answer(self) -> None:
+                recorder.requests.append({name.lower(): value for name, value in self.headers.items()})
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(status)
+                for name, value in {"Content-Type": "application/json", "Content-Length": "2", **headers}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            do_GET = do_POST = do_DELETE = answer
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def __enter__(self) -> "Recorder":
+        threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture(autouse=True)
+def _own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OMEGA_CONSOLE_URL", "OMEGA_SERVER_URL", "OMEGA_API_KEY", "FI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FI_API_KEY", "platform-key")
+    monkeypatch.setenv("FI_SECRET_KEY", "platform-secret")
+    monkeypatch.setenv("FI_WORKSPACE_ID", "platform-workspace")
+
+
+def use(fleet: Any) -> Any:
+    """`list()`, `invoke()` and a stream of a sync or async fleet client. Returns the errors."""
+    errors = []
+
+    async def wait(call: Any) -> Any:
+        found = call()
+        if hasattr(found, "__aiter__"):
+            return [event async for event in found]
+        return await found if hasattr(found, "__await__") else found
+
+    async def run() -> None:
+        for call in (fleet.list, lambda: fleet.invoke("a", "hi", wait=False), lambda: fleet.stream_run("r1")):
+            try:
+                found = await wait(call)
+                list(found) if hasattr(found, "__next__") else found
+            except FleetError as error:
+                errors.append(error)
+
+    asyncio.run(run())
+    return errors
+
+
+@pytest.mark.parametrize("client_class", [Client, AsyncClient])
+def test_the_platform_client_needs_the_address_of_a_console(client_class: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OMEGA_API_KEY", "console-key")
+    monkeypatch.setenv("OMEGA_CONSOLE_URL", "  ")
+    with Recorder() as platform:
+        client = client_class(base_url=platform.url)
+        with pytest.raises(FleetValidationError, match="Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address"):
+            client.fleet
+    assert platform.requests == []
+
+
+@pytest.mark.parametrize("fleet_client", [FleetClient, AsyncFleetClient, lambda: Client().fleet, lambda: AsyncClient().fleet])
+def test_a_console_gets_its_own_key_or_none(fleet_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    with Recorder() as console:
+        monkeypatch.setenv("OMEGA_CONSOLE_URL", console.url)
+        use(fleet_client())
+        assert len(console.requests) >= 3
+        assert [r for r in console.requests if "authorization" in r or "platform-" in str(r)] == []
+        console.requests.clear()
+        monkeypatch.setenv("OMEGA_API_KEY", "console-key")
+        use(fleet_client())
+        assert {r.get("authorization") for r in console.requests} == {"Bearer console-key"}
+        assert "platform-" not in str(console.requests)
+
+
+@pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_redirect_is_not_followed(client_class: Any, status: int) -> None:
+    with Recorder() as other, Recorder(status, Location=f"http://localhost:{other.port}/os/agents") as console:
+        errors = use(client_class(console.url, "console-key"))
+    assert ["a redirect" in error.message for error in errors] == [True, True, True]
+    assert (len(console.requests) >= 3, other.requests) == (True, [])
+
+
+@pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
+def test_a_server_that_does_not_answer_is_named(client_class: Any) -> None:
+    def refuse(request: httpx.Request) -> Any:
+        raise httpx.ConnectError("Connection refused")
+
+    def message(**options: Any) -> str:
+        fleet = client_class(max_retries=0, transport=httpx.MockTransport(refuse), **options)
+        return use(fleet)[0].message
+
+    assert message(url="http://me:hidden@10.0.0.9:4100") == "http://10.0.0.9:4100: Connection refused."
+    assert message(url="http://127.0.0.1:4100").startswith("http://127.0.0.1:4100: Connection refused. Set OMEGA_CONSOLE_URL")
+
+
+def test_a_wrong_name_is_named_before_the_reason_of_a_pause() -> None:
+    for method in ("pause", "resume"):
+        error, _ = on_both(method, operator, "nope", reason="r", mode="auto")
+        assert error.message == "Unknown agent: nope."
+
+        def there(request: httpx.Request) -> Any:
+            return (200, {"id": "nope"}) if "/workforce" in request.url.path else operator(request)
+
+        error, sent = on_both(method, there, "nope", reason="r", mode="auto")
+        assert "does not take `reason`" in error.message
+        assert [r.method for r in sent if "/workforce" in r.url.path] == ["GET"]
+
+
+def test_an_agent_server_names_an_unknown_agent_too() -> None:
+    def agent_server(request: httpx.Request) -> Any:
+        if request.url.path == "/studio/v1/runs":
+            return 200, {"runs": []}
+        if request.url.path == "/studio/v1/entries/greet":
+            return 200, {"id": "greet"}
+        return 404, {"code": "entry_not_found", "message": "No entry nope."}
+
+    error, _ = on_both("runs", agent_server, "nope", mode="studio")
+    assert (type(error), error.message) == (FleetNotFoundError, "No entry nope.")
+    page, _ = on_both("runs", agent_server, "greet", mode="studio")
+    assert page == []
 
 
 def test_other_texts_are_passed_on() -> None:

@@ -189,6 +189,7 @@ FRONT_MATTER = "---\nname: triage\ndescription: d\ntools: [file_read]\napprovals
         "# My agent\n" + FRONT_MATTER.replace("name: triage\n", ""),
         "# My agent\n" + FRONT_MATTER.replace("name:", '"name" :'),
         "\ufffd\ufffd" + FRONT_MATTER,
+        "# My agent\n" + FRONT_MATTER.replace("description: d", "description: d ---"),
     ],
 )
 @pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
@@ -242,6 +243,23 @@ def test_markdown_that_is_no_text_is_refused(markdown: Any) -> None:
 
 def test_instructions_from_a_file_with_a_byte_order_mark() -> None:
     assert definition(name="a", markdown="\ufeffHelp.") == definition(name="a", markdown="Help.")
+
+
+@pytest.mark.parametrize("empty", ["", "\ufeff"])
+@pytest.mark.parametrize("options", [{}, {"purpose": "p"}, {"work_mode": "always_on"}])
+def test_an_empty_text_is_no_markdown(empty: str, options: Dict[str, Any]) -> None:
+    for mode in ("auto", "console", "workspace"):
+        result, sent = on_both("create", made, name="a", markdown=empty, mode=mode, **options)
+        expected, sent_without = on_both("create", made, name="a", mode=mode, **options)
+        assert (str(result), [r.content for r in sent]) == (str(expected), [r.content for r in sent_without])
+
+
+def test_an_example_of_a_front_matter_needs_one_before_it() -> None:
+    example = "Write definitions like this:\n" + FRONT_MATTER
+    error, _ = on_both("create", made, name="a", markdown=example)
+    assert "If it is only an example in your instructions" in error.message
+    own = "---\nname: a\ndescription: d\n---\n" + example
+    assert definition(markdown=own) == own
 
 
 def test_auto_goes_to_the_console_when_the_workforce_is_closed_to_the_key() -> None:

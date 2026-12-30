@@ -591,12 +591,12 @@ else:
 
 ### 🛸 Fleet (Omega agents)
 
-`fi.fleet` creates, runs and schedules agents on an Omega console or agent server that you or your company run. The Future AGI platform itself has no Fleet routes, so `FI_API_KEY` and `FI_BASE_URL` do not reach one. Set these two:
+`fi.fleet` creates, runs and schedules agents on an Omega console or agent server that you or your company run. The address of the Future AGI platform does not work with `fi.fleet` yet, and `FI_API_KEY` and `FI_BASE_URL` are not used for it. Set these two, also for `Client().fleet`:
 
 | Variable | Omega console | Omega agent server |
 |---|---|---|
 | `OMEGA_CONSOLE_URL` | the address you open the console with, without a path | the address of the server, such as `http://127.0.0.1:4100` |
-| `OMEGA_API_KEY` | the operator key: the `OMEGA_OS_API_KEY` the console was started with. Ask the person who runs it | the token of the server; in the Docker stack `docker compose exec omega-server cat /data/serve-token` shows it |
+| `OMEGA_API_KEY` | the operator key: the `OMEGA_OS_API_KEY` the console was started with. Ask the person who runs it. If people sign in to the console, use a key of your own, see below | the token of the server; in the Docker stack `docker compose exec omega-server cat /data/serve-token` shows it |
 
 The operator key may do everything on the console, so keep it on a server and out of code. This creates an agent on a console, asks it something and prints the answer:
 
@@ -623,7 +623,26 @@ fleet.undeploy("triage")
 fleet.delete("triage")
 ```
 
-An agent server takes its agents from your project: `fleet.list()` names them, `invoke` runs them, and `create` is refused. `AsyncFleetClient` has the same methods for `await`.
+**A console where people sign in.** Make a key of your own on its page Organization > API Keys, with the scopes `runs:read` and `runs:write`, and set it as `OMEGA_API_KEY`. Use `mode="workspace"`: the agents belong to your workspace, are described with `purpose` and `responsibilities`, and are called by their `id`, not by their name. What the operator key creates is not shown to people who are signed in.
+
+```python
+from fi.fleet import FleetClient
+
+team = FleetClient(mode="workspace")
+agent = team.create(
+    "Triage",
+    purpose="Triage of new issues",
+    responsibilities=["Label each issue as bug, feature or question"],
+)
+run = team.invoke(agent.id, "The app crashes when I open the settings.")
+print(run.status, run.output)
+
+team.delete(agent.id)
+```
+
+**An agent server** takes its agents from your project: `fleet.list()` names them, `invoke` runs them, and `create` is refused.
+
+`AsyncFleetClient` has the same methods for `await`.
 
 A schedule gives the default agent a prompt again and again:
 
@@ -631,6 +650,8 @@ A schedule gives the default agent a prompt again and again:
 schedule = fleet.schedules.create("Label the issues of today.", "weekdays")
 print(schedule.id, schedule.cadence)
 ```
+
+`fleet.schedules.delete(schedule.id)` removes it.
 
 | `cadence` | Runs |
 |---|---|
@@ -640,7 +661,7 @@ print(schedule.id, schedule.cadence)
 | `"30 8 * * 1-5"` | a cron line with five fields, in UTC; days are numbers, 0 is Sunday |
 | `{"kind": "cron", "expr": "30 8 * * 1-5", "tz": "Europe/Berlin"}` | the same in a time zone |
 
-An agent server takes the cron line.
+An agent server takes only the cron line; `agent_id` names the entry, without it the first one runs.
 
 ---
 

@@ -36,6 +36,7 @@ import httpx
 from fi.utils import _http_guard as _guard
 
 from .errors import (
+    SET_BOTH,
     FleetError,
     FleetNotFoundError,
     FleetValidationError,
@@ -129,8 +130,32 @@ def _resolve_url(url: Optional[str], transport: Any = None) -> str:
 def _resolve_api_key(api_key: Optional[str]) -> Optional[str]:
     if api_key is not None:
         return api_key.strip() or None
-    found = os.environ.get("OMEGA_API_KEY") or os.environ.get("FI_API_KEY") or ""
-    return found.strip() or None
+    return (os.environ.get("OMEGA_API_KEY") or "").strip() or None
+
+
+def console_url() -> str:
+    """The address for ``Client().fleet``. The platform has another address and another key, so there is no default."""
+    for name in ("OMEGA_CONSOLE_URL", "OMEGA_SERVER_URL"):
+        found = (os.environ.get(name) or "").strip()
+        if found:
+            return found
+    raise FleetValidationError(
+        400,
+        "missing_address",
+        f"The address of the Future AGI platform does not work with `fi.fleet` yet. {SET_BOTH}",
+    )
+
+
+def _connection_error(url: str, exc: Exception, secrets: Iterable[str]) -> FleetError:
+    parts = httpx.URL(url)
+    where = f"{parts.scheme}://{parts.netloc.decode('ascii')}"  # without a user name and password
+    hint = f" {SET_BOTH}" if url == _DEFAULT_FLEET_URL else ""
+    return FleetError(
+        status_code=None,
+        code="connection_error",
+        message=mask_secrets(f"{where}: {str(exc) or 'HTTP connection failed'}.{hint}", secrets),
+        secrets=secrets,
+    )
 
 
 def _build_default_headers(
@@ -1003,7 +1028,7 @@ def _has_front_matter_inside(markdown: str) -> bool:
         if line == "---" and found:
             return True
         if line.endswith("---"):
-            opened, found = True, False
+            opened = True
         elif opened and _DEFINITION_KEY.match(line):
             found = True
     return False
@@ -1036,8 +1061,8 @@ def _agent_requests(
             f"`markdown` takes text, not {type(markdown).__name__}. "
             "Read the file with encoding='utf-8-sig' and pass what is in it.",
         )
-    if markdown:
-        markdown = markdown.lstrip("\ufeff")  # the byte order mark that some editors write before the text
+    # Some editors write a byte order mark before the text. An empty text is none.
+    markdown = (markdown or "").lstrip("\ufeff") or None
     if not markdown and not name:
         raise FleetValidationError(
             400, "validation", "Provide `markdown` or `name` when creating an agent."
@@ -1082,7 +1107,8 @@ def _agent_requests(
                 400,
                 "validation",
                 "Something stands before the front matter of `markdown`, which has to come first. If it is not in the "
-                "file, read the file with encoding='utf-8-sig'.",
+                "file, read the file with encoding='utf-8-sig'. If it is only an example in your instructions, start the "
+                "text with a front matter of its own (`---`, `name:`, `description:`, `---`).",
             )
         if not name:
             raise FleetValidationError(
@@ -1910,12 +1936,7 @@ class FleetClient:
                         time.sleep(delay)
                     attempt += 1
                     continue
-                raise FleetError(
-                    status_code=None,
-                    code="connection_error",
-                    message=mask_secrets(str(exc) or "HTTP connection failed", secrets),
-                    secrets=secrets,
-                ) from exc
+                raise _connection_error(self.url, exc, secrets) from exc
 
             if is_error_answer(response):
                 if _can_retry(
@@ -2390,10 +2411,11 @@ class FleetClient:
                 refused = exc
         path, params = requests[-1]
         page = _parse_run_page(self._request_json("GET", path, params=params), agent)
-        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+        if agent is not None and not page and cursor is None:
             # The list of an agent that is not there is empty too.
+            agents = "/studio/v1/entries" if path == "/studio/v1/runs" else "/workspace/workforce/agents"
             try:
-                self._ask_workforce(refused, "GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                self._ask_workforce(refused, "GET", f"{agents}/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -2653,6 +2675,8 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
             data = self._ask_workforce(
                 exc,
@@ -2730,6 +2754,8 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
             data = self._ask_workforce(
                 exc,
@@ -2950,12 +2976,7 @@ class AsyncFleetClient:
                         await asyncio.sleep(delay)
                     attempt += 1
                     continue
-                raise FleetError(
-                    status_code=None,
-                    code="connection_error",
-                    message=mask_secrets(str(exc) or "HTTP connection failed", secrets),
-                    secrets=secrets,
-                ) from exc
+                raise _connection_error(self.url, exc, secrets) from exc
 
             if is_error_answer(response):
                 if _can_retry(
@@ -3424,10 +3445,11 @@ class AsyncFleetClient:
                 refused = exc
         path, params = requests[-1]
         page = _parse_run_page(await self._request_json("GET", path, params=params), agent)
-        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+        if agent is not None and not page and cursor is None:
             # The list of an agent that is not there is empty too.
+            agents = "/studio/v1/entries" if path == "/studio/v1/runs" else "/workspace/workforce/agents"
             try:
-                await self._ask_workforce(refused, "GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                await self._ask_workforce(refused, "GET", f"{agents}/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -3673,6 +3695,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                await self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
             data = await self._ask_workforce(
                 exc,
@@ -3750,6 +3774,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                await self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
             data = await self._ask_workforce(
                 exc,

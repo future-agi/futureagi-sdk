@@ -146,8 +146,10 @@ def test_a_transport_without_a_url_is_used_as_given(monkeypatch) -> None:
         asyncio.run(run())
 
 
-def test_the_platform_client_passes_its_opt_in_to_its_fleet_client() -> None:
-    client = Client(api_key="synthetic", secret_key="synthetic", base_url=PUBLIC, allow_insecure_http=True, max_retries=0)
+def test_the_platform_client_passes_its_opt_in_to_its_fleet_client(monkeypatch) -> None:
+    monkeypatch.setenv("OMEGA_CONSOLE_URL", PUBLIC)
+    monkeypatch.setenv("OMEGA_API_KEY", "synthetic")
+    client = Client(api_key="synthetic", secret_key="synthetic", allow_insecure_http=True, max_retries=0)
     with pytest.raises(FleetError, match=CONNECTED):
         client.fleet.list()
 
