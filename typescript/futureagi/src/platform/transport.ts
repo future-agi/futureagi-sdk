@@ -281,7 +281,13 @@ function backoffMs(attempt: number, retryAfter: string | null): number {
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Milliseconds to wait before a request is sent again, or null when it is not. `status` is null without an answer. */
+export function retryDelay(method: string, status: number | null, retryAfter: string | null, attempt: number, maxRetries: number): number | null {
+  const repeat = canRetry(rawOperation(method, "/"), status, attempt, maxRetries) && !retryAfterExceedsBudget(retryAfter);
+  return repeat ? backoffMs(attempt, retryAfter) : null;
+}
 
 /** An ad-hoc operation for an endpoint the catalog does not describe (`client.request`). */
 export function rawOperation(method: string, path: string, unwrap: string | null = "result", multipart = false, decode: Operation["decode"] = "json"): Operation {
