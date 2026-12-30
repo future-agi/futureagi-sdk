@@ -505,9 +505,32 @@ export class Transport {
     } else if (!config.apiKey || !config.secretKey) {
       throw new Error("apiKey and secretKey are required without auth");
     }
-    // Every resource holds this object, and loggers print and serialize only enumerable properties.
+    // Every resource holds this object, and some loggers copy the enumerable properties of what they are given.
     Object.defineProperty(this, "config", { enumerable: false });
     this.headers();
+  }
+
+  /** The settings without the credentials, for printing and serializing. Any default header can hold a credential. */
+  toJSON(): Record<string, unknown> {
+    const hide = (values: object, shown?: string) =>
+      Object.fromEntries(Object.entries(values).map(([name, value]) => [name, name === shown ? value : "[REDACTED]"]));
+    const { apiKey, secretKey, auth, baseUrl, workspaceId, timeout, maxRetries, defaultHeaders, strictResponses, allowInsecureHttp } = this.config;
+    return {
+      config: {
+        ...(auth === undefined ? hide({ apiKey, secretKey }) : { auth: hide(auth, "type") }),
+        baseUrl: baseUrl.replace(/\/\/[^/]*@/, "//[REDACTED]@"),
+        workspaceId,
+        timeout,
+        maxRetries,
+        defaultHeaders: defaultHeaders && hide(flattenHeaders([defaultHeaders])),
+        strictResponses,
+        allowInsecureHttp,
+      },
+    };
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): Record<string, unknown> {
+    return this.toJSON();
   }
 
   private validateHeaders(headers?: Record<string, string>): void {
@@ -549,9 +572,10 @@ export class Transport {
     }
     if (this.config.workspaceId) headers["X-Workspace-Id"] = this.config.workspaceId;
     let merged = mergeHeaders(headers, defaults, perCall);
-    // fetch rejects such a value with an error that repeats it; name only the header.
-    const unsendable = Object.keys(merged).find((name) => /[^\t\x20-\x7e\x80-\xff]/.test(merged[name].trim()));
-    if (unsendable !== undefined) throw new Error(`${unsendable} holds a character that an HTTP header cannot carry`);
+    // fetch rejects such a value with an error that repeats it; name only the header. fetch itself removes line ends and
+    // blanks around a value.
+    const unsendable = Object.keys(merged).find((name) => /[^\t\x20-\x7e\x80-\xff]/.test(merged[name].replace(/^[\t\r\n ]+|[\t\r\n ]+$/g, "")));
+    if (unsendable !== undefined) throw new APIConnectionError(`${unsendable} holds a character that an HTTP header cannot carry`);
     if (pinnedIdentity) return mergeHeaders(merged, pinnedIdentity);
     for (const [name, value] of Object.entries({ "X-Context-Resolution": options?.resolutionId, "Idempotency-Key": options?.idempotencyKey })) {
       if (value === undefined) continue;
