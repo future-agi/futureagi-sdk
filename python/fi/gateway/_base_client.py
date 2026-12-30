@@ -578,8 +578,8 @@ class BaseClient(ABC):
 
         try:
             body = response.json()
-        except ValueError:
-            raise not_json_error(response) from None
+        except ValueError as exc:
+            raise not_json_error(response, cause=exc) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
