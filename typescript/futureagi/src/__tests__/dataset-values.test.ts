@@ -97,12 +97,25 @@ test("downloaded rows are added as new rows, however they are copied", async () 
   answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: "p" } }]) });
   const { rows } = (await dataset().download(undefined, true)) as DatasetTable;
   const copies = [rows, rows.map((row) => ({ ...row })), rows.map(({ id, cells }) => ({ id, cells })), JSON.parse(JSON.stringify(rows))];
-  for (const copy of copies) {
+  const ids = new Set([ROW_ID]);
+  for (const copy of [...copies, ...copies]) {
     await dataset().addRows(copy);
     const [row] = sent[sent.length - 1].body.rows;
     expect(row.cells).toEqual([{ column_name: "prompt", value: "p" }]);
-    // The server takes a row with an id it knows for a repeated request, and does not store it.
-    expect(row.id).not.toBe(ROW_ID);
+    ids.add(row.id);
+  }
+  // The server takes a row with an id it knows for a repeated request, and does not store it: each call has a new one.
+  expect(ids.size).toBe(1 + 2 * copies.length);
+});
+
+test("an id that the caller gives is sent as it is, also with a downloaded row", async () => {
+  answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: "p" } }]) });
+  const { rows } = (await dataset().download(undefined, true)) as DatasetTable;
+  const again = (await dataset().download(undefined, true)) as DatasetTable;
+  expect(again.rows[0].id).not.toBe(rows[0].id);
+  for (const id of ["my-row-1", DATASET_ID, "d9428888-122b-41e1-b85c-61a38ff2b0a1"]) {
+    await dataset().addRows([{ ...rows[0], id }]);
+    expect(sent[sent.length - 1].body.rows[0].id).toBe(id);
   }
 });
 

@@ -1,5 +1,5 @@
 import { AxiosResponse } from 'axios';
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import * as fs from 'fs';
 import * as path from 'path';
 import FormData from 'form-data';
@@ -58,6 +58,20 @@ const IMPORT_POLL_INTERVAL = 1_000;
 
 /** Keys of a table row that are not column ids. */
 const ROW_FIELDS = new Set(['row_id', 'order', 'row_meta']);
+
+const DOWNLOADED_ROWS = '5f0c1f0e-6c1b-4a55-9a53-0f3f4f1d2b7c';
+const idEnd = (start: string) => uuidv5(start, DOWNLOADED_ROWS).slice(-12);
+
+/** An id for a downloaded row: random, but its last part follows from the rest, so that any copy of the row shows it. */
+function downloadedRowId(): string {
+    const start = uuidv4().slice(0, 23);
+    return `${start}-${idEnd(start)}`;
+}
+
+/** Whether a download made this id, and not the caller. */
+function isDownloadedRowId(id: unknown): boolean {
+    return typeof id === 'string' && id.length === 36 && id.slice(24) === idEnd(id.slice(0, 23));
+}
 
 /**
  * Simple LRU Cache implementation
@@ -161,7 +175,7 @@ export class DatasetResponseHandler extends ResponseHandler {
 
             // Stored rows are taken as they are: the limits of createRow and createCell are for new ones.
             const rows: Row[] = result.table.map((row: any) => ({
-                id: uuidv4(),
+                id: downloadedRowId(),
                 row_id: row.row_id,
                 order: row.order ?? 0,
                 cells: Object.entries(row)
@@ -378,8 +392,8 @@ export class Dataset extends APIKeyAuth {
                   }
                 : given;
             if ('id' in row && row.id) {
-                // Already a complete Row
-                return row as Row;
+                // Already a complete Row. The server stores an id only once, so a downloaded row gets a new one in each call.
+                return (isDownloadedRowId(row.id) ? { ...row, id: uuidv4() } : row) as Row;
             } else {
                 // Create row from partial data
                 const cells = row.cells?.map(cell =>
