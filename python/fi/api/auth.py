@@ -30,7 +30,7 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
-from fi.utils._header_values import unusable_header_text as _unusable_header_text
+from fi.utils._header_values import trimmed as _trimmed, unusable_header_text as _unusable_header_text
 from fi.utils._retry_after import retry_after_seconds as _retry_after_seconds
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
@@ -343,6 +343,7 @@ class APIKeyAuth(HttpClient):
         secret_key = fi_secret_key or os.environ.get(SECRET_KEY_ENVVAR_NAME)
         if api_key is None or secret_key is None:
             raise MissingAuthError(api_key, secret_key)
+        api_key, secret_key = _trimmed(api_key), _trimmed(secret_key)
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 

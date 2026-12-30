@@ -1,8 +1,13 @@
-"""Text for the error about a header value that cannot be sent, without the value: it can be a key."""
+"""Keys as header values: white space at the ends is removed, and an error about one never shows it."""
 
 from __future__ import annotations
 
 from typing import Any
+
+
+def trimmed(key: Any) -> Any:
+    """``key`` without the white space around it, such as the line break at the end of a file it was read from."""
+    return key.strip() if isinstance(key, str) else key
 
 
 def unusable_header_text(exc: Exception, headers: Any) -> str | None:

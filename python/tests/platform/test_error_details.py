@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import pickle
 import socket
+import threading
 import traceback
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -15,7 +18,13 @@ from fi.api.auth import APIKeyAuth, _parse_retry_after_seconds
 from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway._base_client import SyncBaseClient
 from fi.kb import KnowledgeBase
-from fi.platform import APIConnectionError, AsyncClient, Client, NotFoundError, ResponseValidationError
+from fi.platform import (
+    APIConnectionError,
+    AsyncClient,
+    Client,
+    NotFoundError,
+    ResponseValidationError,
+)
 from fi.platform._transport import _parse_retry_after, _retry_after_exceeds_budget
 from fi.skills import StaleReleaseRevisionError
 from fi.utils.errors import MissingAuthError, SDKException
@@ -73,7 +82,7 @@ def _text_of(error: BaseException) -> str:
 
 
 @pytest.mark.parametrize("field, header", [("api_key", "x-api-key"), ("secret_key", "x-secret-key")])
-@pytest.mark.parametrize("bad", ["synthetic-value\n", "synthetic-value ", " synthetic-value", "synthetic-\r\nvalue", "synthetic-\x00value"])
+@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n", "synthetic-\x00value"])
 def test_a_key_that_cannot_be_a_header_is_not_in_the_error(listening_url, field: str, header: str, bad: str) -> None:
     keys = {**KEYS, field: bad, "base_url": listening_url}
     client, async_client = Client(**keys), AsyncClient(**keys)  # creating one goes on working
@@ -81,6 +90,46 @@ def test_a_key_that_cannot_be_a_header_is_not_in_the_error(listening_url, field:
         with pytest.raises(APIConnectionError, match=header) as caught:
             call()
         assert "synthetic" not in _text_of(caught.value)
+
+
+@pytest.fixture
+def echo_url():
+    """A server that answers with the keys it got."""
+
+    class Echo(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = json.dumps({"keys": [self.headers["X-Api-Key"], self.headers["X-Secret-Key"]]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Echo) as httpd:
+        httpd.daemon_threads = True
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+        httpd.shutdown()
+
+
+@pytest.mark.parametrize("before, after", [("", "\n"), ("", "\r\n"), ("", " "), (" ", ""), ("\n\t ", "\t")])
+def test_white_space_around_a_key_is_removed(echo_url, monkeypatch, before: str, after: str) -> None:
+    key, secret = f"{before}synthetic-key{after}", f"{before}synthetic-secret{after}"
+    expected = {"keys": ["synthetic-key", "synthetic-secret"]}
+    keys = {"api_key": key, "secret_key": secret, "base_url": echo_url}
+    config = RequestConfig(method=HttpMethod.GET, url=f"{echo_url}/x/", retry_attempts=1)
+
+    assert Client(**keys).request("GET", "/x/") == expected
+    assert asyncio.run(AsyncClient(**keys).request("GET", "/x/")) == expected
+    assert APIKeyAuth(key, secret, echo_url).request(config).json() == expected
+
+    monkeypatch.setenv("FI_API_KEY", key)
+    monkeypatch.setenv("FI_SECRET_KEY", secret)
+    assert Client(base_url=echo_url).request("GET", "/x/") == expected
+    assert APIKeyAuth(fi_base_url=echo_url).request(config).json() == expected
 
 
 def test_a_key_may_be_bytes() -> None:
@@ -96,7 +145,7 @@ def test_a_key_may_be_bytes() -> None:
 
 
 @pytest.mark.parametrize("position, header", [(0, "X-Api-Key"), (1, "X-Secret-Key")])
-@pytest.mark.parametrize("bad", ["synthetic-value\n", " synthetic-value", "synthetic-\r\nvalue"])
+@pytest.mark.parametrize("bad", ["synthetic-\nvalue", "synthetic-\r\nvalue\n"])
 def test_a_key_that_requests_refuses_is_not_in_the_error(listening_url, position: int, header: str, bad: str, tmp_path) -> None:
     keys = ["synthetic-key", "synthetic-secret"]
     keys[position] = bad

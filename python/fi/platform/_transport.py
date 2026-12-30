@@ -18,7 +18,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from fi.utils import _http_guard as _guard
-from fi.utils._header_values import unusable_header_text
+from fi.utils._header_values import trimmed, unusable_header_text
 from fi.utils._retry_after import retry_after_seconds
 
 from ._errors import (
@@ -339,6 +339,7 @@ class Config:
     allow_insecure_http: Optional[bool] = None
 
     def __post_init__(self) -> None:
+        self.api_key, self.secret_key = trimmed(self.api_key), trimmed(self.secret_key)
         if self.auth is not None:
             if not isinstance(self.auth, (ApiKeyAuth, ContextAuth)):
                 raise TypeError("auth must be ApiKeyAuth or ContextAuth")
