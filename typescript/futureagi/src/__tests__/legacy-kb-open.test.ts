@@ -101,7 +101,8 @@ describe('awaitable knowledge-base initialization', () => {
         const request = jest.spyOn(KnowledgeBase.prototype, 'request')
             .mockResolvedValueOnce({ result: { table_data: [] } })
             .mockResolvedValueOnce({ kb_id: 'new-kb-id', kb_name: 'new-kb', file_ids: [] })
-            .mockResolvedValueOnce({ status: 'Processing' });
+            .mockResolvedValueOnce({ status: 'Processing' })
+            .mockResolvedValueOnce({});
         const kb = new KnowledgeBase('new-kb', auth);
         try {
             await expect(kb.createKb('new-kb')).resolves.toBe(kb);
@@ -109,6 +110,7 @@ describe('awaitable knowledge-base initialization', () => {
             expect((kb as any)._initError).toBeUndefined();
             expect(request).toHaveBeenCalledTimes(2);
             expect(await kb.getStatus()).toBe('Processing');
+            await expect(kb.deleteKb()).resolves.toBe(kb);
         } finally { await kb.close(); }
     });
 

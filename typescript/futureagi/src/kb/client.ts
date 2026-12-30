@@ -381,7 +381,7 @@ export class KnowledgeBase extends APIKeyAuth {
     } = {}): Promise<KnowledgeBase> {
         if (kbNames || kbIds) {
             await this.ready.catch(() => {});
-        } else {
+        } else if (!this.kb?.id) {
             await this.ready;
         }
         try {
