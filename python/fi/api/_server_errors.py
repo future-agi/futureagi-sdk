@@ -75,7 +75,7 @@ def server_reason(response: requests.Response) -> Optional[str]:
     value: Any = next((reason for reason in reasons if reason), None) or body
     if body is None:
         value = str(getattr(response, "text", "") or "").strip()
-        if value.startswith("<") or value == "null":  # a page or JSON's nothing, and not a sentence
+        if value[:1] in ("<", "{", "[") or value == "null":  # a page or broken JSON, and not a sentence
             return None
     if not value:
         return None
