@@ -791,6 +791,39 @@ def test_strict_mode_warns_about_a_field_that_servers_of_0_9_0_do_not_send():
         _client(answer(unnamed), strict_responses=True).datasets.list().to_list()
 
 
+@pytest.mark.parametrize("strict", [True, False])
+def test_a_write_that_an_older_server_answers_with_a_text_is_read_as_0_9_0_read_it(strict):
+    client = lambda result: _client(lambda r: httpx.Response(200, json={"status": True, "result": result}), strict_responses=strict)  # noqa: E731
+    created = "Experiment created successfully. experiment_id=e-1"
+    with pytest.warns(fp.ResponseShapeWarning, match="^experiments.create: the server did not send an object"):
+        assert client(created).experiments.create(name="n", dataset_id="d", prompt_config=[], user_eval_metrics=[]) == created
+    items = [{"source_type": "trace", "source_id": "abc"}]
+    older = {"added": 1, "duplicates": 0, "errors": ["Not found: trace=abc"], "queue_status": "active"}
+    with pytest.warns(fp.ResponseShapeWarning, match="^annotation_queues.items.add: the server did not send an object"):
+        result = client(older).annotation_queues.items.add("q", items=items)
+    assert (result.added, result.errors) == (1, ["Not found: trace=abc"])
+    current = {**older, "errors": [{"error": "Not found", "source_id": "abc"}]}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", fp.ResponseShapeWarning)
+        assert client(current).annotation_queues.items.add("q", items=items).errors[0].source_id == "abc"
+
+
+def test_strict_mode_still_refuses_an_older_answer_without_its_required_fields():
+    unread = {"added": 1, "errors": ["Not found: trace=abc"], "queue_status": "active"}
+    with pytest.raises(fp.ResponseValidationError, match=r"missing required field\(s\): duplicates\b"):
+        _client(lambda r: httpx.Response(200, json={"status": True, "result": unread}), strict_responses=True).annotation_queues.items.add("q", items=[])
+
+
+def test_strict_mode_warns_about_an_actor_write_of_a_server_without_the_role_note():
+    written = {
+        "actions": [], "actors": [], "channel_options": [], "channels": {}, "has_caller": True, "id_hint": "h", "limit_fields": [],
+        "record_max_chars": 1, "record_schemas": {}, "reserved_ids": [], "revision": 2, "source": "draft", "trigger_fields": [],
+    }
+    client = _client(lambda r: httpx.Response(200, json={"status": True, "result": written}), strict_responses=True)
+    with pytest.warns(fp.ResponseShapeWarning, match="^HarnessActorWritten: the server did not send role_note$"):
+        assert client.simulation.environments.actors.create("e", actor={"id": "a"}).revision == 2
+
+
 _EVAL_GROUP_DETAIL = {
     "status": True,
     "result": {

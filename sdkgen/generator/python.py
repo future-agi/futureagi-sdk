@@ -47,6 +47,7 @@ ADDED_REQUIRED: dict[str, set[str]] = {
     "DatasetListItem": {"source", "updated_at"},
     "EvalTemplateDetailResponseResult": {"has_unsaved_changes"},
     "GatewaySummaryResult": {"last_health_check"},
+    "HarnessActorWritten": {"role_note"},
     "HarnessConversationRead": {"events_has_newer"},
     "HarnessEnvironment": {"agent_policy", "epoch_pickable"},
     "HarnessEnvironmentCatalogueSubGoal": {"output", "overlay"},

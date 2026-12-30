@@ -21,6 +21,7 @@ from pydantic import TypeAdapter, ValidationError
 from fi.utils import _http_guard as _guard
 from fi.utils._header_values import trimmed, unusable_header_text
 from fi.utils._retry_after import retry_after_seconds
+from fi.utils.errors import EmptyBaseURLError
 
 from ._errors import (
     APIConnectionError,
@@ -503,6 +504,20 @@ def _adapter(model: Any) -> TypeAdapter:
     return TypeAdapter(model)
 
 
+def _parse_older_text(op: Operation, model: Any, data: Any, strict: bool) -> Any:
+    """The answer to a write of a server that sends a text where the contract has an object since 0.9.0, read as
+    0.9.0 read it; `None` for every other answer. The write is done, so it must not end in an error."""
+    if op.id == "experiments.create" and isinstance(data, str):
+        return data
+    if op.id == "annotation_queues.items.add" and isinstance(data, dict):
+        refused = data.get("errors")
+        if refused and isinstance(refused, list) and all(isinstance(text, str) for text in refused):
+            result = _adapter(model).validate_python({**data, "errors": []}, context={"strict": strict})
+            result.errors = refused
+            return result
+    return None
+
+
 def _parse(op: Operation, model: Any, data: Any, strict: bool) -> Any:
     """Validate into the generated model (or `List[model]`); untyped responses pass through.
 
@@ -515,6 +530,10 @@ def _parse(op: Operation, model: Any, data: Any, strict: bool) -> Any:
     if data is None and not (strict and isinstance(model, type) and issubclass(model, WireResponse)):
         return data
     try:
+        older = _parse_older_text(op, model, data, strict)
+        if older is not None:
+            warnings.warn(f"{op.id}: the server did not send an object, but the text of an older release", ResponseShapeWarning, stacklevel=4)
+            return older
         # strict: the generated models also check the contract's required fields (see models._Model)
         return _adapter(model).validate_python(data, context={"strict": strict})
     except ValidationError as exc:
@@ -548,6 +567,13 @@ def _check_send(config: Config, url: str, headers: Mapping[str, str], client: An
         return
     if _guard.requires_direct(url, _guard.carries_key(headers), config.allow_insecure_http, ValueError) and not owned:
         _guard.refuse_proxied_client(client, url, ValueError)
+
+
+def _never_sendable(config: Config, exc: httpx.TransportError, request: httpx.Request) -> str | None:
+    """What the caller has to correct when httpx refused to send `request`; another attempt cannot help."""
+    if isinstance(exc, httpx.UnsupportedProtocol) and not config.base_url:
+        return str(EmptyBaseURLError())
+    return unusable_header_text(exc, request.headers)
 
 
 _MAX_RETRY_AFTER_SECONDS = 30.0
@@ -606,7 +632,7 @@ class SyncTransport:
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
-                if refused := unusable_header_text(exc, request.headers):
+                if refused := _never_sendable(self.config, exc, request):
                     raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
@@ -691,7 +717,7 @@ class AsyncTransport:
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
-                if refused := unusable_header_text(exc, request.headers):
+                if refused := _never_sendable(self.config, exc, request):
                     raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):

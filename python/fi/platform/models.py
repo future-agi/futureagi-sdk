@@ -3607,6 +3607,7 @@ class HarnessActorView(_Model):
 
 class HarnessActorWritten(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['actions', 'actors', 'channel_options', 'channels', 'has_caller', 'id_hint', 'limit_fields', 'record_max_chars', 'record_schemas', 'reserved_ids', 'revision', 'role_note', 'source', 'trigger_fields'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['role_note'])
     actors: Optional[List[Optional[HarnessActor]]] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: draft, saved
     revision: Optional[int] = Field(default=None)

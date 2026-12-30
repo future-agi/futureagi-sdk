@@ -730,7 +730,7 @@ def index_page(
         "Python also ships `AsyncClient` with the same methods, awaited (`await client.datasets.get(...)`, `async for` over pagers).\n\n"
         '<ParamField name="api_key / apiKey" type="string" optional>\n  Defaults to `FI_API_KEY`.\n</ParamField>\n'
         '<ParamField name="secret_key / secretKey" type="string" optional>\n  Defaults to `FI_SECRET_KEY`.\n</ParamField>\n'
-        '<ParamField name="base_url / baseUrl" type="string" optional>\n  Defaults to `FI_BASE_URL`, then `https://api.futureagi.com`. A blank `FI_BASE_URL` is an error.\n</ParamField>\n'
+        '<ParamField name="base_url / baseUrl" type="string" optional>\n  Defaults to `FI_BASE_URL`, then `https://api.futureagi.com`. With an empty `FI_BASE_URL`, TypeScript uses that default and prints a warning; in Python the first request raises an error.\n</ParamField>\n'
         '<ParamField name="workspace_id / workspaceId" type="string" optional>\n  Defaults to `FI_WORKSPACE_ID`. Sent as `X-Workspace-Id`.\n</ParamField>\n'
         '<ParamField name="timeout" type="number" optional>\n  Per-request timeout: seconds in Python (default 60), milliseconds in TypeScript (default 60000).\n</ParamField>\n'
         '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring a `Retry-After` given in seconds, up to 30. Python also reads a date up to 30 seconds ahead; for any other date, and in TypeScript, the normal backoff applies. '

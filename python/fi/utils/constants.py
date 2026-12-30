@@ -31,18 +31,12 @@ def get_base_url():
     are picked up even after the module has been imported.
 
     Returns:
-        str: The base URL for the FutureAGI API
-
-    Raises:
-        EmptyBaseURLError: FI_BASE_URL is set but blank. The API keys of someone who
-            runs their own server must not go to the cloud address instead.
+        str: The base URL for the FutureAGI API. "" when FI_BASE_URL is set but
+            blank: a request then fails with the text of EmptyBaseURLError, and the
+            API keys of someone who runs their own server do not go to the cloud.
     """
     base_url = os.getenv("FI_BASE_URL", "https://api.futureagi.com")
-    if not base_url.strip():
-        from .errors import EmptyBaseURLError  # errors imports this module
-
-        raise EmptyBaseURLError()
-    return base_url
+    return base_url if base_url.strip() else ""
 
 # Session settings
 DEFAULT_TIMEOUT = 200

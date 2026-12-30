@@ -230,7 +230,7 @@ class MissingAuthError(SDKException):
 
 
 class EmptyBaseURLError(SDKException, ValueError):
-    """FI_BASE_URL is set but blank, so the address of the server is not known."""
+    """A request was not sent: FI_BASE_URL is set but blank, so the address of the server is not known."""
 
     def get_message(self) -> str:
         return "FI_BASE_URL is empty. Set it to the address of your server, or remove the variable to use https://api.futureagi.com."
