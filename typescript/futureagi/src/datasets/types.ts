@@ -232,53 +232,75 @@ function decimalDigits(text: string): string {
     return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
 }
 
-/** The number a text stands for, or undefined when the number would lose a part of the text, as in '02134', '+1415' or
- * more digits than a number holds. */
-function exactNumber(text: string, integer: boolean): number | undefined {
-    const number = Number(text);
-    if (integer) {
-        return Number.isSafeInteger(number) && String(number) === text ? number : undefined;
-    }
-    if (!/^-?(0|[1-9]\d*)?(\.\d*)?(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return undefined;
-    return decimalDigits(String(number)) === decimalDigits(text) ? number : undefined;
+/** Whether every number in a JSON text can be held: more digits than a number has would make two ids the same. */
+function holdsNumbers(json: string): boolean {
+    const tokens = json.match(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g) ?? [];
+    return tokens.every(token => {
+        if (token.startsWith('"')) return true;
+        const number = Number(token);
+        return Number.isFinite(number) && decimalDigits(String(number)) === decimalDigits(token);
+    });
 }
 
-/** The value of a stored cell in its column's type. The server sends every value as text: text that is not a value of
- * the type, or that would lose a part, stays as it is, and an empty cell of a typed column is null. */
-function parseCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
-    if (value === null || value === undefined) return null;
-    if (typeof value !== 'string') return value;
-    const type = String(dataType ?? '').toLowerCase();
-    if (!['boolean', 'integer', 'float', 'datetime', 'json', 'persona', 'array', 'images'].includes(type)) return value;
-    const text = value.trim();
-    if (!text) return null;
-    switch (type) {
-        case 'boolean':
-            return BOOLEAN_TEXT.get(text.toLowerCase()) ?? value;
-        case 'integer':
-        case 'float':
-            return exactNumber(text, type === 'integer') ?? value;
-        case 'datetime':
-            return value;
-    }
+/** The object or array in a cell, or the cell as it is when it holds none or would lose digits. */
+function parseJsonCell(value: string, type: string): any {
     try {
-        const parsed = JSON.parse(text);
-        return type === 'json' || type === 'persona' || Array.isArray(parsed) ? parsed : value;
+        const parsed = JSON.parse(value);
+        return (type === 'json' || type === 'persona' || Array.isArray(parsed)) && holdsNumbers(value) ? parsed : value;
     } catch {
         return value;
     }
+}
+
+/** The number that is written exactly like the text, so not for '02134', '1.10' or more digits than a number has. */
+function parseNumberCell(value: string): number | undefined {
+    const number = Number(value);
+    return Number.isFinite(number) && String(number) === value ? number : undefined;
+}
+
+/** Reads the text of a cell in a column of this type: undefined when it is not a value of it. A text column has none. */
+function cellParser(type: string): ((value: string) => any) | undefined {
+    switch (type) {
+        case 'boolean':
+            return value => BOOLEAN_TEXT.get(value.trim().toLowerCase());
+        case 'integer':
+        case 'float':
+            return parseNumberCell;
+        case 'datetime':
+            return value => value;
+        case 'json':
+        case 'persona':
+        case 'array':
+        case 'images':
+            return value => parseJsonCell(value, type);
+        default:
+            return undefined;
+    }
+}
+
+/**
+ * The cells of a column in its type. The server sends every value as text. A column holds numbers or booleans only when
+ * each of its cells is one and loses nothing, else all of them stay text. An empty cell of a typed column is null.
+ */
+function parseColumn(cells: any[], dataType: DataTypeChoices | string | undefined): any[] {
+    const parse = cellParser(String(dataType ?? '').toLowerCase());
+    if (!parse) return cells.map(value => value ?? null);
+    const values = cells.map(value => (typeof value === 'string' && !value.trim() ? null : value ?? null));
+    const parsed = values.map(value => (typeof value === 'string' ? parse(value) : value));
+    return parsed.includes(undefined) ? values : parsed;
 }
 
 // Dataset table utilities
 export const DatasetTableUtils = {
     /** Convert rows to plain objects keyed by column name. */
     toRecords(table: DatasetTable): Array<Record<string, any>> {
-        return table.rows.map(row => {
+        const columns = table.columns.map(col => ({
+            name: col.name,
+            values: parseColumn(table.rows.map(row => row.cells.find(c => c.column_id === col.id)?.value), col.data_type),
+        }));
+        return table.rows.map((_row, index) => {
             const record: Record<string, any> = {};
-            for (const col of table.columns) {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = parseCellValue(cell?.value ?? null, col.data_type);
-            }
+            for (const { name, values } of columns) record[name] = values[index];
             return record;
         });
     },

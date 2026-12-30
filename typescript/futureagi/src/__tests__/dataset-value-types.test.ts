@@ -1,53 +1,66 @@
 // Values of dataset cells in the type of their column, and helpers that return the value of a cell.
 import { Client, DataTypeChoices, DatasetTableUtils, type DatasetTable } from "../index";
 
-test("records hold each value in its column's type", () => {
-  const cases: Array<[string, unknown, unknown]> = [
-    ["boolean", "True", true],
-    ["boolean", "false", false],
-    ["boolean", "1", true],
-    ["boolean", "0", false],
-    ["boolean", "Passed", true],
-    ["boolean", "Failed", false],
-    ["boolean", "1.0", true],
-    ["boolean", "0.0", false],
-    ["boolean", "error", "error"],
-    ["integer", "0", 0],
-    ["integer", "-7", -7],
-    ["integer", " 7 ", 7],
-    // A number only when it loses nothing of the text.
-    ...["02134", "+14155550100", "-0", "9007199254740993", "1e3", "abc"].map(
-      (text): [string, unknown, unknown] => ["integer", text, text],
-    ),
-    ["float", "0", 0],
-    ["float", "1.5", 1.5],
-    ["float", "-0.10", -0.1],
-    ["float", ".5", 0.5],
-    ["float", "0.30000000000000004", 0.30000000000000004],
-    ["float", "1e300", 1e300],
-    ["float", "1.5E-7", 1.5e-7],
-    ["float", "123456789000000000000000", 1.23456789e23],
-    ...["02134.5", "+1.5", "1e400", "1e-400", "0.12345678901234567890", "9007199254740993", "nan", "."].map(
-      (text): [string, unknown, unknown] => ["float", text, text],
-    ),
-    ["json", '{"a":[1]}', { a: [1] }],
-    ["persona", '{"name":"Ann"}', { name: "Ann" }],
-    ["array", "[1]", [1]],
-    ["images", '["u"]', ["u"]],
-    ["array", '{"a":1}', '{"a":1}'],
-    ["text", "007", "007"],
-    ["text", "true", "true"],
-    ["text", "", ""],
-    ["integer", "", null],
-    ["datetime", "", null],
-    ["json", "", null],
-  ];
-  const typed: DatasetTable = {
+/** The values that records hold for a column with these cells. */
+function valuesOf(data_type: string, cells: unknown[]): unknown[] {
+  const table: DatasetTable = {
     id: "d",
-    columns: cases.map(([data_type], i) => ({ id: `c${i}`, name: `c${i}`, data_type: data_type as DataTypeChoices })),
-    rows: [{ id: "r", cells: cases.map(([, value], i) => ({ column_id: `c${i}`, value })) }],
+    columns: [{ id: "c", name: "value", data_type: data_type as DataTypeChoices }],
+    rows: cells.map((value, i) => ({ id: `r${i}`, cells: [{ column_id: "c", value }] })),
   };
-  expect(Object.values(DatasetTableUtils.toRecords(typed)[0])).toEqual(cases.map(([, , expected]) => expected));
+  const jsonl = DatasetTableUtils.toJsonl(table).trim().split("\n");
+  const records = DatasetTableUtils.toRecords(table);
+  expect(jsonl.map((line) => JSON.parse(line))).toEqual(records);
+  return records.map((record) => record.value);
+}
+
+test.each<[string, unknown[], unknown[]]>([
+  ["boolean", ["True", "false", "1", "0", "Passed", "Failed", "1.0", "0.0"], [true, false, true, false, true, false, true, false]],
+  ["integer", ["0", "-7", "9007199254740991"], [0, -7, 9007199254740991]],
+  ["float", ["0", "1.5", "-0.1", "0.30000000000000004", "1e+300", "12"], [0, 1.5, -0.1, 0.30000000000000004, 1e300, 12]],
+  ["json", ['{"a":[1]}', '{"n": 1.50, "e": 2e3}', "broken", "7"], [{ a: [1] }, { n: 1.5, e: 2000 }, "broken", 7]],
+  ["persona", ['{"name":"Ann"}'], [{ name: "Ann" }]],
+  ["array", ["[1]", '{"a":1}'], [[1], '{"a":1}']],
+  ["images", ['["u"]'], [["u"]]],
+])("records hold the values of a %s column in its type, and null for an empty cell", (type, cells, values) => {
+  expect(valuesOf(type, [...cells, "", " ", null])).toEqual([...values, null, null, null]);
+});
+
+test.each<[string, string[]]>([
+  ["integer", ["02134", "10001"]],
+  ["integer", ["+14155550100", "12"]],
+  ["integer", ["9007199254740993", "7"]],
+  ["integer", ["1234567890123456789", "1234567890123456790"]],
+  ["integer", ["1", "-0"]],
+  ["integer", ["1", "abc"]],
+  ["integer", ["1", " 7 "]],
+  ["float", ["1.1", "1.10"]],
+  ["float", ["0.5", "100.00"]],
+  ["float", ["0.5", ".5"]],
+  ["float", ["2", "1e3"]],
+  ["float", ["2", "1e400"]],
+  ["float", ["2", "nan"]],
+  ["float", ["2", "Infinity"]],
+  ["float", ["2", "0.12345678901234567890"]],
+  ["boolean", ["True", "maybe"]],
+])("a %s column with a cell that a value would change stays text as a whole: %j", (type, cells) => {
+  expect(valuesOf(type, cells)).toEqual(cells);
+});
+
+test.each(["json", "array", "persona", "images"])("a %s cell with a number that has too many digits stays text", (type) => {
+  const kept = [
+    '[{"id": 1234567890123456789}]',
+    '[{"id": 1234567890123456790}]',
+    '[{"say \\"no\\"": [0.12345678901234567890]}]',
+    '[{"x": 1e400}]',
+  ];
+  // The same digits in a text are no number, and zeros at the end of a number change nothing.
+  const parsed = ['[{"id": "1234567890123456789"}]', '[{"\\\\": 1.10, "b": 0.0, "c": 1E+2, "d": 1234567890123456800}]'];
+  expect(valuesOf(type, [...kept, ...parsed])).toEqual([...kept, ...parsed.map((text) => JSON.parse(text))]);
+});
+
+test("a text column stays as it is", () => {
+  expect(valuesOf("text", ["007", "true", "", "1"])).toEqual(["007", "true", "", "1"]);
 });
 
 test("a dataset helper that waits returns the values of cells that are keyed by their column's id", async () => {
