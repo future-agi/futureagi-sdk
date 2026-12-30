@@ -44,7 +44,8 @@ _MAX_RETRY_AFTER_SECONDS = 60.0
 
 def _limit_connect(timeout):
     """``timeout`` as ``requests`` takes it, with opening the connection limited to ``MAX_CONNECT_TIMEOUT`` seconds.
-    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept."""
+    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept. Only for a request without a body:
+    ``urllib3`` keeps the connect limit on the socket until the whole body is written."""
     return (min(timeout, MAX_CONNECT_TIMEOUT), timeout) if isinstance(timeout, (int, float)) else timeout
 
 
@@ -267,7 +268,7 @@ class HttpClient:
                 json=json,
                 data=data,
                 files=files,
-                timeout=_limit_connect(timeout),
+                timeout=timeout if json or data or files else _limit_connect(timeout),
                 **kwargs,
             ).result()
         except Exception as exc:
@@ -587,7 +588,7 @@ def _send_prepared(
     _judge_session_sends(session)
     hooks.insert(0, _guard.requests_redirect_check(keyed, allow_insecure_http, session))
     hooks.insert(0, _judged_connection_hook(allow_insecure_http))
-    return session.send(prepared, timeout=_limit_connect(timeout), allow_redirects=True, **settings)
+    return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
 
 
 def _may_add_key_later(session: _requests.Session, url: str, hooks=None) -> bool:
