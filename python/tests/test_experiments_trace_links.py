@@ -424,7 +424,7 @@ def _submitted_experiment(is_async: bool, recorded: list[str]):
     def reply(path):
         calls.append(path)
         if path == "/model-hub/experiments/v2/exp-1/":
-            runs = [{"run_id": run_id} for run_id in recorded]
+            runs = [{"run_id": run_id, "name": f"model of {run_id}"} for run_id in recorded]
             return {"result": {"id": "exp-1", "dataset_id": "ds-1", "status": "Completed", "runs": runs}}
         run_id = path.split("/")[3]
         if run_id not in recorded:
@@ -473,12 +473,37 @@ def test_traces_of_an_experiment_with_several_runs_ask_for_one(monkeypatch, is_a
     monkeypatch.delenv("FI_APP_URL", raising=False)
     run, _ = _submitted_experiment(is_async, ["run-a", "run-b"])
 
-    with pytest.raises(ValueError, match="run-a, run-b"):
+    with pytest.raises(NotFoundError, match=r"pass run_id, one of: run-a \(model of run-a\), run-b \(model of run-b\)"):
         asyncio.run(run.traces()) if is_async else run.traces()
 
     res = asyncio.run(run.traces(run_id="run-b")) if is_async else run.traces(run_id="run-b")
     assert res["traces"] == [{"trace_id": "trace-of-run-b"}]
     assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_refresh_does_not_bring_the_workflow_back_into_the_link(monkeypatch, is_async):
+    monkeypatch.delenv("FI_APP_URL", raising=False)
+    recorded: list[str] = []
+    run, calls = _submitted_experiment(is_async, recorded)
+    asyncio.run(run.refresh()) if is_async else run.refresh()
+    assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1")
+
+    recorded.append("run-a")
+    asyncio.run(run.refresh()) if is_async else run.refresh()
+    calls.clear()
+    for _ in range(2):
+        asyncio.run(run.traces()) if is_async else run.traces()
+    # The recorded run is known now, so it is read at once.
+    assert calls == ["/model-hub/experiment-runs/run-a/traces/"] * 2
+
+
+def test_the_run_of_a_handle_is_never_replaced_by_another_one(monkeypatch):
+    monkeypatch.delenv("FI_APP_URL", raising=False)
+    parent, calls = _submitted_experiment(False, ["run-parent"])
+    fields = {"id": "exp-1", "run_id": "run-child", "dataset_id": "ds-1", "raw": {"runs": [{"run_id": "run-parent"}]}}
+    child = ExperimentRun(parent._resource, fields)
+    assert child.trace_url().endswith("&run=run-child")
 
 
 @pytest.mark.parametrize("is_async", [False, True])
