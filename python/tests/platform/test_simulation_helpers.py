@@ -145,26 +145,72 @@ def test_a_poll_interval_longer_than_the_timeout_still_waits_until_the_limit(wai
 @pytest.mark.parametrize(
     "method, args", [("wait_for_job", ("j1",)), ("wait_for_run", ("j1",)), ("wait_for_agent_version", ("e1", "v2")), ("wait_for_insights", ("te1",))]
 )
-def test_a_stalled_read_gets_only_the_time_left(wait, method, args, monkeypatch):
-    clock = _Clock(monkeypatch)
+def test_a_request_without_an_answer_is_not_retried_after_the_limit(wait, method, args, monkeypatch):
+    clock, seen = _Clock(monkeypatch), []
 
     def stall(request):
+        seen.append(request)
         clock.advance(request.extensions["timeout"]["read"])
-        raise httpx.ReadTimeout("stalled", request=request)
+        raise httpx.ReadTimeout("", request=request)
 
-    with pytest.raises(TimeoutError, match="did not finish within 3s"):
+    with pytest.raises(TimeoutError, match="did not finish within 3s; the server did not answer") as caught:
         wait(stall, method, *args, timeout=3, poll_interval=1)
-    assert clock.elapsed <= 3 + sim._LAST_READ_SECONDS
+    assert isinstance(caught.value, fp.APIConnectionError) and isinstance(caught.value.__cause__, fp.APIConnectionError)
+    assert len(seen) == 1 and clock.elapsed == 60  # the client's own timeout
 
 
 @both_clients
-def test_a_retry_delay_from_the_server_does_not_outlast_the_limit(wait, monkeypatch):
+def test_a_finished_answer_that_arrives_after_the_limit_is_returned(wait, monkeypatch):
     clock = _Clock(monkeypatch)
-    busy = httpx.Response(503, json={"message": "busy"}, headers={"retry-after": "10"})
-    handler, _ = _scripted({JOB: [busy]})
-    with pytest.raises(TimeoutError, match="within 3s") as caught:
+    te = "/simulate/test-executions/te1/"
+
+    def slow(request):
+        clock.advance(5)
+        return httpx.Response(200, json={"status": "completed"}) if request.url.path == te else _ok(_job("completed"))
+
+    assert wait(slow, "wait_for_job", "j1", timeout=3)["status"]["state"] == "completed"
+    clock.now = 1000.0
+    assert wait(slow, "wait_for_run", "j1", test_execution_id="te1", timeout=3)["execution_status"] == "completed"
+
+
+@pytest.mark.parametrize("timeout", [httpx.Timeout(30, connect=5), 30, None], ids=["httpx.Timeout", "number", "none"])
+def test_a_wait_uses_the_timeout_the_client_was_made_with(timeout):
+    sent = []
+
+    def handler(request):
+        sent.append(request.extensions["timeout"])
+        return _ok(_job("completed" if len(sent) > 1 else "running"))
+
+    async def go():
+        http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        await fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, timeout=timeout, http_client=http).simulation.wait_for_job("j1", timeout=3)
+
+    fp.Client(
+        api_key="k", secret_key="s", base_url=BASE, timeout=timeout, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    ).simulation.wait_for_job("j1", timeout=3)
+    asyncio.run(go())
+    assert sent == [httpx.Timeout(timeout).as_dict()] * 3
+
+
+@both_clients
+@pytest.mark.parametrize("status, error", [(503, fp.InternalServerError), (429, fp.RateLimitError), (408, fp.APIError)])
+def test_an_error_answer_at_the_limit_keeps_its_class_and_details(wait, status, error, monkeypatch):
+    clock = _Clock(monkeypatch)
+    busy = httpx.Response(status, json={"message": "busy", "code": "queue_full"}, headers={"retry-after": "10", "x-request-id": "r1"})
+    handler, seen = _scripted({JOB: [busy]})
+    with pytest.raises(TimeoutError, match=f"job j1 did not finish within 3s; the last answer was {status} busy") as caught:
         wait(handler, "wait_for_job", "j1", timeout=3, poll_interval=1)
-    assert clock.elapsed == 3 and isinstance(caught.value.__cause__, fp.InternalServerError)
+    assert clock.elapsed == 3 and seen == [JOB, JOB]
+    assert isinstance(caught.value, error)
+    assert (caught.value.status_code, caught.value.code, caught.value.request_id) == (status, "queue_full", "r1")
+
+
+@both_clients
+def test_a_refused_redirect_is_not_retried(wait):
+    handler, seen = _scripted({JOB: [httpx.Response(302, headers={"location": "https://elsewhere.test/"})]})
+    with pytest.raises(fp.APIConnectionError, match="was not followed"):
+        wait(handler, "wait_for_job", "j1")
+    assert len(seen) == 1
 
 
 @both_clients
