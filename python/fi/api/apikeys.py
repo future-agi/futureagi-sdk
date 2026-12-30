@@ -1,4 +1,4 @@
-from typing import List, Optional, Union
+from typing import Iterator, List, Optional, Tuple, Union
 
 from requests import Response
 
@@ -8,8 +8,34 @@ from fi.api.types import ApiKey, HttpMethod, ModelProvider, RequestConfig
 from fi.utils.routes import Routes
 
 
+# The largest page the server gives; it holds one key for every provider.
+_PAGE_SIZE = 100
+
+# The server stores each of these providers under one name.
+_SERVER_NAMES = {
+    ModelProvider.GOOGLE: ModelProvider.GEMINI,
+    ModelProvider.VERTEX_AI_TEXT: ModelProvider.VERTEX_AI,
+    ModelProvider.VERTEX_AI_CHAT: ModelProvider.VERTEX_AI,
+    ModelProvider.VERTEX_AI_CODE_TEXT: ModelProvider.VERTEX_AI,
+}
+
+
 def _canonical_provider(provider: ModelProvider) -> ModelProvider:
-    return ModelProvider.GEMINI if provider == ModelProvider.GOOGLE else provider
+    return _SERVER_NAMES.get(provider, provider)
+
+
+def _stored_provider(name: Optional[str]) -> Optional[ModelProvider]:
+    """The provider of a stored key. A name newer than this SDK is still a ``ModelProvider`` with that value, but not
+    a member of the enum, so ``ApiKey(provider=...)`` keeps refusing names the SDK does not know."""
+    if name is None:
+        return None
+    try:
+        return ModelProvider(name)
+    except ValueError:
+        provider = str.__new__(ModelProvider, name)
+        provider._name_ = name.upper()
+        provider._value_ = name
+        return provider
 
 
 class ProviderAPIKeyResponseHandler(ResponseHandler[ApiKey, None]):
@@ -27,7 +53,7 @@ class ProviderAPIKeyResponseHandler(ResponseHandler[ApiKey, None]):
             data = data["results"]
             result = []
             for api_key in data:
-                result.append(ApiKey(**api_key))
+                result.append(ApiKey(**{**api_key, "provider": _stored_provider(api_key.get("provider"))}))
             return result
         else:
             return data
@@ -38,6 +64,14 @@ class ProviderAPIKeyResponseHandler(ResponseHandler[ApiKey, None]):
             response.raise_for_status()
 
 
+class _ProviderAPIKeyPageHandler(ProviderAPIKeyResponseHandler):
+    """One page of stored keys, and whether another page follows."""
+
+    @classmethod
+    def _parse_success(cls, response: Response) -> Tuple[List[ApiKey], bool]:
+        return super()._parse_success(response), bool(response.json().get("next"))
+
+
 class ProviderAPIKeyClient(APIKeyAuth):
     """Client for API key operations
 
@@ -46,8 +80,10 @@ class ProviderAPIKeyClient(APIKeyAuth):
         ProviderAPIKeyClient.set_api_key(api_key)
 
     2. As an instance for chained operations:
-        client = ProviderAPIKeyClient()
-        client.set(api_key).get(provider)
+        client = ProviderAPIKeyClient(api_key)
+        client.set().get()
+
+    The server never returns a stored key: the results carry the provider, and ``key`` is ``None``.
     """
 
     def __init__(
@@ -79,13 +115,16 @@ class ProviderAPIKeyClient(APIKeyAuth):
         """Create a new API key and return self for chaining"""
         if self.api_key.key is None:
             raise ValueError("API key is required")
+        if self.api_key.provider is None:
+            raise ValueError("Provider is required")
         response = self._set_api_key(self.api_key)  # noqa: F841
         return self
 
     def get(self) -> Optional[ApiKey]:
-        """Get a specific API key by provider"""
+        """The stored key of this client's provider, or ``None`` when none is stored"""
         response = self._get_api_key(self.api_key.provider)
-        self.api_key = response
+        if response is not None:
+            self.api_key = response
         return response
 
     # Protected internal methods
@@ -106,19 +145,26 @@ class ProviderAPIKeyClient(APIKeyAuth):
 
     def _get_api_key(self, provider: ModelProvider) -> Optional[ApiKey]:
         """Internal method to get API key by provider"""
-        response = self.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=self._base_url + "/" + Routes.model_hub_api_keys.value,
-            ),
-            response_handler=ProviderAPIKeyResponseHandler,
-        )
-        if response:
-            canonical = _canonical_provider(provider)
-            for api_key in response:
-                if api_key.provider is not None and _canonical_provider(api_key.provider) == canonical:
-                    return api_key
+        canonical = _canonical_provider(provider)
+        for api_key in self._stored_api_keys():
+            if api_key.provider is not None and _canonical_provider(api_key.provider) == canonical:
+                return api_key
         return None
+
+    def _stored_api_keys(self) -> Iterator[ApiKey]:
+        """Each stored key, from every page the server has."""
+        page, more = 1, True
+        while more:
+            api_keys, more = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=self._base_url + "/" + Routes.model_hub_api_keys.value,
+                    params={"page": page, "limit": _PAGE_SIZE},
+                ),
+                response_handler=_ProviderAPIKeyPageHandler,
+            )
+            yield from api_keys
+            page += 1
 
     # Class methods for simple operations
     @classmethod
@@ -129,8 +175,8 @@ class ProviderAPIKeyClient(APIKeyAuth):
         return instance
 
     @classmethod
-    def set_api_key(cls, api_key: ApiKey, **kwargs) -> ApiKey:
-        """Class method for simple API key creation"""
+    def set_api_key(cls, api_key: ApiKey, **kwargs) -> "ProviderAPIKeyClient":
+        """Store one API key and return the client that stored it"""
         instance = cls._get_instance(api_key, **kwargs)
         return instance.set()
 
@@ -145,11 +191,4 @@ class ProviderAPIKeyClient(APIKeyAuth):
     def list_api_keys(cls, **kwargs) -> List[ApiKey]:
         """List all API keys for the organization"""
         instance = cls._get_instance(ApiKey(), **kwargs)
-        response = instance.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=instance._base_url + "/" + Routes.model_hub_api_keys.value,
-            ),
-            response_handler=ProviderAPIKeyResponseHandler,
-        )
-        return response
+        return list(instance._stored_api_keys())
