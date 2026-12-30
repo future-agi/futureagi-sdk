@@ -1,7 +1,8 @@
 """Offline wire regressions for Skills release-request packet submission."""
 
+import asyncio
+
 import httpx
-import pytest
 from fi.platform import AsyncClient, Client
 from fi.platform.models import SkillsContextReleasePacket
 
@@ -58,19 +59,20 @@ def test_submit_release_request_normalizes_dict_packet_schema_alias():
     assert b'"schema_"' not in seen[0].content
 
 
-@pytest.mark.asyncio
-async def test_async_submit_release_request_accepts_pydantic_packet():
+def test_async_submit_release_request_accepts_pydantic_packet():
     seen = []
 
-    async def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={"result": {"id": "request-3", "revision": 1, "status": "pending"}})
+    async def _run():
+        async def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={"result": {"id": "request-3", "revision": 1, "status": "pending"}})
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        async with AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http) as client:
-            result = await client.skills.submit_release_request(
-                _packet(), expected_fingerprint="fp-3", recipient_ids=["reviewer-1"]
-            )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            async with AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http) as client:
+                return await client.skills.submit_release_request(
+                    _packet(), expected_fingerprint="fp-3", recipient_ids=["reviewer-1"]
+                )
 
+    result = asyncio.run(_run())
     assert result.id == "request-3"
     assert b'"schema":1' in seen[0].content
