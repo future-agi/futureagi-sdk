@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import inspect
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from typing import (
     Any,
     Awaitable,
@@ -28,35 +27,7 @@ from urllib.parse import quote
 
 from fi.platform import APIError, AsyncClient, Client, NotFoundError, RequestOptions
 
-
-@dataclass(frozen=True)
-class ExecResult:
-    """Result returned by `Sandbox.exec(...)`."""
-
-    stdout: str = ""
-    stderr: str = ""
-    exit_code: int = 0
-    raw: Dict[str, Any] = field(default_factory=dict)
-
-
-def _parse_exec_result(payload: Any) -> ExecResult:
-    if not isinstance(payload, Mapping):
-        return ExecResult(stdout=str(payload or ""), stderr="", exit_code=0, raw={})
-    raw_exit = payload.get("exit_code")
-    if raw_exit is None:
-        raw_exit = payload.get("exitCode")
-    if raw_exit is None:
-        raw_exit = payload.get("code", 0)
-    try:
-        exit_code = int(raw_exit)
-    except (TypeError, ValueError):
-        exit_code = 0
-    return ExecResult(
-        stdout=str(payload.get("stdout") or ""),
-        stderr=str(payload.get("stderr") or ""),
-        exit_code=exit_code,
-        raw=dict(payload),
-    )
+from ._exec import ExecResult, exec_options, read_exec_answer
 
 
 def _build_create_payload(
@@ -121,15 +92,40 @@ class SandboxConnectionError(SandboxError):
     """Transport or network failure communicating with the sandbox API."""
 
 
-class CommandIncompleteError(SandboxError):
-    """A sandbox command stream ended before reporting an exit status."""
+class _CommandError(SandboxError):
+    """A command whose end is not known. It holds what arrived before: ``exec_id``, ``stdout`` and ``stderr``."""
+
+    def __init__(self, message: str, result: ExecResult = ExecResult()) -> None:
+        super().__init__(message)
+        self.exec_id = result.exec_id
+        self.stdout = result.stdout
+        self.stderr = result.stderr
 
 
-class CommandFailedError(SandboxError):
-    """A sandbox command exited with a non-zero exit code."""
+class CommandIncompleteError(_CommandError):
+    """The answer ended without the command's exit status: it may or may not have run to its end."""
+
+
+class CommandFailedError(_CommandError):
+    """The service failed after the command started. A command that ends with a non-zero exit code does not raise."""
 
 
 CommandResult = ExecResult
+
+
+def _command_result(payload: Any, sandbox_id: str, secrets: Sequence[str]) -> ExecResult:
+    answer = read_exec_answer(payload)
+    if answer.ended:
+        return answer.result
+    target = _scrub_secret_text(f"sandbox {sandbox_id}", secrets)
+    if answer.failure is not None:
+        reason = _scrub_secret_text(answer.failure, secrets)
+        raise CommandFailedError(f"{target}: the service failed while the command ran: {reason}", answer.result)
+    if not answer.started:
+        raise SandboxError(f"{target}: the server did not answer with the output of a command. Check the base URL.")
+    raise CommandIncompleteError(
+        f"{target}: the answer ended before the exit status, so the command may not have run to its end", answer.result
+    )
 
 
 class _SandboxCommands:
@@ -341,13 +337,15 @@ class Sandboxes:
             body["env"] = dict(env)
         if timeout_seconds is not None:
             body["timeoutSeconds"] = timeout_seconds
-        res = self._raw(
+        res = self._client._transport.raw(
             "POST",
             f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/exec",
             body=body,
-            options=options,
+            unwrap=None,
+            decode="auto",
+            options=exec_options(self._client, options, timeout_seconds),
         )
-        return _parse_exec_result(res)
+        return _command_result(res, sandbox_id, _client_secrets(self._client))
 
     def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
@@ -574,6 +572,14 @@ class Sandbox:
         timeout_seconds: Optional[float] = None,
         options: Optional[RequestOptions] = None,
     ) -> ExecResult:
+        """Run a shell command and wait until it ends.
+
+        A command that fails returns normally: read ``exit_code`` and ``stderr`` of the result. ``cwd`` is a folder
+        under ``/workspace``, written relative to it. ``timeout_seconds`` is a whole number of seconds after which the
+        service stops the command (its default is 60); the request waits at least that long, unless ``options`` has a
+        ``timeout``. Raises ``CommandIncompleteError`` when the answer ends before the command's exit status and
+        ``CommandFailedError`` when the service fails while the command runs.
+        """
         with self._target():
             return self._sandboxes.exec(
                 self.id,
@@ -761,13 +767,15 @@ class AsyncSandboxes:
             body["env"] = dict(env)
         if timeout_seconds is not None:
             body["timeoutSeconds"] = timeout_seconds
-        res = await self._raw(
+        res = await self._client._transport.raw(
             "POST",
             f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/exec",
             body=body,
-            options=options,
+            unwrap=None,
+            decode="auto",
+            options=exec_options(self._client, options, timeout_seconds),
         )
-        return _parse_exec_result(res)
+        return _command_result(res, sandbox_id, _client_secrets(self._client))
 
     async def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
@@ -1092,6 +1100,7 @@ class AsyncSandbox:
         timeout_seconds: Optional[float] = None,
         options: Optional[RequestOptions] = None,
     ) -> ExecResult:
+        """Run a shell command and wait until it ends, as ``Sandbox.exec`` does."""
         with self._target():
             return await self._sandboxes.exec(
                 self.id,

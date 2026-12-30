@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, TextIO
 
 if TYPE_CHECKING:
-    from fi.sandbox import Sandboxes
+    from fi.sandbox import ExecResult, Sandboxes
 
 
 class _Output:
@@ -154,7 +154,18 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return 0 if res.exit_code == 0 else res.exit_code
+    return _exit_code(res)
+
+
+def _exit_code(res: ExecResult) -> int:
+    """The exit code of the command, 1 when it has none. Says on stderr what the output cannot show."""
+    if res.timed_out:
+        sys.stderr.write("error: the command reached its time limit and was stopped\n")
+    elif res.exit_code is None:
+        sys.stderr.write(f"error: the command has no exit code: {res.error or res.signal or 'no reason given'}\n")
+    if res.truncated:
+        sys.stderr.write("warning: the output is cut: it was longer than the service returns\n")
+    return 1 if res.exit_code is None else res.exit_code
 
 
 def _cmd_delete(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -268,7 +279,7 @@ def _exec_file_op(api: Sandboxes, sandbox_id: str, command: str, out: _Output) -
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return int(res.exit_code or 0)
+    return _exit_code(res)
 
 
 def _cmd_get(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -334,7 +345,7 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             )
         )
         res = sb.exec(cmd)
-        exit_code = int(res.exit_code or 0)
+        exit_code = _exit_code(res)
         if out.json:
             out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": exit_code})
         elif exit_code == 0:
@@ -348,10 +359,14 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             f"import base64, pathlib, sys; sys.stdout.write(base64.b64encode(pathlib.Path({src!r}).read_bytes()).decode('ascii'))"
         )
         res = sb.exec(cmd)
-        if int(res.exit_code or 0) != 0:
+        exit_code = _exit_code(res)
+        if exit_code != 0:
             if res.stderr:
                 sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
-            return int(res.exit_code or 1)
+            return exit_code
+        if res.truncated:
+            sys.stderr.write(f"error: {src} is too large to copy, so {local_path} was not written\n")
+            return 1
         local_path.parent.mkdir(parents=True, exist_ok=True)
         local_path.write_bytes(base64.b64decode(res.stdout.strip().encode("ascii")))
         if out.json:
