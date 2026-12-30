@@ -378,31 +378,66 @@ async function taskScores(s: Scoring, options: RequestOptions | undefined): Prom
   }
 }
 
-/** A score of the task as the trace shows it, or undefined for a type that only the trace gives in full (choices, text). */
-function fromTask(base: TraceScore, item: Json): TraceScore | undefined {
-  const { output_type: type, output_bool: passed, output_float: score, output_str: text } = isRecord(item.detail) ? item.detail : ({} as Json);
-  const done = { ...base, evalName: nonEmpty(item.eval_name) ? item.eval_name : base.evalName, status: "completed" as const };
-  if (text) return undefined;
-  if (type === "pass_fail" && typeof passed === "boolean") return { ...done, result: passed, score: passed ? 100 : 0, passed };
-  if (type === "percentage" && typeof score === "number") return { ...done, score: Number((score * 100).toFixed(2)) };
-  return undefined;
+const NO_RESULT = { status: "failed", error: "the evaluation gave no result" } as const;
+
+/** Whether the time is over in which a trace may still show the result from before the task, which has settled it. */
+function isTraceCurrent(s: Scoring, index: number): boolean {
+  if (!s.settledAt.has(index)) s.settledAt.set(index, clockMs());
+  return clockMs() - s.settledAt.get(index)! >= TRACE_LAG_MS;
 }
 
 /**
- * The result on the trace once the task has settled it: `status` says as what. The trace can show the result from
- * before the task for some seconds, so one that has not changed counts only after that time.
+ * A result that the task has written, as the trace shows it. Composite evaluators, and those of the form for custom
+ * evaluators, have no output type here, so the values decide.
  */
-async function fromTrace(s: Scoring, index: number, status: "completed" | "failed", isSettled: boolean, options: RequestOptions | undefined): Promise<TraceScore> {
+async function writtenScore(s: Scoring, index: number, item: Json, options: RequestOptions | undefined): Promise<TraceScore> {
   const base = pendingScore(s, index);
-  if (isSettled && !s.settledAt.has(index)) s.settledAt.set(index, clockMs());
+  const { output_type: type, output_bool: passed, output_float: score, output_str: text } = isRecord(item.detail) ? item.detail : ({} as Json);
+  const done = { ...base, evalName: nonEmpty(item.eval_name) ? item.eval_name : base.evalName, status: "completed" as const };
+  const isChoice = nonEmpty(text) || (nonEmpty(type) && type !== "pass_fail" && type !== "percentage");
+  if (!isChoice && type !== "percentage" && typeof passed === "boolean") return { ...done, result: passed, score: passed ? 100 : 0, passed };
+  if (!isChoice && typeof score === "number") return { ...done, score: Number((score * 100).toFixed(2)) };
+
+  // Only the trace has a choice or a text in full. It counts when it says the same as the task.
+  const rows = (await traceRows(s, index, options)) ?? [];
+  const shown = rows.map((row) => fromRow(base, row)).find((row) => row.status === "completed" && saysSame(row.result, text));
+  const empty = { ...done, ...NO_RESULT, ...(nonEmpty(item.reason) ? { error: `${NO_RESULT.error}: ${item.reason}` } : {}) };
+  // A composite evaluator whose parts all failed writes the text None. A choice of that name is a list on the trace.
+  if (shown) return shown.result === "None" ? empty : shown;
+  if (!isTraceCurrent(s, index)) return base;
+  if (nonEmpty(text)) return text === "None" ? empty : { ...done, result: text, passed: verdict(text) };
+  const current = fromRow(base, settledRow(rows));
+  return current.status === "completed" && (current.result !== null || current.score !== null) ? current : empty;
+}
+
+const CUT = " [truncated]";
+
+/** Whether a result on the trace is what the task has written: its text, or the choice in `{"choice": "good"}`. */
+function saysSame(result: unknown, text: unknown): boolean {
+  if (!nonEmpty(text)) return false;
+  const shown = [result].flat().filter((part) => part !== null && part !== undefined).map(String);
+  if (text.endsWith(CUT)) return shown.length === 1 && shown[0].startsWith(text.slice(0, -CUT.length));
+  const told = [text];
+  try {
+    const value: unknown = JSON.parse(text);
+    told.push(...(isRecord(value) ? Object.values(value) : [value]).flat().map(String));
+  } catch {
+    /* not JSON: the text itself */
+  }
+  return shown.length > 0 && shown.every((part) => told.includes(part));
+}
+
+/** An evaluation of an ended task that wrote no score: it failed or was skipped, and the trace has the reason. */
+async function failedScore(s: Scoring, index: number, options: RequestOptions | undefined): Promise<TraceScore> {
+  const base = pendingScore(s, index);
+  const isCurrent = isTraceCurrent(s, index);
   const rows = await traceRows(s, index, options);
   if (!rows) return base;
   const changed = fromRow(base, settledRow(newRows(rows, s.before[index] ?? [])));
-  if (changed.status === status) return changed;
-  if (clockMs() - (s.settledAt.get(index) ?? Infinity) < TRACE_LAG_MS || !isSettled) return base;
+  if (changed.status === "failed") return changed;
+  if (!isCurrent) return base;
   const same = fromRow(base, settledRow(rows));
-  if (same.status === status) return same;
-  return status === "failed" ? { ...base, status, error: "the evaluation gave no result" } : base;
+  return same.status === "failed" ? same : { ...base, ...NO_RESULT };
 }
 
 /** One round: what the task has written, and the trace for what it does not list. */
@@ -419,10 +454,11 @@ async function readScores(s: Scoring, options: RequestOptions | undefined): Prom
   for (let i = 0; i < s.traceIds.length; i++) {
     const item = listed.get(s.spanIds[i]);
     if (item) {
-      scores.push(fromTask(pendingScore(s, i), item) ?? (await fromTrace(s, i, "completed", true, options)));
+      scores.push(await writtenScore(s, i, item, options));
       continue;
     }
-    const score = await fromTrace(s, i, "failed", status === "completed", options);
+    // While the task runs, a failure on the trace can be that of another task.
+    const score = status === "completed" || status === "failed" ? await failedScore(s, i, options) : pendingScore(s, i);
     scores.push(score.status === "pending" && status === "failed" ? { ...score, status: "failed", error: "eval task failed" } : score);
   }
   return scores;

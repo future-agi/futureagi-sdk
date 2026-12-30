@@ -650,10 +650,17 @@ describe("client.evals.scoreTraces", () => {
       expect(scores[0]).toMatchObject({ status: "pending", result: null });
     });
 
-    test("a failed evaluation is read from the trace, also while the task runs", async () => {
+    test("a failed evaluation is read from the trace once the task has ended", async () => {
       const failed = row({ status: "errored", error: true, explanation: "boom" });
-      const { scores } = await run({ scores: { [T1]: [[failed]] }, written: [[]] });
+      const { scores } = await run({ taskStatus: ["running", "completed"], scores: { [T1]: [[failed]] }, written: [[]] });
       expect(scores[0]).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    test("a failure on the trace while the task runs, which can be that of another task, is not its result", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom of another task" });
+      expect((await run({ scores: { [T1]: [[failed]] }, written: [[]] })).scores[0]).toMatchObject({ status: "pending", error: null });
+      const { scores } = await run({ scores: { [T1]: [[failed]] }, written: [[], [], [wrote(T1, yes)]] });
+      expect(scores[0]).toMatchObject({ status: "completed", result: true, error: null });
     });
 
     test("one that fails again in the same way is failed after the time that a trace may lag", async () => {
@@ -669,14 +676,60 @@ describe("client.evals.scoreTraces", () => {
       expect(later).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result" });
     });
 
-    test("a choice is read from the trace: at once when it is another one, else after that time", async () => {
-      const written = [[wrote(T1, { output_type: "deterministic", output_str: '{"choice": "good"}' })]];
+    // Composite evaluators, and those of the form for custom evaluators, have no output type in the list.
+    test.each([
+      [{ output_float: 0.6000000000000001 }, { result: null, score: 60, passed: null }],
+      [{ output_float: 0 }, { result: null, score: 0, passed: null }],
+      [{ output_bool: true }, { result: true, score: 100, passed: true }],
+      [{ output_bool: false }, { result: false, score: 0, passed: false }],
+    ])("a value without an output type is the result, whatever the trace shows: %j", async (detail, score) => {
+      const old = row({ result: null, score: 40 });
+      const { scores, after } = await run({ scores: { [T1]: [[old]] }, written: [[wrote(T1, { output_type: null, ...detail })]] });
+      expect(scores[0]).toMatchObject({ status: "completed", error: null, ...score });
+      expect(after).toEqual([LIST]);
+    });
+
+    test.each([
+      ["deterministic", '{"score": 0.0, "choice": "good"}'],
+      [null, "good"],
+      ["choices", '["good"]'],
+    ])("a choice counts when the trace says the same as the task: %s %s", async (output_type, output_str) => {
+      const written = [[wrote(T1, { output_type, output_str })]];
       const good = row({ result: ["good"], output_type: "choices" });
+      // The row of another task, which can arrive after this one has started, is not its result.
       const bad = row({ result: ["bad"], output_type: "choices" });
-      expect((await run({ earlier: { [T1]: [bad] }, scores: { [T1]: [[bad], [good]] }, written })).scores[0]).toMatchObject({ status: "completed", result: ["good"], score: null });
-      const [first, later] = await twoReads({ earlier: { [T1]: [good] }, scores: { [T1]: [[good]] }, written });
+      for (const earlier of [[], [bad], [good]]) {
+        const { scores } = await run({ earlier: { [T1]: earlier }, scores: { [T1]: [[bad], [good]] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result: ["good"], score: null, error: null });
+      }
+      const [first] = await twoReads({ earlier: { [T1]: [good] }, scores: { [T1]: [[good]] }, written });
+      expect(first).toMatchObject({ status: "completed", result: ["good"] });
+    });
+
+    test("a text that the trace never shows is returned as the task has written it, also when it is cut", async () => {
+      const other = row({ result: "other text" });
+      const [first, later] = await twoReads({ scores: { [T1]: [[other]] }, written: [[wrote(T1, { output_type: null, output_str: "my text" })]] });
       expect(first.status).toBe("pending");
-      expect(later).toMatchObject({ status: "completed", result: ["good"] });
+      expect(later).toMatchObject({ status: "completed", result: "my text", score: null });
+      const long = row({ result: "my text and more" });
+      const cut = await run({ scores: { [T1]: [[other], [long]] }, written: [[wrote(T1, { output_type: null, output_str: "my text [truncated]" })]] });
+      expect(cut.scores[0]).toMatchObject({ status: "completed", result: "my text and more" });
+    });
+
+    test("a composite evaluator whose parts all failed is failed with the reason, and a choice named None is a result", async () => {
+      const none = { ...wrote(T1, { output_type: null, output_str: "None" }), reason: "[part] (FAILED: boom)" };
+      const composite = await run({ scores: { [T1]: [[row({ result: "None" })]] }, written: [[none]] });
+      expect(composite.scores[0]).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result: [part] (FAILED: boom)" });
+      const choice = await run({ scores: { [T1]: [[row({ result: ["None"] })]] }, written: [[none]] });
+      expect(choice.scores[0]).toMatchObject({ status: "completed", result: ["None"], error: null });
+    });
+
+    test("an evaluation is never completed without a value", async () => {
+      for (const rows of [[], [row({})]]) {
+        const [first, later] = await twoReads({ scores: { [T1]: [rows] }, written: [[wrote(T1, { output_type: null })]] });
+        expect(first.status).toBe("pending");
+        expect(later).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result" });
+      }
     });
 
     test("every page of the list is read, and a failed task ends the wait for the others", async () => {
