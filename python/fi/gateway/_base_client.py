@@ -276,6 +276,19 @@ def _is_pre_dispatch_error(
     return False
 
 
+def _refuse_web_page(response: httpx.Response) -> None:
+    """Raise when the answer to a call for raw bytes is a web page, such as a proxy's sign-in page. Sound that only
+    has that label is returned."""
+    content_type = response.headers.get("content-type", "")
+    if content_type.lower().startswith("text/html") and response.content.lstrip().startswith(b"<"):
+        raise APIStatusError(
+            f"The answer is a web page ({content_type}). Check that base_url is the address of the gateway.",
+            status_code=response.status_code,
+            response=response,
+            request_id=response.headers.get("x-agentcc-request-id"),
+        )
+
+
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
     try:
         for content, position in marks:
@@ -793,8 +806,8 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        if _is_html(response) and not options.may_answer_html:
-            raise _unexpected_answer(response)
+        if not options.may_answer_html:
+            _refuse_web_page(response)
 
         self._record_raw_cost(options, response)
         return response.content, response
@@ -1187,8 +1200,8 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        if _is_html(response) and not options.may_answer_html:
-            raise _unexpected_answer(response)
+        if not options.may_answer_html:
+            _refuse_web_page(response)
 
         self._record_raw_cost(options, response)
         return response.content, response
