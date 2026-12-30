@@ -6,6 +6,7 @@ import inspect
 import json
 import logging
 import math
+import os
 import random
 import time
 from abc import ABC
@@ -587,6 +588,7 @@ class SyncBaseClient(BaseClient):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._pid = os.getpid()
         self._client = None
         self._owns_client = True
         if self._custom_http_client is not None:
@@ -594,7 +596,9 @@ class SyncBaseClient(BaseClient):
             self._owns_client = False
 
     def _ensure_client(self) -> httpx.Client:
-        if self._client is None:
+        # The connections of a client made before a fork are the parent's, and both would read from them.
+        if self._client is None or (self._owns_client and self._pid != os.getpid()):
+            self._pid = os.getpid()
             self._client = httpx.Client(
                 mounts=_guard.direct_mounts(self._limits()),
                 timeout=self._timeout,

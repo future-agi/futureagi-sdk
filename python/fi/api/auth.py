@@ -201,6 +201,7 @@ class HttpClient:
         self._default_headers = dict(default_headers) if default_headers else {}
         self._user_agent = user_agent
         self._default_timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
+        self._pid = os.getpid()
         _judge_session_chain(self._session)
 
     def _request_headers(
@@ -223,11 +224,24 @@ class HttpClient:
             session = inner
         return session if isinstance(session, _requests.Session) else None
 
+    def _renew_after_fork(self) -> None:
+        """Leave the parent process its worker threads, which do not exist here, and its open connections, on which
+        both processes would read each other's answers."""
+        self._pid = os.getpid()
+        executor = getattr(self._session, "executor", None)
+        if isinstance(executor, BoundedExecutor):
+            executor.renew()
+        session = self._session_for_headers()
+        for adapter in session.adapters.values() if session is not None else ():
+            adapter.close()
+
     def _send(self, method: str, url: str, headers: Dict[str, str], params: Dict, json, data, files, timeout) -> Response:
         """Send one attempt. With a ``requests`` session, the session's authentication runs once, while the session
         prepares the request, and the prepared request is judged right after it, on the object that is sent. An
         exception raised after a response was received in this attempt (a redirect hop that failed, for example) is
         marked so that the request is not sent again (see :func:`_never_sent`)."""
+        if self._pid != os.getpid():
+            self._renew_after_fork()
         session = self._session_for_headers()
         _judge_session_chain(self._session)
         kwargs: Dict
