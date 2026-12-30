@@ -476,7 +476,20 @@ def _logged_value(detail: Dict[str, Any]) -> Any:
     for key in ("output_bool", "output_float"):
         if detail.get(key) is not None:
             return detail[key]
-    return detail.get("output_str") or None
+    return detail.get("output_str") or _several_choices(detail.get("results_explanation"))
+
+
+def _several_choices(explanation: Any) -> Optional[List[Any]]:
+    """The choices of an evaluator from the form for custom evaluators that allows several: ``data.result``."""
+    if isinstance(explanation, str):  # the server cuts a long one, for example after a long reason
+        start = re.match(r'\{"data":\s*\{"result":\s*', explanation)
+        try:
+            found = json.JSONDecoder().raw_decode(explanation, start.end())[0] if start else None
+        except ValueError:
+            return None
+    else:
+        found = _as_dict(_as_dict(explanation).get("data")).get("result")
+    return found if isinstance(found, list) and found else None
 
 
 def _labels(text: str) -> Optional[List[Any]]:

@@ -37,6 +37,7 @@ def _make_mock_api(
     required_keys: List[str] | None = None,
     log_pages: List[Any] | None = None,
     output_type: str = "pass_fail",
+    trace_result: Any = "OTHER",
 ) -> tuple[Callable[[httpx.Request], httpx.Response], List[tuple[str, str]]]:
     """``task_values`` has the answer to each read of the task's values: a value per span, or an error status."""
     calls: List[tuple[str, str]] = []
@@ -90,7 +91,8 @@ def _make_mock_api(
                                     "start_time": "2026-12-09T10:00:00Z",
                                 },
                                 # The score of another task: it is never the result of this one.
-                                "eval_scores": [{"eval_config_id": CONFIG_ID, "status": "completed", "result": "OTHER", "score": 7}],
+                                "eval_scores": [{"eval_config_id": CONFIG_ID, "status": "completed", "result": trace_result, "score": 7}]
+                                if trace_result else [],
                             }
                         ]
                     }
@@ -255,7 +257,15 @@ NO_VALUE = ("completed", None, None, None, "the evaluation succeeded, but its ta
         (None, {"output_str": "None"}, "percentage", ("failed", None, None, None, "the evaluation gave no result: part 1 failed")),
         (None, {"output_str": "None"}, "deterministic", ("failed", None, None, None, "the evaluation gave no result: part 1 failed")),
         (None, {"output_str": "None"}, "deterministic, None", ("completed", ["None"], None, None, None)),
+        # An evaluator from the form with several choices has them only here. The server cuts a long text.
+        (None, {"output_str": "", "results_explanation": {"data": {"result": ["2", "3"]}}}, "", ("completed", ["2", "3"], None, None, None)),
+        (None, {"output_str": "", "results_explanation": '{"data": {"result": ["a]", "b"]}, "reason": "lo [truncated]'}, "",
+         ("completed", ["a]", "b"], None, None, None)),
         # The server has the value nowhere in the task: that is said, and not passed over.
+        (None, {"output_str": "", "results_explanation": {"data": {"result": []}}}, "", NO_VALUE),
+        (None, {"output_str": "", "results_explanation": {"data": {"result": "2"}}}, "", NO_VALUE),
+        (None, {"output_str": "", "results_explanation": '{"data": {"result": ["a", "b [truncated]'}, "", NO_VALUE),
+        (None, {"output_str": "", "results_explanation": '{"reason": "lo [truncated]'}, "", NO_VALUE),
         (None, {"output_str": ""}, "deterministic", NO_VALUE),
         (None, {"output_str": '{"score": 0.5, "choi [truncated]'}, "deterministic", NO_VALUE),
     ],
@@ -263,6 +273,16 @@ NO_VALUE = ("completed", None, None, None, "the evaluation succeeded, but its ta
 def test_a_value_that_the_task_has_only_in_its_log(is_async, value, detail, output_type, expected) -> None:
     handler, _ = _make_mock_api(task_values=[{SPAN_ID: value, SPAN_ID_2: True}], log_pages=[[(SPAN_ID, detail)]], output_type=output_type)
     assert _read_once(handler, is_async) == [expected, ("completed", True, 100.0, True, None)]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("trace_result", [None, ["1"]], ids=["the trace has no score yet", "the trace shows the next task"])
+def test_several_choices_are_those_of_the_own_task(is_async, trace_result) -> None:
+    detail = {"output_bool": None, "output_float": None, "output_str": "", "results_explanation": {"data": {"result": ["2", "3"]}}}
+    handler, _ = _make_mock_api(
+        task_values=[{SPAN_ID: None, SPAN_ID_2: None}], log_pages=[[(SPAN_ID, detail), (SPAN_ID_2, detail)]],
+        output_type="", trace_result=trace_result)
+    assert _read_once(handler, is_async) == [("completed", ["2", "3"], None, None, None)] * 2
 
 
 @pytest.mark.parametrize("is_async", [False, True])
