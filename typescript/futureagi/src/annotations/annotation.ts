@@ -22,6 +22,11 @@ const LABEL_TYPES: Record<string, string> = {
   thumbs: 'thumbs_up_down',
 };
 
+const THUMBS = new Map([
+  ['true', true], ['up', true], ['yes', true], ['1', true],
+  ['false', false], ['down', false], ['no', false], ['0', false],
+]);
+
 export class Annotation extends APIKeyAuth {
   /**
    * SDK client for logging human annotations using flat DataFrame-style format.
@@ -197,12 +202,15 @@ export class Annotation extends APIKeyAuth {
     projectName?: string
   ): Promise<BackendAnnotationRecord[]> {
     const backendRecords: BackendAnnotationRecord[] = [];
+    const withoutSpan: number[] = [];
+    const ignoredColumns = new Set<string>();
     let labels: AnnotationLabel[] | undefined;
 
     for (const [index, record] of records.entries()) {
       const spanId = record['context.span_id'];
       if (!spanId) {
-        throw new SDKException(`Record ${index + 1} has no 'context.span_id'; nothing was sent.`);
+        withoutSpan.push(index + 1);
+        continue;
       }
 
       const backendRecord: BackendAnnotationRecord = {
@@ -217,7 +225,15 @@ export class Annotation extends APIKeyAuth {
           labels ??= await this.getLabels({
             projectId: projectName ? await this._getProjectId(projectName) : undefined,
           });
-          backendRecord.annotations.push(this._parseAnnotationColumn(key, value, labels, projectName));
+          const label = this._findLabel(key, labels, projectName);
+          if (!label) {
+            ignoredColumns.add(key);
+            continue;
+          }
+          const annotation = this._annotationValue(key, label.valueType, value);
+          if (annotation) {
+            backendRecord.annotations.push({ annotation_label_id: label.id, ...annotation });
+          }
         }
       }
 
@@ -231,72 +247,79 @@ export class Annotation extends APIKeyAuth {
       }
     }
 
+    if (withoutSpan.length > 0) {
+      console.warn(
+        `${withoutSpan.length} of ${records.length} annotation records have no 'context.span_id' and are not sent (first: record ${withoutSpan[0]}).`
+      );
+    }
+    if (ignoredColumns.size > 0) {
+      console.warn(`These columns name no annotation label and are not sent: ${[...ignoredColumns].join(', ')}.`);
+    }
     return backendRecords;
   }
 
-  private _parseAnnotationColumn(
+  /** The label a column names, or undefined when a column that is not in the form `annotation.{name}.{type}` names none. */
+  private _findLabel(
     column: string,
-    value: NonNullable<AnnotationRecord[string]>,
     labels: AnnotationLabel[],
     projectName?: string
-  ): BackendAnnotationRecord['annotations'][number] {
-    // Format: annotation.{name}.{type}; the name may hold dots
-    const match = /^annotation\.(.+)\.([^.]+)$/.exec(column);
-    const labelType = match ? LABEL_TYPES[match[2]] : undefined;
-    if (!match || !labelType) {
-      throw new SDKException(
-        `'${column}' is not annotation.{name}.{type} with a type of ${Object.keys(LABEL_TYPES).join(', ')}.`
-      );
+  ): { id: string; valueType: string } | undefined {
+    const [, name, valueType] = /^annotation\.(.+)\.([^.]+)$/.exec(column) ?? [];
+    const labelType = LABEL_TYPES[valueType];
+    const label = labels.find(l => l.name === name && l.type.toLowerCase() === labelType);
+    if (label) {
+      return { id: label.id, valueType };
     }
-    const [, name, valueType] = match;
-    const labelId = labels.find(label => label.name === name && label.type.toLowerCase() === labelType)?.id;
-    if (!labelId) {
-      throw new SDKException(
-        `No annotation label found for name '${name}' and type '${valueType}' in project '${projectName}'`
-      );
+    // The name of a label may hold dots, but such a column may also be the caller's own.
+    if (column.split('.').length !== 3) {
+      return undefined;
     }
-
-    // Map column types to backend fields
-    switch (valueType) {
-      case 'text':
-        return {
-          annotation_label_id: labelId,
-          value: String(value),
-        };
-      case 'label':
-        return {
-          annotation_label_id: labelId,
-          value_str_list: Array.isArray(value) 
-            ? value.map(String) 
-            : [String(value)],
-        };
-      case 'thumbs': {
-        const thumbs = /^(true|up|1)$/i.test(String(value)) ? true : /^(false|down|0)$/i.test(String(value)) ? false : undefined;
-        if (thumbs === undefined) {
-          throw new SDKException(`'${column}' must be true or false, got '${value}'.`);
-        }
-        return {
-          annotation_label_id: labelId,
-          value_bool: thumbs,
-        };
-      }
-      default: {
-        // score and rating
-        const number = typeof value === 'string' && !value.trim() ? NaN : Number(value);
-        if (!Number.isFinite(number)) {
-          throw new SDKException(`'${column}' must be a number, got '${value}'.`);
-        }
-        return {
-          annotation_label_id: labelId,
-          value_float: number,
-        };
-      }
-    }
+    throw new SDKException(
+      labelType
+        ? `No annotation label found for name '${name}' and type '${valueType}' in project '${projectName}'`
+        : `'${column}' is not annotation.{name}.{type} with a type of ${Object.keys(LABEL_TYPES).join(', ')}.`
+    );
   }
 
+  /** A value in the field for its column type, or undefined for a blank cell. */
+  private _annotationValue(
+    column: string,
+    valueType: string,
+    value: NonNullable<AnnotationRecord[string]>
+  ): Omit<BackendAnnotationRecord['annotations'][number], 'annotation_label_id'> | undefined {
+    if (valueType === 'text') {
+      return { value: String(value) };
+    }
+    if (valueType === 'label') {
+      return { value_str_list: Array.isArray(value) ? value.map(String) : [String(value)] };
+    }
+    const text = String(value).trim();
+    if (!text) {
+      return undefined;
+    }
+    if (valueType === 'thumbs') {
+      const thumbs = typeof value === 'string' ? THUMBS.get(text.toLowerCase()) : Boolean(value);
+      if (thumbs === undefined) {
+        throw new SDKException(`'${column}' must be true or false, got '${value}'.`);
+      }
+      return { value_bool: thumbs };
+    }
+    // score and rating
+    if (!Number.isFinite(Number(value))) {
+      throw new SDKException(`'${column}' must be a number, got '${value}'.`);
+    }
+    return { value_float: Number(value) };
+  }
+
+  /**
+   * The project with this name, else the only one with it in another case, else the only one whose name contains it:
+   * the server returns all of these.
+   */
   private async _getProjectId(projectName: string): Promise<string> {
-    // The server also returns projects whose name only contains the given one.
-    const projects = (await this.listProjects({ name: projectName, pageSize: 100 })).filter(p => p.name === projectName);
+    const found = await this.listProjects({ name: projectName, pageSize: 100 });
+    const exact = found.filter(p => p.name === projectName);
+    const anyCase = found.filter(p => p.name.toLowerCase() === projectName.toLowerCase());
+    const projects = [exact, anyCase, found].find(matches => matches.length > 0) ?? [];
     if (projects.length === 0) {
       throw new SDKException(`Project '${projectName}' not found`);
     }

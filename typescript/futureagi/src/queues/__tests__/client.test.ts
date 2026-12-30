@@ -230,6 +230,21 @@ describe('AnnotationQueue', () => {
             expect(mockRequest.mock.calls.map(([config]) => config.params.page)).toEqual([1, 2]);
         });
 
+        it('should return a label once, and end when the pages repeat or never end', async () => {
+            const page = (...ids: string[]) => ({ results: ids.map((id) => ({ id, name: id })), next: 'more' });
+            mockRequest
+                .mockResolvedValueOnce(page('a', 'b'))
+                .mockResolvedValueOnce(page('b', 'c')) // 'b' moved here while the pages were read
+                .mockResolvedValue(page('b', 'c'));
+            expect((await client.listLabels()).map((label) => label.id)).toEqual(['a', 'b', 'c']);
+            expect(mockRequest).toHaveBeenCalledTimes(3);
+
+            let id = 0;
+            mockRequest.mockReset();
+            mockRequest.mockImplementation(async () => page(String(id++)));
+            await expect(client.listLabels()).rejects.toThrow('more than 1000 pages');
+        });
+
         it('should filter by projectId', async () => {
             mockRequest.mockResolvedValueOnce([]);
 

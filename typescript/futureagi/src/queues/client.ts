@@ -153,6 +153,7 @@ class LabelResponseHandler extends ResponseHandler<AnnotationLabel> {
 }
 
 const LABEL_PAGE_SIZE = 100;
+const MAX_LABEL_PAGES = 1000;
 
 // ---------------------------------------------------------------------------
 // URL helper
@@ -422,8 +423,9 @@ export class AnnotationQueue extends APIKeyAuth {
         projectId?: string;
         timeout?: number;
     }): Promise<AnnotationLabel[]> {
-        const labels: AnnotationLabel[] = [];
-        for (let page = 1; ; page++) {
+        // By id: a label created while the pages are read moves another one to the next page.
+        const labels = new Map<string, AnnotationLabel>();
+        for (let page = 1; page <= MAX_LABEL_PAGES; page++) {
             const params: Record<string, any> = { page, limit: LABEL_PAGE_SIZE };
             if (options?.projectId != null) params.project_id = options.projectId;
 
@@ -437,9 +439,12 @@ export class AnnotationQueue extends APIKeyAuth {
                 DictResponseHandler,
             ) as any;
             const rows: AnnotationLabel[] = Array.isArray(data) ? data : data?.results ?? data?.data ?? [];
-            labels.push(...rows);
-            if (!data?.next || rows.length === 0) return labels;
+            const known = labels.size;
+            for (const label of rows) labels.set(label.id, label);
+            // A page without a new label ends the list, also when its `next` never ends.
+            if (!data?.next || labels.size === known) return [...labels.values()];
         }
+        throw new SDKException(`The list of labels has more than ${MAX_LABEL_PAGES} pages.`);
     }
 
     async getLabel(options: {
