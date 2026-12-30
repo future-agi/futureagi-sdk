@@ -2,7 +2,8 @@ from typing import Dict, Optional
 
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
-from fi.api.types import HttpMethod, RequestConfig
+from fi.api.types import HttpMethod, RequestConfig, Timeout
+from fi.utils.constants import DEFAULT_TIMEOUT
 from fi.utils.errors import PromptLabelNotFound, SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
@@ -143,6 +144,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Assign a label by name to a template/version using only names."""
         client = cls(
@@ -150,6 +152,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
         )
         try:
             return client._assign_label_to_template_version_by_names(template_name, version, label)
@@ -167,6 +170,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Remove a label by name from a template/version using only names."""
         client = cls(
@@ -174,6 +178,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
         )
         try:
             return client._remove_label_from_template_version_by_names(template_name, version, label)
@@ -190,6 +195,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Set default version for a template by name."""
         client = APIKeyAuth(
@@ -197,6 +203,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
         try:
@@ -222,6 +229,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """List versions and labels for a template by name or id. Returns raw JSON."""
         if not template_name and not template_id:
@@ -231,6 +239,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
         try:

@@ -1,7 +1,11 @@
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple, Union
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+# Seconds for the connection and the answer, a ``(connect, read)`` pair, or ``None`` for no limit.
+Timeout = Union[float, Tuple[float, float], None]
 
 
 class HttpMethod(Enum):

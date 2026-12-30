@@ -42,11 +42,18 @@ _redirect_origin = _guard.redirect_origin_or_unreadable
 _MAX_RETRY_AFTER_SECONDS = 60.0
 
 
-def _limit_connect(timeout):
+def _limit_connect(timeout, client_timeout):
     """``timeout`` as ``requests`` takes it, with opening the connection limited to ``MAX_CONNECT_TIMEOUT`` seconds.
-    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept. Only for a request without a body:
-    ``urllib3`` keeps the connect limit on the socket until the whole body is written."""
-    return (min(timeout, MAX_CONNECT_TIMEOUT), timeout) if isinstance(timeout, (int, float)) else timeout
+    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept. When the client has one of these as its
+    ``client_timeout``, its connect limit also holds for a request with a number of its own. Only for a request
+    without a body: ``urllib3`` keeps the connect limit on the socket until the whole body is written."""
+    if not isinstance(timeout, (int, float)):
+        return timeout
+    if isinstance(client_timeout, (int, float)):
+        limit = MAX_CONNECT_TIMEOUT
+    else:
+        limit = client_timeout[0] if isinstance(client_timeout, (tuple, list)) else None
+    return (timeout if limit is None else min(timeout, limit), timeout)
 
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
@@ -268,7 +275,7 @@ class HttpClient:
                 json=json,
                 data=data,
                 files=files,
-                timeout=timeout if json or data or files else _limit_connect(timeout),
+                timeout=timeout if json or data or files else _limit_connect(timeout, self._default_timeout),
                 **kwargs,
             ).result()
         except Exception as exc:
