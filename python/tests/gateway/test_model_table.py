@@ -109,11 +109,33 @@ def test_trim_keeps_a_history_that_fits_a_large_window() -> None:
     assert gateway.trim_messages(history, "gpt-4.1-mini") == history
 
 
+@pytest.mark.parametrize(
+    ("alias", "target", "entry"),
+    [
+        ("mini", "gpt-4o-mini", "gpt-4o-mini"),
+        ("mini", "gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+        ("gpt-4-prod", "gpt-4o-2024-08-06", "gpt-4o"),  # the target counts before the alias itself
+        ("gpt-4o-eu", "azure/gpt-4o-eu", "gpt-4o"),  # an unknown target takes nothing away
+        ("gpt-4o-fast", "openai/gpt-4o-mini", "gpt-4o"),
+        ("o1-prod", "azure/o1-prod", "o1"),
+        ("claude-3-5-sonnet-20241022-eu", "bedrock/eu.claude", "claude-3-5-sonnet-20241022"),
+    ],
+)
+def test_an_alias_has_the_entry_of_its_target_or_else_its_own(
+    monkeypatch: pytest.MonkeyPatch, alias: str, target: str, entry: str
+) -> None:
+    monkeypatch.setitem(gateway.model_alias_map, alias, target)
+    assert gateway.get_model_info(alias) is MODEL_INFO[entry]
+    assert gateway.trim_messages([{"role": "user", "content": "hi"}], alias) == [{"role": "user", "content": "hi"}]
+
+
+def test_an_alias_without_any_known_name_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(gateway.model_alias_map, "x", "nobody")
+    assert gateway.get_model_info("x") is None
+
+
 def test_registered_models(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("fi.gateway._models_info.MODEL_INFO", dict(MODEL_INFO))
-    monkeypatch.setitem(gateway.model_alias_map, "mini", "gpt-4o-mini-2024-07-18")
-    assert gateway.get_model_info("mini") is MODEL_INFO["gpt-4o-mini"]
-
     info: Any = ModelInfo(max_tokens=32000)
     gateway.register_model("acme-7b", info)
     assert gateway.get_model_info("acme-7b-tuned") is info  # as for any name that starts with it

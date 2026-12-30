@@ -148,7 +148,8 @@ def get_model_info(model: str) -> ModelInfo | None:
     Resolution order:
 
     1. Exact match in ``MODEL_INFO``.
-    2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives.
+    2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives. An alias to a name that
+       is not known (``"azure/gpt-4o-eu"``) changes nothing: step 3 follows for ``model`` itself.
     3. The longest known name that ``model`` starts with: a dated version (``"gpt-4o-2024-08-06"`` ->
        ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``). Letters that go on with its last
        word make another name: ``"o1-pro-eu"`` is ``"o1-pro"``, ``"o1-prod"`` is ``"o1"``. Only a few older
@@ -160,10 +161,11 @@ def get_model_info(model: str) -> ModelInfo | None:
     if model in MODEL_INFO:
         return MODEL_INFO[model]
 
-    model = model_alias_map.get(model, model)
-    for known in sorted(MODEL_INFO, key=len, reverse=True):
-        if _is_named_after(model, known):
-            return MODEL_INFO[known]
+    longest_first = sorted(MODEL_INFO, key=len, reverse=True)
+    for name in (model_alias_map.get(model), model):
+        for known in longest_first:
+            if name is not None and _is_named_after(name, known):
+                return MODEL_INFO[known]
     return None
 
 
