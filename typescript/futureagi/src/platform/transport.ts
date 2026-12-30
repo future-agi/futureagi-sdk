@@ -357,31 +357,50 @@ async function toBlob(file: FileInput): Promise<{ name: string; blob: Blob }> {
     return { name: basename(file), blob: new Blob([new Uint8Array(await readFile(file))]) };
   }
   if (file instanceof Blob) {
-    return { name: (file as File).name ?? "upload", blob: file };
+    return { name: (file as File).name || "upload", blob: file };
   }
   const bytes = toBytes(file);
   if (bytes !== undefined) {
     return { name: "upload", blob: new Blob([bytes]) };
   }
   const { name, data } = (file ?? {}) as { name?: unknown; data?: unknown };
-  const content = typeof data === "string" || data instanceof Blob ? data : isItemList(data) ? Uint8Array.from(data) : toBytes(data);
+  if (data instanceof Blob) {
+    return { name: String(name || (data as File).name || "upload"), blob: data };
+  }
+  const content = typeof data === "string" ? data : itemsToBytes(data) ?? toBytes(data);
   if (content === undefined) {
     throw new TypeError("a file must be a path, bytes, a Blob, or { name, data } with text, bytes or a Blob as data");
   }
-  return { name: String(name || "upload"), blob: content instanceof Blob ? content : new Blob([content]) };
+  return { name: String(name || "upload"), blob: new Blob([content]) };
 }
 
 /** A buffer is told by its tag: one from another realm (a vm context, a jest test) is not an `instanceof` the class here. */
 function toBytes(value: unknown): Uint8Array | undefined {
+  const tag = (buffer: unknown) => Object.prototype.toString.call(buffer);
+  let bytes: Uint8Array;
   if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  } else if (/^\[object (Shared)?ArrayBuffer\]$/.test(tag(value))) {
+    bytes = new Uint8Array(value as ArrayBuffer);
+  } else {
+    return undefined;
   }
-  return /^\[object (Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value)) ? new Uint8Array(value as ArrayBuffer) : undefined;
+  // `Blob` does not take shared or resizable memory everywhere, and Node 18 ends the process on it: hand over a copy.
+  const { buffer } = bytes;
+  return tag(buffer) === "[object SharedArrayBuffer]" || (buffer as { resizable?: boolean }).resizable ? new Uint8Array(bytes) : bytes;
 }
 
-/** Whether each item stands for one byte: a list of numbers, or a typed array of any width. */
-function isItemList(value: unknown): value is ArrayLike<number> {
-  return Array.isArray(value) ? value.every((item) => !Number.isNaN(Number(item))) : ArrayBuffer.isView(value) && "length" in value;
+/** The content when each item stands for one byte: a typed array of any width, a list of numbers, or an iterator or
+ * array-like object of them. */
+function itemsToBytes(value: unknown): Uint8Array | undefined {
+  if (typeof value !== "object" || value === null || !(Symbol.iterator in value || "length" in value)) {
+    return undefined;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value as Uint8Array);
+  }
+  const items: unknown[] = Array.isArray(value) ? value : Array.from(value as Iterable<unknown> | ArrayLike<unknown>);
+  return items.every((item) => !Number.isNaN(Number(item))) ? new Uint8Array(items as number[]) : undefined;
 }
 
 async function buildBody(op: Operation, args: RequestArgs, options?: RequestOptions): Promise<{ body?: RequestInit["body"]; headers: Record<string, string> }> {

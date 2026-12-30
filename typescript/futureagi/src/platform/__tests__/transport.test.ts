@@ -609,7 +609,11 @@ describe("multipart", () => {
     new Uint8Array(shared).set(part);
     const otherRealm = runInNewContext("new Uint8Array([104, 105])") as Uint8Array;
     const kinds: FileInput[] = [Buffer.from("hi"), part, part.slice().buffer, new DataView(padded.buffer, 1, 2), shared, otherRealm, otherRealm.buffer];
-    const contents = [...kinds, [104, 105], ["104", "105"], Uint16Array.from([104, 105]), new Blob(["hi"])];
+    const generated = (function* () {
+      yield* part;
+    })();
+    const items = [[104, 105], ["104", "105"], Uint16Array.from([104, 105]), part.values(), generated, new Set(part), { length: 2, 0: 104, 1: 105 }];
+    const contents = [...kinds, ...items, new Blob(["hi"])];
     const file = [...kinds, ...contents.map((data) => ({ name: "a", data }))] as FileInput[];
     const { fetch, calls } = fake(json(200, { status: true, result: {} }));
     await client(fetch).fileKnowledgeBases.create({ name: "x", file });
@@ -623,6 +627,34 @@ describe("multipart", () => {
     await client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] });
     const sent = (calls[0].body as FormData).get("file") as File;
     expect([sent.name, await sent.text()]).toEqual(["upload", "hi"]);
+  });
+
+  test.each([undefined, "", null])("a File without a name beside it keeps its own (%#)", async (name) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    const file = [{ name, data: new File(["hi"], "notes.txt") }] as unknown as FileInput[];
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    expect(((calls[0].body as FormData).get("file") as File).name).toBe("notes.txt");
+  });
+
+  test("a Blob is never made from shared or resizable memory", async () => {
+    const memory = [new SharedArrayBuffer(2), new (ArrayBuffer as any)(2, { maxByteLength: 4 })];
+    const values = memory.flatMap((buffer) => [buffer, new Uint8Array(buffer), new DataView(buffer), Buffer.from(buffer)]);
+    const parts: unknown[] = [];
+    const RealBlob = globalThis.Blob;
+    globalThis.Blob = class extends RealBlob {
+      constructor(content: any[]) {
+        super(content);
+        parts.push(...content);
+      }
+    } as typeof Blob;
+    try {
+      const { fetch } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases.create({ name: "x", file: [...values, ...values.map((data) => ({ name: "a", data }))] as FileInput[] });
+    } finally {
+      globalThis.Blob = RealBlob;
+    }
+    expect(parts).toHaveLength(2 * values.length);
+    expect(parts.filter((part: any) => part.buffer instanceof SharedArrayBuffer || part.buffer.resizable)).toEqual([]);
   });
 
   describe.each(["create", "update"] as const)("fileKnowledgeBases.%s", (operation) => {
@@ -649,7 +681,7 @@ describe("multipart", () => {
     });
   });
 
-  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ name: "a", data: ["hi"] }], [{ name: "a", data: Readable.from(["hi"]) }]])(
+  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ name: "a", data: ["hi"] }], [{ name: "a", data: new Set(["hi"]) }], [{ name: "a", data: { length: 1 } }], [{ name: "a", data: Readable.from(["hi"]) }]])(
     "a value that is not a file is refused before anything is sent (%#)",
     async (value) => {
       const { fetch, calls } = fake(json(200, { status: true, result: {} }));
