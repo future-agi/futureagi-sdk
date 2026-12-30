@@ -51,6 +51,16 @@ def test_the_time_limit_of_the_call_goes_before_the_one_of_the_client(run) -> No
 
 
 @CLIENTS
+def test_a_call_keeps_the_connect_limit_of_the_client(run) -> None:
+    server = _Server()
+    options = RequestOptions(timeout=90)
+    run(server, lambda sandboxes: sandboxes.list(options=options), timeout=httpx.Timeout(60, connect=30))
+    run(server, lambda sandboxes: sandboxes.list(options=options))
+    limits = [request.extensions["timeout"] for request in server.requests]
+    assert [(limit["connect"], limit["read"]) for limit in limits] == [(30, 90), (10, 90)]
+
+
+@CLIENTS
 def test_a_read_is_sent_again_after_a_server_error(run) -> None:
     server = _Server(503, 429)
     assert run(server, lambda sandboxes: sandboxes.list()) == {"sandboxes": []}

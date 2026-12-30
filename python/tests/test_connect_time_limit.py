@@ -58,6 +58,55 @@ def test_gateway(is_async, timeout, expected) -> None:
     assert _limits(lambda http: cls(**make, http_client=http).models.list(), is_async) == expected
 
 
+OWN = httpx.Timeout(60, connect=30)
+CALLS = pytest.mark.parametrize(
+    "client, call, expected",
+    [
+        (OWN, 60, (30, 60)),
+        (OWN, 300, (30, 300)),
+        (OWN, 5, (5, 5)),
+        (OWN, httpx.Timeout(60, connect=20), (20, 60)),
+        (httpx.Timeout(60), 90, (60, 90)),
+        (httpx.Timeout(60, connect=None), 90, (90, 90)),
+        (60, 90, (10, 90)),
+        (60, httpx.Timeout(90), (90, 90)),
+    ],
+)
+
+
+@BOTH
+@CALLS
+def test_a_platform_call_keeps_the_connect_limit_of_its_client(is_async, client, call, expected) -> None:
+    cls = AsyncClient if is_async else Client
+    options = RequestOptions(timeout=call)
+    assert _limits(lambda http: cls(**KEYS, http_client=http, timeout=client).request("GET", "/x/", options=options), is_async) == expected
+
+
+@BOTH
+@CALLS
+def test_a_gateway_call_keeps_the_connect_limit_of_its_client(is_async, client, call, expected) -> None:
+    make = {"api_key": "synthetic-key", "base_url": "https://gateway.example.invalid", "timeout": client}
+
+    def gateway(http):
+        return (AsyncAgentCC if is_async else AgentCC)(**make, http_client=http)
+
+    assert _limits(lambda http: gateway(http).rerank.create(model="m", query="q", documents=["d"], timeout=call), is_async) == expected
+    assert _limits(lambda http: gateway(http).with_options(timeout=call).models.list(), is_async) == expected
+
+
+@BOTH
+def test_a_chain_of_with_options_keeps_the_connect_limit(is_async) -> None:
+    make = {"api_key": "synthetic-key", "base_url": "https://gateway.example.invalid"}
+    cls = AsyncAgentCC if is_async else AgentCC
+
+    def chain(http, first):
+        return cls(**make, http_client=http, timeout=first).with_options(timeout=5).with_options(timeout=90)
+
+    assert _limits(lambda http: chain(http, OWN).models.list(), is_async) == (30, 90)
+    assert _limits(lambda http: chain(http, 60).models.list(), is_async) == (10, 90)
+    assert _limits(lambda http: cls(**make, http_client=http, timeout=OWN).with_options(max_retries=0).models.list(), is_async) == (30, 60)
+
+
 @BOTH
 @pytest.mark.parametrize(
     "options, expected",
