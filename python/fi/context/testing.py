@@ -107,7 +107,7 @@ class ContextTestingClient:
 
 
 _CLASSIFICATIONS = ("reference_material", "evaluation_material")
-_TERMINAL = {"completed", "failed", "cancelled"}
+_TERMINAL = {"completed", "failed", "cancelled", "timed_out", "interrupted"}
 
 
 def _canonical(value: object) -> str:
