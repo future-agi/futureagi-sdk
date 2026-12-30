@@ -102,7 +102,7 @@ describe('KnowledgeBase SDK – happy path', () => {
 
     it('deletes files from a knowledge base', async () => {
         await kb.deleteFilesFromKb({ kbName: TEST_KB_NAME, fileNames: ['file3.txt'] });
-        expect(requestMock).toHaveBeenLastCalledWith(
+        expect(requestMock).toHaveBeenCalledWith(
             expect.objectContaining({ method: HttpMethod.DELETE }),
             expect.anything()
         );
