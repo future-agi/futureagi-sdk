@@ -1852,6 +1852,7 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   project_id?: string | null;
   ids?: Array<string> | null;
   selection?: Record<string, unknown> | null;
+  topic?: Record<string, unknown> | null;
   /** Dataset id */
   dataset_id?: string | null;
   /** Selected all rows */
@@ -2612,6 +2613,8 @@ export interface SimulationRlEvaluationsCreateParams {
   /** Agent prompt */
   agent_prompt?: string | null;
   harness?: Record<string, unknown> | null;
+  /** Training run */
+  training_run?: string | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -3421,7 +3424,7 @@ export class SimulationEnvironmentsEvidenceImportsResource extends Resource {
    * POST /simulate/api/harness-environments/{id}/evidence-imports/
    */
   create(id: string, params: SimulationEnvironmentsEvidenceImportsCreateParams, options?: RequestOptions): Promise<models.EvidenceImport> {
-    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, picks: params.picks, run_id: params.run_id, scenario_keys: params.scenario_keys, variations_per_case: params.variations_per_case, reproduce: params.reproduce, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
+    return this._t.call<models.EvidenceImport>(ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, { path: { id: id }, query: {}, body: { source_kind: params.source_kind, project_id: params.project_id, ids: params.ids, selection: params.selection, topic: params.topic, dataset_id: params.dataset_id, selected_all_rows: params.selected_all_rows, columns: params.columns, transcripts: params.transcripts, production: params.production, picks: params.picks, run_id: params.run_id, scenario_keys: params.scenario_keys, variations_per_case: params.variations_per_case, reproduce: params.reproduce, goal: params.goal, starting_data: params.starting_data, suite: params.suite, tags: params.tags } }, options);
   }
 
   /**
@@ -3961,7 +3964,7 @@ export class SimulationRlEvaluationsResource extends Resource {
    * POST /simulate/api/rl/v1/evaluations/
    */
   create(params: SimulationRlEvaluationsCreateParams, options?: RequestOptions): Promise<models.RlEvaluation> {
-    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt, harness: params.harness } }, withIdempotencyKey(options, params.idempotencyKey));
+    return this._t.call<models.RlEvaluation>(ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, { path: {}, query: {}, body: { checkpoint_id: params.checkpoint_id, mode: params.mode, policy: params.policy, env_name: params.env_name, trials: params.trials, agent_prompt: params.agent_prompt, harness: params.harness, training_run: params.training_run } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**

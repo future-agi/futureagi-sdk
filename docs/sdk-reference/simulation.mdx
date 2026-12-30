@@ -2413,6 +2413,7 @@ client.simulation.environments.evidence_imports.create(
     project_id: str | None | NotGiven = NOT_GIVEN,
     ids: list[str] | None | NotGiven = NOT_GIVEN,
     selection: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    topic: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     dataset_id: str | None | NotGiven = NOT_GIVEN,
     selected_all_rows: bool | None | NotGiven = NOT_GIVEN,
     columns: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -2441,6 +2442,7 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
   project_id?: string | null;
   ids?: Array<string> | null;
   selection?: Record<string, unknown> | null;
+  topic?: Record<string, unknown> | null;
   dataset_id?: string | null;
   selected_all_rows?: boolean | null;
   columns?: Record<string, unknown> | null;
@@ -2469,6 +2471,7 @@ export interface SimulationEnvironmentsEvidenceImportsCreateParams {
 <ParamField body="project_id" type="string" optional />
 <ParamField body="ids" type="string[]" optional />
 <ParamField body="selection" type="object" optional />
+<ParamField body="topic" type="object" optional />
 <ParamField body="dataset_id" type="string" optional />
 <ParamField body="selected_all_rows" type="boolean" optional />
 <ParamField body="columns" type="object" optional />
@@ -8453,6 +8456,7 @@ client.simulation.rl.evaluations.create(
     trials: int | None | NotGiven = NOT_GIVEN,
     agent_prompt: str | None | NotGiven = NOT_GIVEN,
     harness: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    training_run: str | None | NotGiven = NOT_GIVEN,
     idempotency_key: str | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -8471,6 +8475,7 @@ export interface SimulationRlEvaluationsCreateParams {
   trials?: number | null;
   agent_prompt?: string | null;
   harness?: Record<string, unknown> | null;
+  training_run?: string | null;
   /** Sent as the Idempotency-Key header; a new one when left out. The same key gets the same result back. */
   idempotencyKey?: string;
 }
@@ -8487,6 +8492,7 @@ export interface SimulationRlEvaluationsCreateParams {
 <ParamField body="trials" type="integer" optional />
 <ParamField body="agent_prompt" type="string" optional />
 <ParamField body="harness" type="object" optional />
+<ParamField body="training_run" type="string" optional />
 
 #### Returns
 

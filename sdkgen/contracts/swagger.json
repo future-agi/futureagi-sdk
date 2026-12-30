@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
-      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
-      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
+      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
+      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
-      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
-      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
+      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
+      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
-      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
-      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
+      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
+      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "get_agent_context",
@@ -111,9 +111,9 @@
       ]
     },
     "rl": {
-      "backend_commit": "34a4e18c1508bcc05dd967da42d50bd96bcdc9e2",
-      "openapi_sha256": "108c336a55dcb04a486a5adaabe497f6f56438e41065545b9db3248dcf9bcdc6",
-      "mcp_sha256": "4e445d09c14d337c257a759b8896b9f5073010d4d257078ccf024b2e30c29477",
+      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
+      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
+      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "create_rl_run",
@@ -121,8 +121,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "b338f90be308f3716a83fb1212b6e29345f88d90",
-      "slice_sha256": "90bb17bc457bafa08d847267088703c7c3c5a027e0d34181b700a343911715a4",
+      "sdk_commit": "d1480fe43cacf2c2a80d8805f7ac9426e01e90d0",
+      "slice_sha256": "da38ed5d8a10821c5523831ebaa5d538c227df3144df1926cc5837010db71b14",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -44479,6 +44479,9 @@
         "selection": {
           "$ref": "#/definitions/EvidenceSelection"
         },
+        "topic": {
+          "$ref": "#/definitions/TopicSource"
+        },
         "dataset_id": {
           "title": "Dataset id",
           "description": "Dataset imports: the dataset.",
@@ -45428,7 +45431,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -72120,6 +72123,12 @@
         },
         "harness": {
           "$ref": "#/definitions/RlHarness"
+        },
+        "training_run": {
+          "title": "Training run",
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
         }
       }
     },
@@ -85801,6 +85810,37 @@
         },
         "default_baseline": {
           "$ref": "#/definitions/DefaultBaselineResponse"
+        }
+      }
+    },
+    "TopicSource": {
+      "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+      "required": [
+        "topic_id"
+      ],
+      "type": "object",
+      "properties": {
+        "topic_id": {
+          "title": "Topic id",
+          "description": "The topic, of the same project.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "filters": {
+          "title": "Filters",
+          "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+          "type": "string",
+          "default": "",
+          "maxLength": 300
+        },
+        "source_ids": {
+          "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 2000
         }
       }
     },
