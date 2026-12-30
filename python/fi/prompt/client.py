@@ -11,7 +11,7 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
-from fi.api._server_errors import auth_error, request_refused, server_reason, without_keys
+from fi.api._server_errors import auth_error, request_refused, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -194,10 +194,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                 if _MISSING_VERSION.search(text):
                     raise TemplateNotFound(_template_name_param(response))
 
-            message = detail.get("message") if isinstance(detail, dict) else None
-            if isinstance(message, str):
-                message = without_keys(message, response)
-            raise SDKException(message or "Bad request – please verify request body.")
+            raise SDKException(server_reason(response) or "Bad request – please verify request body.")
         if response.status_code >= 400:
             raise request_refused(response)
 

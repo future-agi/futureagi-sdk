@@ -94,8 +94,7 @@ def test_other_statuses_still_raise_http_error(status):
     with pytest.raises(requests.HTTPError) as error:
         SimpleJsonResponseHandler.parse(response)
 
-    assert isinstance(error.value, SDKException)
-    assert not isinstance(error.value, InvalidAuthError)
+    assert not isinstance(error.value, (InvalidAuthError, SDKException))
     assert error.value.response is response
 
 

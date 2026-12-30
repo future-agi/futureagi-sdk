@@ -2,10 +2,13 @@
 
 import json
 import pickle
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 import requests
 
+from fi.annotations import Annotation
 from fi.annotations.annotation import _AnnotationLabelsResponseHandler, _AnnotationResponseHandler, _ProjectsResponseHandler
 from fi.datasets.dataset import DatasetResponseHandler, EvalInfoResponseHandler
 from fi.kb.client import KBResponseHandler
@@ -38,9 +41,24 @@ def _response(status, body, method="GET"):
 
 
 def _refusal(handler, response):
-    with pytest.raises(SDKException) as caught:
+    with pytest.raises((SDKException, requests.HTTPError)) as caught:
         handler.parse(response)
     return caught.value
+
+
+# What the released 0.9.0 raises: a caller may have one branch for SDKException and one for HTTPError.
+@pytest.mark.parametrize("status", [400, 402, 404, 409, 429, 500, 503])
+@pytest.mark.parametrize("handler", ALL)
+def test_the_type_of_the_error_is_that_of_the_released_version(handler, status):
+    error = _refusal(handler, _response(status, {"message": "Slow down"}))
+    http = handler in (_AnnotationLabelsResponseHandler, _ProjectsResponseHandler)
+    http = http or (handler is SimpleJsonResponseHandler and status != 404) or (handler is PromptResponseHandler and status not in (400, 404))
+    assert (isinstance(error, requests.HTTPError), isinstance(error, SDKException)) == (http, not http)
+
+
+def test_a_refused_log_is_an_http_error_only_without_a_json_object():
+    assert isinstance(_refusal(_AnnotationResponseHandler, _response(502, b"<html></html>")), requests.HTTPError)
+    assert type(_refusal(_AnnotationResponseHandler, _response(502, {"message": "Down"}))) is SDKException
 
 
 @pytest.mark.parametrize("handler", ALL)
@@ -76,8 +94,36 @@ def test_a_pickled_error_holds_no_keys(handler):
     assert error.response.request.headers["X-Api-Key"] == KEYS["X-Api-Key"]
 
 
-# The prompt and knowledge base clients have a text of their own for such a 400.
-@pytest.mark.parametrize("handler", [h for h in ALL if h not in (PromptResponseHandler, KBResponseHandler)])
+def test_an_error_of_a_sent_request_can_be_pickled_without_the_keys():
+    """As a process pool does. The request of a client has response hooks, and the first answer is a redirect."""
+
+    class Server(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"message": "Slow down"}'
+            self.send_response(429 if self.path == "/moved" else 302)
+            self.send_header("Location", "/moved")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Server) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        client = Annotation("example-api-key", "example-secret-key", f"http://127.0.0.1:{server.server_port}")
+        with pytest.raises(requests.HTTPError, match="Slow down") as caught:
+            client.get_labels()
+        server.shutdown()
+    assert caught.value.response.history
+    stored = pickle.dumps(caught.value)
+    assert b"example-api-key" not in stored and b"example-secret-key" not in stored
+    copy = pickle.loads(stored)
+    assert (str(copy), copy.response.status_code) == (str(caught.value), 429)
+
+
+# The knowledge base client has a text of its own for such a 400.
+@pytest.mark.parametrize("handler", [h for h in ALL if h is not KBResponseHandler])
 @pytest.mark.parametrize(
     ("body", "text"),
     [({"name": ["This field is required."]}, "This field is required."), (["Bad row"], "Bad row"), (b"File is too large", "File is too large")],
@@ -98,7 +144,7 @@ def test_a_missing_permission_is_not_reported_as_wrong_keys(handler):
 @pytest.mark.parametrize("status", [400, 403, 429, 500])
 def test_keys_that_the_server_echoes_are_left_out(handler, status):
     body = {"code": "waitlisted", "message": "No access for example-api-key / example-secret-key / example-token"}
-    text = repr(vars(_refusal(handler, _response(status, body)))["custom_message"])
+    text = str(_refusal(handler, _response(status, body)))
     assert "No access for *** / *** / ***" in text
 
 

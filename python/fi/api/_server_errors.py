@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import requests
 
-from fi.utils.errors import InvalidAuthError, SDKException
+from fi.utils.errors import InvalidAuthError
 
 _KEY_HEADERS = ("X-Api-Key", "X-Secret-Key", "Authorization")
 
@@ -16,33 +16,37 @@ _KEY_REFUSALS = (None, "authentication_failed", "not_authenticated")
 _MAX_REASON = 2000  # characters
 
 
-class RequestRefused(SDKException, requests.HTTPError):
-    """An HTTP error status with the server's reason. ``response`` is the answer, as on ``requests.HTTPError``."""
+class RequestRefused(requests.HTTPError):
+    """An HTTP error status with the server's reason. ``response`` is the answer, as on ``requests.HTTPError``.
 
-    def __init__(self, message: Optional[str] = None, response: Optional[requests.Response] = None) -> None:
-        super().__init__(message)
-        self.response = response
-        self.request = getattr(response, "request", None)
+    It is no ``SDKException``: callers may have a branch for each of the two.
+    """
 
-    def get_message(self) -> str:
-        return self.custom_message or "The server refused the request."
-
-    def get_error_code(self) -> str:
-        return "REQUEST_REFUSED"
+    def __init__(self, message: str, response: Optional[requests.Response] = None) -> None:
+        super().__init__(message, response=response)
 
     def __reduce__(self):
         # A pickled error may be stored elsewhere, so it does not take the keys of the request with it.
-        response = copy.copy(self.response)
-        request = getattr(response, "request", None)
-        if getattr(request, "headers", None):
-            response.request = copy.copy(request)
-            response.request.headers = type(request.headers)(
-                {name: value for name, value in request.headers.items() if name.title() not in _KEY_HEADERS}
-            )
-        return type(self), (self.custom_message, response)
+        return type(self), (str(self), _without_request_secrets(self.response))
 
 
-def _json(response: requests.Response) -> Any:
+def _without_request_secrets(response: Optional[requests.Response]) -> Optional[requests.Response]:
+    """A copy of ``response`` for pickle: its requests have no keys, and no hooks, which pickle refuses."""
+    if not isinstance(response, requests.Response):
+        return None
+    kept = copy.copy(response)
+    kept.history = [_without_request_secrets(earlier) for earlier in response.history]
+    if isinstance(response.request, requests.PreparedRequest):
+        kept.request = copy.copy(response.request)
+        kept.request.hooks = requests.hooks.default_hooks()
+        kept.request.headers = type(response.request.headers)(
+            {name: value for name, value in response.request.headers.items() if name.title() not in _KEY_HEADERS}
+        )
+    return kept
+
+
+def server_answer(response: requests.Response) -> Any:
+    """The JSON of the answer, or None when it holds none."""
     try:
         return response.json()
     except ValueError:
@@ -50,7 +54,7 @@ def _json(response: requests.Response) -> Any:
 
 
 def _body(response: requests.Response) -> dict:
-    body = _json(response)
+    body = server_answer(response)
     return body if isinstance(body, dict) else {}
 
 
@@ -69,7 +73,7 @@ def without_keys(text: str, response: requests.Response) -> str:
 
 def server_reason(response: requests.Response) -> Optional[str]:
     """The reason in the server's answer, or None when it gives none (an HTML page of a proxy, for example)."""
-    body = _json(response)
+    body = server_answer(response)
     reasons = [body.get(key) for key in ("message", "detail", "error", "result")] if isinstance(body, dict) else []
     # Without one of these keys the answer itself is the reason, for example {"name": ["This field is required."]}.
     value: Any = next((reason for reason in reasons if reason), None) or body
@@ -91,8 +95,13 @@ def auth_error(response: requests.Response) -> InvalidAuthError:
     return InvalidAuthError()
 
 
-def request_refused(response: requests.Response) -> RequestRefused:
-    """The error of any other status."""
+def refusal_text(response: requests.Response) -> str:
+    """The status and the reason of the server."""
     phrase = getattr(response, "reason", None)
     status = f"HTTP {response.status_code} {phrase}" if isinstance(phrase, str) and phrase else f"HTTP {response.status_code}"
-    return RequestRefused(f"{status}: {server_reason(response) or 'the server gave no reason'}", response)
+    return f"{status}: {server_reason(response) or 'the server gave no reason'}"
+
+
+def request_refused(response: requests.Response) -> RequestRefused:
+    """The error of any other status, where the client raises ``requests.HTTPError``."""
+    return RequestRefused(refusal_text(response), response)
