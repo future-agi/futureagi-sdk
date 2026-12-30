@@ -163,6 +163,31 @@ def test_a_definition_from_a_file(tmp_path: Path, encoding: str, line_end: str) 
         assert ("does not take `name`" in error.message, sent) == (True, [])
 
 
+@pytest.mark.parametrize("encoding", ["cp1252", "cp1251"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_a_definition_read_in_another_encoding_is_refused(tmp_path: Path, encoding: str, line_end: str) -> None:
+    file = tmp_path / "triage.md"
+    file.write_bytes(line_end.join(["---", "name: triage", "tools: [file_read]", "---", "Help.", ""]).encode("utf-8-sig"))
+    markdown = file.read_text(encoding=encoding)
+    for mode in ("console", "auto"):
+        for name in (None, "triage", "other"):
+            error, sent = on_both("create", made, name=name, markdown=markdown, mode=mode)
+            assert isinstance(error, FleetValidationError)
+            assert ("Read the file with encoding='utf-8-sig'" in error.message, sent) == (True, [])
+
+
+def test_instructions_may_hold_a_line_of_dashes() -> None:
+    assert "Help.\n---\nBe kind." in definition(name="a", markdown="Help.\n---\nBe kind.")
+
+
+@pytest.mark.parametrize("markdown", [b"---\nname: a\n---\nx", b"", Path("a.md")])
+def test_markdown_that_is_no_text_is_refused(markdown: Any) -> None:
+    for mode in ("console", "auto", "workspace"):
+        error, sent = on_both("create", made, name="a", markdown=markdown, mode=mode)
+        assert isinstance(error, FleetValidationError)
+        assert ("`markdown` takes text, not " in error.message, sent) == (True, [])
+
+
 def test_instructions_from_a_file_with_a_byte_order_mark() -> None:
     assert definition(name="a", markdown="\ufeffHelp.") == definition(name="a", markdown="Help.")
 
