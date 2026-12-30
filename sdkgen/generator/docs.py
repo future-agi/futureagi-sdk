@@ -257,6 +257,43 @@ CURATED_EXAMPLES: dict[str, dict[str, str]] = {
             "});"
         ),
     },
+    "datasets.cells.update": {
+        "note": "`new_value` is required.",
+        "python": (
+            "result = client.datasets.cells.update(\n"
+            '    "your-dataset-id",\n'
+            '    row_id="your-row-id",\n'
+            '    column_id="your-column-id",\n'
+            '    new_value="Corrected answer",\n'
+            ")"
+        ),
+        "typescript": (
+            'const result = await client.datasets.cells.update("your-dataset-id", {\n'
+            '  row_id: "your-row-id",\n'
+            '  column_id: "your-column-id",\n'
+            '  new_value: "Corrected answer",\n'
+            "});"
+        ),
+    },
+    "prompts.run": {
+        "python": 'result = client.prompts.run("your-id", version="v1", is_run="prompt")',
+        "typescript": 'const result = await client.prompts.run("your-id", { version: "v1", is_run: "prompt" });',
+    },
+    "prompts.get_by_name": {
+        "note": "`name` is required.",
+        "python": 'result = client.prompts.get_by_name(name="your-prompt-name")',
+        "typescript": 'const result = await client.prompts.getByName({ name: "your-prompt-name" });',
+    },
+    "prompts.labels.get_template": {
+        "note": "`name` is required, with either `label` or `version`.",
+        "python": 'result = client.prompts.labels.get_template(name="your-prompt-name", label="Production")',
+        "typescript": 'const result = await client.prompts.labels.getTemplate({ name: "your-prompt-name", label: "Production" });',
+    },
+    "prompts.labels.for_template": {
+        "note": "Either `template_name` or `template_id` is required.",
+        "python": 'result = client.prompts.labels.for_template(template_name="your-prompt-name")',
+        "typescript": 'const result = await client.prompts.labels.forTemplate({ template_name: "your-prompt-name" });',
+    },
     "simulation.rl.runs.episodes": {
         "note": "The MCP tool (`list_rl_run_episodes`) caps `limit` at 100.",
         "python": 'result = client.simulation.rl.runs.episodes("your-run-id")',
