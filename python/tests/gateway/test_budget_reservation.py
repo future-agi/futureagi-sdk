@@ -11,6 +11,7 @@ import httpx
 import pytest
 import respx
 
+from fi.gateway import ConnectionLostError
 from fi.gateway._budget import BudgetManager
 from fi.gateway._exceptions import (
     APIConnectionError,
@@ -578,6 +579,8 @@ def _readme_budget_recipe() -> str:
         ),
         (httpx.ReadTimeout, APITimeoutError, "estimate"),
         (httpx.ConnectError, APIConnectionError, 0.0),
+        (httpx.ReadError, ConnectionLostError, "estimate"),
+        (httpx.RemoteProtocolError, ConnectionLostError, "estimate"),
         ((401, {"error": {"message": "Invalid key"}}, {}), AuthenticationError, 0.0),
         ((429, {"error": {"message": "Rate limited"}}, {}), RateLimitError, 0.0),
         ((500, {"error": {"message": "Internal error"}}, {}), InternalServerError, "estimate"),
@@ -589,6 +592,8 @@ def _readme_budget_recipe() -> str:
         "guardrail-warning",
         "timeout",
         "connect-error",
+        "connection-reset",
+        "connection-closed",
         "unauthorized",
         "rate-limited",
         "server-error",

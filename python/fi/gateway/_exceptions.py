@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copyreg
 from typing import Any
 
 
@@ -13,6 +14,10 @@ class AgentCCError(Exception):
     def __init__(self, message: str) -> None:
         super().__init__(message)
         self.message = message
+
+    def __reduce__(self) -> Any:
+        # The default rebuilds with ``cls(*args)``, which fails for subclasses with keyword-only arguments.
+        return copyreg.__newobj__, (type(self), *self.args), self.__dict__  # type: ignore[attr-defined]
 
     def __str__(self) -> str:
         return self.message
@@ -86,7 +91,9 @@ class APIStatusError(AgentCCError):
         self.type = type
         self.code = code
         self.param = param
-        self.response = response
+        from fi.gateway._utils import response_for_error
+
+        self.response = response_for_error(response)
         self.body = body
         self.request_id = request_id
 

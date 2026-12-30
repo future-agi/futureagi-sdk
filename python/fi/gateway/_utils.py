@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -31,6 +33,37 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
             pool=timeout.pool,
         )
     return httpx.Timeout(DEFAULT_TIMEOUT)
+
+
+def path_segment(value: Any, name: str, *, safe: str = "") -> str:
+    """``value`` quoted for use inside a URL path, so that it cannot reach another route.
+    ``safe`` holds the characters kept as they are (model ids contain ``/``)."""
+    text = str(value if value is not None else "").strip()
+    if any(part in ("", ".", "..") for part in (text.split("/") if "/" in safe else [text])):
+        raise ValueError(f"{name} is empty or not an id: {text!r}")
+    return quote(text, safe=safe)
+
+
+def request_for_error(request: httpx.Request) -> httpx.Request:
+    """The method and URL of ``request`` for an error to keep: its headers hold the API key."""
+    return httpx.Request(request.method, request.url.copy_with(userinfo=b""))
+
+
+def response_for_error(response: Any) -> Any:
+    """A copy of an ``httpx.Response`` for an error to keep. Its request has the method and the URL only: the
+    headers of the one that was sent hold the API key."""
+    if not isinstance(response, httpx.Response):
+        return response
+    headers = httpx.Headers(response.headers)
+    # The content is already decoded; with these headers httpx would decode it again.
+    for name in ("content-encoding", "content-length"):
+        headers.pop(name, None)
+    content = response.content if response.is_closed else b""
+    kept = httpx.Response(response.status_code, headers=headers, content=content)
+    with suppress(RuntimeError):  # a response made by hand has neither
+        kept.request = request_for_error(response.request)
+        kept.elapsed = response.elapsed
+    return kept
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
