@@ -70,7 +70,32 @@ _TRIGGER_PROTOCOL = "signed-webhook-v1"
 
 
 def _quote_seg(value: str) -> str:
+    """``value`` as one segment of a path. An empty one, ``.`` and ``..`` would reach another route."""
+    text = "" if value is None else str(value).strip()
+    if text in ("", ".", ".."):
+        raise FleetValidationError(
+            400, "validation", f"{text!r} is not an id or name. Nothing was sent."
+        )
     return quote(str(value), safe="")
+
+
+def _header_value(name: str, value: Any) -> str:
+    """``value`` as it is sent in a header, without the white space around it. An error never shows the value."""
+    if not isinstance(value, (str, bytes)):
+        raise FleetValidationError(
+            400,
+            "invalid_header",
+            f"The value of {name} is {'None' if value is None else 'no text'}: pass a string, or leave the header out.",
+        )
+    text = (value.decode("latin-1") if isinstance(value, bytes) else value).strip()
+    if not text.isascii() or any(ord(char) < 32 and char != "\t" or ord(char) == 127 for char in text):
+        raise FleetValidationError(
+            400,
+            "invalid_header",
+            f"The value of {name} cannot be sent in a header: it contains a line break, another control character "
+            "or a character outside ASCII.",
+        )
+    return text
 
 
 def _resolve_url(url: Optional[str], transport: Any = None) -> str:
@@ -86,8 +111,9 @@ def _resolve_url(url: Optional[str], transport: Any = None) -> str:
 
 def _resolve_api_key(api_key: Optional[str]) -> Optional[str]:
     if api_key is not None:
-        return api_key or None
-    return os.environ.get("OMEGA_API_KEY") or os.environ.get("FI_API_KEY") or None
+        return api_key.strip() or None
+    found = os.environ.get("OMEGA_API_KEY") or os.environ.get("FI_API_KEY") or ""
+    return found.strip() or None
 
 
 def _build_default_headers(
@@ -98,7 +124,7 @@ def _build_default_headers(
 ) -> Dict[str, str]:
     merged: Dict[str, str] = {"Accept": "application/json"}
     if api_key:
-        merged["Authorization"] = f"Bearer {api_key}"
+        merged["Authorization"] = f"Bearer {_header_value('api_key', api_key)}"
     resolved_org = org_id or os.environ.get("OMEGA_ORG_ID")
     if resolved_org:
         merged["X-Omega-Org"] = resolved_org
@@ -112,7 +138,7 @@ def _build_default_headers(
             if existing is not None:
                 del merged[existing]
             merged[k] = v
-    return merged
+    return {name: _header_value(name, value) for name, value in merged.items()}
 
 
 def _collect_secrets(
@@ -184,6 +210,10 @@ def _retry_delay(
 
 
 def _decode_trigger_secret(secret: str) -> bytes:
+    if not secret:
+        raise FleetValidationError(
+            400, "validation", "The `secret` of the trigger is empty, so nothing can be signed with it."
+        )
     if len(secret) >= 2 and len(secret) % 2 == 0:
         try:
             return bytes.fromhex(secret)
@@ -1800,7 +1830,7 @@ class FleetClient:
                 existing = next((ek for ek in out if ek.lower() == k.lower()), None)
                 if existing is not None:
                     del out[existing]
-                out[k] = v
+                out[k] = _header_value(k, v)
         return out
 
     def _request_json(
@@ -2835,7 +2865,7 @@ class AsyncFleetClient:
                 existing = next((ek for ek in out if ek.lower() == k.lower()), None)
                 if existing is not None:
                     del out[existing]
-                out[k] = v
+                out[k] = _header_value(k, v)
         return out
 
     async def _request_json(
