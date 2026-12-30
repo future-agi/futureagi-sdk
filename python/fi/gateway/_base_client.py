@@ -399,9 +399,7 @@ class BaseClient(ABC):
         )
 
     def _guard_send(self, url: str, headers: Any, client: Any) -> None:
-        """Refuse a request that carries a key over plain http unless it is to loopback or opted in; a client the
-        caller supplied must not be able to route it through a proxy. A caller's client that answers in the process
-        (such as ``httpx.MockTransport``) makes no connection and is not judged.
+        """:func:`fi.utils._http_guard.judge_httpx_send` with the client's opt-in.
 
         Each request is judged twice: as written, before httpx rewrites the host (IDNA, IPv4 forms), and as the
         client built it, with its URL merged onto the client's ``base_url`` and its headers holding the client's
@@ -409,10 +407,7 @@ class BaseClient(ABC):
         ``trust_env``)."""
         from fi.gateway._exceptions import AgentCCError
 
-        if not self._owns_client and _guard.in_process_transport(client, url):
-            return
-        if _guard.requires_direct(url, _guard.carries_key(headers), self._allow_insecure_http, AgentCCError) and not self._owns_client:
-            _guard.refuse_proxied_client(client, url, AgentCCError)
+        _guard.judge_httpx_send(client, self._owns_client, url, headers, self._allow_insecure_http, AgentCCError)
 
     def _build_url(self, path: str) -> str:
         """Join base_url and path, handling slashes correctly."""

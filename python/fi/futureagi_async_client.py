@@ -17,6 +17,7 @@ from fi.sandbox import (
     SandboxNotFoundError,
 )
 from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
+from fi.utils import _http_guard as _guard
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -32,7 +33,9 @@ class _AsyncBearerSandboxTransportClient:
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
         http_client: Optional[httpx.AsyncClient] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._workspace_id = workspace_id
@@ -41,7 +44,7 @@ class _AsyncBearerSandboxTransportClient:
         self._owns_client = http_client is None
         self._transport = self
         self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self._http = http_client or httpx.AsyncClient(timeout=timeout, mounts=_guard.direct_async_mounts())
 
     async def close(self) -> None:
         if self._owns_client:
@@ -73,6 +76,7 @@ class _AsyncBearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
+        _guard.judge_httpx_send(self._http, self._owns_client, url, headers, self._allow_insecure_http, ValueError)
         try:
             resp = await self._http.request(
                 method, url, params=query, json=body, headers=headers, follow_redirects=False
@@ -246,6 +250,7 @@ class AsyncFutureAGIClient:
                 extra_headers=extra_headers,
                 timeout=timeout,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _AsyncClientSandboxes(AsyncSandboxes(self._sandbox_transport))
         else:

@@ -602,3 +602,15 @@ def refuse_proxied_client(client: Any, url: Any, error: Callable[[str], Exceptio
             error,
             "API keys are not sent over http:// through a proxy. Send without a proxy, or use an https:// base URL.",
         )
+
+
+def judge_httpx_send(
+    client: Any, owned: bool, url: Any, headers: Any, allow_insecure_http: Any, error: Callable[[str], Exception]
+) -> None:
+    """Refuse a request that carries a key over plain http unless it is to loopback or opted in; a client the caller
+    supplied (not ``owned``) must not be able to route it through a proxy. A caller's client that answers in the
+    process (such as ``httpx.MockTransport``) makes no connection and is not judged."""
+    if not owned and in_process_transport(client, url):
+        return
+    if requires_direct(url, carries_key(headers), allow_insecure_http, error) and not owned:
+        refuse_proxied_client(client, url, error)

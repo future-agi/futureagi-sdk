@@ -28,6 +28,8 @@ from urllib.parse import quote
 
 import httpx
 
+from fi.utils import _http_guard as _guard
+
 from .errors import (
     FleetError,
     FleetValidationError,
@@ -60,6 +62,16 @@ _IDEMPOTENT_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_FLEET_URL = "http://127.0.0.1:4100"
 _COST_CAPS_PATCH_SCHEMA = "omega-ee/cost-caps-patch/v1"
 _TRIGGER_PROTOCOL = "signed-webhook-v1"
+
+
+def _judge_send(client: "FleetClient | AsyncFleetClient", url: str, headers: Mapping[str, str]) -> None:
+    """Refuse to send a key over plain http, by the rule of the platform and gateway clients. `stream` sends its
+    events request to the URL its first request was judged for."""
+
+    def error(message: str) -> FleetError:
+        return FleetError(code=_guard.ERROR_CODE, message=message)
+
+    _guard.judge_httpx_send(client._http, client._owns_transport, url, headers, client._allow_insecure_http, error)
 
 
 def _quote_seg(value: str) -> str:
@@ -1202,6 +1214,7 @@ class FleetClient:
         http_client: Optional[httpx.Client] = None,
         poll_interval: float = 0.25,
         retry_base_delay: float = 0.25,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(
@@ -1222,6 +1235,8 @@ class FleetClient:
             self._api_key, headers, org_id, workspace_id
         )
 
+        self._allow_insecure_http = allow_insecure_http
+        self._owns_transport: bool = http_client is None and transport is None
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
@@ -1233,6 +1248,8 @@ class FleetClient:
             }
             if transport is not None:
                 client_kwargs["transport"] = transport
+            else:
+                client_kwargs["mounts"] = _guard.direct_mounts()
             self._http = httpx.Client(**client_kwargs)
 
         self.triggers = FleetTriggersClient(self)
@@ -1292,6 +1309,7 @@ class FleetClient:
         secrets = _collect_secrets(self._api_key, req_headers, extra_secrets)
         req_timeout = self.timeout if timeout is None else timeout
         url = path if path.startswith(("http://", "https://")) else f"{self.url}{path}"
+        _judge_send(self, url, req_headers)
 
         attempt = 0
         while True:
@@ -1732,6 +1750,7 @@ class FleetClient:
         )
         secrets = _collect_secrets(self._api_key, sse_headers)
         url = f"{self.url}{path}"
+        _judge_send(self, url, sse_headers)
         decoder = _SSEDecoder(run_id=run_id)
 
         try:
@@ -2249,6 +2268,7 @@ class AsyncFleetClient:
         http_client: Optional[httpx.AsyncClient] = None,
         poll_interval: float = 0.25,
         retry_base_delay: float = 0.25,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(
@@ -2269,6 +2289,8 @@ class AsyncFleetClient:
             self._api_key, headers, org_id, workspace_id
         )
 
+        self._allow_insecure_http = allow_insecure_http
+        self._owns_transport: bool = http_client is None and transport is None
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
@@ -2280,6 +2302,8 @@ class AsyncFleetClient:
             }
             if transport is not None:
                 client_kwargs["transport"] = transport
+            else:
+                client_kwargs["mounts"] = _guard.direct_async_mounts()
             self._http = httpx.AsyncClient(**client_kwargs)
 
         self.triggers = AsyncFleetTriggersClient(self)
@@ -2339,6 +2363,7 @@ class AsyncFleetClient:
         secrets = _collect_secrets(self._api_key, req_headers, extra_secrets)
         req_timeout = self.timeout if timeout is None else timeout
         url = path if path.startswith(("http://", "https://")) else f"{self.url}{path}"
+        _judge_send(self, url, req_headers)
 
         attempt = 0
         while True:
@@ -2785,6 +2810,7 @@ class AsyncFleetClient:
         )
         secrets = _collect_secrets(self._api_key, sse_headers)
         url = f"{self.url}{path}"
+        _judge_send(self, url, sse_headers)
         decoder = _SSEDecoder(run_id=run_id)
 
         try:

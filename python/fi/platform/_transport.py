@@ -527,17 +527,12 @@ def _check_page(op: Operation, data: Any, strict: bool) -> Any:
 
 
 def _check_send(config: Config, url: str, headers: Mapping[str, str], client: Any, owned: bool) -> None:
-    """Refuse a request that carries a key over plain http unless it is to loopback or opted in; a client the caller
-    supplied must not be able to route it through a proxy. A caller's client that answers in the process (such as
-    ``httpx.MockTransport``) makes no connection and is not judged.
+    """:func:`fi.utils._http_guard.judge_httpx_send` with the client's opt-in.
 
     Each request is judged twice: as written, before httpx rewrites the host (IDNA, IPv4 forms), and as the client
     built it, with its URL merged onto the client's ``base_url`` and its headers holding the client's defaults. The
     proxy is the one the client picks for that URL (its environment proxies, ``NO_PROXY`` and ``trust_env``)."""
-    if not owned and _guard.in_process_transport(client, url):
-        return
-    if _guard.requires_direct(url, _guard.carries_key(headers), config.allow_insecure_http, ValueError) and not owned:
-        _guard.refuse_proxied_client(client, url, ValueError)
+    _guard.judge_httpx_send(client, owned, url, headers, config.allow_insecure_http, ValueError)
 
 
 _MAX_RETRY_AFTER_SECONDS = 30.0

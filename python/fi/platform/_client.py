@@ -183,6 +183,7 @@ class Client(_SyncClientBase):
                 timeout=cfg.timeout,
                 max_retries=cfg.max_retries,
                 workspace_id=cfg.workspace_id,
+                allow_insecure_http=cfg.allow_insecure_http,
             )
         return self._fleet_client
 
@@ -282,6 +283,7 @@ class AsyncClient(_AsyncClientBase):
                 timeout=cfg.timeout,
                 max_retries=cfg.max_retries,
                 workspace_id=cfg.workspace_id,
+                allow_insecure_http=cfg.allow_insecure_http,
             )
         return self._fleet_client
 
