@@ -432,7 +432,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Settings, API keys:
 
 ```python
 import os
@@ -651,9 +651,11 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
+A personal API key is one that you create yourself in the app, under Settings, API keys. It works for every row of this table. Sandboxes refuse the default key of the organization with a 403 error, `Only a person's own API key can be used with Omega.`, and they need a role above viewer.
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your key pair. They are separate from Omega local score comparison and Omega server runtime commands.
 
 ---
 
