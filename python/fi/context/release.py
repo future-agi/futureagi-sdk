@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         suffix = f" (HTTP {status}" + (f", {code}" if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code) else "") + ")" if isinstance(status, int) else ""
         print(f"Context release request failed{suffix}; inspect the original operation before retrying.", file=sys.stderr)
         _print_published(published)
-        if args.command == "publish-set":
+        if args.command == "publish-set" and not isinstance(error, ConflictError):
             print("The same command again continues this set; nothing is published twice.", file=sys.stderr)
         return 1
     except (ValueError, KeyError, OSError) as error:
