@@ -130,7 +130,7 @@ def test_the_readme_opens_a_draft_before_it_commits_the_second_version(monkeypat
         versions[config.json["version_name"]] = "committed"
 
     monkeypatch.setattr(Prompt, "__init__", lambda self, template: vars(self).update(
-        template=template, _base_url="", _pending_labels=[], _resolved_label=None))
+        template=template, _base_url="", _pending_labels={}, _resolved_label=None))
     monkeypatch.setattr(Prompt, "create", create)
     monkeypatch.setattr(Prompt, "_create_new_draft", newest)
     monkeypatch.setattr(Prompt, "_current_version_is_draft", lambda self: versions[self.template.version] == "draft")

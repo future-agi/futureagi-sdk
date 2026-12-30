@@ -41,7 +41,7 @@ def prompt_answering(monkeypatch, status):
 
     prompt = Prompt.__new__(Prompt)
     prompt._base_url = "https://example.invalid"
-    prompt._pending_labels = []
+    prompt._pending_labels = {}
     prompt.template = SimpleNamespace(
         id="example-id",
         version="v1",

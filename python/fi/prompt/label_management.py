@@ -1,4 +1,4 @@
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
@@ -106,17 +106,23 @@ class LabelManagementMixin:
                 return str(entry[key])
         return None
 
+    def _waiting_labels(self) -> List[str]:
+        """The labels that wait for the commit of the current template. A client may work on several in turn."""
+        return self._pending_labels.setdefault(str(self.template.id), [])
+
     def _queue_label(self, label: str) -> None:
-        """Remember ``label`` for the next commit. Label names are case-insensitive."""
-        if label.lower() not in (queued.lower() for queued in self._pending_labels):
-            self._pending_labels.append(label)
+        """Remember ``label`` for the next commit of this template. Label names are case-insensitive."""
+        waiting = self._waiting_labels()
+        if label.lower() not in (queued.lower() for queued in waiting):
+            waiting.append(label)
 
     def _unqueue_label(self, label: str, version: Optional[str]) -> bool:
         """Forget a label that waits for the commit of the current draft. False when it does not wait."""
-        kept = [queued for queued in self._pending_labels if queued.lower() != label.lower()]
-        if version != self.template.version or len(kept) == len(self._pending_labels):
+        waiting = self._waiting_labels()
+        kept = [queued for queued in waiting if queued.lower() != label.lower()]
+        if version != self.template.version or len(kept) == len(waiting):
             return False
-        self._pending_labels = kept
+        waiting[:] = kept
         return True
 
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:

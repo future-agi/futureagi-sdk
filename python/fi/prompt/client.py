@@ -785,8 +785,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             **kwargs,
         )
 
-        # Labels requested for a draft; they are assigned on commit
-        self._pending_labels: List[str] = []
+        # Labels requested for a draft, by template id; they are assigned on commit
+        self._pending_labels: Dict[str, List[str]] = {}
         self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
 
@@ -1477,7 +1477,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         # Perform label assignment after successful commit if requested. A label that fails does not stop the others.
         if label:
             self._queue_label(label)
-        labels, self._pending_labels = self._pending_labels, []
+        labels = self._pending_labels.pop(str(self.template.id), [])
         failures: Dict[str, Exception] = {}
         for label_to_assign in labels:
             try:
