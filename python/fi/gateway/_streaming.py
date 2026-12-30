@@ -233,27 +233,27 @@ class _FinishHold:
         self._record = record
         self._held: Any = None
 
-    def take(self, chunk: Any) -> tuple[Any, ...]:
-        """The chunks to hand out now that `chunk` has arrived, in order."""
+    def take(self, chunk: Any) -> Any:
+        """The chunk to hand out now that `chunk` has arrived, or `None`."""
         if not self._on:
-            return (chunk,)
+            return chunk
         if not chunk.choices and getattr(chunk, "agentcc_metadata", None) is not None:
-            if self._held is None:
+            held = self.release()
+            if held is None:
                 self._record(chunk)
-                return ()
-            self._held.usage = chunk.usage or self._held.usage
-            self._held.agentcc_metadata = chunk.agentcc_metadata
-            return self.drain()
+            else:
+                held.usage = chunk.usage or held.usage
+                held.agentcc_metadata = chunk.agentcc_metadata
+            return held
         if any(choice.finish_reason for choice in chunk.choices):
-            before = self.drain()
-            self._held = chunk
-            return before
-        return (chunk,)
+            held, self._held = self._held, chunk
+            return held
+        return chunk
 
-    def drain(self) -> tuple[Any, ...]:
-        """The chunk still held, if any: nothing more will arrive for it."""
+    def release(self) -> Any:
+        """The chunk still held, or `None`: nothing more will arrive for it."""
         held, self._held = self._held, None
-        return () if held is None else (held,)
+        return held
 
 
 # ---------------------------------------------------------------------------
@@ -379,29 +379,31 @@ class Stream:
 
                     raise StreamError(f"Stream error: {data['error']}")
 
-                for chunk in self._hold.take(self._chunk_cls.model_validate(data)):
-                    self._note(chunk)
-                    if _is_terminal(chunk):
-                        self._completed = True  # set before the yield: the caller may stop right after it
-                    yield chunk
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+                chunk = self._hold.take(self._chunk_cls.model_validate(data))
+                if chunk is None:
+                    continue
+                self._note(chunk)
+                if _is_terminal(chunk):
+                    self._completed = True  # set before the yield: the caller may stop right after it
+                yield chunk
             # `[DONE]` or the end of the body: only now is the request finished.
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             self._completed = True
         except StreamError as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
                 self._error = e
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise
         except Exception as e:
             error = StreamError(f"Stream interrupted: {e}")
             if not self._completed:
                 self._error = error
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise error from e
         finally:
             # Normal completion, an error, or the caller stopping early: the connection goes
@@ -572,29 +574,31 @@ class AsyncStream:
                 if isinstance(data, dict) and "error" in data:
                     raise StreamError(f"Stream error: {data['error']}")
 
-                for chunk in self._hold.take(self._chunk_cls.model_validate(data)):
-                    self._note(chunk)
-                    if _is_terminal(chunk):
-                        self._completed = True  # set before the yield: the caller may stop right after it
-                    yield chunk
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+                chunk = self._hold.take(self._chunk_cls.model_validate(data))
+                if chunk is None:
+                    continue
+                self._note(chunk)
+                if _is_terminal(chunk):
+                    self._completed = True  # set before the yield: the caller may stop right after it
+                yield chunk
             # `[DONE]` or the end of the body: only now is the request finished.
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             self._completed = True
         except StreamError as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
                 self._error = e
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise
         except Exception as e:
             error = StreamError(f"Stream interrupted: {e}")
             if not self._completed:
                 self._error = error
-            for chunk in self._hold.drain():
-                yield self._note(chunk)
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise error from e
         finally:
             await self.aclose()
