@@ -170,11 +170,30 @@ def _add_code_evaluation(monkeypatch, mapping, evaluator=CODE_EVALUATOR):
     return [config.json for config in sent if config.url.endswith("/add_user_eval/")]
 
 
-@pytest.mark.parametrize("required", [[], None, ["output"]], ids=["none", "not-given", "one-of-two"])
-def test_every_mapped_column_reaches_an_evaluator(monkeypatch, required):
-    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": required}}
+@pytest.mark.parametrize(
+    "keys",
+    [{"required_keys": []}, {}, {"required_keys": ["output"], "optional_keys": ["expected"]}],
+    ids=["none", "not-given", "optional"],
+)
+def test_every_mapped_column_reaches_an_evaluator(monkeypatch, keys):
+    evaluator = {**CODE_EVALUATOR, "config": keys}
     [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": "truth"}, evaluator)
     assert add["config"]["mapping"] == {"output": "c-answer", "expected": "c-truth"}
+
+
+@pytest.mark.parametrize("extra", ["truth", "no such column", None, ""])
+def test_a_key_that_an_evaluator_does_not_declare_is_left_out(monkeypatch, caplog, extra):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": ["output"]}}
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "summary": extra}, evaluator)
+    assert add["config"]["mapping"] == {"output": "c-answer"}
+    assert "has no input 'summary'" in caplog.text
+
+
+@pytest.mark.parametrize("keys", [{"required_keys": []}, {"required_keys": ["output"], "optional_keys": ["expected"]}], ids=str)
+def test_an_optional_input_may_be_none(monkeypatch, keys):
+    evaluator = {**CODE_EVALUATOR, "config": keys}
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": None}, evaluator)
+    assert add["config"]["mapping"] == {"output": "c-answer"}
 
 
 @pytest.mark.parametrize(

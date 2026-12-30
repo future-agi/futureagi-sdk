@@ -648,6 +648,7 @@ class Dataset(APIKeyAuth):
             template_id = matched_eval.get("id", None)
             cfg = matched_eval.get("config") or {}
             required_keys = cfg.get("required_keys") or []
+            optional_keys = cfg.get("optional_keys")
             if not template_id:
                 raise DatasetValidationError(
                     f"Custom eval '{eval_template}' has no template UUID. Please check the eval configuration."
@@ -659,7 +660,8 @@ class Dataset(APIKeyAuth):
                 response_handler=EvalInfoResponseHandler,
             )
             template_id = template_details["id"]
-            required_keys = template_details["config"]["required_keys"]
+            required_keys = template_details["config"]["required_keys"] or []
+            optional_keys = template_details["config"].get("optional_keys")
 
         for key in required_keys:
             if key not in required_keys_to_column_names:
@@ -667,10 +669,17 @@ class Dataset(APIKeyAuth):
                     f"Required key '{key}' not found in required_keys_to_column_names for template '{eval_template}'"
                 )
 
-        # Every key is sent: a code evaluator does not declare its inputs as required keys,
-        # and it scores a row without them instead of failing.
+        # A code evaluator does not declare its inputs as required keys, and it scores a row without them
+        # instead of failing, so every key is sent. An evaluator that declares its keys may read another
+        # one as a setting of the run.
+        declared = set(required_keys or ()) | set(optional_keys or ())
         mapping = {}
         for key, column_name in required_keys_to_column_names.items():
+            if required_keys and key not in declared:
+                logging.warning("Evaluation '%s': template '%s' has no input '%s'; it is not sent.", name, eval_template, key)
+                continue
+            if column_name is None and key not in required_keys:
+                continue  # an optional input that is left out
             if not column_name:
                 raise DatasetValidationError(f"Column name mapping for key '{key}' cannot be empty.")
             column_id = self.get_column_id(column_name)
