@@ -38,6 +38,7 @@ from .errors import (
     FleetNotFoundError,
     FleetValidationError,
     error_from_response,
+    is_error_answer,
     mask_secrets,
 )
 from .models import (
@@ -1865,7 +1866,7 @@ class FleetClient:
                     secrets=secrets,
                 ) from exc
 
-            if response.status_code >= 400:
+            if is_error_answer(response):
                 if _can_retry(
                     method, req_headers, response.status_code, attempt, self.max_retries
                 ):
@@ -2235,7 +2236,7 @@ class FleetClient:
             with self._http.stream(
                 "GET", url, headers=sse_headers, timeout=self.timeout
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
                 for chunk in response.iter_bytes():
@@ -2287,7 +2288,7 @@ class FleetClient:
             with self._http.stream(
                 "GET", url, headers=sse_headers, timeout=self.timeout
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
                 for chunk in response.iter_bytes():
@@ -2900,7 +2901,7 @@ class AsyncFleetClient:
                     secrets=secrets,
                 ) from exc
 
-            if response.status_code >= 400:
+            if is_error_answer(response):
                 if _can_retry(
                     method, req_headers, response.status_code, attempt, self.max_retries
                 ):
@@ -3277,7 +3278,7 @@ class AsyncFleetClient:
             async with self._http.stream(
                 "GET", url, headers=sse_headers, timeout=self.timeout
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
                 async for chunk in response.aiter_bytes():
@@ -3329,7 +3330,7 @@ class AsyncFleetClient:
             async with self._http.stream(
                 "GET", url, headers=sse_headers, timeout=self.timeout
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
                 async for chunk in response.aiter_bytes():
