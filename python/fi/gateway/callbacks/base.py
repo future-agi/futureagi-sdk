@@ -29,6 +29,7 @@ class StreamInfo:
     """Stream metadata passed to stream callbacks."""
     agentcc: Any = None  # AgentCCMetadata
     chunk_count: int = 0
+    usage: Any = None  # the token counts the stream reported; set for on_stream_end
 
 
 class CallbackHandler:

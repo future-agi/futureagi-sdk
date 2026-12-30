@@ -483,7 +483,7 @@ class BaseClient(ABC):
         if self._redacts_messages():
             from fi.gateway.callbacks.base import StreamInfo, redact_agentcc_metadata
 
-            return StreamInfo(agentcc=redact_agentcc_metadata(info.agentcc), chunk_count=info.chunk_count)
+            return StreamInfo(agentcc=redact_agentcc_metadata(info.agentcc), chunk_count=info.chunk_count, usage=info.usage)
         return info
 
     def _for_callback_stream_payload(self, payload: Any) -> Any:
@@ -936,7 +936,9 @@ class SyncBaseClient(BaseClient):
                 return
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
-            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            info = self._for_callback_stream_info(
+                StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage)
+            )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(
@@ -1318,7 +1320,9 @@ class AsyncBaseClient(BaseClient):
                 return
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
-            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            info = self._for_callback_stream_info(
+                StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage)
+            )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(

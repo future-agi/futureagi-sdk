@@ -117,13 +117,14 @@ class MetricsCallback(CallbackHandler):
                 if cost is not None:
                     self._total_cost += float(cost)
             usage = response.body.get("usage") if isinstance(response.body, dict) else None
-            if isinstance(usage, dict):
+            # A GET reads a stored answer, whose tokens were counted when it was made.
+            if isinstance(usage, dict) and request.method != "GET":
                 self._total_tokens += usage.get("total_tokens") or 0
 
     def on_stream_end(self, request: CallbackRequest, stream: StreamInfo, completion: Any) -> None:
         # The on_request_end that follows a stream has no body.
         with self._lock:
-            self._total_tokens += getattr(getattr(completion, "usage", None), "total_tokens", None) or 0
+            self._total_tokens += getattr(getattr(stream, "usage", None), "total_tokens", None) or 0
 
     def on_error(self, request: CallbackRequest, error: Exception) -> None:
         with self._lock:

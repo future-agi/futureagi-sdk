@@ -16,8 +16,10 @@ class AgentCCLogger(CallbackHandler):
     methods to plug in custom logging backends.
 
     The sync and async clients both call ``log_pre_call`` once per request and then
-    ``log_success`` or ``log_failure``. ``response`` is the parsed answer as a dict (for a
-    chat stream, the completion its chunks add up to), and the times are ``time.time()``.
+    ``log_success`` or ``log_failure``; a call that is cancelled gets neither. ``response`` is
+    the parsed answer as a dict (for a chat stream, the completion its chunks add up to; for
+    another stream, ``None``), and the times are ``time.time()``. No client calls the ``async_``
+    methods.
     """
 
     def log_pre_call(self, model: str, messages: list, kwargs: dict) -> None:
@@ -49,6 +51,8 @@ class AgentCCLogger(CallbackHandler):
         return body.get("model") or "", body.get("messages") or []
 
     def on_request_start(self, request: CallbackRequest) -> None:
+        if len(self._open_requests) >= 10_000:  # calls that were cancelled stay open: forget the oldest
+            self._open_requests.pop(next(iter(self._open_requests)), None)
         self._open_requests[id(request)] = {"start": time.time()}
         self.log_pre_call(*self._model_and_messages(request), dict(request.body or {}))
 

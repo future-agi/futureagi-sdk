@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 from fi.gateway import AgentCC, AsyncAgentCC, InternalServerError
+from fi.gateway.callbacks.base import CallbackRequest
 from fi.gateway.callbacks.custom_logger import AgentCCLogger
 from fi.gateway.callbacks.json_logger import JSONLoggingCallbackHandler
 from fi.gateway.callbacks.logging import MetricsCallback
@@ -61,6 +62,48 @@ def test_metrics_add_up_the_tokens_of_answers_and_streams(send) -> None:
     send(metrics, model="m", stream=True)
     send(metrics, model="no-usage")
     assert (metrics.total_requests, metrics.total_tokens) == (3, 14)
+
+
+def _responses(request: httpx.Request) -> httpx.Response:
+    usage = {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}
+    stored = {"id": "resp-1", "object": "response", "model": "m-1", "output": [], "usage": usage}
+    if request.method == "GET":
+        return httpx.Response(200, json=stored)
+    events = [{"type": "response.created"}, {"type": "response.completed", "response": stored}]
+    text = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text)
+
+
+@pytest.mark.parametrize("redact", [False, True], ids=["plain", "redacted"])
+def test_metrics_count_a_responses_stream_once(redact) -> None:
+    metrics, async_metrics = MetricsCallback(), MetricsCallback()
+    make = {"api_key": "synthetic", "base_url": BASE, "max_retries": 0, "redact_messages": redact}
+
+    http = httpx.Client(transport=httpx.MockTransport(_responses))
+    client = AgentCC(**make, http_client=http, callbacks=[metrics])
+    list(client.responses.create(model="m", input="Hello", stream=True))
+    assert metrics.total_tokens == 7
+    client.responses.retrieve("resp-1")  # its tokens are counted already
+
+    async def run() -> None:
+        http = httpx.AsyncClient(transport=httpx.MockTransport(_responses))
+        client = AsyncAgentCC(**make, http_client=http, callbacks=[async_metrics])
+        async for _ in await client.responses.create(model="m", input="Hello", stream=True):
+            pass
+        assert async_metrics.total_tokens == 7
+        await client.responses.retrieve("resp-1")
+
+    asyncio.run(run())
+    for each in (metrics, async_metrics):
+        assert (each.total_requests, each.total_tokens) == (2, 7)
+
+
+def test_a_custom_logger_forgets_calls_that_never_end() -> None:
+    logger = AgentCCLogger()
+    requests = [CallbackRequest("POST", BASE, {}, None) for _ in range(10_050)]
+    for request in requests:
+        logger.on_request_start(request)
+    assert len(logger._open_requests) == 10_000
 
 
 @BOTH
