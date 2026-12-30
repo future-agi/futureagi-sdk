@@ -751,6 +751,11 @@ def _pass_threshold(value):
     return threshold
 
 
+def _run_config_threshold(config):
+    run_config = (config or {}).get("run_config")
+    return run_config.get("pass_threshold") if isinstance(run_config, Mapping) else None
+
+
 def _threshold(evals, metric, template, override, options):
     # The top-level run_config has synthetic defaults. Only config records
     # whether the user actually set a threshold on this attachment.
@@ -1039,6 +1044,11 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     def attached():
         return datasets.evals.list(dataset_id, eval_type="user", options=options)
 
+    threshold, own_threshold = (config or {}).get("pass_threshold"), _run_config_threshold(config)
+    for value in (threshold, own_threshold):
+        if value is not None:
+            _pass_threshold(value)  # a wrong one would stay on the platform and stop later runs too
+
     existing = (yield attached()).evals
     if existing is None:
         raise EvalRunError("Missing attached evaluations")
@@ -1065,7 +1075,10 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         for key, value in (config or {}).items():
             nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
             settings[key] = {**settings[key], **value} if nested else value
-        edited = (config or {}).get("config")
+        if threshold is not None and own_threshold is None and _run_config_threshold(settings) is not None:
+            # The one in run_config counts first, and here it is the older one.
+            settings["run_config"] = {**settings["run_config"], "pass_threshold": threshold}
+        edited =(config or {}).get("config")
         new_code = edited.get("code") if isinstance(edited, Mapping) else None
         inputs = yield from _template_inputs(evals, metric, details[name], options, edited if new_code else None)
         # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
