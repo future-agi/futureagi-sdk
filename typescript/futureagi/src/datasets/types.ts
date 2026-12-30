@@ -232,18 +232,21 @@ function decimalDigits(text: string): string {
     return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
 }
 
-/** The number with the value of the text: '1.50' is 1.5. Undefined for a text that is no plain number or that a number
- * would change, as '02134', '+1415', '1e400' or more digits than a number holds. */
-function exactNumber(text: string): number | undefined {
+/** The number that a text stands for: '1.50' is 1.5, and '+0.05' and '0.33333333333333333333' are decimals like any
+ * other. Undefined for a text that is no plain number, and for one that is a code or an id rather than an amount or
+ * that has no number: '02134', '+1415', a whole part with more digits than a number holds, '1e400'. */
+function plainNumber(text: string): number | undefined {
+    const [, sign, whole, fraction, exponent] = /^([+-]?)(0|[1-9]\d*|)(\.\d*)?(e[+-]?\d+)?$/i.exec(text) ?? [];
     const number = Number(text);
-    if (!/^-?(0|[1-9]\d*)?(\.\d*)?(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return undefined;
-    return decimalDigits(String(number)) === decimalDigits(text) ? number : undefined;
+    if (whole === undefined || !Number.isFinite(number)) return undefined;
+    if (sign === '+' && fraction === undefined && exponent === undefined) return undefined;
+    return decimalDigits(String(Number(whole))) === decimalDigits(whole) ? number : undefined;
 }
 
-/** Whether every number in a JSON text can be held: more digits than a number has would make two ids the same. */
+/** Whether every number in a JSON text can be held: an id with more digits than a number has would become another. */
 function holdsNumbers(json: string): boolean {
     const tokens = json.match(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g) ?? [];
-    return tokens.every(token => token.startsWith('"') || exactNumber(token) !== undefined);
+    return tokens.every(token => token.startsWith('"') || plainNumber(token) !== undefined);
 }
 
 /** The object or array in a cell, or the cell as it is when it holds none or would lose digits. */
@@ -263,7 +266,7 @@ function cellParser(type: string): ((value: string) => any) | undefined {
             return value => BOOLEAN_TEXT.get(value.trim().toLowerCase());
         case 'integer':
         case 'float':
-            return value => exactNumber(value.trim());
+            return value => plainNumber(value.trim());
         case 'datetime':
             return value => value;
         case 'json':

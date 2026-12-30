@@ -20,6 +20,8 @@ test.each<[string, unknown[], unknown[]]>([
   ["float", ["0", "1.5", "-0.1", "0.30000000000000004", "1e+300", "12"], [0, 1.5, -0.1, 0.30000000000000004, 1e300, 12]],
   // Zeros at the end, and another way to write the same value, change nothing.
   ["float", ["12.50", "1.1", "1.10", "100.00", ".5", "2.", "1.5E-7", "1e3"], [12.5, 1.1, 1.1, 100, 0.5, 2, 1.5e-7, 1000]],
+  // Decimals stay numbers, also with a plus sign or more digits than a number holds.
+  ["float", ["0.33333333333333333333", "+0.05", "0.10000000000000001", "-1.23456789012345678901", "+1.5e3"], [1 / 3, 0.05, 0.1, -1.2345678901234568, 1500]],
   ["json", ['{"a":[1]}', '{"n": 1.50, "e": 2e3}', "broken", "7"], [{ a: [1] }, { n: 1.5, e: 2000 }, "broken", 7]],
   ["persona", ['{"name":"Ann"}'], [{ name: "Ann" }]],
   ["array", ["[1]", '{"a":1}'], [[1], '{"a":1}']],
@@ -35,29 +37,33 @@ test.each<[string, string[]]>([
   ["integer", ["1234567890123456789", "1234567890123456790"]],
   ["integer", ["1", "abc"]],
   ["float", ["2.50", "02134.5"]],
-  ["float", ["2", "+1.5"]],
-  ["float", ["2", "1e-400"]],
+  ["float", ["2.5", "+14"]],
+  ["float", ["2.5", "1234567890123456789"]],
+  ["float", ["2.5", "1234567890123456789.0"]],
   ["float", ["2", "."]],
   ["float", ["2", "1_000"]],
   ["float", ["2", "0x10"]],
   ["float", ["2", "1e400"]],
   ["float", ["2", "nan"]],
   ["float", ["2", "Infinity"]],
-  ["float", ["2", "0.12345678901234567890"]],
   ["boolean", ["True", "maybe"]],
 ])("a %s column with a cell that a value would change stays text as a whole: %j", (type, cells) => {
   expect(valuesOf(type, cells)).toEqual(cells);
 });
 
-test.each(["json", "array", "persona", "images"])("a %s cell with a number that has too many digits stays text", (type) => {
+test.each(["json", "array", "persona", "images"])("a %s cell with an integer that has too many digits stays text", (type) => {
   const kept = [
     '[{"id": 1234567890123456789}]',
     '[{"id": 1234567890123456790}]',
-    '[{"say \\"no\\"": [0.12345678901234567890]}]',
+    '[{"say \\"no\\"": [0.5, -1234567890123456789]}]',
     '[{"x": 1e400}]',
   ];
-  // The same digits in a text are no number, and zeros at the end of a number change nothing.
-  const parsed = ['[{"id": "1234567890123456789"}]', '[{"\\\\": 1.10, "b": 0.0, "c": 1E+2, "d": 1234567890123456800}]'];
+  // The same digits in a text are no number, and a decimal may have any number of digits.
+  const parsed = [
+    '[{"id": "1234567890123456789"}]',
+    '[{"\\\\": 1.10, "b": 0.0, "c": 1E+2, "d": 1234567890123456800}]',
+    '[{"score": 0.33333333333333333333, "list": [0.12345678901234567890, 0.10000000000000001]}]',
+  ];
   expect(valuesOf(type, [...kept, ...parsed])).toEqual([...kept, ...parsed.map((text) => JSON.parse(text))]);
 });
 
