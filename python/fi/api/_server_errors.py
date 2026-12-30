@@ -30,6 +30,15 @@ class RequestRefused(requests.HTTPError):
         return type(self), (str(self), _without_request_secrets(self.response))
 
 
+class InvalidAuthHTTPError(InvalidAuthError, RequestRefused):
+    """A 401 that is an ``InvalidAuthError`` and also the ``requests.HTTPError`` some clients raised for it before."""
+
+    def __init__(self, message: Optional[str] = None, response: Optional[requests.Response] = None) -> None:
+        InvalidAuthError.__init__(self, message)
+        self.response = response
+        self.request = getattr(response, "request", None)
+
+
 def _without_request_secrets(response: Optional[requests.Response]) -> Optional[requests.Response]:
     """A copy of ``response`` for pickle: its requests have no keys, and no hooks, which pickle refuses."""
     if not isinstance(response, requests.Response):
@@ -93,6 +102,11 @@ def auth_error(response: requests.Response) -> InvalidAuthError:
     if response.status_code == 403 and _body(response).get("code") not in _KEY_REFUSALS:
         return InvalidAuthError(server_reason(response))
     return InvalidAuthError()
+
+
+def http_auth_error(response: requests.Response) -> InvalidAuthError:
+    """``auth_error`` for the prompt and annotation clients, where a 401, and no 403, is a ``requests.HTTPError`` too."""
+    return InvalidAuthHTTPError(response=response) if response.status_code == 401 else auth_error(response)
 
 
 def request_refused(response: requests.Response) -> RequestRefused:

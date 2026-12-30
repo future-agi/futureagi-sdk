@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Union
 import pandas as pd
 from requests import Response
 
-from fi.api._server_errors import auth_error, request_refused
+from fi.api._server_errors import http_auth_error, request_refused
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -17,7 +17,7 @@ from fi.utils.routes import Routes
 
 def _raise_for_status(response: Response) -> None:
     if response.status_code in (401, 403):
-        raise auth_error(response)
+        raise http_auth_error(response)
     raise request_refused(response)
 
 
