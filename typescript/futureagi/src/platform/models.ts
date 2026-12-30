@@ -5623,7 +5623,7 @@ export interface ModelListResponse {
 
 /** @deprecated The former name of `ModelListResponse`, whose rows are typed. */
 export interface ModelHubPaginatedResponse extends Omit<ModelListResponse, "results"> {
-  results?: Array<unknown | null> | null;
+  results?: Array<any> | null;
 }
 
 export interface ObservationSpanDetailResult {

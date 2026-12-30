@@ -112,13 +112,14 @@ def _doc(lines: list[str], indent: str = "") -> str:
 # --------------------------------------------------------------------------- #
 
 
-# Published type names that the contract has renamed since, written next to the new model. An old name keeps its old
-# shape, so code that names it still compiles.
+# Published type names that the contract has renamed since, written next to the new model, so code that names one still
+# compiles. The rows had no type under the old name. They are `any`, not `unknown`: then code can cast them and fill in
+# its own, and a value of the old type also fits where the new one is asked for, as in a stub of `models.list`.
 _FORMER_NAMES = {
     "ModelListResponse": (
         "/** @deprecated The former name of `ModelListResponse`, whose rows are typed. */\n"
         'export interface ModelHubPaginatedResponse extends Omit<ModelListResponse, "results"> {\n'
-        "  results?: Array<unknown | null> | null;\n"
+        "  results?: Array<any> | null;\n"
         "}\n\n"
     ),
 }
