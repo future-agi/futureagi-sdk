@@ -918,6 +918,22 @@ class MockStream:
         pass
 
 
+class AsyncMockStream(MockStream):
+    """`MockStream` for the async client."""
+
+    def __aiter__(self) -> AsyncMockStream:
+        return self
+
+    async def __anext__(self) -> ChatCompletionChunk:
+        try:
+            return next(self._iterator)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+    async def aclose(self) -> None:
+        pass
+
+
 def stream_chunk_builder(chunks: list[ChatCompletionChunk]) -> ChatCompletion:
     """Reassemble a list of streaming chunks into a complete ChatCompletion.
 
