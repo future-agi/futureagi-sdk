@@ -24,6 +24,7 @@ interface Answer {
   status: number;
   body: unknown;
   type?: string;
+  location?: string;
 }
 
 async function withServer<T>(
@@ -33,8 +34,8 @@ async function withServer<T>(
   const sent: string[] = [];
   const server = http.createServer((req, res) => {
     sent.push(`${req.method} ${req.url}`);
-    const { status, body, type = "application/json" } = answer(req);
-    res.writeHead(status, { "content-type": type });
+    const { status, body, type = "application/json", location } = answer(req);
+    res.writeHead(status, { "content-type": type, ...(location ? { location } : {}) });
     res.end(typeof body === "string" ? body : JSON.stringify(body));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -91,6 +92,20 @@ describe.each(CALLS)("%s", (_name, call) => {
         expect(sent).toHaveLength(1);
       },
     );
+  });
+
+  test("a base URL that redirects to a login page is an error that names both addresses", async () => {
+    const page = () => ({ status: 200, body: "<!doctype html><title>Login</title>", type: "text/html" });
+    await withServer(page, async (login) => {
+      await withServer(
+        () => ({ status: 302, body: "", location: `${login.fiBaseUrl}/login` }),
+        async (options) => {
+          const error = await failure(call({ ...options, allowInsecureHttp: true }));
+          expect(error).toBeInstanceOf(SDKException);
+          expect(error.message).toContain(`${options.fiBaseUrl} answered with a web page (after a redirect to ${login.fiBaseUrl})`);
+        },
+      );
+    });
   });
 
   test("a 502 page of a proxy is not the message", async () => {

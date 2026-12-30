@@ -990,9 +990,11 @@ export class HttpClient {
      */
     private _settleResponse<T>(response: AxiosResponse, responseHandler?: typeof ResponseHandler): T | AxiosResponse {
         if (isWebPage(response)) {
+            const base = originOf(this._baseUrl);
+            const answered = originOf(requestUrl(response.config));
             throw new SDKException(
-                `${originOf(requestUrl(response.config))} answered with a web page, not with the API. ` +
-                    'Check the base URL (fiBaseUrl or FI_BASE_URL).'
+                `${base} answered with a web page${answered === base ? '' : ` (after a redirect to ${answered})`}, ` +
+                    'not with the API. Check the base URL (fiBaseUrl or FI_BASE_URL).'
             );
         }
         if (responseHandler) {
