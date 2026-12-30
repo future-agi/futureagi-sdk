@@ -122,7 +122,7 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
     # argparse takes everything after the id as the command, also `--timeout 5` in `exec ID --timeout 5 -- ls`.
     if cmd_parts and cmd_parts[0].startswith("--") and cmd_parts[0] != "--":
-        options = argparse.ArgumentParser(prog="futureagi sandbox exec")
+        options = argparse.ArgumentParser(prog="futureagi sandbox exec SANDBOX_ID")
         options.add_argument("--json", action="store_true", help="output JSON")
         _add_exec_arguments(options)
         args = options.parse_args(cmd_parts, args)
@@ -461,7 +461,7 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
 
 def _add_exec_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
-    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
+    p.add_argument("--timeout", type=int, default=None, help="command timeout in whole seconds")
     p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
 
 
