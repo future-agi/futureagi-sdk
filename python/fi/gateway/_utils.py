@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
 from urllib.parse import quote
 
@@ -43,8 +44,9 @@ def path_segment(value: Any, name: str, *, safe: str = "") -> str:
     return quote(text, safe=safe)
 
 
-def response_without_request(response: Any) -> Any:
-    """A copy of an ``httpx.Response`` for an error to keep: the request it answers holds the API key."""
+def response_for_error(response: Any) -> Any:
+    """A copy of an ``httpx.Response`` for an error to keep. Its request has the method and the URL only: the
+    headers of the one that was sent hold the API key."""
     if not isinstance(response, httpx.Response):
         return response
     headers = httpx.Headers(response.headers)
@@ -52,7 +54,11 @@ def response_without_request(response: Any) -> Any:
     for name in ("content-encoding", "content-length"):
         headers.pop(name, None)
     content = response.content if response.is_closed else b""
-    return httpx.Response(response.status_code, headers=headers, content=content)
+    kept = httpx.Response(response.status_code, headers=headers, content=content)
+    with suppress(RuntimeError):  # a response made by hand has neither
+        kept.request = httpx.Request(response.request.method, response.request.url.copy_with(userinfo=b""))
+        kept.elapsed = response.elapsed
+    return kept
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:

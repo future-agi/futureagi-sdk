@@ -32,6 +32,9 @@ from fi.gateway._exceptions import (
     BadRequestError as BadRequestError,
 )
 from fi.gateway._exceptions import (
+    ConnectionLostError as ConnectionLostError,
+)
+from fi.gateway._exceptions import (
     GatewayTimeoutError as GatewayTimeoutError,
 )
 from fi.gateway._exceptions import (
@@ -363,6 +366,7 @@ __all__ = [
     "FallbackConfig",
     "FallbackTarget",
     "GatewayConfig",
+    "ConnectionLostError",
     "GatewayTimeoutError",
     "GuardrailBlockedError",
     "GuardrailCheck",

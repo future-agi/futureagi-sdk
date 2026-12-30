@@ -60,6 +60,11 @@ class APITimeoutError(APIConnectionError):
         super().__init__(message, request=request, request_not_sent=request_not_sent)
 
 
+class ConnectionLostError(AgentCCError):
+    """The connection failed after the request may have gone out, so the gateway may have run it, and charged for
+    it. It is not an ``APIConnectionError``: code that treats that one as "not sent" must not treat this one so."""
+
+
 # --- HTTP status errors ---
 
 
@@ -91,9 +96,9 @@ class APIStatusError(AgentCCError):
         self.type = type
         self.code = code
         self.param = param
-        from fi.gateway._utils import response_without_request
+        from fi.gateway._utils import response_for_error
 
-        self.response = response_without_request(response)
+        self.response = response_for_error(response)
         self.body = body
         self.request_id = request_id
 

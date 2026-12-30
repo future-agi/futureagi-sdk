@@ -32,7 +32,13 @@ from fi.gateway._constants import (
     RETRYABLE_STATUS_CODES,
     __version__,
 )
-from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
+from fi.gateway._exceptions import (
+    AgentCCError,
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    ConnectionLostError,
+)
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
@@ -276,13 +282,23 @@ def _is_pre_dispatch_error(
 
 @contextmanager
 def _transport_errors() -> Iterator[None]:
-    """Raise the httpx failures the retry loops do not handle (a connection lost after the request
-    went out, a URL httpx cannot use) as ``APIConnectionError``. It wraps the loops, so such a
-    request is not sent again: the gateway may have run it."""
+    """Raise the httpx failures the retry loops do not handle as errors of this package. It wraps the
+    loops, so such a request is not sent again: the gateway may have run it. Only a request that did
+    not reach the gateway is an ``APIConnectionError``."""
     try:
         yield
-    except httpx.TransportError as exc:
+    except httpx.TimeoutException as exc:
+        raise APITimeoutError(f"Request timed out: {exc}") from exc
+    except (httpx.UnsupportedProtocol, httpx.ProxyError) as exc:
         raise APIConnectionError(f"Connection error: {exc}") from exc
+    except httpx.LocalProtocolError:
+        # The httpx error quotes the header value, which can be the API key.
+        raise AgentCCError(
+            "The request is not valid HTTP. Check the API key and the headers for a line break or another "
+            "character that a header cannot hold."
+        ) from None
+    except httpx.TransportError as exc:
+        raise ConnectionLostError(f"Connection lost: {exc}") from exc
 
 
 def _is_html(response: httpx.Response) -> bool:
@@ -445,6 +461,12 @@ class BaseClient(ABC):
         if path.startswith("http://") or path.startswith("https://"):
             return path
         return self._base_url + "/" + path.lstrip("/")
+
+    def _query(self, url: str) -> httpx.QueryParams | None:
+        """The client's ``default_query`` with the query of ``url``, whose values win. ``None`` keeps ``url`` as it is."""
+        if not self._default_query:
+            return None
+        return httpx.QueryParams(self._default_query).merge(httpx.URL(url).params)
 
     def _should_retry(self, status_code: int, attempt: int, max_retries: int) -> bool:
         # When a retry_policy is set, use per-status-code retry limits
@@ -648,7 +670,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -784,7 +806,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -912,7 +934,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
@@ -1043,7 +1065,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1177,7 +1199,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1305,7 +1327,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
-            params=self._default_query or None,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
