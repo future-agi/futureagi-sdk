@@ -454,7 +454,7 @@ def _use_platform(monkeypatch, transport=None, *, datasets=None):
     monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
 
 
-def _run(tmp_path: Path, capsys, target_source: str, rows, *argv: str):
+def _run_captured(tmp_path: Path, capsys, target_source: str, rows, *argv: str):
     target = tmp_path / "eval_t.py"
     target.write_text(target_source, encoding="utf-8")
     args = ["run", str(target), "--json", *argv]
@@ -463,7 +463,13 @@ def _run(tmp_path: Path, capsys, target_source: str, rows, *argv: str):
         dataset.write_text(json.dumps(rows), encoding="utf-8")
         args += ["--dataset", str(dataset)]
     code = experiments_cli_main(args)
-    return code, json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out), captured.err
+
+
+def _run(tmp_path: Path, capsys, target_source: str, rows, *argv: str):
+    code, report, _ = _run_captured(tmp_path, capsys, target_source, rows, *argv)
+    return code, report
 
 
 _ECHO = "def run(row):\n    return {'output': 'answer', 'score': 1.0}\n"
@@ -673,3 +679,89 @@ def test_empty_base_url_means_the_default(monkeypatch):
 
     monkeypatch.setenv("FI_BASE_URL", "")
     assert get_base_url() == "https://api.futureagi.com"
+
+
+_LOCAL_SCORES_NOTE = (
+    "Note: local scores (score/passed) are evaluated locally only and are not uploaded to FutureAGI; "
+    "attach platform evaluators to score runs on the platform.\n"
+)
+_NO_SCORE = "def run(row):\n    return {'output': 'answer'}\n"
+
+
+def test_cli_upload_notes_on_stderr_that_local_scores_stay_local(tmp_path, capsys, monkeypatch):
+    source = (
+        "def run(row):\n"
+        "    if row['kind'] == 'crash':\n"
+        "        raise RuntimeError('boom')\n"
+        "    return {'output': 'answer', 'score': 1.0 if row['kind'] == 'good' else 0.0}\n"
+    )
+    rows = [{"row_id": ROW_1, "kind": "good"}, {"row_id": ROW_2, "kind": "bad"}, {"row_id": ROW_3, "kind": "crash"}]
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+
+    # The helper parses the whole of stdout, so a note there would fail the test.
+    code, report, err = _run_captured(
+        tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--upload", "--no-trace"
+    )
+
+    assert err == _LOCAL_SCORES_NOTE
+    assert code == report["exit_code"] == 5
+    (run,) = report["runs"]
+    assert [(r["status"], r.get("score"), r.get("passed")) for r in run["rows"]] == [
+        ("completed", 1.0, True),
+        ("completed", 0.0, False),
+        ("failed", None, None),
+    ]
+    assert run["summary"] == {"trials": 3, "completed": 2, "failed": 1, "skipped": 0, "mean_score": 0.5}
+    uploaded = transport.calls[-1][2]["items"]
+    assert len(uploaded) == 3
+    assert not any("score" in item or "passed" in item for item in uploaded)
+
+
+@pytest.mark.parametrize("result", ["{'output': 'a', 'passed': True}", "{'score': None, 'passed': False}", "0.5"])
+def test_cli_upload_note_covers_every_kind_of_local_score(tmp_path, capsys, monkeypatch, result):
+    _use_platform(monkeypatch, _Transport())
+    _, _, err = _run_captured(
+        tmp_path,
+        capsys,
+        f"def run(row):\n    return {result}\n",
+        [{"row_id": ROW_1}],
+        "--dataset-id",
+        "ds-1",
+        "--upload",
+        "--no-trace",
+    )
+    assert err == _LOCAL_SCORES_NOTE
+
+
+def test_cli_upload_notes_local_scores_once_for_several_targets(tmp_path, capsys, monkeypatch):
+    _use_platform(monkeypatch, _Transport())
+    for name in ("eval_a.py", "eval_b.py"):
+        (tmp_path / name).write_text(_ECHO, encoding="utf-8")
+    dataset = tmp_path / "rows.json"
+    dataset.write_text(json.dumps([{"row_id": ROW_1}]), encoding="utf-8")
+
+    code = experiments_cli_main(
+        ["run", str(tmp_path), "--dataset", str(dataset), "--dataset-id", "ds-1", "--upload", "--no-trace", "--json"]
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert len(json.loads(captured.out)["runs"]) == 2
+    assert captured.err == _LOCAL_SCORES_NOTE
+
+
+@pytest.mark.parametrize(
+    ("source", "upload_args"),
+    [(_NO_SCORE, ["--upload"]), (_ECHO, []), (_ECHO, ["--upload", "--no-upload"])],
+    ids=["upload-without-scores", "local-run", "no-upload-wins"],
+)
+def test_cli_has_no_local_scores_note_when_nothing_is_withheld(tmp_path, capsys, monkeypatch, source, upload_args):
+    _use_platform(monkeypatch, _Transport())
+    # Dataset columns named like results are inputs, not local scores.
+    rows = [{"row_id": ROW_1, "score": 1.0, "passed": True}]
+    code, _, err = _run_captured(
+        tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--no-trace", *upload_args
+    )
+    assert code == 0
+    assert err == ""
