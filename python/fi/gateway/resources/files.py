@@ -13,8 +13,8 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
-from fi.gateway._uploads import open_upload
 from fi.gateway.types.files import FileDeleted, FileList, FileObject
+from fi.gateway._uploads import open_upload
 
 
 def _list_url(purpose: str | None) -> str:
