@@ -1,14 +1,19 @@
 import ast
 import importlib.util
+import logging
+import math
 import os
+import re
 import uuid
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from datetime import time as _time  # "import *" of this module must not replace a caller's time module
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from fi.utils.types import ModelTypes
 
@@ -23,8 +28,12 @@ class DataTypeChoices(str, Enum):
     JSON = "json"
     ARRAY = "array"
     IMAGE = "image"
+    IMAGES = "images"
     DATETIME = "datetime"
     AUDIO = "audio"
+    DOCUMENT = "document"
+    PERSONA = "persona"
+    OTHERS = "others"
 
     @classmethod
     def get_python_type(cls, data_type: "DataTypeChoices") -> type:
@@ -68,12 +77,22 @@ class SourceChoices(str, Enum):
     PYTHON_CODE = "python_code"
     VECTOR_DB = "vector_db"
     CONDITIONAL = "conditional"
+    EVAL_PLAYGROUND = "eval_playground"
     OTHERS = "OTHERS"
 
     @classmethod
     def get_choices(cls) -> List[tuple[str, str]]:
         """Get list of choices in (value, display_name) format"""
         return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+
+# Validation context of what the server sent. The limits below are for new values only:
+# a stored dataset may hold longer ones, or rows that are still being filled.
+_FROM_SERVER = {"from_server": True}
+
+
+def _is_from_server(info: ValidationInfo) -> bool:
+    return bool(info.context and info.context.get("from_server"))
 
 
 class Column(BaseModel):
@@ -92,8 +111,10 @@ class Column(BaseModel):
     order_index: int = 0
 
     @field_validator("name")
-    def validate_name(cls, v: str) -> str:
+    def validate_name(cls, v: str, info: ValidationInfo) -> str:
         """Validate column name"""
+        if _is_from_server(info):
+            return v
         if not v.strip():
             raise ValueError("Column name cannot be empty")
         if len(v) > 255:
@@ -127,9 +148,9 @@ class Cell(BaseModel):
     failure_reason: Optional[str] = None
 
     @field_validator("value")
-    def validate_value(cls, v: Optional[str], values: Dict[str, Any]) -> Optional[str]:
+    def validate_value(cls, v: Optional[Any], info: ValidationInfo) -> Optional[Any]:
         """Validate cell value"""
-        if v is not None and len(str(v)) > 65535:
+        if v is not None and not _is_from_server(info) and len(str(v)) > 65535:
             raise ValueError("Cell value too long (max 65535 characters)")
         return v
 
@@ -173,9 +194,9 @@ class Row(BaseModel):
         return v
 
     @field_validator("cells")
-    def validate_cells(cls, v: List[Cell]) -> List[Cell]:
+    def validate_cells(cls, v: List[Cell], info: ValidationInfo) -> List[Cell]:
         """Validate cells list"""
-        if not v:
+        if not v and not _is_from_server(info):
             raise ValueError("Row must have at least one cell")
         return v
 
@@ -271,6 +292,19 @@ def _parse_json_cell(value: Any, *, array_only: bool = False) -> Any:
     return value
 
 
+# The server types a column of 0 and 1 as boolean and sends its cells as they were uploaded.
+# Evaluation columns hold Passed and Failed. Any other text is not a boolean: a missing value.
+_BOOLEAN_CELLS = {
+    "true": True,
+    "1": True,
+    "1.0": True,
+    "passed": True,
+    "false": False,
+    "0": False,
+    "0.0": False,
+    "failed": False,
+}
+
 # Column types with no empty-string value: the server sends "" for an unset cell.
 _EMPTY_IS_MISSING = frozenset(
     {
@@ -282,6 +316,36 @@ _EMPTY_IS_MISSING = frozenset(
         DataTypeChoices.ARRAY,
     }
 )
+
+
+def _request_value(value: Any) -> Any:
+    """``value`` as JSON holds it, for a cell that is sent to the server.
+
+    numpy and pandas scalars become Python values, dates ISO 8601 text, and missing
+    markers and numbers that are not finite ``None``.
+    """
+    if isinstance(value, dict):
+        return {str(key): _request_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_request_value(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return [_request_value(item) for item in value]
+    # .item() gives a plain integer for a nanosecond datetime64 or timedelta64.
+    if isinstance(value, np.datetime64):
+        value = pd.Timestamp(value)
+    elif isinstance(value, (np.timedelta64, timedelta)):
+        value = pd.Timedelta(value)
+    elif isinstance(value, np.generic):
+        value = value.item()
+    if value is pd.NA or value is pd.NaT or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    if isinstance(value, (date, _time, pd.Timedelta)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
 
 
 def _json_records(df: pd.DataFrame) -> List[Dict[str, Any]]:
@@ -368,6 +432,35 @@ def _strip_excel_timezones(df: pd.DataFrame) -> pd.DataFrame:
     return df.assign(**updates) if updates else df
 
 
+# What an Excel cell cannot hold: control characters other than tab, line feed and carriage return.
+_EXCEL_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_EXCEL_MAX_CELL_LENGTH = 32767
+
+
+def _fit_excel_cells(df: pd.DataFrame) -> pd.DataFrame:
+    """``df`` with the text that an Excel cell cannot hold shortened, and a warning that names its columns."""
+
+    def fit(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        return _EXCEL_CONTROL_CHARACTERS.sub("", value)[:_EXCEL_MAX_CELL_LENGTH]
+
+    updates: Dict[str, Any] = {}
+    for name in df.columns:
+        values = [fit(value) for value in df[name]]
+        if any(isinstance(old, str) and new != old for new, old in zip(values, df[name])):
+            updates[name] = pd.Series(values, index=df.index, dtype=object)
+    if not updates:
+        return df
+    logging.warning(
+        "An Excel cell holds at most %d characters and no control characters. Text was shortened in: %s. "
+        "Download CSV, JSON or JSONL to keep all of it.",
+        _EXCEL_MAX_CELL_LENGTH,
+        ", ".join(updates),
+    )
+    return df.assign(**updates)
+
+
 def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     """Write ``df`` to a workbook, with every text cell stored as text.
 
@@ -375,7 +468,7 @@ def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     openpyxl stores text such as ``#N/A`` as an error value. Text that starts
     with ``+``, ``-`` or ``@`` is already stored as text.
     """
-    df = _strip_excel_timezones(_serialize_structured_columns(df))
+    df = _fit_excel_cells(_strip_excel_timezones(_serialize_structured_columns(df)))
     texts = [
         *df.columns,
         *(
@@ -474,7 +567,11 @@ class DatasetTable(BaseModel):
                 return float(value)
             elif data_type == DataTypeChoices.BOOLEAN:
                 # str() also takes a real bool.
-                return str(value).strip().lower() in ("true", "passed")
+                return _BOOLEAN_CELLS.get(str(value).strip().lower())
+            elif data_type == DataTypeChoices.INTEGER:
+                number = int(value)
+                # pandas reads no larger integer back from a JSON file.
+                return number if -(2**63) <= number < 2**63 else value
             elif data_type == DataTypeChoices.DATETIME:
                 return pd.to_datetime(value)
             elif data_type == DataTypeChoices.JSON:
@@ -484,7 +581,7 @@ class DatasetTable(BaseModel):
                 
             return value
         except (ValueError, TypeError):
-            return None
+            return value if data_type == DataTypeChoices.INTEGER else None
 
     def _set_column_types(
         self, df: pd.DataFrame, column_types: Dict[str, DataTypeChoices]

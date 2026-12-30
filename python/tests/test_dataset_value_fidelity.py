@@ -1,0 +1,358 @@
+"""Cells keep their value on the way to the server and back, and server data the SDK did not write stays readable."""
+
+import json
+import logging
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from fi.datasets import dataset as dataset_module
+from fi.datasets.dataset import Dataset, DatasetResponseHandler
+from fi.datasets.types import Cell, Column, DatasetConfig, DataTypeChoices, Row, SourceChoices
+from fi.utils.errors import DatasetError, DatasetNotFoundError, DatasetValidationError
+from fi.utils.types import ModelTypes
+
+from .test_dataset_download_files import ID_A, ID_B, _dataset, workdir  # noqa: F401
+from .test_dataset_download_values import _served
+
+COLUMN = "33333333-3333-4333-8333-333333333333"
+ROW = "44444444-4444-4444-8444-444444444444"
+
+
+def _table(data_type="text", cells=("x",), *, name="value", origin="OTHERS", processing=None):
+    """The server's answer for a dataset with one column; ``None`` in ``cells`` is a row without a cell."""
+    result = {
+        "column_config": [{"id": COLUMN, "name": name, "data_type": data_type, "origin_type": origin, "is_visible": True}],
+        "table": [
+            {"row_id": str(uuid.uuid4()), "order": i, **({} if cell is None else {COLUMN: {"cell_value": cell}})}
+            for i, cell in enumerate(cells)
+        ],
+        "metadata": {"total_pages": 1},
+    }
+    if processing is not None:
+        result["is_processing_data"] = processing
+    return result
+
+
+def _answer(monkeypatch, dataset, *results):
+    """Answer the table requests of ``dataset`` with raw server results, in order; the last one repeats."""
+    queue = list(results)
+
+    def request(config, response_handler=None):
+        result = queue.pop(0) if len(queue) > 1 else queue[0]
+        response = SimpleNamespace(url=config.url, json=lambda: {"result": json.loads(json.dumps(result))})
+        return DatasetResponseHandler._parse_success(response)
+
+    monkeypatch.setattr(dataset, "request", request)
+    return dataset
+
+
+# ----------------------------------------------------------------- reading cells
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"file_path": "out.xlsx"}], ids=str)
+def test_a_boolean_column_of_ones_and_zeros_keeps_its_values(monkeypatch, workdir, kwargs):  # noqa: F811
+    dataset = _served(monkeypatch, {"label": DataTypeChoices.BOOLEAN}, [("1",), ("0",), ("true",), ("Failed",)])
+    assert dataset.download(load_to_pandas=True, **kwargs)["label"].tolist() == [True, False, True, False]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}], ids=str)
+def test_an_evaluation_that_errored_is_a_missing_value_and_not_a_fail(monkeypatch, workdir, kwargs):  # noqa: F811
+    dataset = _served(monkeypatch, {"passed": DataTypeChoices.BOOLEAN}, [("Passed",), ("error",), ("Failed",)])
+    cells = dataset.download(load_to_pandas=True, **kwargs)["passed"]
+    assert cells.isna().tolist() == [False, True, False]
+    assert cells.dropna().tolist() == [True, False]
+
+
+def test_json_download_writes_integers_as_numbers(monkeypatch, workdir):  # noqa: F811
+    work, _ = workdir
+    cells = [("7",), ("",), ("9007199254740993",), ("n/a",), (str(2**70),)]
+    _served(monkeypatch, {"count": DataTypeChoices.INTEGER}, cells).download("out.json")
+    assert [row["count"] for row in json.loads((work / "out.json").read_text())] == [
+        7, None, 9007199254740993, "n/a", str(2**70),
+    ]
+
+
+@pytest.mark.parametrize("texts", [["007", "42"], ["1e3", "2"], ["true", "false"], ["2024-01-02", "2024-01-03"], ["1.50", "2"]], ids=str)
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, {"file_path": "out.xlsx"}], ids=str)
+@pytest.mark.parametrize("name", ["code", "created_at"])
+def test_pandas_download_keeps_text_that_reads_as_another_type(monkeypatch, workdir, texts, kwargs, name):  # noqa: F811
+    dataset = _served(monkeypatch, {name: DataTypeChoices.TEXT}, [(text,) for text in texts])
+    assert dataset.download(load_to_pandas=True, **kwargs)[name].tolist() == texts
+
+
+def test_json_pandas_download_keeps_a_number_column_named_like_a_date(monkeypatch, workdir):  # noqa: F811
+    dataset = _served(monkeypatch, {"timestamp": DataTypeChoices.INTEGER}, [("1700000000",)])
+    assert dataset.download(load_to_pandas=True, format="json")["timestamp"].tolist() == [1700000000]
+
+
+def test_pandas_download_keeps_every_digit_of_a_float(monkeypatch, workdir):  # noqa: F811
+    values = [0.30000000000000004, 1 / 7, 1e-300]
+    for kwargs in ({}, {"format": "json"}):
+        dataset = _served(monkeypatch, {"score": DataTypeChoices.FLOAT}, [(repr(value),) for value in values])
+        assert dataset.download(load_to_pandas=True, **kwargs)["score"].tolist() == values
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (_table(cells=["x" * 70_000]), ["x" * 70_000]),
+        (_table(cells=["x", None]), ["x", None]),
+        (_table(name="n" * 300), ["x"]),
+        (_table("document", ["https://files.test/a.pdf"]), ["https://files.test/a.pdf"]),
+        (_table("a_later_type", origin="a_later_source"), ["x"]),
+    ],
+    ids=["long-cell", "row-without-cells", "long-column-name", "document", "unknown-type"],
+)
+def test_a_dataset_the_server_accepted_can_be_downloaded(monkeypatch, workdir, result, expected):  # noqa: F811
+    work, _ = workdir
+    _answer(monkeypatch, _dataset(ID_A, "a"), result).download("out.json")
+    assert [list(row.values())[0] for row in json.loads((work / "out.json").read_text())] == expected
+
+
+def test_limits_still_hold_for_new_values():
+    for build in (
+        lambda: Cell(value="x" * 65_536),
+        lambda: Row(cells=[]),
+        lambda: Column(name="n" * 256, data_type=DataTypeChoices.TEXT),
+    ):
+        with pytest.raises(ValueError):
+            build()
+
+
+def test_star_import_leaves_the_time_module_alone():
+    names = {}
+    exec("import time\nfrom fi.datasets.types import *", names)
+    assert callable(names["time"].monotonic)
+
+
+def test_column_choices_cover_the_server():
+    assert {"images", "document", "persona", "others"} <= {choice.value for choice in DataTypeChoices}
+    assert SourceChoices("eval_playground") is SourceChoices.EVAL_PLAYGROUND
+
+
+# ----------------------------------------------------------------- an import that is still running
+
+
+def test_download_waits_for_the_import_of_the_file(monkeypatch, workdir):  # noqa: F811
+    waits = []
+    monkeypatch.setattr(dataset_module.time, "sleep", waits.append)
+    unfinished = [_table(cells=[], processing=True), _table(cells=[None], processing=True)]
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), *unfinished, _table(processing=False))
+
+    assert dataset.download(load_to_pandas=True)["value"].tolist() == ["x"]
+    assert len(waits) == 2
+
+
+def test_download_warns_when_the_import_does_not_finish(monkeypatch, workdir, caplog):  # noqa: F811
+    monkeypatch.setattr(dataset_module, "IMPORT_TIMEOUT", 0)
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(processing=True))
+
+    with caplog.at_level(logging.WARNING):
+        assert dataset.download(load_to_pandas=True)["value"].tolist() == ["x"]
+    assert "still importing dataset 'reviews'" in caplog.text
+
+
+# ----------------------------------------------------------------- Excel
+
+
+@pytest.mark.parametrize("engine", ["openpyxl", "xlsxwriter"])
+def test_excel_download_says_when_a_cell_cannot_hold_the_text(monkeypatch, workdir, caplog, engine):  # noqa: F811
+    pytest.importorskip("openpyxl")
+    if engine == "xlsxwriter":
+        pytest.importorskip("xlsxwriter")
+    types = {"log": DataTypeChoices.TEXT, "long": DataTypeChoices.TEXT, "ok": DataTypeChoices.TEXT}
+    dataset = _served(monkeypatch, types, [("a\x1b[31mb\tc", "x" * 40_000, "fine")])
+
+    with caplog.at_level(logging.WARNING), pd.option_context("io.excel.xlsx.writer", engine):
+        dataset.download("out.xlsx")
+
+    row = pd.read_excel("out.xlsx").iloc[0]
+    assert (row["log"], len(row["long"]), row["ok"]) == ("a[31mb\tc", 32_767, "fine")
+    assert "Text was shortened in: log, long." in caplog.text
+
+
+def test_xls_download_is_refused_before_any_request():
+    with pytest.raises(DatasetValidationError, match="Use .xlsx"):
+        _dataset(ID_A, "a").download("out.xls")
+
+
+def test_download_takes_a_path_object(monkeypatch, workdir):  # noqa: F811
+    work, _ = workdir
+    _served(monkeypatch, {"text": DataTypeChoices.TEXT}, [("a",)]).download(work / "out.csv")
+    assert (work / "out.csv").read_text().split() == ["text", "a"]
+
+
+# ----------------------------------------------------------------- sending cells
+
+
+def _sent(monkeypatch, call):
+    dataset = _dataset(ID_A, "a")
+    sent = []
+
+    def request_with_retry(config, response_handler, max_retries=3):
+        sent.append(config)
+        return DatasetConfig(id=ID_A, name="reviews", model_type=ModelTypes.GENERATIVE_LLM)
+
+    monkeypatch.setattr(dataset, "request_with_retry", request_with_retry)
+    call(dataset)
+    return sent
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.int64(5), 5),
+        (np.float32(0.5), 0.5),
+        (np.bool_(True), True),
+        (np.array([1, 2]), [1, 2]),
+        (np.datetime64("2024-01-02T03:04:05", "ns"), "2024-01-02T03:04:05"),
+        (datetime(2024, 1, 2, 3, 4, 5, tzinfo=timezone.utc), "2024-01-02T03:04:05+00:00"),
+        (date(2024, 1, 2), "2024-01-02"),
+        (pd.Timestamp("2024-01-02T03:04:05+05:30"), "2024-01-02T03:04:05+05:30"),
+        (timedelta(hours=1), "P0DT1H0M0S"),
+        (float("nan"), None),
+        (float("inf"), None),
+        (pd.NA, None),
+        (pd.NaT, None),
+        (uuid.UUID(int=5), str(uuid.UUID(int=5))),
+        (Decimal("1.10"), "1.10"),
+        ({"a": [np.int64(1), float("nan")]}, {"a": [1, None]}),
+        ("text", "text"),
+        (None, None),
+    ],
+    ids=str,
+)
+def test_add_rows_sends_a_value_that_json_can_hold(monkeypatch, value, expected):
+    rows = [Row(cells=[Cell(column_name="c", value=value)])]
+    [config] = _sent(monkeypatch, lambda dataset: dataset.add_rows(rows))
+    sent = json.loads(json.dumps(config.json, allow_nan=False))["rows"][0]["cells"][0]["value"]
+    assert (sent, type(sent)) == (expected, type(expected))
+
+
+def _uploaded_rows(monkeypatch, frame):
+    dataset = _dataset(ID_A, "a")
+    dataset.dataset_config.id = None
+    sent = []
+
+    def request_with_retry(config, response_handler, max_retries=3):
+        sent.append(config.files["file"][1])
+        return DatasetConfig(id=ID_A, name="reviews", model_type=ModelTypes.GENERATIVE_LLM)
+
+    monkeypatch.setattr(dataset, "request_with_retry", request_with_retry)
+    dataset.create(frame)
+    # str.splitlines() also ends a line at U+2028, as some JSON Lines readers do.
+    return [json.loads(line) for line in sent[0].decode("utf-8").splitlines()]
+
+
+def test_dataframe_upload_keeps_every_digit_and_every_character(monkeypatch):
+    values = [1e-12, 0.30000000000000004, 1 / 7]
+    texts = ["line\u2028separator", "next\u0085line", "日本 🎉"]
+    rows = _uploaded_rows(monkeypatch, pd.DataFrame({"p": values, "t": texts}))
+    assert [row["p"] for row in rows] == values
+    assert [row["t"] for row in rows] == texts
+
+
+def test_dataframe_upload_keeps_nullable_integers_and_dates(monkeypatch):
+    frame = pd.DataFrame(
+        {
+            "n": pd.array([1, None], dtype="Int64"),
+            "when": [pd.Timestamp("2024-01-02T03:04:05+05:30"), pd.NaT],
+            "f": [float("inf"), 1.5],
+            "o": [{"a": np.int64(1)}, np.array([1])],
+        }
+    )
+    assert _uploaded_rows(monkeypatch, frame) == [
+        {"n": 1, "when": "2024-01-02T03:04:05+05:30", "f": None, "o": {"a": 1}},
+        {"n": None, "when": None, "f": 1.5, "o": [1]},
+    ]
+
+
+# ----------------------------------------------------------------- run prompt
+
+
+def _run_prompt_dataset(monkeypatch):
+    dataset = _dataset(ID_A, "a")
+    sent = []
+    ids = {"question": "id-q", "context": "id-c"}
+    monkeypatch.setattr(dataset, "get_column_id", ids.get)
+    monkeypatch.setattr(dataset, "request_with_retry", lambda config, response_handler: sent.append(config.json))
+    return dataset, sent
+
+
+def test_add_run_prompt_leaves_the_messages_for_the_next_model(monkeypatch):
+    dataset, sent = _run_prompt_dataset(monkeypatch)
+    messages = [
+        {"role": "system", "content": "Use {{context}}"},
+        {"role": "user", "content": [{"type": "text", "text": "{{ question }}"}, "plain"]},
+    ]
+    before = json.loads(json.dumps(messages))
+
+    for model in ("model-a", "model-b"):
+        dataset.add_run_prompt(name=model, model=model, messages=messages)
+
+    assert messages == before
+    assert [body["config"]["messages"] for body in sent] == [
+        [
+            {"role": "system", "content": [{"type": "text", "text": "Use {{id-c}}"}]},
+            {"role": "user", "content": [{"type": "text", "text": "{{id-q}}"}, {"type": "text", "text": "plain"}]},
+        ]
+    ] * 2
+
+
+def test_add_run_prompt_names_a_column_that_does_not_exist(monkeypatch):
+    dataset, _ = _run_prompt_dataset(monkeypatch)
+    with pytest.raises(DatasetError, match=r"'\{\{missing\}\}' not found"):
+        dataset.add_run_prompt(name="a", model="m", messages=[{"role": "user", "content": "{{missing}}"}])
+
+
+# ----------------------------------------------------------------- the cache of lookups by name
+
+
+@pytest.fixture
+def names(monkeypatch):
+    """A server with one dataset named ``reviews``; ``ids["reviews"]`` is its current id."""
+    monkeypatch.setattr(Dataset, "_dataset_instance_cache", dataset_module.LRUCache())
+    ids = {"reviews": ID_A}
+
+    def request(self, config, response_handler=None):
+        if config.url.endswith("get-datasets-names/"):
+            if "reviews" not in ids:
+                raise DatasetNotFoundError("none")
+            return DatasetConfig(id=ids["reviews"], name="reviews", model_type=ModelTypes.GENERATIVE_LLM)
+        if str(config.method.value) == "DELETE":
+            ids.pop("reviews", None)
+            return {}
+        if str(ids.get("reviews")) not in config.url:
+            raise DatasetNotFoundError("gone")
+        return DatasetResponseHandler._parse_success(
+            SimpleNamespace(url=config.url, json=lambda: {"result": _table()})
+        )
+
+    monkeypatch.setattr(Dataset, "request", request)
+    return ids
+
+
+KEYS = {"fi_api_key": "k", "fi_secret_key": "s", "fi_base_url": "http://api.test"}
+
+
+def test_a_dataset_deleted_through_another_client_is_looked_up_again(names, workdir):  # noqa: F811
+    Dataset.get_dataset_config("reviews", **KEYS)
+    Dataset(DatasetConfig(name="reviews", model_type=ModelTypes.GENERATIVE_LLM), **KEYS).delete()
+    names["reviews"] = ID_B
+
+    assert str(Dataset.get_dataset_config("reviews", **KEYS).dataset_config.id) == str(ID_B)
+
+
+def test_a_dataset_the_server_no_longer_has_is_looked_up_again(names, workdir):  # noqa: F811
+    Dataset.get_dataset_config("reviews", **KEYS)
+    names["reviews"] = ID_B
+
+    with pytest.raises(DatasetNotFoundError):
+        Dataset.download_dataset("reviews", load_to_pandas=True, **KEYS)
+    assert len(Dataset.download_dataset("reviews", load_to_pandas=True, **KEYS)) == 1

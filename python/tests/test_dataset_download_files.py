@@ -524,7 +524,7 @@ def test_to_df_reads_empty_cells_as_missing():
     assert frame["ok"].dtype == "boolean"
     assert frame["ok"][0] == True  # noqa: E712
     assert frame["ok"][1] is pd.NA
-    assert frame["count"].tolist() == ["42", None]
+    assert frame["count"].tolist() == [42, None]
     assert frame["score"][0] == 0.5 and pd.isna(frame["score"][1])
     assert frame["at"][0] == pd.Timestamp("2026-01-02T03:04:05") and frame["at"][1] is pd.NaT
     assert frame["meta"].tolist() == [{"note": "it's ok"}, None]
