@@ -73,7 +73,13 @@ def _quote_seg(value: str) -> str:
 
 def _header_value(name: str, value: Any) -> str:
     """``value`` as it is sent in a header, without the white space around it. An error never shows the value."""
-    text = (value.decode("latin-1") if isinstance(value, bytes) else str(value)).strip()
+    if not isinstance(value, (str, bytes)):
+        raise FleetValidationError(
+            400,
+            "invalid_header",
+            f"The value of {name} is {'None' if value is None else 'no text'}: pass a string, or leave the header out.",
+        )
+    text = (value.decode("latin-1") if isinstance(value, bytes) else value).strip()
     if not text.isascii() or any(ord(char) < 32 and char != "\t" or ord(char) == 127 for char in text):
         raise FleetValidationError(
             400,

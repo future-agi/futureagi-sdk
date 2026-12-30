@@ -42,10 +42,12 @@ _QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:api_key|apikey|token|secret|access_token|auth|key)=)([^&\s]+)"
 )
 _KNOWN_TOKEN_RE = re.compile(
-    # Error codes and field names start with fi_ and omega_ as well: a key has a digit somewhere.
-    r"\b(?:(?:fi|omega|om)[-_](?=[A-Za-z_.\-]*[0-9])|(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_])"
+    # Error codes and field names start with fi_ and omega_ as well: these are short lower case words. A key has a digit,
+    # a capital letter or a long run of letters somewhere.
+    r"\b(?:(?:fi|omega|om)[-_](?=[A-Za-z_.\-]*(?:[0-9A-Z]|[a-z]{20}))|(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_])"
     r"[A-Za-z0-9_.\-]{8,}\b"
 )
+_TOKEN_COUNT_RE = re.compile(r"(?i)tokens|token[_-]?(?:count|limit|budget|usage)")
 _JWT_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
 )
@@ -85,8 +87,9 @@ def mask_value(value: Any, extra_secrets: Iterable[str] = ()) -> Any:
     if isinstance(value, dict):
         sanitized: dict[Any, Any] = {}
         for k, v in value.items():
-            if isinstance(k, str) and "token" in k.lower() and isinstance(v, (int, float)):
-                sanitized[k] = v  # a count of tokens
+            is_number = isinstance(v, (int, float)) and not isinstance(v, bool)
+            if is_number and isinstance(k, str) and _TOKEN_COUNT_RE.search(k):
+                sanitized[k] = v
             elif isinstance(k, str) and _is_sensitive_key(k):
                 sanitized[k] = REDACTED
             else:

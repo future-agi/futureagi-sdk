@@ -45,6 +45,21 @@ def test_white_space_around_a_key_is_left_out(monkeypatch: pytest.MonkeyPatch) -
     assert seen == [f"Bearer {KEY}"] * 2
 
 
+@pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
+def test_a_header_without_a_text_is_refused(client_class: Any) -> None:
+    # As from `os.environ.get` of a variable that is not set.
+    with pytest.raises(FleetValidationError) as caught:
+        client_class("http://127.0.0.1:4100", headers={"X-Team": None})
+    assert (caught.value.code, caught.value.message) == (
+        "invalid_header", "The value of X-Team is None: pass a string, or leave the header out."
+    )
+    with pytest.raises(FleetValidationError) as caught:
+        client_class("http://127.0.0.1:4100", headers={"X-Api-Key": 839201})
+    assert "X-Api-Key is no text" in str(caught.value)
+    assert "839201" not in str(caught.value)
+    client_class("http://127.0.0.1:4100", headers={"X-Team": b"blue"})
+
+
 def test_an_idempotency_key_is_checked() -> None:
     error, sent = on_both("invoke", lambda request: (201, {}), "a", "hi", idempotency_key="k\nx")
     assert (error.code, sent) == ("invalid_header", [])
@@ -85,4 +100,13 @@ def test_error_codes_and_token_counts_stay_readable() -> None:
     error, _ = on_both("approve", lambda request: (403, refusal), "a1")
     assert (error.code, error.details) == ("omega_human_session_required", {"tokens": 128})
     assert mask_value({"token": KEY, "tokens": 128}) == {"token": REDACTED, "tokens": 128}
-    assert mask_secrets("omega_live_a1b2c3d4e5") == REDACTED
+    assert mask_value({"inputTokens": 5, "token_count": 7, "maxTokens": 1.5}) == {
+        "inputTokens": 5, "token_count": 7, "maxTokens": 1.5
+    }
+    assert mask_value({"token": 839201, "accessToken": 839201, "has_token": True}) == {
+        "token": REDACTED, "accessToken": REDACTED, "has_token": REDACTED
+    }
+    for key in ("omega_live_a1b2c3d4e5", "omega_live_AbCdEfGhIjKl", "fi_" + "abcdefghij" * 3):
+        assert mask_secrets(f"used {key} here") == f"used {REDACTED} here"
+    for code in ("omega_human_session_required", "omega_os_agents_unavailable", "fi_workspace_required"):
+        assert mask_secrets(code) == code
