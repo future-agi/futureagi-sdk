@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -11,6 +13,7 @@ from fi.gateway import (
     GuardrailBlockedError,
     PermissionDeniedError,
     ServiceUnavailableError,
+    StreamError,
 )
 
 BASE = "https://gateway.test"
@@ -57,6 +60,21 @@ async def test_async_block() -> None:
     client = AsyncAgentCC(api_key="sk-agentcc-test", base_url=BASE, http_client=http, max_retries=0)
     with pytest.raises(GuardrailBlockedError, match="keyword-blocklist"):
         await client.chat.completions.create(**CALL)
+
+
+def test_block_of_a_streamed_answer_is_a_stream_error() -> None:
+    event = json.dumps({"error": {"message": BLOCKED, "type": "guardrail_error", "code": "content_blocked"}})
+    answer = httpx.Response(200, text=f"data: {event}\n\n", headers={"content-type": "text/event-stream"})
+    stream = _client(answer).chat.completions.create(**CALL, stream=True)
+    with pytest.raises(StreamError, match="Blocked keywords found: forbidden"):
+        list(stream)
+
+
+def test_block_without_a_reason_keeps_the_name() -> None:
+    text = "Request blocked by guardrail: topic — "
+    with pytest.raises(GuardrailBlockedError) as raised:
+        _client(_refusal(403, "guardrail_error", "content_blocked", text)).chat.completions.create(**CALL)
+    assert (raised.value.guardrail_name, raised.value.guardrail_message) == ("topic", text)
 
 
 def test_block_whose_text_names_no_check() -> None:
