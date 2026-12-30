@@ -370,8 +370,41 @@ describe('KnowledgeBase.updateKb', () => {
         });
     });
 
-    test('an upload that the server does not confirm is still an error', async () => {
+    test('files can be added after another program added some', async () => {
+        await withDeletingFile(async (kb, file, stored) => {
+            stored.set('id-other-1', 'Completed').set('id-other-2', 'Completed');
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-a', 'id-b', 'id-other-1', 'id-other-2', 'id-4'], files_uploaded: 5 });
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb!.files_uploaded).toBe(6);
+        });
+    });
+
+    test('files can be added after another program added some, also when the files cannot be listed', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await withDeletingFile(async (kb, file, stored) => {
+                stored.set('id-other', 'Completed');
+                await kb.updateKb({ kbName: 'library', filePaths: [file] });
+                expect(kb.kb!.files).toEqual(['id-a', 'id-b', 'id-other', 'id-3']);
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[futureagi\] The files were added, but kb\.files may still have deleted files: /));
+            }, { listing: 400 });
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test('a rename right after a delete does not bring the deleted file back into kb.files', async () => {
+        await withDeletingFile(async kb => {
+            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            await kb.updateKb({ kbName: 'library', newName: 'archive' });
+            expect(kb.kb).toMatchObject({ files: ['id-b'], files_uploaded: 1 });
+        }, { losesUploads: true });
+    });
+
+    test.each([false, true])('an upload that the server does not confirm is still an error (right after a delete: %s)', async afterDelete => {
         await withDeletingFile(async (kb, file) => {
+            if (afterDelete) await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
             await expect(kb.updateKb({ kbName: 'library', filePaths: [file] })).rejects.toThrow('expected 1 file IDs, received 0');
         }, { losesUploads: true });
     });

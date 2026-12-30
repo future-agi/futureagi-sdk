@@ -146,6 +146,8 @@ export class KnowledgeBase extends APIKeyAuth {
     /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
     public readonly ready: Promise<void>;
     private _initError?: SDKException;
+    /** Ids of deleted files: the answers to an update hold them until the server has removed the files. */
+    private _deletedFiles = new Set<string>();
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
         super({
@@ -260,7 +262,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
-            let files = response.files;
+            let files = Array.isArray(response.files) ? response.files.filter(id => !this._deletedFiles.has(id)) : response.files;
             if (paths.length) {
                 // file_ids acknowledges this upload; files is the complete updated collection.
                 if (files !== undefined) {
@@ -269,11 +271,16 @@ export class KnowledgeBase extends APIKeyAuth {
                         ? [...new Set<string>(ids)].filter(id => !previous.has(id))
                         : undefined;
                     if ((newIds(files)?.length ?? 0) > paths.length) {
-                        // The answer still holds files that are being deleted; the listing leaves them out.
-                        const current = new Set(await this._getFileIds(kb.id));
-                        files = files.filter(id => current.has(id));
+                        // Another program added files, or deleted some that the answer still holds. The listing leaves those out.
+                        try {
+                            const current = new Set(await this._getFileIds(kb.id));
+                            files = files.filter(id => current.has(id));
+                        } catch (error) {
+                            console.warn(`[futureagi] The files were added, but kb.files may still have deleted files: ${error instanceof Error ? error.message : String(error)}`);
+                        }
                     }
-                    checkUploadCount(newIds(files), paths.length);
+                    const added = newIds(files);
+                    if (!added || added.length < paths.length) checkUploadCount(added, paths.length);
                 }
                 if (response.file_ids !== undefined || files === undefined) {
                     checkUploadCount(response.file_ids, paths.length);
@@ -342,7 +349,9 @@ export class KnowledgeBase extends APIKeyAuth {
             if (kb.id && kb.files) {
                 // The files are deleted at this point, so a list that cannot be read is no failure of this call.
                 try {
-                    kb.files = await this._getFileIds(kb.id);
+                    const current = await this._getFileIds(kb.id);
+                    for (const id of kb.files) if (!current.includes(id)) this._deletedFiles.add(id);
+                    kb.files = current;
                 } catch (error) {
                     console.warn(`[futureagi] The files were deleted, but kb.files still has them: ${error instanceof Error ? error.message : String(error)}`);
                 }
