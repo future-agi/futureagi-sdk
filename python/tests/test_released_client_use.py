@@ -66,6 +66,32 @@ def test_without_a_value_of_its_own_a_client_has_the_resources_of_the_package():
     assert "Insights" in Client.insights.__doc__
 
 
+@pytest.mark.parametrize("base", [Client, AsyncClient])
+def test_a_subclass_can_get_its_resources_after_it_was_made(base):
+    class Mine:
+        def __init__(self, transport):
+            self.transport = transport
+
+    class First(base):
+        _resources = {**base._resources, "mine": Mine}
+
+    class Later(base):
+        pass
+
+    class Child(Later):
+        pass
+
+    Later._resources = {**base._resources, "mine": Mine}
+    for made in (First, Later, Child):
+        client = made(**KEYS)
+        assert isinstance(client.mine, Mine) and client.mine.transport is client._transport
+        assert type(client.datasets) is type(base(**KEYS).datasets)
+    # A new assignment counts, also over the one in the class body, and only for this class.
+    First._resources = {"mine": Mine}
+    assert not hasattr(First(**KEYS), "datasets")
+    assert "mine" not in base._resources and not hasattr(base(**KEYS), "mine")
+
+
 class _Server:
     """Creates prompts, except those in ``taken``, and keeps the labels that a commit assigns, by prompt name."""
 

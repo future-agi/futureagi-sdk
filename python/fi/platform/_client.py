@@ -40,25 +40,34 @@ if TYPE_CHECKING:
         pass
 else:
 
+    def _given_resources(cls: type) -> Dict[str, type] | None:
+        """The ``_resources`` that a subclass has in its body, or got after the class was made."""
+        for base in cls.__mro__:
+            for name in ("_assigned_resources", "_resources"):
+                if name in base.__dict__ and base is not ResourceSet:
+                    return base.__dict__[name]
+        return None
+
     class _LazyResourcesMeta(type):
         @property
         def _resources(cls) -> Dict[str, type]:
-            for base in cls.__mro__:
-                if "_resources" in base.__dict__ and base is not ResourceSet:
-                    return base.__dict__["_resources"]
+            given = _given_resources(cls)
+            if given is not None:
+                return given
             from .resources import AsyncResources, Resources
 
             return AsyncResources._resources if cls._is_async_client else Resources._resources
+
+        @_resources.setter
+        def _resources(cls, value: Dict[str, type]) -> None:
+            cls._assigned_resources = value
 
     class _LazyResourceSet(ResourceSet, metaclass=_LazyResourcesMeta):
         _is_async_client: bool = False
 
         def _init_resources(self, transport: Any) -> None:
-            for base in type(self).__mro__:
-                if "_resources" in base.__dict__ and base is not ResourceSet:
-                    for name, cls in base.__dict__["_resources"].items():
-                        setattr(self, name, cls(transport))
-                    return
+            for name, cls in (_given_resources(type(self)) or {}).items():
+                setattr(self, name, cls(transport))
 
         def __getattr__(self, name: str) -> Any:
             if name.startswith("_"):
