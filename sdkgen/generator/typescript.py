@@ -112,6 +112,18 @@ def _doc(lines: list[str], indent: str = "") -> str:
 # --------------------------------------------------------------------------- #
 
 
+# Published type names that the contract has renamed since, written next to the new model. An old name keeps its old
+# shape, so code that names it still compiles.
+_FORMER_NAMES = {
+    "ModelListResponse": (
+        "/** @deprecated The former name of `ModelListResponse`, whose rows are typed. */\n"
+        'export interface ModelHubPaginatedResponse extends Omit<ModelListResponse, "results"> {\n'
+        "  results?: Array<unknown | null> | null;\n"
+        "}\n\n"
+    ),
+}
+
+
 def emit_models(spec: dict, ops: list[Op]) -> str:
     declared_models = declared_response_models(ops)
     names = model_refs(spec, [op.returns for op in sdk_ops(ops) if op.returns])
@@ -136,6 +148,7 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
             nullable = name not in wire or prop.get("x-nullable")
             out.append(f"  {prop_key(prop_name)}{'' if required else '?'}: {ts}{' | null' if nullable else ''};{comment}\n")
         out.append("}\n\n")
+        out.append(_FORMER_NAMES.get(name, ""))
     return "".join(out).rstrip("\n") + "\n"
 
 
