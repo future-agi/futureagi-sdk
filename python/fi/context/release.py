@@ -35,7 +35,12 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fi.platform import Client, RequestOptions
-from fi.platform._errors import APIConnectionError, APIError, ConflictError, NotFoundError
+from fi.platform._errors import (
+    APIConnectionError,
+    APIError,
+    ConflictError,
+    NotFoundError,
+)
 
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
