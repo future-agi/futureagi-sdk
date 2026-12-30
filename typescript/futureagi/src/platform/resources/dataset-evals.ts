@@ -330,13 +330,18 @@ export async function runDatasetEvals(
     }
     const edited = metric !== undefined &&
       (!sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
-    checks.push({ name, id, template, config: { ...settings, mapping }, metric, edited });
+    // The version the evaluation is bound to, or null when it follows the evaluator: so does one whose version is deleted.
+    const pin = metric?.pinned_version_id;
+    const isKept = edited && pin && String((await runningVersion(transport, id, pin, template, options))?.id) === String(pin);
+    checks.push({ name, id, template, config: { ...settings, mapping }, metric, edited, chosenVersion: isKept ? pin : null });
   }
 
   // Every template has passed its checks: only now change anything.
-  for (const { name, id, config, metric } of checks.filter(c => c.edited)) {
+  for (const { name, id, config, metric, chosenVersion } of checks.filter(c => c.edited)) {
     const path = `/model-hub/develops/${datasetId}/edit_and_run_user_eval/${encodeURIComponent(metric.id)}/`;
-    await transport.raw("POST", path, { body: { name, template_id: id, config, model: params.model, run: false } }, options);
+    // Without the version, the server makes a new one of the current code and binds the evaluation to it.
+    const body = { name, template_id: id, config, model: params.model, pinned_version_id: chosenVersion, run: false };
+    await transport.raw("POST", path, { body }, options);
   }
   const additions = checks.filter(c => !c.metric);
   for (const { name, id, config } of additions) {

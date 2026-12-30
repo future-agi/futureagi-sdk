@@ -29,13 +29,15 @@ interface Setup {
   language?: string;
   /** The config of the evaluation when it is attached already. */
   attached?: Json;
+  /** The version that the attached evaluation is bound to. */
+  pin?: string;
   template?: Json;
   versions?: Json[];
 }
 
 /** A dataset with the columns `output` and `answer` (or others) and one evaluator, `quality`. */
-function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, template, versions = [] }: Setup = {}) {
-  const metrics: Json[] = attached ? [{ id: "metric", name: "quality", template_id: "template", config: attached }] : [];
+function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, pin, template, versions = [] }: Setup = {}) {
+  const metrics: Json[] = attached ? [{ id: "metric", name: "quality", template_id: "template", config: attached, pinned_version_id: pin ?? null }] : [];
   const changes: Array<[string, Json]> = [];
   const detail = { id: "template", required_keys: [], config: { required_keys: [] }, code, code_language: language, version_count: 1, ...template };
   const answer = (path: string, body: Json): unknown => {
@@ -142,6 +144,26 @@ describe("evals.run", () => {
     expect(await server(POSITIONAL, { attached: same }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
     expect(await server(POSITIONAL, { attached: same }).run({ mapping, config: { run_config: { pass_threshold: 0.9 } } })).toBeUndefined();
     expect(warnings()).toEqual([]);
+  });
+
+  test.each([
+    ["follows the evaluator when no version is chosen", undefined, null],
+    ["stays bound to the version that is chosen", "v1", "v1"],
+    ["follows the evaluator when the chosen version is deleted", "v0", null],
+  ])("a new mapping: the attached evaluation %s", async (_what, pin, sent) => {
+    const versions = [
+      { id: "v2", version_number: 2, is_default: true, config_snapshot: { code: POSITIONAL } },
+      { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: POSITIONAL } },
+    ];
+    const run_config = { pass_threshold: 0.9 };
+    const mapping = { output: "output", expected: "expected" };
+    // With a mapping in the call, and without one for an evaluation that has none.
+    for (const [attached, params] of [[{ mapping: { output: "old" }, run_config }, { mapping }], [{ mapping: {}, run_config }, {}]] as const) {
+      const { run, changes } = server(POSITIONAL, { columns: ["output", "expected"], attached, pin, versions, template: { version_count: 2 } });
+      expect(await run(params)).toEqual({ mapping: { output: "output-id", expected: "expected-id" }, run_config });
+      expect(changes[0][0]).toBe("edit_and_run_user_eval");
+      expect(changes[0][1]).toHaveProperty("pinned_version_id", sent);
+    }
   });
 
   describe("a parameter with a text, number or boolean default", () => {
