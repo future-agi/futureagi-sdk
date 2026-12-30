@@ -3,6 +3,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 
 import pytest
@@ -46,14 +47,40 @@ def test_a_plan_is_private_before_it_has_content(tmp_path, monkeypatch, before):
     assert json.loads(path.read_text()) == {"plan": 1}
 
 
-def test_a_symbolic_link_is_refused_and_its_target_stays(tmp_path):
-    target = tmp_path / "notes.txt"
-    target.write_text("keep")
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+@pytest.mark.parametrize("before", [None, "x" * 500], ids=["dangling", "existing"])
+def test_a_symbolic_link_leads_to_the_plan(tmp_path, before):
+    target = tmp_path / "plans.json"
+    if before is not None:
+        target.write_text(before)
+        target.chmod(0o644)
     link = tmp_path / "plan.json"
     link.symlink_to(target)
-    with pytest.raises(ValueError, match="symbolic link"):
-        write_private_json(link, {"plan": 1})
-    assert target.read_text() == "keep"
+    write_private_json(link, {"plan": 1})
+    assert link.is_symlink()
+    assert json.loads(target.read_text()) == {"plan": 1}
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX")
+def test_a_pipe_gets_the_plan_and_keeps_its_mode(tmp_path):
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe, 0o644)
+    pipe.chmod(0o644)
+    reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        write_private_json(pipe, {"plan": 1})
+        assert json.loads(os.read(reader, 4096)) == {"plan": 1}
+    finally:
+        os.close(reader)
+    assert stat.S_IMODE(pipe.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/stdout"), reason="needs /dev/stdout")
+def test_the_plan_can_go_to_standard_output():
+    code = "from pathlib import Path; from fi.context._output import write_private_json; write_private_json(Path('/dev/stdout'), {'plan': 1})"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, check=True, timeout=60)
+    assert json.loads(result.stdout) == {"plan": 1}
 
 
 @pytest.mark.parametrize("package", ["context", "skills"])

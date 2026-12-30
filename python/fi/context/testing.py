@@ -282,7 +282,7 @@ def _set_main(argv: list[str]) -> int:
                 print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
-        code =getattr(error, "code", None)
+        code = getattr(error, "code", None)
         status = getattr(error, "status_code", None)
         suffix = f" (HTTP {status}" + (f", {code}" if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code) else "") + ")" if isinstance(status, int) else ""
         print(f"Context test request failed{suffix}; inspect the original operation before retrying.", file=sys.stderr)
