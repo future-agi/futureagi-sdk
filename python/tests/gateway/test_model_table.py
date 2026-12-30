@@ -65,6 +65,24 @@ def test_a_version_has_the_entry_of_its_model(name: str, entry: str) -> None:
         ("llama-3.1-70b-instruct-turbo", "llama-3.1-70b"),
         ("gemini-1.5-pro-preview-0514", "gemini-1.5-pro"),
         ("gpt-4o-transcribe-diarize", "gpt-4o-transcribe"),
+        ("o1-pro-eu", "o1-pro"),
+        ("o1-pro_eu", "o1-pro"),
+        ("o1-pro2", "o1-pro"),
+        ("o1-prod", "o1"),
+        ("o1-prod-eu", "o1"),
+        ("o1-production", "o1"),
+        ("gemini-2.0-flash-express", "gemini-2.0-flash"),
+        ("gemini-2.0-flash-experiments", "gemini-2.0-flash"),
+        ("gemini-2.0-flash-literal", "gemini-2.0-flash"),
+        ("gpt-4.1-minis", "gpt-4.1"),
+        ("gpt-4omni", "gpt-4o"),
+        ("gpt-4o-miniature", "gpt-4o-mini"),
+        ("gemini-1.5-prod", "gemini-1.5-pro"),
+        ("llama-3.1-70bit", "llama-3.1-70b"),
+        ("gpt-4.0", "gpt-4"),
+        ("gpt-4.0-eu", "gpt-4"),
+        ("text-embedding-ada-002.1", "text-embedding-ada-002"),
+        ("claude-3-5-sonnet-20241022.2", "claude-3-5-sonnet-20241022"),
     ],
 )
 def test_an_own_deployment_name_has_the_entry_it_starts_with(name: str, entry: str) -> None:
@@ -99,6 +117,8 @@ def test_registered_models(monkeypatch: pytest.MonkeyPatch) -> None:
     info: Any = ModelInfo(max_tokens=32000)
     gateway.register_model("acme-7b", info)
     assert gateway.get_model_info("acme-7b-tuned") is info  # as for any name that starts with it
+    gateway.register_model("gpt-4", info)
+    assert gateway.get_model_info("gpt-4.2") is info
     gateway.register_model("acme-8b", {"max_tokens": 5, "supports_vision": True})
     assert gateway.get_max_tokens("acme-8b") == 5 and gateway.supports_vision("acme-8b")
     with pytest.raises(TypeError, match="max_token"):

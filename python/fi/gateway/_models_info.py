@@ -108,11 +108,20 @@ MODEL_INFO: dict[str, ModelInfo] = {
     "mistral-large-latest": _model(262144, 262144, 0.7, 2.1, "vision tools json"),
     "mistral-small-latest": _model(262144, 262144, 0.15, 0.6, "vision tools json"),
 }
-_SHIPPED = frozenset(MODEL_INFO)
+_SHIPPED = dict(MODEL_INFO)
 
 # What follows a name of the table when it is another model: more of the version number ("gpt-4" in "gpt-4.2",
-# "o1" in "o11"), or a kind of output with its own price. After a letter a digit is the caller's own ("gpt-4o2").
-_ANOTHER_MODEL = re.compile(r"(?<=\d)\.?\d|.*-(tts|image-generation)\b")
+# "o1" in "o11"; "gpt-4.0" is still "gpt-4"), or a kind of output with its own price. A digit after a letter
+# ("gpt-4o2") or after a date is the caller's own.
+_ANOTHER_MODEL = re.compile(r"(?<!\d\d)(?<=\d)(?!\.0(?!\d))\.?\d|.*-(tts|image-generation)\b")
+
+# Released names that callers may have continued with letters of their own ("gpt-4omni", "gemini-1.5-prod"): they
+# keep their numbers. After any other name such letters make another word: "o1-prod" is "o1", not "o1-pro".
+_LETTERS_MAY_FOLLOW = frozenset({
+    "gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "gpt-3.5-turbo", "o1-mini", "o3-mini",
+    "text-embedding-3-small", "text-embedding-3-large", "gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash",
+    "llama-3.1-70b", "llama-3.1-8b", "mistral-large-latest", "mistral-small-latest",
+})
 
 model_alias_map: dict[str, str] = {}
 """Map short names to full model names. E.g. ``{"gpt4": "gpt-4o"}``"""
@@ -120,6 +129,17 @@ model_alias_map: dict[str, str] = {}
 # --- Required environment variables ---
 
 _REQUIRED_ENV_VARS: list[str] = ["AGENTCC_API_KEY", "AGENTCC_BASE_URL"]
+
+
+def _is_named_after(model: str, known: str) -> bool:
+    if not model.startswith(known):
+        return False
+    if MODEL_INFO[known] is not _SHIPPED.get(known):  # registered by the caller
+        return True
+    letters_follow = known[-1].isalpha() and model[len(known) :][:1].isalpha()
+    if letters_follow and known not in _LETTERS_MAY_FOLLOW:
+        return False
+    return not _ANOTHER_MODEL.match(model, len(known))
 
 
 def get_model_info(model: str) -> ModelInfo | None:
@@ -130,7 +150,8 @@ def get_model_info(model: str) -> ModelInfo | None:
     1. Exact match in ``MODEL_INFO``.
     2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives.
     3. The longest known name that ``model`` starts with: a dated version (``"gpt-4o-2024-08-06"`` ->
-       ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``).
+       ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``). It has to end where a word of
+       ``model`` ends: ``"o1-pro-eu"`` is ``"o1-pro"``, ``"o1-prod"`` is ``"o1"``.
 
     Another version number (``"gpt-4.2"`` for ``"gpt-4"``) and a speech or image model
     (``"gpt-4o-mini-tts"``) do not match in step 3 and give ``None``, unless you registered the shorter name.
@@ -140,7 +161,7 @@ def get_model_info(model: str) -> ModelInfo | None:
 
     model = model_alias_map.get(model, model)
     for known in sorted(MODEL_INFO, key=len, reverse=True):
-        if model.startswith(known) and not (known in _SHIPPED and _ANOTHER_MODEL.match(model, len(known))):
+        if _is_named_after(model, known):
             return MODEL_INFO[known]
     return None
 
