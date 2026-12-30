@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Union
 
+from fi.utils._json_values import to_json_value
+
 try:
     import pytest  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - pytest is an optional runtime dependency
@@ -162,7 +164,7 @@ class ExperimentReport:
         target = Path(output_path).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
-            json.dumps(self.to_dict(), indent=2, default=str) + "\n", encoding="utf-8"
+            json.dumps(to_json_value(self.to_dict()), indent=2) + "\n", encoding="utf-8"
         )
         return target
 

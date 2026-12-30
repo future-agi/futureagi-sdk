@@ -19,6 +19,19 @@ from fi.experiments import (
 )
 
 
+def test_the_report_file_is_strict_json(tmp_path: Path) -> None:
+    reporter = ExperimentTestReporter(dry_run=True, output_file=tmp_path / "report.json")
+    reporter.record("t-1", output={"at": Path("a/b")}, scores={"judge": float("nan")})
+    reporter.finalize()
+
+    def refuse(constant: str) -> None:
+        raise AssertionError(f"{constant} is not valid JSON")
+
+    [result] = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"), parse_constant=refuse)["results"]
+    assert result["output"] == {"at": str(Path("a/b"))}
+    assert result["scores"]["judge"]["score"] is None
+
+
 def test_experiment_test_reporter_preserves_identity_io_scores_and_provenance(
     tmp_path: Path,
 ) -> None:
