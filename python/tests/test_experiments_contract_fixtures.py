@@ -52,63 +52,41 @@ class _AsyncFixtureTransport:
         return self._handler(method, path, query, body)
 
 
-def test_record_run_preserves_items_and_fields_sync_and_async() -> None:
-    seen_sync: List[Dict[str, Any]] = []
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("name,value,instead", [
+    ("items", [{"row_id": "row-1", "output": "hello"}], "upload_results"),
+    ("outputs", [], "upload_results"),
+    ("scores", [{"name": "accuracy", "score": 0.95}], "run_evaluations"),
+    ("judgements", [{"winner": "a"}], "pairwise_preference"),
+    ("status", "completed", "finished run"),
+    ("metadata", {"source": "ci"}, "upload_results"),
+    ("label", "nightly", "does not take it"),
+])
+def test_record_run_refuses_what_the_server_does_not_take(name, value, instead, is_async) -> None:
+    def no_request(*call: Any) -> Any:
+        raise AssertionError(f"Unexpected call: {call}")
 
-    def sync_handler(method: str, path: str, query: Any, body: Any) -> Dict[str, Any]:
-        assert method == "POST"
-        assert path == "/model-hub/experiments/v2/exp-1/runs/run-1/record/"
-        seen_sync.append(body)
+    with pytest.raises(ValueError, match=f"record_run.. cannot send '{name}'.*{instead}"):
+        if is_async:
+            asyncio.run(AsyncExperiments(_AsyncFixtureTransport(no_request)).record_run("exp-1", "run-1", **{name: value}))
+        else:
+            Experiments(_SyncFixtureTransport(no_request)).record_run("exp-1", "run-1", **{name: value})
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_record_run_sends_an_empty_body(is_async) -> None:
+    seen: List[Tuple[str, str, Any]] = []
+
+    def handler(method: str, path: str, query: Any, body: Any) -> Dict[str, Any]:
+        seen.append((method, path, body))
         return {"status": True, "result": {"recorded": True, "run_id": "run-1"}}
 
-    exps = Experiments(_SyncFixtureTransport(sync_handler))
-    res = exps.record_run(
-        "exp-1",
-        "run-1",
-        items=[{"row_id": "row-1", "output": "hello"}],
-        outputs=[{"row_id": "row-1", "text": "hello"}],
-        scores=[{"name": "accuracy", "score": 0.95}],
-        judgements=[{"winner": "a", "reason": "clearer"}],
-        status="completed",
-        metadata={"source": "ci"},
-    )
+    if is_async:
+        res = asyncio.run(AsyncExperiments(_AsyncFixtureTransport(handler)).record_run("exp-1", "run-1", status=None))
+    else:
+        res = Experiments(_SyncFixtureTransport(handler)).record_run("exp-1", "run-1", status=None)
     assert res["recorded"] is True
-    assert seen_sync[0] == {
-        "items": [{"row_id": "row-1", "output": "hello"}],
-        "outputs": [{"row_id": "row-1", "text": "hello"}],
-        "scores": [{"name": "accuracy", "score": 0.95}],
-        "judgements": [{"winner": "a", "reason": "clearer"}],
-        "status": "completed",
-        "metadata": {"source": "ci"},
-    }
-
-    # Empty call still sends empty body for strict endpoints.
-    exps.record_run("exp-1", "run-1")
-    assert seen_sync[1] == {}
-
-    seen_async: List[Dict[str, Any]] = []
-
-    def async_handler(method: str, path: str, query: Any, body: Any) -> Dict[str, Any]:
-        assert method == "POST"
-        assert path == "/model-hub/experiments/v2/exp-1/runs/run-2/record/"
-        seen_async.append(body)
-        return {"status": True, "result": {"recorded": True, "run_id": "run-2"}}
-
-    async def _run_async() -> None:
-        aexps = AsyncExperiments(_AsyncFixtureTransport(async_handler))
-        out = await aexps.record_run(
-            "exp-1",
-            "run-2",
-            items=[{"row_id": "row-2", "output": "world"}],
-            status="completed",
-        )
-        assert out["recorded"] is True
-        assert seen_async[0] == {
-            "items": [{"row_id": "row-2", "output": "world"}],
-            "status": "completed",
-        }
-
-    asyncio.run(_run_async())
+    assert seen == [("POST", "/model-hub/experiments/v2/exp-1/runs/run-1/record/", {})]
 
 
 def test_pairwise_strict_contract_and_trace_run_trace_ids_sync_and_async() -> None:
@@ -141,11 +119,15 @@ def test_pairwise_strict_contract_and_trace_run_trace_ids_sync_and_async() -> No
         "judge_version": "judge-v1",
     }
 
-    tr = exps.create_trace_run("ds-1", trace_ids=["tr-a", "tr-b"])
+    calls_before = len(t_sync.calls)
+    for start in (exps.create_trace_run, exps.run_on_traces):
+        with pytest.raises(ValueError, match="cannot send 'trace_ids'.*project_id.*match_key"):
+            start("ds-1", project_id="proj-1", trace_ids=["tr-a", "tr-b"])
+    assert len(t_sync.calls) == calls_before
+    tr = exps.create_trace_run("ds-1", project_id="proj-1")
     assert tr["trace_run_id"] == "tr-1"
     tr_body = next(c[3] for c in t_sync.calls if c[1] == "/model-hub/datasets/ds-1/trace-runs/")
-    assert tr_body["dataset_version_id"] == "ver-1"
-    assert tr_body["trace_ids"] == ["tr-a", "tr-b"]
+    assert tr_body == {"dataset_version_id": "ver-1", "project_id": "proj-1", "match_key": "example_id"}
 
     async def _run_async() -> None:
         t_async = _AsyncFixtureTransport(handler)
@@ -165,9 +147,11 @@ def test_pairwise_strict_contract_and_trace_run_trace_ids_sync_and_async() -> No
             "judge_version": "judge-v2",
         }
 
-        atr = await aexps.create_trace_run("ds-1", dataset_version_id="ver-9", trace_ids=["tr-c"])
+        with pytest.raises(ValueError, match="cannot send 'trace_ids'"):
+            await aexps.create_trace_run("ds-1", dataset_version_id="ver-9", trace_ids=["tr-c"])
+        atr = await aexps.create_trace_run("ds-1", dataset_version_id="ver-9", project_id="proj-1")
         assert atr["trace_run_id"] == "tr-1"
-        assert t_async.calls[1][3]["trace_ids"] == ["tr-c"]
+        assert t_async.calls[1][3]["project_id"] == "proj-1"
 
     asyncio.run(_run_async())
 

@@ -460,6 +460,30 @@ def _is_terminal_status(status: str) -> bool:
     return bool(status) and status.strip().lower() in EXPERIMENT_TERMINAL
 
 
+# Arguments kept for compatibility: the server has no field for them and answers 400.
+_RECORD_RUN_REFUSED = {
+    "items": "Send outputs to a run with upload_results().",
+    "outputs": "Send outputs to a run with upload_results().",
+    "scores": "Score a run with run_evaluations(), or evaluate_external_run() for uploaded results.",
+    "judgements": "Save a judgement with pairwise_preference().",
+    "status": "Only a finished run can be recorded, and it keeps its own status.",
+    "metadata": "Give metadata to upload_results() when the run is created.",
+}
+_TRACE_RUN_REFUSED = {
+    "trace_ids": (
+        "Choose the traces with project_id and, if needed, window and filters. A trace belongs to a row when its root "
+        "span has the row's example id in the attribute named by match_key."
+    ),
+}
+
+
+def _refuse_arguments(method: str, refused: Mapping[str, str], given: Mapping[str, Any]) -> None:
+    for name, value in given.items():
+        if value is not None:
+            hint = refused.get(name, "")
+            raise ValueError(f"{method}() cannot send {name!r}: the server does not take it. {hint}".rstrip())
+
+
 def _validate_wait_args(timeout: float, poll_interval: float) -> None:
     if timeout <= 0 or poll_interval <= 0:
         raise ValueError("timeout and poll_interval must be positive")
@@ -2195,8 +2219,15 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
-        """Start a dataset trace-run experiment from existing traces (W6)."""
-        resolved_ver_id = dataset_version_id or self._resolve_latest_dataset_version_id(
+        """Start a dataset trace-run experiment from existing traces (W6).
+
+        The traces are those of ``project_id``, limited by ``window`` and ``filters``. A trace belongs to a row when its
+        root span has the row's example id in the attribute named by ``match_key``.
+
+        ``trace_ids`` is deprecated: the server does not take it, so passing it raises ``ValueError``.
+        """
+        _refuse_arguments("create_trace_run", _TRACE_RUN_REFUSED, {"trace_ids": trace_ids})
+        resolved_ver_id =dataset_version_id or self._resolve_latest_dataset_version_id(
             dataset_id, options=options
         )
         body: Dict[str, Any] = {
@@ -2204,8 +2235,6 @@ class Experiments(ExperimentsResource):
             for k, v in extra.items()
             if k not in ("name", "user_eval_metrics")
         }
-        if trace_ids is not None:
-            body["trace_ids"] = list(trace_ids)
         if resolved_ver_id:
             body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
@@ -2524,24 +2553,19 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
         **payload: Any,
     ) -> Dict[str, Any]:
-        """Mark a finished experiment run as recorded and listed (E8)."""
-        body: Dict[str, Any] = dict(payload)
-        if items is not None:
-            body["items"] = [dict(i) for i in items]
-        if outputs is not None:
-            body["outputs"] = [dict(o) for o in outputs]
-        if scores is not None:
-            body["scores"] = [dict(s) for s in scores]
-        if judgements is not None:
-            body["judgements"] = [dict(j) for j in judgements]
-        if status is not None:
-            body["status"] = status
-        if metadata is not None:
-            body["metadata"] = dict(metadata)
+        """Mark a finished experiment run as recorded and listed (E8).
+
+        ``items``, ``outputs``, ``scores``, ``judgements``, ``status`` and ``metadata`` are deprecated: the server does
+        not take them, so passing one raises ``ValueError`` with the call to use instead.
+        """
+        _refuse_arguments("record_run", _RECORD_RUN_REFUSED, {
+            "items": items, "outputs": outputs, "scores": scores, "judgements": judgements, "status": status,
+            "metadata": metadata, **payload,
+        })
         res = self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=body,
+            body={},
             unwrap=None,
             options=options,
         )
@@ -3433,6 +3457,14 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
+        """Start a dataset trace-run experiment from existing traces (W6).
+
+        The traces are those of ``project_id``, limited by ``window`` and ``filters``. A trace belongs to a row when its
+        root span has the row's example id in the attribute named by ``match_key``.
+
+        ``trace_ids`` is deprecated: the server does not take it, so passing it raises ``ValueError``.
+        """
+        _refuse_arguments("create_trace_run", _TRACE_RUN_REFUSED, {"trace_ids": trace_ids})
         resolved_ver_id = dataset_version_id or await self._resolve_latest_dataset_version_id(
             dataset_id, options=options
         )
@@ -3441,8 +3473,6 @@ class AsyncExperiments(AsyncExperimentsResource):
             for k, v in extra.items()
             if k not in ("name", "user_eval_metrics")
         }
-        if trace_ids is not None:
-            body["trace_ids"] = list(trace_ids)
         body["dataset_version_id"] = resolved_ver_id
         if project_id is not None:
             body["project_id"] = project_id
@@ -3747,23 +3777,19 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         **payload: Any,
     ) -> Dict[str, Any]:
-        body: Dict[str, Any] = dict(payload)
-        if items is not None:
-            body["items"] = [dict(i) for i in items]
-        if outputs is not None:
-            body["outputs"] = [dict(o) for o in outputs]
-        if scores is not None:
-            body["scores"] = [dict(s) for s in scores]
-        if judgements is not None:
-            body["judgements"] = [dict(j) for j in judgements]
-        if status is not None:
-            body["status"] = status
-        if metadata is not None:
-            body["metadata"] = dict(metadata)
+        """Mark a finished experiment run as recorded and listed (E8).
+
+        ``items``, ``outputs``, ``scores``, ``judgements``, ``status`` and ``metadata`` are deprecated: the server does
+        not take them, so passing one raises ``ValueError`` with the call to use instead.
+        """
+        _refuse_arguments("record_run", _RECORD_RUN_REFUSED, {
+            "items": items, "outputs": outputs, "scores": scores, "judgements": judgements, "status": status,
+            "metadata": metadata, **payload,
+        })
         res = await self._t.raw(
             "POST",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/runs/{quote(run_id, safe='')}/record/",
-            body=body,
+            body={},
             unwrap=None,
             options=options,
         )
