@@ -8,8 +8,10 @@ from urllib.parse import urlparse
 
 import httpx
 
-from fi.platform import APIError, Client, NotFoundError, RequestOptions
+from fi.platform import APIConnectionError, APIError, Client, NotFoundError, RequestOptions
+from fi.platform._errors import error_from_response
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+from fi.utils import _http_guard as _guard
 
 
 def _is_loopback_origin(url: str) -> bool:
@@ -41,6 +43,33 @@ def _resolve_sandbox_base_url(
     return None
 
 
+# Instead of the httpx error, which quotes the header value: it can be the token.
+_BAD_HEADER = (
+    "The request is not valid HTTP. Check the token and the headers for a line break or another character that a "
+    "header cannot hold."
+)
+
+
+def _bearer_answer(resp: httpx.Response, route: str) -> Any:
+    """The JSON of a sandbox answer, or the platform client's typed error. A 404 without a JSON body, which is how
+    a server answers a route it does not have, names ``route`` (``GET /path``)."""
+    if resp.status_code >= 300:
+        error = error_from_response(resp)
+        if resp.status_code == 404 and isinstance(error.body, str):
+            text = f"404 The server has no route for {route}. It may be an older release than this SDK expects, or an id in the path may be malformed."
+            raise NotFoundError(text, response=resp, body=error.body)
+        raise error
+    if not resp.content:
+        return {}
+    try:
+        return resp.json()
+    except ValueError:
+        content_type = resp.headers.get("content-type", "unknown")
+        raise APIError(
+            f"{resp.status_code} non-JSON response ({content_type})", response=resp, body=resp.text
+        ) from None
+
+
 class _BearerSandboxTransportClient:
     """Minimal sync transport compatible with `Sandboxes` for EE Bearer tokens."""
 
@@ -54,7 +83,9 @@ class _BearerSandboxTransportClient:
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
         http_client: Optional[httpx.Client] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._workspace_id = workspace_id
@@ -95,14 +126,14 @@ class _BearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
-        resp = self._http.request(method, url, params=query, json=body, headers=headers)
-        if resp.status_code == 404:
-            raise NotFoundError(resp.text or "Not found", status_code=404)
-        if resp.status_code >= 400:
-            raise APIError(resp.text or f"HTTP {resp.status_code}", status_code=resp.status_code)
-        if not resp.content:
-            return {}
-        return resp.json()
+        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
+        try:
+            resp = self._http.request(method, url, params=query, json=body, headers=headers)
+        except httpx.LocalProtocolError:
+            raise APIConnectionError(_BAD_HEADER) from None
+        except httpx.TransportError as exc:
+            raise APIConnectionError(str(exc)) from exc
+        return _bearer_answer(resp, f"{method} {path}")
 
 
 class _ClientSandboxes:
@@ -224,6 +255,7 @@ class FutureAGIClient:
                 extra_headers=extra_headers,
                 timeout=timeout,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _ClientSandboxes(Sandboxes(self._sandbox_transport))
         else:

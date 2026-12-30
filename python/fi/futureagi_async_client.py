@@ -7,8 +7,8 @@ from typing import Any, Dict, Mapping, Optional
 
 import httpx
 
-from fi.futureagi_client import _is_loopback_origin, _resolve_sandbox_base_url
-from fi.platform import APIError, AsyncClient, NotFoundError, RequestOptions
+from fi.futureagi_client import _BAD_HEADER, _bearer_answer, _is_loopback_origin, _resolve_sandbox_base_url
+from fi.platform import APIConnectionError, APIError, AsyncClient, RequestOptions
 from fi.sandbox import (
     AsyncSandbox,
     AsyncSandboxes,
@@ -17,6 +17,7 @@ from fi.sandbox import (
     SandboxNotFoundError,
 )
 from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
+from fi.utils import _http_guard as _guard
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -32,7 +33,9 @@ class _AsyncBearerSandboxTransportClient:
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
         http_client: Optional[httpx.AsyncClient] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
         self._token = token
         self._workspace_id = workspace_id
@@ -73,14 +76,14 @@ class _AsyncBearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
-        resp = await self._http.request(method, url, params=query, json=body, headers=headers)
-        if resp.status_code == 404:
-            raise NotFoundError(resp.text or "Not found", status_code=404)
-        if resp.status_code >= 400:
-            raise APIError(resp.text or f"HTTP {resp.status_code}", status_code=resp.status_code)
-        if not resp.content:
-            return {}
-        return resp.json()
+        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
+        try:
+            resp = await self._http.request(method, url, params=query, json=body, headers=headers)
+        except httpx.LocalProtocolError:
+            raise APIConnectionError(_BAD_HEADER) from None
+        except httpx.TransportError as exc:
+            raise APIConnectionError(str(exc)) from exc
+        return _bearer_answer(resp, f"{method} {path}")
 
 
 class _AsyncClientSandboxes:
@@ -247,6 +250,7 @@ class AsyncFutureAGIClient:
                 extra_headers=extra_headers,
                 timeout=timeout,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _AsyncClientSandboxes(AsyncSandboxes(self._sandbox_transport))
         else:
