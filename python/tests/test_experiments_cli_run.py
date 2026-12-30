@@ -715,6 +715,22 @@ def test_cli_counts_numpy_scores(tmp_path, capsys, result):
     assert row["passed"] is True
 
 
+@pytest.mark.parametrize("passed", ["np.array([False])", "np.array(False)", "np.bool_(False)"])
+def test_cli_reads_passed_from_an_array_with_one_element(tmp_path, capsys, passed):
+    source = f"import numpy as np\ndef run(row):\n    return {{'score': 0.9, 'passed': {passed}}}\n"
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["passed"] is False
+
+
+def test_cli_reports_missing_values_objects_and_other_values(tmp_path, capsys):
+    source = (
+        "import dataclasses, pandas as pd\n@dataclasses.dataclass\nclass Reply:\n    text: str\n"
+        "def run(row):\n    return {'output': [pd.NA, pd.NaT, Reply('hi'), {1}]}\n"
+    )
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["output"] == [None, None, {"text": "hi"}, "{1}"]
+
+
 def test_cli_reports_numpy_outputs_as_json_values(tmp_path, capsys):
     source = "import numpy as np\ndef run(row):\n    return {'output': [np.int64(3), np.array([1.5, 2.5])]}\n"
     _, report = _run(tmp_path, capsys, source, [{"id": "a"}])

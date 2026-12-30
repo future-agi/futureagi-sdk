@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
 from typing import Any
 
 import httpx
 import numpy as np
+import pandas as pd
 import pytest
+from pydantic import BaseModel
 
 from fi.platform._errors import BadRequestError, ConflictError
 from fi.platform.resources.experiments import AsyncExperiments, Experiments
@@ -61,6 +66,40 @@ def test_run_local_uploads_numpy_and_missing_outputs() -> None:
     items = json.loads(json.dumps(transport.calls[-1][3], allow_nan=False))["items"]
     assert [item["output"] for item in items] == [4, [0.5, None]]
     assert items[1]["latency_ms"] == 2.0
+
+
+class _Message(BaseModel):
+    role: str
+    at: datetime
+
+
+@dataclass
+class _Reply:
+    id: str
+    choices: list
+
+
+def test_run_local_uploads_the_fields_of_an_answer_object() -> None:
+    message = _Message(role="assistant", at=datetime(2026, 1, 2))
+    outputs = iter([message, _Reply("cmpl-1", [message]), {"output": pd.NA}, [pd.NaT, pd.NA, None]])
+    transport = _Transport()
+    exps = Experiments(transport)  # type: ignore[arg-type]
+    for _ in range(2):
+        exps.run_local("ds-1", lambda values: next(outputs), wait=False)
+
+    sent = [item["output"] for call in transport.calls if call[3] and "items" in call[3] for item in call[3]["items"] if "output" in item]
+    fields = {"role": "assistant", "at": "2026-01-02T00:00:00"}
+    assert json.loads(json.dumps(sent, allow_nan=False)) == [
+        fields, {"id": "cmpl-1", "choices": [fields]}, None, [None, None, None],
+    ]
+
+
+@pytest.mark.parametrize("output", [{1, 2}, object(), b"x", datetime(2026, 1, 2), {(1, 2): 3}, [Enum("E", "A").A]], ids=type)
+def test_run_local_refuses_an_output_that_json_cannot_hold(output) -> None:
+    """A stored result cannot be changed, so its text is never stored in its place."""
+    transport = _Transport()
+    with pytest.raises(TypeError, match="is not JSON serializable"):
+        Experiments(transport).run_local("ds-1", lambda values: {"output": output}, wait=False)  # type: ignore[arg-type]
 
 
 def test_upload_results_allows_dataset_without_saved_version() -> None:

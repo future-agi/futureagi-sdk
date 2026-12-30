@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from fi.utils._json_values import to_builtin, to_json_value
+from fi.utils._json_values import to_json_value, to_single
 from fi.utils.constants import get_base_url
 
 # Keys of a row entry that hold what the target did with the row. A dataset column
@@ -359,10 +359,7 @@ def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
 
 
 def _coerce_score(value: Any) -> Optional[float]:
-    is_array = bool(getattr(value, "ndim", 0))
-    value = to_builtin(value)
-    while is_array and isinstance(value, list) and len(value) == 1:
-        value = value[0]  # an array with one element, as a model returns for one input
+    value = to_single(value)
     if isinstance(value, bool):
         return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
@@ -749,7 +746,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         row_entry["output"] = to_json_value(out["result"])
                     else:
                         row_entry["output"] = to_json_value(out)
-                    passed = to_builtin(out.get("passed"))
+                    passed = to_single(out.get("passed"))
                     if isinstance(passed, bool) and "score_error" not in row_entry:
                         row_entry["passed"] = passed
                 else:
