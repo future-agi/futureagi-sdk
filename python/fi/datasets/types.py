@@ -322,24 +322,43 @@ _EMPTY_IS_MISSING = frozenset(
 )
 
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
-_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
-_ISO_DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?")
+_CODE = re.compile(r"\+|-?0\d")  # +1415 and 02134 are codes: a number drops their start
+_DATE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|(\d{1,2})[-/]\d{1,2}[-/]\d{4}")
+_DATE_WORDS = frozenset({"t", "z", "utc", "gmt", "am", "pm"})
 
 
 class _NotExact(ValueError):
-    """A stored text that would lose a part in the type of its column."""
+    """A stored text whose value would change in the type of its column."""
+
+
+def _is_number(text: str, number: Any) -> bool:
+    """Whether ``number`` has the value of ``text``: 12.5 for ``12.50``, but not 2134 for ``02134``."""
+    text = text.strip()
+    if _CODE.match(text):
+        return False
+    try:
+        return _decimal.Decimal(text) == _decimal.Decimal(repr(number))
+    except _decimal.InvalidOperation:
+        return False
 
 
 def _exact_float(text: str) -> float:
-    """The number ``text`` stands for. ``1.10`` is not exact: as a number it is 1.1."""
     if text.lower() == "nan":
         return float("nan")  # a missing number
-    number = float(text) if _NUMBER.fullmatch(text) else math.inf
-    if math.isfinite(number):
-        digits = _decimal.Decimal(text).as_tuple()
-        if digits == _decimal.Decimal(repr(number)).as_tuple() or (number.is_integer() and text == str(int(number))):
-            return number
-    raise _NotExact(text)
+    number = float(text)
+    if not math.isfinite(number) or not _is_number(text, number):
+        raise _NotExact(text)
+    return number
+
+
+def _exact_datetime(text: str) -> Any:
+    start = _DATE.match(text)
+    # 31/12/2024 has the day first, and then 03/04/2024 in the same column is not the 4th of March.
+    if not start or int(start[1] or 0) > 12 or re.search(r"\.\d{10}", text):
+        raise _NotExact(text)
+    if not _DATE_WORDS.issuperset(re.findall(r"[a-z]+", text.lower())):
+        raise _NotExact(text)  # the name of a time zone, for example
+    return pd.to_datetime(text)
 
 
 def _exact_json(text: str, *, array_only: bool) -> Any:
@@ -406,21 +425,16 @@ def _exact_value(value: Any, data_type: DataTypeChoices) -> Any:
         return _BOOLEAN_CELLS[text.lower()]
     if data_type == DataTypeChoices.INTEGER:
         # The server types text such as 02134 or +1415 as integer and keeps it as it was uploaded.
-        if not re.fullmatch(r"0|-?[1-9]\d{0,18}", text) or int(text) not in _INT64:
+        if not re.fullmatch(r"-?(?:0|[1-9]\d{0,18})", text) or int(text) not in _INT64:
             raise _NotExact(text)
         return int(text)
-    if data_type == DataTypeChoices.FLOAT:
-        return _exact_float(text)
-    if data_type == DataTypeChoices.DATETIME:
-        if isinstance(value, datetime):
-            return pd.to_datetime(value)
-        # Any other notation, such as 01/02/2024 or 10:00, would be a guess.
-        if not _ISO_DATETIME.fullmatch(text):
-            raise _NotExact(text)
-        try:
-            return pd.to_datetime(text)
-        except (ValueError, TypeError) as error:
-            raise _NotExact(text) from error
+    try:
+        if data_type == DataTypeChoices.FLOAT:
+            return _exact_float(text)
+        if data_type == DataTypeChoices.DATETIME:
+            return pd.to_datetime(value) if isinstance(value, datetime) else _exact_datetime(text)
+    except (ValueError, TypeError) as error:
+        raise _NotExact(text) from error
     return _exact_json(text, array_only=data_type == DataTypeChoices.ARRAY)
 
 
@@ -464,7 +478,7 @@ def _request_value(value: Any, objects: bool = False, inside: tuple = ()) -> Any
     if isinstance(value, Enum) and (not objects or isinstance(value, (str, int))):
         value = value.value
     if isinstance(value, dict):
-        return {str(key): convert(item) for key, item in value.items()}
+        return {convert(str(key)): convert(item) for key, item in value.items()}
     if isinstance(value, np.ndarray) and value.ndim == 0:
         value = value[()]
     if isinstance(value, np.ndarray) and value.dtype.kind in "biu":
@@ -495,6 +509,12 @@ def _request_value(value: Any, objects: bool = False, inside: tuple = ()) -> Any
         return value.isoformat()
     if isinstance(value, bytes):
         return value.decode("utf-8")
+    if isinstance(value, str) and _HALF_CHARACTER.search(value):
+        # The server would create the dataset and leave every cell of it empty.
+        raise DatasetValidationError(
+            "A text holds one half of a character (a lone surrogate), as text that was cut inside an emoji does. "
+            "Remove it first, for example with text.encode('utf-8', 'ignore').decode()."
+        )
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     if isinstance(value, _TEXT_VALUES):
@@ -502,12 +522,13 @@ def _request_value(value: Any, objects: bool = False, inside: tuple = ()) -> Any
     if objects and id(value) not in inside:
         inside = (*inside, id(value))
         return {name: convert(field) for name, field in _object_fields(value).items()}
-    raise DatasetValidationError(
+    raise TypeError(
         f"A cell cannot hold a value of type {type(value).__name__}. Convert it to text, a number, a dict or a list first."
     )
 
 
-# The server ends a JSON Lines row at these characters too, also inside a string. A lone surrogate is not valid UTF-8.
+_HALF_CHARACTER = re.compile("[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]")
+# The server ends a JSON Lines row at these characters too, also inside a string. Surrogates are not valid UTF-8.
 _NOT_IN_JSON_LINES = re.compile("[\x85\u2028\u2029\ud800-\udfff]")
 
 
@@ -516,9 +537,9 @@ def _json_line(record: Dict[str, Any]) -> str:
     cells = {}
     for column, value in record.items():
         try:
-            cells[str(column)] = _request_value(value, objects=True)
-        except DatasetValidationError as error:
-            raise DatasetValidationError(f"Column {column!r}: {error.custom_message}") from None
+            cells[_request_value(str(column))] = _request_value(value, objects=True)
+        except (DatasetValidationError, TypeError) as error:
+            raise DatasetValidationError(f"Column {column!r}: {error}") from None
         except RecursionError:
             raise DatasetValidationError(f"Column {column!r}: A cell holds a value that contains itself.") from None
     line = json.dumps(cells, ensure_ascii=False)
@@ -712,9 +733,9 @@ class DatasetTable(BaseModel):
         Every row gives one value to every column. A row may have no cell for a
         column (one that is still being filled, for example): it reads as missing.
 
-        A column gets its type only when every cell in it keeps its exact value. With
-        one cell that would lose something, such as 02134 in a column of integers or
-        1.10 in a column of numbers, the whole column stays text.
+        A column gets its type only when every cell in it keeps its value: 12.50 is the
+        number 12.5. With one cell that would change, such as 02134 in a column of
+        integers or 1e400 in a column of numbers, the whole column stays text.
         """
         return self._to_typed_df()[0]
 

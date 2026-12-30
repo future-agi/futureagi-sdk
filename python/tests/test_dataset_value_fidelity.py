@@ -122,15 +122,16 @@ def _values(name, column="value"):
 
 NOT_EXACT = [
     ("integer", ["02134", "10001"]),
-    ("integer", ["7", "n/a"]),
+    ("integer", ["7", "seven"]),
+    ("integer", ["7", "+4915112345678"]),
     ("integer", ["1234567890123456789", "99999999999999999999"]),
-    ("float", ["1.1", "1.10"]),
+    ("float", ["1.5", "007.5"]),
     ("float", ["2.5", "1e400"]),
     ("float", ["0.5", "0.1234567890123456789"]),
-    ("float", ["1", "2.50"]),
     ("boolean", ["true", "maybe"]),
     ("datetime", ["2024-01-02", "10:30"]),
-    ("datetime", ["2024-01-02", "03/04/2024"]),
+    ("datetime", ["03/04/2024", "31/12/2024"]),
+    ("datetime", ["2024-01-02", "2024-01-02 10:00 EST"]),
     ("datetime", ["2024-01-02T10:00:00", "2024-01-02T10:00:00Z"]),
     ("json", ['{"id": 1}', '{"x": 0.1234567890123456789}']),
     ("json", ['{"id": 1}', '{"x": 1e400}']),
@@ -164,8 +165,8 @@ def test_a_column_with_a_cell_that_would_change_stays_text(monkeypatch, workdir,
 @pytest.mark.parametrize("name", ["out.json", "out.jsonl", EXCEL_NAME])
 def test_a_column_where_every_cell_keeps_its_value_is_typed(monkeypatch, workdir, name):  # noqa: F811
     for data_type, cells, values in (
-        ("integer", ["7", "-1", "999999999999999"], [7, -1, 999999999999999]),
-        ("float", ["1", "1.0", "0.85", "1e-05"], [1, 1, 0.85, 1e-05]),
+        ("integer", ["7", "-1", "-0", "999999999999999"], [7, -1, 0, 999999999999999]),
+        ("float", ["1", "1.0", "0.85", "12.50", "0.90", "1e3", ".5", "1e-05"], [1, 1, 0.85, 12.5, 0.9, 1000, 0.5, 1e-05]),
         ("boolean", ["true", "0"], [True, False]),
     ):
         _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(name)
@@ -203,7 +204,7 @@ def test_excel_gets_as_text_what_its_numbers_and_dates_cannot_hold(monkeypatch, 
 
 
 @pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME])
-@pytest.mark.parametrize("codes", [("02134", "10001"), ("+14155550100", "7"), ("1_000", "2"), ("-0", "1")], ids=str)
+@pytest.mark.parametrize("codes", [("02134", "10001"), ("+14155550100", "7"), ("1_000", "2")], ids=str)
 def test_an_integer_column_keeps_text_that_a_number_cannot_hold(monkeypatch, workdir, codes, name):  # noqa: F811
     """The server types a column as integer when int() takes every value, and keeps the text as uploaded."""
     work, _ = workdir
@@ -240,7 +241,40 @@ def test_pandas_download_keeps_the_text_nan(monkeypatch, workdir, other, kwargs,
     assert dataset.download(load_to_pandas=True, **kwargs)["note"].tolist() == ["nan", other, "007"]
 
 
-@pytest.mark.parametrize("texts", [["007", "42"],["1e3", "2"], ["true", "false"], ["2024-01-02", "2024-01-03"], ["1.50", "2"]], ids=str)
+@pytest.mark.parametrize("data_type", ["text", "float", "boolean"])
+def test_a_price_a_score_or_a_flag_with_an_empty_cell_loads_as_in_the_released_version(monkeypatch, workdir, data_type):  # noqa: F811
+    """The server types a column with an empty cell as text. 0.9.0 loads its numbers and booleans as such."""
+    if data_type != "boolean":
+        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, ["12.50", "9.99", "", "3.00", "1e3"]))
+        for kwargs in ({}, {"format": "csv"}):
+            price = dataset.download(load_to_pandas=True, **kwargs)["value"]
+            assert price.dtype == "float64" and price.isna().tolist() == [False, False, True, False, False]
+            assert (price.max(), price.sort_values().index[0]) == (1000, 3)
+        return
+    flags = _answer(monkeypatch, _dataset(ID_A, "a"), _table("text", ["true", "false", "", "TRUE"]))
+    frame = flags.download(load_to_pandas=True)
+    assert frame.index[frame["value"] == False].tolist() == [1]  # noqa: E712 - as a user writes it
+    assert frame.index[frame["value"] == True].tolist() == [0, 3]  # noqa: E712
+
+
+def test_a_date_with_slashes_loads_as_in_the_released_version(monkeypatch, workdir):  # noqa: F811
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table("datetime", ["03/04/2024", "12/31/2024", "2024/1/5"]))
+    days = dataset.download(load_to_pandas=True, format="json")["value"]
+    assert days.dt.strftime("%Y-%m-%d").tolist() == ["2024-03-04", "2024-12-31", "2024-01-05"]
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_a_very_small_number_loads(monkeypatch, workdir, fmt):  # noqa: F811
+    types = {"p": DataTypeChoices.FLOAT, "note": DataTypeChoices.TEXT, "ok": DataTypeChoices.BOOLEAN, "n": DataTypeChoices.TEXT}
+    cells = [("1e-310", "007", "true", "5"), ("5e-324", "x", "", "2"),("0.30000000000000004", "", "false", "1.50")]
+    frame = _served(monkeypatch, types, cells).download(load_to_pandas=True, format=fmt)
+    assert frame["p"].tolist() == [1e-310, 5e-324, 0.30000000000000004]
+    assert frame["note"].tolist()[:2] == ["007", "x"]
+    assert frame["ok"].tolist()[::2] == [True, False] and frame["ok"].isna()[1]
+    assert frame["n"].tolist() == [5, 2, 1.5]
+
+
+@pytest.mark.parametrize("texts", [["007", "42"], ["1e400", "2"], ["2024-01-02", "2024-01-03"]], ids=str)
 @pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
 @pytest.mark.parametrize("name", ["code", "created_at"])
 def test_pandas_download_keeps_text_that_reads_as_another_type(monkeypatch, workdir, texts, kwargs, name):  # noqa: F811
@@ -351,7 +385,7 @@ def test_excel_download_says_when_a_cell_cannot_hold_the_text(monkeypatch, workd
 
 
 def test_xls_download_is_refused_before_any_request():
-    with pytest.raises(DatasetValidationError, match="Use .xlsx"):
+    with pytest.raises(ValueError, match="Use .xlsx"):
         _dataset(ID_A, "a").download("out.xls")
 
 
@@ -430,7 +464,7 @@ def _uploaded_rows(monkeypatch, frame):
 
 
 def test_a_value_without_a_text_form_is_refused_with_its_column(monkeypatch):
-    with pytest.raises(DatasetValidationError, match="Column 'c': A cell cannot hold a value of type object"):
+    with pytest.raises(TypeError, match="Column 'c': A cell cannot hold a value of type object"):
         _sent(monkeypatch, lambda dataset: dataset.add_rows([Row(cells=[Cell(column_name="c", value=object())])]))
     loop = _Plain()
     loop.nested = loop
@@ -440,6 +474,14 @@ def test_a_value_without_a_text_form_is_refused_with_its_column(monkeypatch):
     items.append(items)
     with pytest.raises(DatasetValidationError, match="Column 'msg': A cell holds a value that contains itself"):
         _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [{"a": items}]}))
+
+
+@pytest.mark.parametrize("value", ["cut \ud83d", "\ude00 end", ["a", "\ud83d"], {"\ud83d": 1}], ids=ascii)
+def test_half_a_character_is_refused_with_its_column_before_the_upload(monkeypatch, value):
+    with pytest.raises(DatasetValidationError, match="Column 'msg': A text holds one half of a character"):
+        _uploaded_rows(monkeypatch, pd.DataFrame({"msg": pd.Series(["ok", value], dtype=object)}))
+    with pytest.raises(DatasetValidationError, match="Column 'msg': A text holds one half of a character"):
+        _sent(monkeypatch, lambda dataset: dataset.add_rows([Row(cells=[Cell(column_name="msg", value=value)])]))
 
 
 class _Plain:
@@ -489,9 +531,9 @@ def test_dataframe_upload_is_not_larger_than_its_text(monkeypatch):
         return DatasetConfig(id=ID_A, name="reviews", model_type=ModelTypes.GENERATIVE_LLM)
 
     monkeypatch.setattr(dataset, "request_with_retry", request_with_retry)
-    dataset.create(pd.DataFrame({"t": [text, "\ud800"], "v": [vector, vector]}))
+    dataset.create(pd.DataFrame({"t": [text, "\U0001f600"], "v": [vector, vector]}))
     first, second = sent[0].decode("utf-8").splitlines()
-    assert json.loads(first)["t"] == text and json.loads(second)["t"] == "\ud800"
+    assert json.loads(first)["t"] == text and json.loads(second)["t"] == "\U0001f600"
     assert np.array_equal(np.array(json.loads(first)["v"], dtype=np.float32), vector)
     assert len(first.encode()) < len(text.encode()) + 500 * 14
 

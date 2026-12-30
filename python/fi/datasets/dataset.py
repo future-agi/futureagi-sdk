@@ -27,6 +27,7 @@ from fi.datasets.types import (
     Row,
     SourceChoices,
     _EMPTY_IS_MISSING,
+    _is_number,
     _json_line,
     _json_records,
     _request_value,
@@ -1126,7 +1127,7 @@ class Dataset(APIKeyAuth):
         if extension is None:
             raise ValueError(f"Unsupported file format: {file_path}")
         if extension == ".xls":
-            raise DatasetValidationError("Unsupported dataset download format: .xls. Use .xlsx instead.")
+            raise ValueError("Unsupported dataset download format: .xls. Use .xlsx instead.")
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
         max_pages = 10_000
         # Only the extension of the caller's path is used, never its directory.
@@ -1266,25 +1267,35 @@ class Dataset(APIKeyAuth):
         ``read_csv`` reads "", "NaN", "None" and "null" as NaN, "007" as 7 and "true" as
         True, and ``read_json`` reads "NaN" so next to numbers. A column that lost text
         this way gets the values of the dataset, with NaN for its missing cells; every
-        other column stays as pandas read it, so plain numbers in a text column load as numbers.
+        other column stays as pandas read it, so numbers in a text column load as numbers,
+        next to empty cells too.
         A typed column with a value such as "007" is a text column here, as a whole.
         """
 
         def is_same(read: Any, text: Any) -> bool:
-            if pd.api.types.is_scalar(read) and pd.isna(read):
-                return False
             if isinstance(text, int) and isinstance(read, str):
                 return False  # an integer with more digits than Excel keeps is in the file as text
-            if isinstance(read, float) and read.is_integer():
-                # A number next to a missing cell: 2 is read as 2.0.
-                return str(text) in (str(read), str(int(read)))
+            if isinstance(read, bool):
+                return str(read).lower() == str(text).strip().lower()
+            if isinstance(read, (int, float)):
+                return _is_number(str(text), read)
             return str(read) == str(text)
+
+        def is_changed(cells: pd.Series, texts: List[Any], gone: pd.Series) -> bool:
+            unread = cells.isna()
+            # An empty cell between numbers or booleans is a missing one, and between words an empty text.
+            typed = any(isinstance(read, (int, float)) for read in cells[~unread])
+            return not all(
+                (typed and not str(text).strip()) if empty else is_same(read, text)
+                for read, text, empty, skip in zip(cells, texts, unread, gone)
+                if not skip
+            )
 
         for column_name, values in text_cells.items():
             if column_name not in frame.columns or len(values) != len(frame):
                 continue
             missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
-            if not all(gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)):
+            if is_changed(frame[column_name], values, missing):
                 kept = [value for value, gone in zip(values, missing) if not gone]
                 if kept and all(isinstance(value, int) for value in kept):
                     # As floats next to missing cells, or in Excel, large integers lose digits.
@@ -1341,6 +1352,27 @@ class Dataset(APIKeyAuth):
                 frame[column_name] = cells.where(cells.notna(), None)
         return frame
 
+    @staticmethod
+    def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
+        """Read a file of rows with every digit of its numbers."""
+        try:
+            # Dates are read by column type: convert_dates goes by names such as "timestamp".
+            return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+        except ValueError as error:
+            if "Range error" not in str(error):
+                raise
+        # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
+        with open(file_path, encoding="utf-8") as file:
+            frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
+        for name in frame.columns:
+            # As read_json does: a column of text where every cell is a number.
+            texts = frame[name].dropna()
+            if len(texts) and all(isinstance(text, str) for text in texts):
+                numbers = pd.to_numeric(frame[name], errors="coerce")
+                if numbers.notna().sum() == len(texts):
+                    frame[name] = numbers
+        return frame
+
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
         """Load a downloaded dataset file into a DataFrame."""
         if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
@@ -1363,8 +1395,7 @@ class Dataset(APIKeyAuth):
         elif extension == ".json":
             try:
                 # The file holds one JSON array of row objects, not JSON Lines.
-                # Dates are read by column type: convert_dates goes by names such as "timestamp".
-                return pd.read_json(file_path, convert_dates=False, precise_float=True)
+                return self._read_json(file_path, lines=False)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
@@ -1373,7 +1404,7 @@ class Dataset(APIKeyAuth):
                 )
         elif extension == ".jsonl":
             try:
-                return pd.read_json(file_path, lines=True, convert_dates=False, precise_float=True)
+                return self._read_json(file_path, lines=True)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
@@ -1436,8 +1467,8 @@ class Dataset(APIKeyAuth):
                 raise DatasetValidationError("Each cell needs a column_name to be added to a dataset.")
             try:
                 value = _request_value(cell.value)
-            except DatasetValidationError as error:
-                raise DatasetValidationError(f"Column {cell.column_name!r}: {error.custom_message}") from None
+            except (DatasetValidationError, TypeError) as error:
+                raise type(error)(f"Column {cell.column_name!r}: {error}") from None
             cells.append({"column_name": cell.column_name, "value": value})
         return {"id": str(row.id), "cells": cells}
 
