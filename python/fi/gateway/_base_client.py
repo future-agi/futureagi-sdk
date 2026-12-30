@@ -390,6 +390,18 @@ class BaseClient(ABC):
 
         return headers
 
+    def _folds_final_chunk(
+        self, options: RequestOptions, agentcc_params: dict[str, Any] | None, chunk_cls: type[Any]
+    ) -> bool:
+        """Whether a stream hides the gateway's final chunk, which has no choices: yes, unless the caller asked for
+        it with ``stream_options.include_usage`` or an ``x-agentcc-include-metadata`` header."""
+        if "choices" not in getattr(chunk_cls, "model_fields", {}):
+            return False
+        stream_options = (options.body or {}).get("stream_options")
+        if isinstance(stream_options, dict) and stream_options.get("include_usage"):
+            return False
+        return all(name.lower() != HEADER_INCLUDE_METADATA for name in self._build_headers(options, agentcc_params))
+
     @staticmethod
     def _limits() -> httpx.Limits:
         return httpx.Limits(
@@ -958,6 +970,7 @@ class SyncBaseClient(BaseClient):
             chunk_cls,
             on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
             on_finish=on_finish,
+            fold_final_chunk=self._folds_final_chunk(options, agentcc_params, chunk_cls),
         )
         self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream
@@ -1340,6 +1353,7 @@ class AsyncBaseClient(BaseClient):
             chunk_cls,
             on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
             on_finish=on_finish,
+            fold_final_chunk=self._folds_final_chunk(options, agentcc_params, chunk_cls),
         )
         self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream
