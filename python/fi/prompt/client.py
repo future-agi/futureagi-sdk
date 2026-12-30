@@ -940,14 +940,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 raise TemplateAlreadyExists(self.template.name) from exc
             raise
 
+        waiting = self._pending_labels.pop(str(self.template.id), [])  # assigned before the template had an id
         self.template.id = response["id"]
         self.template.name = response["name"]
         self.template.version = response.get("template_version") or response.get("created_version") or "v1"
         self.template.metadata = response.get("metadata", {})
 
         # Remember label for assignment on commit (cannot assign on drafts)
-        if label is not None:
-            self._queue_label(label)
+        for name in waiting if label is None else [*waiting, label]:
+            self._queue_label(name)
 
         return self
 
