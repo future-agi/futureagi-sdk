@@ -127,6 +127,7 @@ NOT_EXACT = [
     ("integer", ["1234567890123456789", "99999999999999999999"]),
     ("float", ["1.5", "007.5"]),
     ("float", ["2.5", "1e400"]),
+    ("float", ["1.5", "12345678901234567"]),
     ("float", ["0.5", "0.1234567890123456789"]),
     ("boolean", ["true", "maybe"]),
     ("datetime", ["2024-01-02", "10:30"]),
@@ -137,7 +138,6 @@ NOT_EXACT = [
     ("json", ['{"id": 1}', '{"x": NaN}']),
     ("json", ['{"id": 1}', '{"x": 1, "x": 2}']),
     ("json", ['{"id": 1}', "{'x': 0.1234567890123456789}"]),
-    ("json", ['{"id": 1}', "not json"]),
     ("array", ["[1]", "[99999999999999999999]"]),
 ]
 
@@ -165,7 +165,7 @@ def test_a_column_with_a_cell_that_would_change_stays_text(monkeypatch, workdir,
 def test_a_column_where_every_cell_keeps_its_value_is_typed(monkeypatch, workdir, name):  # noqa: F811
     for data_type, cells, values in (
         ("integer", ["7", "-1", "-0", "999999999999999"], [7, -1, 0, 999999999999999]),
-        ("float", ["1", "1.0", "0.85", "12.50", "0.90", "1e3", ".5", "1e-05"], [1, 1, 0.85, 12.5, 0.9, 1000, 0.5, 1e-05]),
+        ("float", ["1", "1.0", "0.85", "12.50", "0.90", "1e3", ".5", "1e-05", "0.10000000000000001"], [1, 1, 0.85, 12.5, 0.9, 1000, 0.5, 1e-05, 0.1]),
         ("boolean", ["true", "0"], [True, False]),
     ):
         _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(name)
@@ -190,16 +190,23 @@ def test_a_persona_keeps_its_text(monkeypatch, workdir, kwargs):  # noqa: F811
 
 
 @_NEEDS_OPENPYXL
-def test_excel_gets_as_text_what_its_numbers_and_dates_cannot_hold(monkeypatch, workdir):  # noqa: F811
-    for data_type, cells, text in (
-        ("integer", ["1234567890123456789", "5"], ["1234567890123456789", "5"]),
-        ("datetime", ["2024-01-02T03:04:05.123456", "2024-01-02"], ["2024-01-02 03:04:05.123456", "2024-01-02 00:00:00"]),
-    ):
-        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells))
-        frame = dataset.download("out.xlsx", load_to_pandas=True)
-        assert _values("out.xlsx") == text
-        # Read back by the SDK they have their type again.
-        assert frame["value"].tolist() == [(int if data_type == "integer" else pd.Timestamp)(cell) for cell in cells]
+def test_excel_gets_long_integers_as_text(monkeypatch, workdir):  # noqa: F811
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table("integer", ["1234567890123456789", "5"]))
+    frame = dataset.download("out.xlsx", load_to_pandas=True)
+    assert _values("out.xlsx") == ["1234567890123456789", "5"]
+    # Read back by the SDK they are integers again.
+    assert frame["value"].tolist() == [1234567890123456789, 5]
+
+
+@pytest.mark.parametrize("data_type,cells,values", [
+    ("json", ['{"id": 1}', "no answer"], [{"id": 1}, "no answer"]),
+    ("array", ["[1]", "no answer"], [[1], "no answer"]),
+])
+def test_a_text_that_is_no_json_leaves_the_other_objects_alone(monkeypatch, workdir, data_type, cells, values):  # noqa: F811
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells))
+    dataset.download("out.json")
+    assert _values("out.json") == values
+    assert dataset.download(load_to_pandas=True)["value"].tolist() == values
 
 
 @pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME])

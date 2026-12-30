@@ -337,9 +337,14 @@ def _is_number(text: str, number: Any) -> bool:
     if _CODE.match(text):
         return False
     try:
-        return _decimal.Decimal(text) == _decimal.Decimal(repr(number))
+        stored = _decimal.Decimal(text)
     except _decimal.InvalidOperation:
         return False
+    if stored == _decimal.Decimal(repr(number)):
+        return True
+    # Other languages write a double with 17 digits: 0.10000000000000001 is 0.1.
+    is_double = stored != stored.to_integral_value() and len(stored.as_tuple().digits) <= 17
+    return is_double and float(text) == number
 
 
 def _exact_float(text: str) -> float:
@@ -375,11 +380,14 @@ def _exact_datetime(text: str) -> Any:
 
 
 def _exact_json(text: str, *, array_only: bool) -> Any:
-    """The object or array in ``text``, unless a number in it would lose digits or a repeated key its value."""
+    """The object or array in ``text``, unless a number in it would lose digits or a repeated key its value.
+
+    A text that holds neither stays as it is, next to the objects of the other cells.
+    """
 
     def number(token: str) -> float:
         value = float(token)
-        if not math.isfinite(value) or _decimal.Decimal(token) != _decimal.Decimal(repr(value)):
+        if not math.isfinite(value) or not _is_number(token, value):
             raise _NotExact(token)
         return value
 
@@ -403,7 +411,7 @@ def _exact_json(text: str, *, array_only: bool) -> Any:
     except json.JSONDecodeError:
         parsed = _parse_json_cell(text, array_only=array_only)
         if isinstance(parsed, str):
-            raise _NotExact(text) from None
+            return parsed
         try:
             tree = ast.parse(text, mode="eval")
         except (SyntaxError, ValueError):
@@ -418,9 +426,7 @@ def _exact_json(text: str, *, array_only: bool) -> Any:
         except TypeError:  # a set or bytes, which JSON does not have
             raise _NotExact(text) from None
         return parsed
-    if array_only and not isinstance(parsed, list):
-        raise _NotExact(text)
-    return parsed
+    return text if array_only and not isinstance(parsed, list) else parsed
 
 
 def _exact_value(value: Any, data_type: DataTypeChoices) -> Any:
@@ -676,22 +682,16 @@ _EXCEL_MAX_INTEGER = 10**15  # Excel keeps 15 digits of a number
 
 
 def _keep_excel_digits(df: pd.DataFrame) -> pd.DataFrame:
-    """``df`` with the columns as text that hold an integer or a time with more digits than Excel keeps."""
-    updates: Dict[str, Any] = {}
-    for name in df.columns:
-        cells = df[name]
-        present = [value for value in cells if pd.api.types.is_scalar(value) and not pd.isna(value)]
-        if pd.api.types.is_datetime64_any_dtype(cells):
-            too_long = any(value.microsecond % 1000 or value.nanosecond for value in present)
-        else:
-            too_long = any(
-                isinstance(value, (int, np.integer)) and not isinstance(value, bool) and abs(int(value)) >= _EXCEL_MAX_INTEGER
-                for value in present
-            )
-        if too_long:
-            text = [None if pd.isna(value) else str(value) for value in cells]
-            updates[name] = pd.Series(text, index=df.index, dtype=object)
-    return df.assign(**updates) if updates else df
+    """``df`` with the columns as text that hold an integer with more digits than Excel keeps."""
+
+    def is_too_long(value: Any) -> bool:
+        return isinstance(value, (int, np.integer)) and not isinstance(value, bool) and abs(int(value)) >= _EXCEL_MAX_INTEGER
+
+    return df.assign(**{
+        name: pd.Series([None if pd.isna(value) else str(value) for value in df[name]], index=df.index, dtype=object)
+        for name in df.columns
+        if any(map(is_too_long, df[name]))
+    })
 
 
 def _write_excel(df: pd.DataFrame, file_path: str) -> None:
