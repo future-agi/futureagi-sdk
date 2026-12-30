@@ -188,6 +188,39 @@ describe("evals.run", () => {
     expect(await server(POSITIONAL, { attached: { ...old, mapping: sentMapping } }).run({ mapping })).toBeUndefined();
   });
 
+  describe("code that the call gives", () => {
+    const own = "def evaluate(answer):\n    return 0.6\n";
+    const config = { config: { code: own } };
+    const mapping = { answer: "answer-id" };
+
+    test("runs from the first call: it is sent as an edit right after the evaluation is attached", async () => {
+      const { run, changes } = server(POSITIONAL);
+      expect(await run({ config })).toEqual({ ...config, mapping });
+      expect(changes.map(([step]) => step)).toEqual(["add_user_eval", "edit_and_run_user_eval", "start_evals_process"]);
+      expect(changes[1][1]).toMatchObject({ name: "quality", template_id: "template", config: { ...config, mapping }, pinned_version_id: null, run: false });
+      // Without own code, attaching is all.
+      const plain = server(BOTH, { columns: ["output", "expected"] });
+      await plain.run();
+      expect(plain.changes.map(([step]) => step)).toEqual(["add_user_eval", "start_evals_process"]);
+    });
+
+    test("is sent for an attached evaluation without a mapping in the call, also when it equals the stored copy", async () => {
+      const run_config = { pass_threshold: 0.4 };
+      for (const stored of [{}, { config: { code: own } }]) {
+        const { run, changes } = server(POSITIONAL, { attached: { mapping, run_config, ...stored } });
+        expect(await run({ config })).toEqual({ mapping, run_config, ...config });
+        expect(changes[0][0]).toBe("edit_and_run_user_eval");
+      }
+    });
+
+    test("takes only its own inputs from the mapping that is attached", async () => {
+      const attached = { mapping: { output: "output-id", expected: "old-id" } };
+      expect(await server(POSITIONAL, { attached }).run({ config })).toEqual({ ...config, mapping });
+      const any = { config: { code: "def evaluate(**kwargs):\n    return float(len(kwargs) > 1)\n" } };
+      expect(await server(POSITIONAL, { attached }).run({ config: any })).toEqual({ ...any, ...attached });
+    });
+  });
+
   describe("a parameter with a text, number or boolean default", () => {
     const KEYWORD = 'def evaluate(output, keyword: str = "", limit=3, strict=False):\n    return keyword in output\n';
     const COLUMNS = ["output", "keyword", "limit"];

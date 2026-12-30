@@ -124,14 +124,21 @@ async function runningVersion(
   return version;
 }
 
-/** The inputs of the version that will run, or undefined when nothing tells them. */
+/** The code that `config` gives, which runs in place of that of the evaluator. */
+function ownCode(config: Record<string, unknown> | undefined): string | undefined {
+  const code = isRecord(config?.config) ? config.config.code : undefined;
+  return typeof code === "string" && code ? code : undefined;
+}
+
+/** The inputs of `own` code, else of the version that will run, or undefined when nothing tells them. */
 export async function templateInputs(
   transport: Transport, id: string, pin: string | undefined, template: EvalTemplateDetailResponseResult,
-  options?: RequestOptions,
+  options?: RequestOptions, own?: string,
 ): Promise<EvalInputs | undefined> {
   const code = templateCode(template);
   const declared = declaredInputs(template);
   if (declared || !code) return declared;
+  if (own) return codeInputs(own, template.code_language);
   const version = await runningVersion(transport, id, pin, template, options);
   const saved = isRecord(version?.config_snapshot) ? version.config_snapshot : {};
   return typeof saved.code === "string" && saved.code
@@ -207,12 +214,11 @@ function withSettings(config: Record<string, unknown>, extra: Record<string, unk
 
 /**
  * `config` without the code that the app stores in an evaluation when it is attached. The platform runs the code of the
- * evaluator, and takes stored code that differs from it for an edit. Code that this call gives stays.
+ * evaluator, and takes stored code that differs from it for an edit.
  */
-function withoutStoredCode(config: Record<string, unknown>, given: Record<string, unknown> | undefined): Record<string, unknown> {
+function withoutStoredCode(config: Record<string, unknown>): Record<string, unknown> {
   const definition = config.config;
-  const isGiven = isRecord(given?.config) && Object.hasOwn(given.config, "code");
-  if (isGiven || !isRecord(definition) || !Object.hasOwn(definition, "code")) return config;
+  if (!isRecord(definition) || !Object.hasOwn(definition, "code")) return config;
   return { ...config, config: Object.fromEntries(Object.entries(definition).filter(([key]) => key !== "code")) };
 }
 
@@ -292,6 +298,7 @@ export async function runDatasetEvals(
   const columns = async () =>
     (read ??= (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? []);
   const requested = params.mapping ?? params.config?.mapping;
+  const code = ownCode(params.config);
   const checks = [];
   for (const name of evalNames) {
     const matches = existing.filter(m => m.name === name);
@@ -308,10 +315,14 @@ export async function runDatasetEvals(
     const metric = matches[0];
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
-    // An attached evaluation keeps its own settings. This call can replace its mapping and add settings to it.
-    const settings = metric && requested == null ? current : withSettings(current, params.config ?? {});
-    const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options);
+    // An attached evaluation keeps its own settings. This call can replace its mapping or code and add settings to it.
+    const settings = metric && requested == null && !code ? current : withSettings(current, params.config ?? {});
+    const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options, code);
     let mapping = requested == null ? attachedMapping : resolveColumns(await columns(), requested);
+    if (code && requested == null && inputs && !inputs.anyName) {
+      // The attached mapping belongs to the code before: an input that the new code does not take would make it fail.
+      mapping = Object.fromEntries(Object.entries(mapping).filter(([key]) => inputs.names.includes(key) || inputs.settings.has(key)));
+    }
     if (inputs) {
       const isMapped = Object.keys(mapping).length > 0;
       const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
@@ -339,8 +350,9 @@ export async function runDatasetEvals(
         mapping = { ...mapping, ...Object.fromEntries(taken.map(key => [key, columnIds(all, key)[0]])) };
       }
     }
+    // Own code can be equal to the stored copy while the evaluator has a newer one, so it is always sent.
     const edited = metric !== undefined &&
-      (!sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
+      (code !== undefined || !sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
     // The version the evaluation is bound to, or null when it follows the evaluator: so does one whose version is deleted.
     const pin = metric?.pinned_version_id;
     const isKept = edited && pin && String((await runningVersion(transport, id, pin, template, options))?.id) === String(pin);
@@ -348,13 +360,15 @@ export async function runDatasetEvals(
   }
 
   // Every template has passed its checks: only now change anything.
-  for (const { name, id, config, metric, chosenVersion } of checks.filter(c => c.edited)) {
+  const edit = async (metric: Metric, check: { name: string; id: string; config: Record<string, unknown>; chosenVersion?: string | null }) => {
+    const { name, id, config, chosenVersion } = check;
     const path = `/model-hub/develops/${datasetId}/edit_and_run_user_eval/${encodeURIComponent(metric.id)}/`;
     // Without the version, the server makes a new one of the current code and binds the evaluation to it.
-    const sent = withoutStoredCode(config, requested == null ? undefined : params.config);
+    const sent = code ? config : withoutStoredCode(config);
     const body = { name, template_id: id, config: sent, model: params.model, pinned_version_id: chosenVersion, run: false };
     await transport.raw("POST", path, { body }, options);
-  }
+  };
+  for (const check of checks.filter(c => c.edited)) await edit(check.metric, check);
   const additions = checks.filter(c => !c.metric);
   for (const { name, id, config } of additions) {
     await datasets.evals.add(datasetId, { name, template_id: id, config, model: params.model, run: false }, options);
@@ -365,6 +379,8 @@ export async function runDatasetEvals(
       const matches = metrics.filter(m => m.name === check.name && m.template_id === check.id);
       if (matches.length !== 1) throw new EvalRunError("Cannot identify newly attached eval: " + check.name);
       check.metric = matches[0];
+      // The server only stores the code of an evaluation that it attaches, and would run that of the evaluator.
+      if (code) await edit(check.metric, check);
     }
   }
 
