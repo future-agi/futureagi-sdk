@@ -19,6 +19,13 @@ _suppressed = ContextVar("futureagi.skills.suppressed", default=False)
 _configured_mode = None
 _configured_provider = None
 _debug_logged = False
+_unknown_mode_logged = False
+# A set but blank variable is the same as an unset one.
+_ENVIRONMENT_MODES = {
+    "": "on", "on": "on", "true": "on", "1": "on", "yes": "on",
+    "load_only": "load_only",
+    "off": "off", "false": "off", "0": "off", "no": "off",
+}
 
 
 def debug_failure():
@@ -33,8 +40,26 @@ def debug_failure():
 
 
 def mode():
-    value = _configured_mode or os.environ.get("FI_SKILLS_TRACING", "on")
-    return value if value in ("on", "load_only", "off") else "on"
+    if _configured_mode:
+        return _configured_mode
+    value = _ENVIRONMENT_MODES.get(os.environ.get("FI_SKILLS_TRACING", "").strip().lower())
+    if value is None:
+        # Someone set the switch, so a value we cannot read must not record anything.
+        _warn_unknown_mode()
+        return "off"
+    return value
+
+
+def _warn_unknown_mode():
+    global _unknown_mode_logged
+    if not _unknown_mode_logged:
+        _unknown_mode_logged = True
+        try:
+            logging.getLogger("futureagi.telemetry").warning(
+                "futureagi: FI_SKILLS_TRACING has an unknown value, so skill tracing is off. "
+                "Use on, load_only or off.")
+        except Exception:
+            pass
 
 
 def configure(*, skills_tracing=None, tracer_provider=None):
