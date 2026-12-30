@@ -115,12 +115,17 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Name used for an uploaded platform run (defaults to target label)",
     )
-    run_p.add_argument("--fail-under", type=float, default=None, help="Minimum mean score required to pass")
+    run_p.add_argument(
+        "--fail-under",
+        type=float,
+        default=None,
+        help="Minimum mean score required to pass; every row needs a score, except as many as --max-error-rate allows",
+    )
     run_p.add_argument(
         "--max-error-rate",
         type=float,
         default=None,
-        help="Maximum fraction of failed trials allowed (0.0 to 1.0)",
+        help="Maximum fraction of failed trials allowed (0.0 to 1.0); with --fail-under also of rows without a score",
     )
     run_p.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON report")
     run_p.add_argument("--no-env-file", action="store_true", help="Do not load .env files automatically")
@@ -770,12 +775,28 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         error_rate = ((failed + unscored) / trials) if trials > 0 else 0.0
 
         gate_code = 0
-        if args.fail_under is not None and (not scores or mean_score < args.fail_under):
+        gate_text: Dict[str, Any] = {}
+        missing = trials - len(scores) if args.fail_under is not None else 0
+        if missing:
+            # The mean cannot show these rows, whether the target crashed, an evaluator failed or no score was given.
+            text = f"{missing} of {trials} rows {'has' if missing == 1 else 'have'} no score"
+            allowed = "" if args.max_error_rate is None else f"--max-error-rate {args.max_error_rate:g} allows"
+            if missing / trials > (args.max_error_rate or 0.0):
+                gate_text["reasons"] = [f"{text}, {f'more than {allowed}, ' if allowed else ''}so --fail-under cannot pass"]
+            elif not scores:
+                gate_text["reasons"] = [f"{text}, so --fail-under has nothing to judge"]
+            else:
+                left_out = "was" if missing == 1 else "were"
+                gate_text["note"] = f"{text} and {left_out} left out of the mean that --fail-under judged, as {allowed}"
+            if not args.as_json:  # a program that asks for JSON finds the text in the report
+                print(f"{label}: {gate_text.get('note') or gate_text['reasons'][0]}", file=sys.stderr, flush=True)
+        if "reasons" in gate_text:
+            gate_code = 5
+        elif args.fail_under is not None and mean_score < args.fail_under:
             gate_code = 1
         elif args.max_error_rate is not None and error_rate > args.max_error_rate:
             gate_code = 5
         elif failed + unscored > 0 and args.max_error_rate is None:
-            # These rows have no score, so the --fail-under mean does not show them.
             gate_code = 5
 
         if gate_code == 1 or (gate_code == 5 and worst == 0):
@@ -949,6 +970,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             "gate": {
                 "exit_code": gate_code,
                 "passed": gate_code == 0,
+                **gate_text,
             },
         }
         if args.dataset_name:

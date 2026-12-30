@@ -271,7 +271,7 @@ def test_experiments_cli_zero_scorers_do_not_vacuously_pass_fail_under(tmp_path:
             "--json",
         ]
     )
-    assert code == 1
+    assert code == 5
     report = json.loads(capsys.readouterr().out)
     assert report["runs"][0]["summary"]["mean_score"] == 0.0
     assert report["runs"][0]["gate"]["passed"] is False
@@ -531,11 +531,79 @@ def test_cli_fail_under_does_not_hide_failed_rows(tmp_path, capsys):
 
     code, report = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9")
     assert code == 5
-    assert report["runs"][0]["gate"] == {"exit_code": 5, "passed": False}
+    reason = "1 of 2 rows has no score, so --fail-under cannot pass"
+    assert report["runs"][0]["gate"] == {"exit_code": 5, "passed": False, "reasons": [reason]}
 
     # An explicit tolerance still allows them.
     code, _ = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9", "--max-error-rate", "0.5")
     assert code == 0
+
+
+# The kinds of a row: scored 1.0 or 0.2, a crashed target, an evaluator that failed, no score given.
+_KINDS = (
+    "def run(row):\n"
+    "    if row['kind'] == 'crash':\n"
+    "        raise RuntimeError('boom')\n"
+    "    return {'good': 1.0, 'bad': 0.2, 'evaluator': {'output': 'a', 'score': float('nan')},\n"
+    "            'none': {'output': 'a'}, 'null': {'output': 'a', 'score': None, 'passed': True}}[row['kind']]\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("kinds", "args", "exit_code", "text"),
+    [
+        ("good good", [], 0, None),
+        ("good bad", [], 1, None),
+        ("good none none none", [], 5, "3 of 4 rows have no score, so --fail-under cannot pass"),
+        ("good good good null", [], 5, "1 of 4 rows has no score, so --fail-under cannot pass"),
+        ("good crash evaluator none", [], 5, "3 of 4 rows have no score, so --fail-under cannot pass"),
+        ("none none", [], 5, "2 of 2 rows have no score, so --fail-under cannot pass"),
+        ("bad none", [], 5, "1 of 2 rows has no score, so --fail-under cannot pass"),
+        # --max-error-rate below, at and above the share of rows without a score.
+        ("good good none none", ["0.4"], 5,
+         "2 of 4 rows have no score, more than --max-error-rate 0.4 allows, so --fail-under cannot pass"),
+        ("good good none crash", ["0.5"], 0,
+         "2 of 4 rows have no score and were left out of the mean that --fail-under judged, as --max-error-rate 0.5 allows"),
+        ("good good good none", ["0.6"], 0,
+         "1 of 4 rows has no score and was left out of the mean that --fail-under judged, as --max-error-rate 0.6 allows"),
+        ("bad none", ["0.5"], 1,
+         "1 of 2 rows has no score and was left out of the mean that --fail-under judged, as --max-error-rate 0.5 allows"),
+        ("good none", ["0"], 5,
+         "1 of 2 rows has no score, more than --max-error-rate 0 allows, so --fail-under cannot pass"),
+        ("none crash", ["100"], 5, "2 of 2 rows have no score, so --fail-under has nothing to judge"),
+        ("good good", ["0.5"], 0, None),
+    ],
+)
+def test_cli_fail_under_cannot_pass_with_rows_without_a_score(tmp_path, capsys, kinds, args, exit_code, text):
+    rows = [{"kind": kind} for kind in kinds.split()]
+    rate = ["--max-error-rate", args[0]] if args else []
+    code, report, err = _run_captured(tmp_path, capsys, _KINDS, rows, "--fail-under", "0.9", *rate)
+    [run] = report["runs"]
+    assert code == report["exit_code"] == exit_code
+    key = "reasons" if exit_code == 5 else "note"
+    said = {} if text is None else {key: [text] if key == "reasons" else text}
+    assert run["gate"] == {"exit_code": exit_code, "passed": exit_code == 0, **said}
+    assert "no score" not in err
+
+    # Without --json, a person reads the same text on stderr.
+    files = [str(tmp_path / "eval_t.py"), "--dataset", str(tmp_path / "rows.json")]
+    assert experiments_cli_main(["run", *files, "--fail-under", "0.9", *rate]) == exit_code
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["runs"][0]["gate"] == run["gate"]
+    lines = [line for line in captured.err.splitlines() if "no score" in line]
+    assert lines == ([] if text is None else [f"{run['label']}: {text}"])
+
+
+@pytest.mark.parametrize(
+    ("kinds", "args", "exit_code"),
+    [("good none", [], 0), ("none none", [], 0), ("good crash", [], 5), ("good evaluator", [], 5),
+     ("good none", ["--max-error-rate", "0"], 0), ("good crash", ["--max-error-rate", "0.5"], 0)],
+)
+def test_cli_without_fail_under_does_not_ask_for_scores(tmp_path, capsys, kinds, args, exit_code):
+    code, report, err = _run_captured(tmp_path, capsys, _KINDS, [{"kind": kind} for kind in kinds.split()], *args)
+    assert code == exit_code
+    assert report["runs"][0]["gate"] == {"exit_code": exit_code, "passed": exit_code == 0}
+    assert "no score" not in err
 
 
 @pytest.mark.parametrize("flag", ["--run-id", "--resume"])
