@@ -130,9 +130,8 @@ NOT_EXACT = [
     ("float", ["0.5", "0.1234567890123456789"]),
     ("boolean", ["true", "maybe"]),
     ("datetime", ["2024-01-02", "10:30"]),
-    ("datetime", ["03/04/2024", "31/12/2024"]),
+    ("datetime", ["2024-01-02", "2024-13-45"]),
     ("datetime", ["2024-01-02", "2024-01-02 10:00 EST"]),
-    ("datetime", ["2024-01-02T10:00:00", "2024-01-02T10:00:00Z"]),
     ("json", ['{"id": 1}', '{"x": 0.1234567890123456789}']),
     ("json", ['{"id": 1}', '{"x": 1e400}']),
     ("json", ['{"id": 1}', '{"x": NaN}']),
@@ -257,10 +256,27 @@ def test_a_price_a_score_or_a_flag_with_an_empty_cell_loads_as_in_the_released_v
     assert frame.index[frame["value"] == True].tolist() == [0, 3]  # noqa: E712
 
 
-def test_a_date_with_slashes_loads_as_in_the_released_version(monkeypatch, workdir):  # noqa: F811
-    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table("datetime", ["03/04/2024", "12/31/2024", "2024/1/5"]))
-    days = dataset.download(load_to_pandas=True, format="json")["value"]
-    assert days.dt.strftime("%Y-%m-%d").tolist() == ["2024-03-04", "2024-12-31", "2024-01-05"]
+@pytest.mark.parametrize(("texts", "days", "note"), [
+    (["12/31/2024", "03/04/2024", "2024/1/5"], ["2024-12-31", "2024-03-04", "2024-01-05"],
+     "Column 'value': '03/04/2024' is read with the month first, as 2024-03-04."),
+    (["31/12/2024", "03/04/2024"], ["2024-12-31", "2024-03-04"],
+     "Column 'value': '03/04/2024' is read with the month first, as 2024-03-04, and '31/12/2024' with the day first."),
+    (["2024-01-02T10:00:00Z", "2024-01-03 10:00:00"], ["2024-01-02", "2024-01-03"],
+     "Column 'value': some dates have a time zone and some do not, such as '2024-01-03 10:00:00', which is read as UTC."),
+    (["12/31/2024", "2024-01-02 03:04:05", "05/05/2024"], ["2024-12-31", "2024-01-02", "2024-05-05"], None),
+])
+def test_dates_load_as_in_the_released_version_with_one_warning(monkeypatch, workdir, caplog, texts, days, note):  # noqa: F811
+    pages = [{**_table("datetime", [text]), "metadata": {"total_pages": len(texts)}} for text in texts]
+    for tables in (pages, [_table("datetime", texts)]):
+        caplog.clear()
+        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), *tables)
+        with caplog.at_level(logging.WARNING):
+            read = dataset.download(load_to_pandas=True)["value"]
+        assert [str(value)[:10] for value in read] == days
+        assert [record.getMessage() for record in caplog.records] == ([note] if note else [])
+    if "Z" not in texts[0]:
+        frame = _answer(monkeypatch, _dataset(ID_A, "a"), _table("datetime", texts)).download(load_to_pandas=True, format="json")
+        assert frame["value"].dt.strftime("%Y-%m-%d").tolist() == days
 
 
 @pytest.mark.parametrize("fmt", ["json", "jsonl"])

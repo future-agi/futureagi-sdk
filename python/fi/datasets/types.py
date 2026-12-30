@@ -323,7 +323,7 @@ _EMPTY_IS_MISSING = frozenset(
 
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
 _CODE = re.compile(r"\+|-?0\d")  # +1415 and 02134 are codes: a number drops their start
-_DATE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|(\d{1,2})[-/]\d{1,2}[-/]\d{4}")
+_DATE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|(\d{1,2})[-/](\d{1,2})[-/]\d{4}")
 _DATE_WORDS = frozenset({"t", "z", "utc", "gmt", "am", "pm"})
 
 
@@ -351,10 +351,23 @@ def _exact_float(text: str) -> float:
     return number
 
 
+def _date_note(name: str, texts: List[Optional[str]]) -> Optional[str]:
+    """A sentence about how the dates of a column are read, when they can be read in another way."""
+    present = [text.strip() for text in texts if text and text.strip()]
+    starts = [match for match in map(_DATE.match, present) if match and match[1]]
+    either = next((match for match in starts if int(match[1]) <= 12 and int(match[2]) <= 12 and int(match[1]) != int(match[2])), None)
+    if either:
+        note = f"Column {name!r}: {either[0]!r} is read with the month first, as {pd.to_datetime(either[0]).date()}"
+        first_day = next((match[0] for match in starts if int(match[1]) > 12), None)
+        return f"{note}, and {first_day!r} with the day first." if first_day else f"{note}."
+    zoned = [bool(re.search(r":\d{2}.*(?:[zZ]|[+-]\d{2}:?\d{2}|utc|gmt)$", text, re.IGNORECASE)) for text in present]
+    if any(zoned) and not all(zoned):
+        return f"Column {name!r}: some dates have a time zone and some do not, such as {present[zoned.index(False)]!r}, which is read as UTC."
+    return None
+
+
 def _exact_datetime(text: str) -> Any:
-    start = _DATE.match(text)
-    # 31/12/2024 has the day first, and then 03/04/2024 in the same column is not the 4th of March.
-    if not start or int(start[1] or 0) > 12 or re.search(r"\.\d{10}", text):
+    if not _DATE.match(text) or re.search(r"\.\d{10}", text):
         raise _NotExact(text)
     if not _DATE_WORDS.issuperset(re.findall(r"[a-z]+", text.lower())):
         raise _NotExact(text)  # the name of a time zone, for example
@@ -752,8 +765,6 @@ class DatasetTable(BaseModel):
                     texts[name] = [_cell_text(value) for value in values]
                 try:
                     exact = [_exact_value(value, data_type) for value in values]
-                    if data_type == DataTypeChoices.DATETIME and len({v.tzinfo is None for v in exact if v is not None}) > 1:
-                        raise _NotExact(name)  # some with a time zone, some without
                 except _NotExact:
                     as_text.add(name)
                     exact, types[name] = texts[name], DataTypeChoices.TEXT

@@ -27,6 +27,7 @@ from fi.datasets.types import (
     Row,
     SourceChoices,
     _EMPTY_IS_MISSING,
+    _date_note,
     _is_number,
     _json_line,
     _json_records,
@@ -1139,7 +1140,7 @@ class Dataset(APIKeyAuth):
         stored_texts: Dict[str, List[Optional[str]]] = {}
         as_text = set()
         typed_pages = set()
-        zones: Dict[str, bool] = {}
+        dates = set()
         row_count = 0
         try:
             with tqdm(desc="Downloading dataset") as pbar:
@@ -1154,10 +1155,8 @@ class Dataset(APIKeyAuth):
                         texts.extend([None] * (row_count - len(texts)) + values)
                         if column_name in page_as_text:
                             as_text.add(column_name)
-                        elif pd.api.types.is_datetime64_any_dtype(page[column_name]) and any(values):
-                            zoned = page[column_name].dt.tz is not None
-                            if zones.setdefault(column_name, zoned) != zoned:
-                                as_text.add(column_name)
+                        elif pd.api.types.is_datetime64_any_dtype(page[column_name]):
+                            dates.add(column_name)
                         if column_name in as_text:
                             page[column_name] = pd.Series(values, index=page.index, dtype=object)
                         elif any(values):
@@ -1221,6 +1220,8 @@ class Dataset(APIKeyAuth):
                     if has_more is False or total_pages <= params["current_page_index"] or not dataset_table.rows:
                         pbar.update(1)
                         break
+            for note in filter(None, (_date_note(name, stored_texts[name]) for name in sorted(dates - as_text))):
+                logging.warning(note)
             # A cell on one page can keep a column as text: the other pages follow.
             late = {name: stored_texts[name] for name in as_text & typed_pages}
             for column_name in as_text:
