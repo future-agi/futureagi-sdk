@@ -38,6 +38,8 @@ class InvalidAuthHTTPError(InvalidAuthError, RequestRefused):
         self.response = response
         self.request = getattr(response, "request", None)
 
+    __reduce__ = RequestRefused.__reduce__  # named here, so that one of SDKException cannot take its place
+
 
 def _without_request_secrets(response: Optional[requests.Response]) -> Optional[requests.Response]:
     """A copy of ``response`` for pickle: its requests have no keys, and no hooks, which pickle refuses."""
