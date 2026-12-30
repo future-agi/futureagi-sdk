@@ -114,14 +114,19 @@ _THUMBS = {
 }
 
 
+_COLUMN_FORM = f"Use annotation.<label name>.<type>, where <type> is one of: {', '.join(_LABEL_TYPES)}"
+
+
+def _is_annotation_column(column: str) -> bool:
+    name, _, value_type = str(column)[len("annotation.") :].rpartition(".")
+    return bool(name) and value_type in _LABEL_TYPES
+
+
 def _split_annotation_column(column: str) -> Tuple[str, str]:
     """The label name and the type in ``annotation.<name>.<type>``. The name may contain dots."""
+    if not _is_annotation_column(column):
+        raise ValueError(f"Unknown annotation column '{column}'. {_COLUMN_FORM}")
     name, _, value_type = str(column)[len("annotation.") :].rpartition(".")
-    if not name or value_type not in _LABEL_TYPES:
-        raise ValueError(
-            f"Unknown annotation column '{column}'. Use annotation.<label name>.<type>, "
-            f"where <type> is one of: {', '.join(_LABEL_TYPES)}"
-        )
     return name, value_type
 
 
@@ -223,24 +228,29 @@ class Annotation(APIKeyAuth):
     def _convert_dataframe_to_records(self, df: pd.DataFrame, project_name: Optional[str] = None) -> List[Dict[str, Any]]:
         """Convert flat DataFrame to nested records format."""
         if "context.span_id" not in df.columns:
-            raise ValueError("The DataFrame needs a 'context.span_id' column with the span of each row")
+            if len(df):
+                logger.warning("Nothing is sent: the DataFrame has no 'context.span_id' column with the span of each row.")
+            return []
+        df = df[df["context.span_id"].notna()]
         columns = [col for col in df.columns if str(col).startswith("annotation.") and col != "annotation.notes"]
         label_notes = [col for col in columns if str(col).endswith(".notes")]
         if label_notes:
             logger.warning("Not sent: %s. Notes go in the column 'annotation.notes'.", ", ".join(map(str, label_notes)))
-            columns = [col for col in columns if col not in label_notes]
-        for col in columns:
-            _split_annotation_column(col)
-        label_ids: Dict[str, str] = {}
+        columns = [col for col in columns if col not in label_notes]
+        # Other columns of the caller, such as annotation.reviewer. A misspelt type with values is refused below.
+        unknown = [
+            col for col in columns
+            if not _is_annotation_column(col) and (str(col).count(".") != 2 or df[col].isna().all())
+        ]
+        if unknown:
+            logger.warning("Not sent: %s. %s", ", ".join(map(str, unknown)), _COLUMN_FORM)
+        columns = [col for col in columns if col not in unknown]
+        label_ids: Dict[str, Optional[str]] = {}
         records = []
 
         for _, row in df.iterrows():
-            span_id = row.get("context.span_id")
-            if pd.isna(span_id):
-                continue
-                
             record = {
-                "observation_span_id": span_id,
+                "observation_span_id": row["context.span_id"],
                 "annotations": [],
                 "notes": []
             }
@@ -253,9 +263,10 @@ class Annotation(APIKeyAuth):
                 if isinstance(value, (list, tuple)) or pd.notna(value):
                     if col not in label_ids:
                         label_ids[col] = self._get_column_label_id(col, project_name)
-                    record["annotations"].append(
-                        {"annotation_label_id": label_ids[col], **_annotation_value(col, value)}
-                    )
+                    if label_ids[col] is not None:
+                        record["annotations"].append(
+                            {"annotation_label_id": label_ids[col], **_annotation_value(col, value)}
+                        )
             
             # Process notes
             if "annotation.notes" in df.columns:
@@ -268,10 +279,13 @@ class Annotation(APIKeyAuth):
         
         return records
 
-    def _get_column_label_id(self, column: str, project_name: Optional[str] = None) -> str:
-        """The id of the project-specific label that an annotation column names."""
+    def _get_column_label_id(self, column: str, project_name: Optional[str] = None) -> Optional[str]:
+        """The id of the project-specific label that an annotation column names. None when the column is not one of a label."""
         name, value_type = _split_annotation_column(column)
         label_id = self._get_label_id_for_name_and_type(name, value_type, project_name)
+        if not label_id and "." in name:  # a column of the caller, such as annotation.updated.at.text
+            logger.warning("Not sent: %s. There is no label '%s' of this type.", column, name)
+            return None
         if not label_id:
             raise ValueError(f"No annotation label found for name '{name}' and type '{value_type}' in project '{project_name}'")
         return label_id

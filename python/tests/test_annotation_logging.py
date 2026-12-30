@@ -77,13 +77,11 @@ def test_thumbs_down_is_never_sent_as_up(client, values, expected):
 @pytest.mark.parametrize(
     ("frame", "message"),
     [
-        (pd.DataFrame({"span": ["s1"], "annotation.quality.text": ["a"]}), "context.span_id"),
-        (_frame(annotation__quality=["a", "b"]), "Unknown annotation column 'annotation.quality'"),
         (_frame(annotation__quality__txt=["a", "b"]), "Unknown annotation column 'annotation.quality.txt'"),
         (_frame(annotation__helpful__thumbs=["yes!", "no"]), "'yes', 'no', '1' or '0', not 'yes!'"),
         (_frame(annotation__missing__text=["a", "b"]), "No annotation label found for name 'missing'"),
     ],
-    ids=["no-span-column", "no-type", "unknown-type", "unknown-thumb", "unknown-label"],
+    ids=["unknown-type", "unknown-thumb", "unknown-label"],
 )
 def test_a_frame_that_cannot_be_logged_is_refused_before_anything_is_sent(client, frame, message):
     with pytest.raises(ValueError) as error:
@@ -130,9 +128,50 @@ def test_a_project_name_may_differ_in_case_or_be_a_unique_part(client, monkeypat
             client.log_annotations(frame, project_name=wanted)
 
 
-def test_notes_of_one_label_are_left_out_with_a_warning(client, monkeypatch):
-    warnings = []
-    monkeypatch.setattr(annotation_module.logger, "warning", lambda message, *args: warnings.append(message % args))
+@pytest.fixture
+def warnings(monkeypatch):
+    found = []
+    monkeypatch.setattr(annotation_module.logger, "warning", lambda message, *args: found.append(message % args))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("column", "values"),
+    [
+        ("annotation.reviewer", ["ana", "bo"]),
+        ("annotation.quality", ["a", "b"]),
+        ("annotation.updated.at.utc", ["2026-01-01", None]),
+        ("annotation.updated.at.text", ["2026-01-01", "2026-01-02"]),
+        ("annotation.quality.txt", [None, None]),
+    ],
+)
+def test_a_column_that_is_not_one_of_a_label_is_left_out_with_a_warning(client, warnings, column, values):
+    frame = _frame(annotation__quality__text=["a", "b"])
+    frame[column] = values
+    client.log_annotations(frame)
+    assert [record["annotations"] for record in client.sent] == [
+        [{"annotation_label_id": "l-text", "value": value}] for value in ("a", "b")
+    ]
+    assert len(warnings) == 1 and warnings[0].startswith(f"Not sent: {column}. ")
+
+
+@pytest.mark.parametrize(
+    ("frame", "warned"),
+    [
+        (pd.DataFrame(), False),
+        (pd.DataFrame([]), False),
+        (pd.DataFrame(columns=["context.span_id", "annotation.quality.text"]), False),
+        (pd.DataFrame({"span": ["s1"], "annotation.quality.text": ["a"]}), True),
+    ],
+    ids=["empty", "empty-list", "no-rows", "no-span-column"],
+)
+def test_a_frame_without_spans_logs_nothing(client, warnings, frame, warned):
+    result = client.log_annotations(frame)
+    assert (result.annotations_created, result.errors_count, client.sent) == (0, 0, [])
+    assert bool(warnings) is warned
+
+
+def test_notes_of_one_label_are_left_out_with_a_warning(client, warnings):
     client.log_annotations(_frame(annotation__quality__text=["a", "b"], annotation__quality__notes=["n", None]))
     assert [record["annotations"][0]["value"] for record in client.sent] == ["a", "b"]
     assert warnings == ["Not sent: annotation.quality.notes. Notes go in the column 'annotation.notes'."]
