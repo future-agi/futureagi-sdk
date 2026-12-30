@@ -6,10 +6,10 @@ import type { RequestOptions } from "../platform";
 /**
  * How a sandbox command ended. It succeeded only when `exitCode === 0`.
  *
- * `exitCode` is null when a signal stopped the command, for example because it ran out of memory; `signal` then names
- * it, such as `SIGKILL`. It is null too when the command never started or its end could not be read; `error` then says
- * why. `timedOut` and `cancelled` say that the service stopped it, `truncated` that output over the limit was dropped.
- * `raw` is the closing record as the service sent it.
+ * A command that was killed, for example because memory ran out, has either `exitCode` 137 or no exit code (null) with
+ * `signal` set, such as `SIGKILL`. `exitCode === 0` is false in both cases. `exitCode` is null too when the command
+ * never started or its end could not be read; `error` then says why. `timedOut` and `cancelled` say that the service
+ * stopped it, `truncated` that output over the limit was dropped. `raw` is the closing record as the service sent it.
  */
 export interface ExecResult {
   readonly stdout: string;
