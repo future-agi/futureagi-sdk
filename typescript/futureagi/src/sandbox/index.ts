@@ -59,14 +59,18 @@ export type CommandOptions = SandboxExecOptions;
 export type RunOptions = SandboxExecOptions;
 
 export interface SandboxCreateOptions {
+  /** Fields of the request as the API names them. The options below go before them. */
   readonly body?: Record<string, unknown>;
+  /** One of `Sandbox.templates()`. Without a template or an image, the server's default template. */
   readonly template?: string;
   readonly image?: string;
   readonly size?: string;
+  /** With `memoryMb` or `memoryGb`, an alternative to `size`. */
   readonly cpu?: number;
   readonly memoryMb?: number;
   readonly memoryGb?: number;
   readonly name?: string;
+  /** Variables that every command in the sandbox gets. */
   readonly env?: Record<string, string>;
   readonly metadata?: Record<string, unknown>;
   readonly client?: Client;
@@ -194,15 +198,11 @@ export class Sandboxes {
 
   async create(params: Omit<SandboxCreateOptions, "client" | "options"> = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = params.body ? { ...params.body } : {};
-    if (params.template !== undefined) {
-      body.template = params.template;
-    } else if (!params.body) {
-      body.template = "python";
-    }
+    if (params.template !== undefined) body.template = params.template;
     if (params.image !== undefined) body.image = params.image;
     if (params.size !== undefined) body.size = params.size;
     if (params.name !== undefined) body.name = params.name;
-    if (params.env !== undefined) body.env = { ...params.env };
+    if (params.env !== undefined) body.envs = { ...params.env };
     if (params.metadata !== undefined) body.metadata = { ...params.metadata };
     const limits: Record<string, unknown> = {};
     if (params.cpu !== undefined) limits.cpus = params.cpu;
@@ -229,7 +229,7 @@ export class Sandboxes {
 
   async delete(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
     const res = await this._raw("DELETE", `/workspace/sandboxes/${encodeURIComponent(sandboxId)}`, {}, options);
-    return isRecord(res) ? { ...res } : { id: sandboxId, deleted: true };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, deleted: true };
   }
 
   async activity(
@@ -246,7 +246,9 @@ export class Sandboxes {
       { query },
       options,
     );
-    return normalizeActivityPage(res);
+    const page = normalizeActivityPage(res);
+    // Newest first, and a server may send more than it was asked for.
+    return params.limit ? { ...page, activity: page.activity.slice(0, params.limit) } : page;
   }
 
   async snapshotsCreate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -294,7 +296,7 @@ export class Sandboxes {
       { body: {} },
       options,
     );
-    return isRecord(res) ? { ...res } : { id: sandboxId, status: "hibernated" };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, state: "hibernated" };
   }
 
   pause(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -308,7 +310,7 @@ export class Sandboxes {
       { body: {} },
       options,
     );
-    return isRecord(res) ? { ...res } : { id: sandboxId, status: "running" };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, state: "active" };
   }
 
   async settings(options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -318,7 +320,7 @@ export class Sandboxes {
 
   async templates(options?: RequestOptions): Promise<SandboxTemplatesCatalog> {
     const payload = await this.settings(options);
-    const source = isRecord(payload.capabilities) ? payload.capabilities : payload;
+    const source = isRecord(payload.caps) ? payload.caps : payload;
     return {
       templates: Array.isArray(source.templates) ? [...source.templates] : [],
       sizes: Array.isArray(source.sizes) ? [...source.sizes] : [],

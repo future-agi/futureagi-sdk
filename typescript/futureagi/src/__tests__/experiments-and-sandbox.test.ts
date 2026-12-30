@@ -245,7 +245,7 @@ describe("Sandbox TypeScript client exports", () => {
         return { id: "sbx-ts-1", status: "running" };
       }
       if (method === "GET" && path === "/workspace/sandboxes/settings") {
-        return { capabilities: { templates: ["python", "node"], sizes: ["small", "medium"] } };
+        return { caps: { templates: ["python", "node"], sizes: ["small", "medium"] } };
       }
       if (method === "DELETE" && path === "/workspace/sandboxes/sbx-ts-1") {
         return { id: "sbx-ts-1", deleted: true };
