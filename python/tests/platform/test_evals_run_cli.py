@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import warnings
 from typing import Any, Callable, Dict, List
 
 import httpx
 import pytest
 from fi._cli import build_parser
 from fi.platform import AsyncClient, Client, EvalRunError, EvalRunResult
+from fi.platform.models import EvalTemplateDetailResponseResult as EvalTemplate
+from fi.platform.resources.evals import _auto_mapping
 
 DATASET_ID = "11111111-1111-1111-1111-111111111111"
 TEMPLATE_JSON_ID = "22222222-2222-2222-2222-222222222222"
@@ -99,6 +102,18 @@ def _mock_dataset_eval_api(
         raise AssertionError(f"Unexpected request: {request.method} {path}")
 
     return handler, calls
+
+
+def test_a_template_without_declared_inputs_is_pointed_out() -> None:
+    columns = [{"id": "result-id", "name": "output"}]
+    code_eval = EvalTemplate(id=TEMPLATE_JSON_ID, name="has_refund", required_keys=[], config={"required_keys": []})
+    with pytest.warns(UserWarning, match="'has_refund' declares no inputs.*Pass mapping"):
+        assert _auto_mapping(columns, code_eval) == {}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        declared = EvalTemplate(id=TEMPLATE_JSON_ID, name="is_json", required_keys=["output"], config={})
+        assert _auto_mapping(columns, declared) == {"output": "result-id"}
 
 
 def test_evals_run_sync_polls_and_summarizes_per_row_scores() -> None:

@@ -11,6 +11,7 @@ import json
 import math
 import re
 import time
+import warnings
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -765,8 +766,16 @@ def _resolve_mapping_columns(columns: Iterable[Any], mapping: Mapping[str, Any])
 def _auto_mapping(columns, template):
     config = template.config or {}
     optional = config.get("optional_keys") or config.get("optionalKeys") or []
+    required = template.required_keys or config.get("requiredKeys") or []
+    if not required:
+        warnings.warn(
+            f"Eval template {template.name or template.id!r} declares no inputs, so it runs without any dataset value. "
+            "Pass mapping, a dict of template input -> column name, to give it one.",
+            UserWarning,
+            stacklevel=2,
+        )
     mapping = {}
-    for key in template.required_keys or config.get("requiredKeys") or []:
+    for key in required:
         ids = [str(_column_value(c, "id")) for c in columns if c and _column_value(c, "name") == key and _column_value(c, "id")]
         if not ids and key in optional:
             continue
