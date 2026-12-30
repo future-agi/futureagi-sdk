@@ -1096,7 +1096,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # place and produces zero scored rows.
             before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
             if settings != before:
-                body = {"config": settings, "run": False}
+                # Without the version, the server takes a run_config for an edit of the evaluator: it saves the
+                # present code as a new version and binds the evaluation to it. None follows the default version.
+                body = {"config": settings, "run": False, "pinned_version_id": metric.get("pinned_version_id") or None}
                 if metric.get("name") is not None:
                     body["name"] = metric["name"]
                 if metric.get("template_id") is not None:
