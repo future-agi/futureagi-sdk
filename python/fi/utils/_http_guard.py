@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib
 import ipaddress
+import logging
 import os
 import re
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -604,13 +605,57 @@ def refuse_proxied_client(client: Any, url: Any, error: Callable[[str], Exceptio
         )
 
 
-def judge_httpx_send(
-    client: Any, owned: bool, url: Any, headers: Any, allow_insecure_http: Any, error: Callable[[str], Exception]
+# --- clients of a self-hosted server: the fleet client and the token-authenticated sandbox client -----
+
+
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+_PRIVATE_SUFFIXES = (".svc.cluster.local", ".internal", ".home.arpa")
+_HOST_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_warned_hosts: set = set()
+
+
+def is_private_host(host: str) -> bool:
+    """Whether ``host``, as written and in lower case, is a private host, judged without DNS: an address in one of
+    ``_PRIVATE_NETWORKS``, a name of one label, a name under one of ``_PRIVATE_SUFFIXES``, or a cluster name such as
+    ``console.team.svc``."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return any(address.version == network.version and address in network for network in _PRIVATE_NETWORKS)
+    labels = host.split(".")
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels) or _NUMERIC_HOST.match(host):
+        return False
+    return len(labels) == 1 or (len(labels) == 3 and labels[2] == "svc") or host.endswith(_PRIVATE_SUFFIXES)
+
+
+def judge_self_hosted_send(
+    client: Any, url: Any, headers: Any, allow_insecure_http: Any, error: Callable[[str], Exception]
 ) -> None:
-    """Refuse a request that carries a key over plain http unless it is to loopback or opted in; a client the caller
-    supplied (not ``owned``) must not be able to route it through a proxy. A caller's client that answers in the
-    process (such as ``httpx.MockTransport``) makes no connection and is not judged."""
-    if not owned and in_process_transport(client, url):
+    """Refuse a request that carries a key over plain ``http://`` to a public host, unless opted in. Loopback and
+    private hosts are allowed, private ones with one warning for each host in a process. How the request is routed
+    is left to ``client``. A client that answers in the process makes no connection and is not judged."""
+    if not carries_key(headers) or in_process_transport(client, url):
         return
-    if requires_direct(url, carries_key(headers), allow_insecure_http, error) and not owned:
-        refuse_proxied_client(client, url, error)
+    plain, host = _target(url)
+    if not plain or (host and is_loopback_host(host)):
+        return
+    allowed = insecure_http_allowed(allow_insecure_http)
+    if host and is_private_host(host):
+        if not allowed and host not in _warned_hosts:
+            _warned_hosts.add(host)
+            logging.getLogger("fi").warning(
+                "The API key is sent to %s over plain http://. Use https:// where you can, or set %s=1 to stop this "
+                "warning.", host, INSECURE_HTTP_ENV,
+            )
+        return
+    if host and host.isascii() and not _ambiguous_host(host) and not allowed:
+        raise refuse(
+            error,
+            f"API keys are not sent over http:// to {host}, which is not a private host. Use an https:// URL, or set "
+            f"{INSECURE_HTTP_ENV}=1 to allow it.",
+        )
+    requires_direct(url, True, allow_insecure_http, error)  # refuses a host that cannot be read safely

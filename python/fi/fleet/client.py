@@ -60,18 +60,23 @@ _VALID_TARGET_KINDS = frozenset({"agent", "run", "conversation"})
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 _IDEMPOTENT_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_FLEET_URL = "http://127.0.0.1:4100"
+_TRANSPORT_URL = "http://fleet.local"  # stands in when only a transport is given; the transport knows where to connect
 _COST_CAPS_PATCH_SCHEMA = "omega-ee/cost-caps-patch/v1"
 _TRIGGER_PROTOCOL = "signed-webhook-v1"
 
 
 def _judge_send(client: "FleetClient | AsyncFleetClient", url: str, headers: Mapping[str, str]) -> None:
-    """Refuse to send a key over plain http, by the rule of the platform and gateway clients. `stream` sends its
-    events request to the URL its first request was judged for."""
+    """Refuse to send a key over plain http to a public host. `stream` sends its events request to the URL its first
+    request was judged for."""
+    if client._uses_placeholder_url:
+        return
 
     def error(message: str) -> FleetError:
         return FleetError(code=_guard.ERROR_CODE, message=message)
 
-    _guard.judge_httpx_send(client._http, client._owns_transport, url, headers, client._allow_insecure_http, error)
+    # A client passed in may hold a key of its own.
+    sent = [*getattr(client._http, "headers", {}).items(), *headers.items()]
+    _guard.judge_self_hosted_send(client._http, url, sent, client._allow_insecure_http, error)
 
 
 def _quote_seg(value: str) -> str:
@@ -85,7 +90,7 @@ def _resolve_url(url: Optional[str], transport: Any = None) -> str:
         or os.environ.get("OMEGA_SERVER_URL")
     )
     if not resolved:
-        resolved = "http://fleet.local" if transport is not None else _DEFAULT_FLEET_URL
+        resolved = _TRANSPORT_URL if transport is not None else _DEFAULT_FLEET_URL
     return resolved.rstrip("/")
 
 
@@ -1236,7 +1241,7 @@ class FleetClient:
         )
 
         self._allow_insecure_http = allow_insecure_http
-        self._owns_transport: bool = http_client is None and transport is None
+        self._uses_placeholder_url: bool = transport is not None and self.url == _TRANSPORT_URL
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
@@ -1248,8 +1253,6 @@ class FleetClient:
             }
             if transport is not None:
                 client_kwargs["transport"] = transport
-            else:
-                client_kwargs["mounts"] = _guard.direct_mounts()
             self._http = httpx.Client(**client_kwargs)
 
         self.triggers = FleetTriggersClient(self)
@@ -2290,7 +2293,7 @@ class AsyncFleetClient:
         )
 
         self._allow_insecure_http = allow_insecure_http
-        self._owns_transport: bool = http_client is None and transport is None
+        self._uses_placeholder_url: bool = transport is not None and self.url == _TRANSPORT_URL
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
@@ -2302,8 +2305,6 @@ class AsyncFleetClient:
             }
             if transport is not None:
                 client_kwargs["transport"] = transport
-            else:
-                client_kwargs["mounts"] = _guard.direct_async_mounts()
             self._http = httpx.AsyncClient(**client_kwargs)
 
         self.triggers = AsyncFleetTriggersClient(self)

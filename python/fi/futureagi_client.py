@@ -89,7 +89,7 @@ class _BearerSandboxTransportClient:
         self._owns_client = http_client is None
         self._transport = self
         self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.Client(timeout=timeout, mounts=_guard.direct_mounts())
+        self._http = http_client or httpx.Client(timeout=timeout)
 
     def close(self) -> None:
         if self._owns_client:
@@ -121,7 +121,7 @@ class _BearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
-        _guard.judge_httpx_send(self._http, self._owns_client, url, headers, self._allow_insecure_http, ValueError)
+        _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
         try:
             resp = self._http.request(method, url, params=query, json=body, headers=headers)
         except httpx.LocalProtocolError:
