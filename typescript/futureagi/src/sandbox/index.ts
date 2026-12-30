@@ -1,7 +1,8 @@
 // TypeScript Sandbox client built on the shared `@future-agi/sdk` platform transport.
 
-import { APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
+import { APIConnectionError, APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
 import type { FetchLike } from "../platform/transport";
+import { insecureHttpCause, plainHttpRoute } from "../utils/plain-http";
 
 export class SandboxError extends Error {
   constructor(message: string) {
@@ -135,8 +136,11 @@ function normalizeActivityPage(payload: unknown): SandboxActivityPage {
   };
 }
 
-function mapApiError(err: unknown, target: string): SandboxError {
+function mapApiError(err: unknown, target: string): Error {
+  const refusal = insecureHttpCause(err);
+  if (refusal) return refusal; // keeps its code
   if (err instanceof SandboxError) return err;
+  if (err instanceof APIConnectionError) return new SandboxConnectionError(`${target}: ${err.message}`);
   if (err instanceof NotFoundError || (err instanceof APIError && err.status === 404)) {
     return new SandboxNotFoundError(`${target}: ${err.message}`);
   }
@@ -511,6 +515,8 @@ class BearerSandboxTransport implements SandboxTransportLike {
   private readonly _workspaceId?: string;
   private readonly _organizationId?: string;
   private readonly _extraHeaders: Record<string, string>;
+  private readonly _allowInsecureHttp?: boolean;
+  private readonly _timeout?: number;
   private readonly _fetch: FetchLike;
 
   constructor(opts: {
@@ -519,8 +525,12 @@ class BearerSandboxTransport implements SandboxTransportLike {
     workspaceId?: string;
     organizationId?: string;
     extraHeaders?: Record<string, string>;
+    allowInsecureHttp?: boolean;
+    timeout?: number;
     fetch?: FetchLike;
   }) {
+    this._allowInsecureHttp = opts.allowInsecureHttp;
+    this._timeout = opts.timeout;
     this._baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this._token = opts.token;
     this._workspaceId = opts.workspaceId;
@@ -561,8 +571,28 @@ class BearerSandboxTransport implements SandboxTransportLike {
       body = JSON.stringify(args.body);
     }
 
-    const res = await this._fetch(url.toString(), { method, headers, body });
-    const text = await res.text();
+    // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and never to the
+    // target of a redirect.
+    plainHttpRoute(url.toString(), true, this._allowInsecureHttp);
+    const timeout = options?.timeout ?? this._timeout;
+    let res: Response;
+    let text: string;
+    try {
+      res = await this._fetch(url.toString(), {
+        method,
+        headers,
+        body,
+        redirect: "manual",
+        ...(timeout !== undefined ? { signal: AbortSignal.timeout(timeout) } : {}),
+      });
+      text = await res.text();
+    } catch (err) {
+      const reason = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
+      throw new SandboxConnectionError(`${method} ${url.origin}: ${reason}`);
+    }
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      throw new SandboxError(`${url.origin} answered with a redirect, which is not followed; check platformBaseUrl`);
+    }
     let parsed: unknown = {};
     if (text) {
       try {
@@ -705,6 +735,8 @@ export class FutureAGIClient {
         workspaceId,
         organizationId,
         extraHeaders: { ...(config.defaultHeaders ?? {}), ...(config.extraHeaders ?? {}) },
+        allowInsecureHttp: config.allowInsecureHttp,
+        timeout: config.timeout,
         fetch: config.fetch,
       });
       this.sandboxes = new FutureAGISandboxes(new Sandboxes(transport));

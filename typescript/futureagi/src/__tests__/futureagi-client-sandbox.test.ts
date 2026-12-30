@@ -1,3 +1,4 @@
+import http from "node:http";
 import {
   FutureAGIClient,
   Sandbox,
@@ -100,5 +101,71 @@ describe("FutureAGIClient and Sandbox exports", () => {
     expect(capturedHeaders.Authorization).toBe("Bearer tok_selfhost_ts");
     expect(capturedHeaders["x-omega-workspace"]).toBe("ws_ts");
     expect(capturedHeaders["x-omega-org"]).toBe("org_ts");
+  });
+
+  describe("where a platformToken goes", () => {
+    const servers: http.Server[] = [];
+    const listen = async (handler: http.RequestListener): Promise<string> => {
+      const server = http.createServer(handler);
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    };
+    afterEach(() => {
+      for (const server of servers.splice(0)) {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
+
+    test("plain http to another machine needs allowInsecureHttp", async () => {
+      const fetched: string[] = [];
+      const config = {
+        platformBaseUrl: "http://ee.example.internal:8787",
+        platformToken: "tok",
+        allowCustomBaseUrl: true,
+        fetch: async (input: string | URL) => {
+          fetched.push(String(input));
+          return new Response(JSON.stringify({ sandboxes: [] }), { status: 200 });
+        },
+      };
+      const refused = new FutureAGIClient(config).sandboxes;
+      await expect(refused.list()).rejects.toMatchObject({ code: "insecure_http_origin" });
+      await expect(refused.connect("sb")).rejects.toMatchObject({ code: "insecure_http_origin" });
+      expect(fetched).toEqual([]);
+
+      await new FutureAGIClient({ ...config, allowInsecureHttp: true }).sandboxes.list();
+      expect(fetched).toHaveLength(1);
+    });
+
+    test.each([301, 302, 307, 308])("a %i is not followed", async (status) => {
+      let reached = 0;
+      const other = await listen((_req, res) => {
+        reached++;
+        res.end("{}");
+      });
+      const base = await listen((_req, res) => {
+        res.writeHead(status, { location: `${other}/x` });
+        res.end();
+      });
+      const client = new FutureAGIClient({
+        platformBaseUrl: base,
+        platformToken: "tok",
+        extraHeaders: { "X-Gateway-Token": "gw" },
+      });
+      await expect(client.sandboxes.list()).rejects.toThrow("redirect, which is not followed");
+      expect(reached).toBe(0);
+    });
+
+    test("the client's timeout ends a call, and it is a SandboxConnectionError", async () => {
+      const base = await listen(() => undefined);
+      const client = new FutureAGIClient({ platformBaseUrl: base, platformToken: "tok", timeout: 100 });
+      await expect(client.sandboxes.list()).rejects.toBeInstanceOf(SandboxConnectionError);
+    });
+  });
+
+  test("a server that cannot be reached is a SandboxConnectionError", async () => {
+    const client = new FutureAGIClient({ apiKey: "k", secretKey: "s", baseUrl: "http://127.0.0.1:1", maxRetries: 0 });
+    await expect(client.sandboxes.connect("sb")).rejects.toBeInstanceOf(SandboxConnectionError);
   });
 });
