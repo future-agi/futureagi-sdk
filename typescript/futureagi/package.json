@@ -23,34 +23,34 @@
       "types": "./dist/esm/platform/models.d.ts"
     },
     "./context": {
-      "types": "./dist/esm/context/index.d.ts",
       "import": "./dist/esm/context/index.js",
-      "require": "./dist/src/context/index.js"
+      "require": "./dist/src/context/index.js",
+      "types": "./dist/esm/context/index.d.ts"
     },
     "./telemetry": {
-      "types": "./dist/esm/telemetry/index.d.ts",
       "import": "./dist/esm/telemetry/index.js",
-      "require": "./dist/src/telemetry/index.js"
+      "require": "./dist/src/telemetry/index.js",
+      "types": "./dist/esm/telemetry/index.d.ts"
     },
     "./skills": {
-      "types": "./dist/esm/skills/index.d.ts",
       "import": "./dist/esm/skills/index.js",
-      "require": "./dist/src/skills/index.js"
+      "require": "./dist/src/skills/index.js",
+      "types": "./dist/esm/skills/index.d.ts"
     },
     "./sandbox": {
-      "types": "./dist/esm/sandbox/index.d.ts",
       "import": "./dist/esm/sandbox/index.js",
-      "require": "./dist/src/sandbox/index.js"
+      "require": "./dist/src/sandbox/index.js",
+      "types": "./dist/esm/sandbox/index.d.ts"
     },
     "./experiments": {
-      "types": "./dist/esm/experiments/index.d.ts",
       "import": "./dist/esm/experiments/index.js",
-      "require": "./dist/src/experiments/index.js"
+      "require": "./dist/src/experiments/index.js",
+      "types": "./dist/esm/experiments/index.d.ts"
     },
     "./experiments/reporter": {
-      "types": "./dist/esm/experiments/reporter.d.ts",
       "import": "./dist/esm/experiments/reporter.js",
-      "require": "./dist/src/experiments/reporter.js"
+      "require": "./dist/src/experiments/reporter.js",
+      "types": "./dist/esm/experiments/reporter.d.ts"
     }
   },
   "bin": {
