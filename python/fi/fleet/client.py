@@ -8,9 +8,11 @@ import hmac
 import json
 import os
 import random
+import re
 import struct
 import time
 import uuid
+from datetime import datetime
 from typing import (
     Any,
     AsyncIterator,
@@ -48,6 +50,7 @@ from .models import (
     FleetTrigger,
     FleetTriggerReceipt,
 )
+from ._times import time_of
 
 FleetMode = Literal["auto", "console", "workspace", "studio"]
 InvokeSurface = Literal["auto", "console", "workspace", "studio"]
@@ -428,9 +431,21 @@ def _log_text(event: Mapping[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     return "info", event.get("decision") or event.get("status")
 
 
-def _event_number(since: Optional[Any]) -> Optional[int]:
-    """``since`` as the number of an event, or ``None`` when it is a time."""
-    return int(since) if isinstance(since, int) or (isinstance(since, str) and since.isdigit()) else None
+def _log_after(since: Any) -> int | datetime | None:
+    """``since`` as the number of an entry or as a time."""
+    if since is None:
+        return None
+    if isinstance(since, int) or (isinstance(since, str) and re.fullmatch(r"\s*-?\d+\s*", since)):
+        after: int | datetime | None = int(since) if int(since) >= 0 else None
+    else:
+        after = time_of(since)
+    if after is None:
+        raise FleetValidationError(
+            400,
+            "validation",
+            f"`since` is the `seq` of an entry or a time such as '2026-12-31T08:00:00Z', not {since!r}.",
+        )
+    return after
 
 
 # The events so far in one answer that ends, instead of a stream that stays open. A run without new events makes the
@@ -438,20 +453,19 @@ def _event_number(since: Optional[Any]) -> Optional[int]:
 _LOG_QUERY = {"transport": "poll", "wait": "1000"}
 
 
-def _log_headers(since: Optional[Any]) -> Dict[str, str]:
+def _log_headers(after: int | datetime | None) -> Dict[str, str]:
     headers = {"Accept": "text/event-stream"}
-    after = _event_number(since)
-    if after is not None:
+    if isinstance(after, int):
         headers["Last-Event-ID"] = str(after)
     return headers
 
 
 def _console_log(
-    data: Any, *, since: Optional[Any], limit: Optional[int]
+    data: Any, *, after: int | datetime | None, limit: Optional[int]
 ) -> List[FleetLogEntry]:
-    """The entries in an answer of the events route of a run, which starts after the event number ``since``."""
+    """The entries in an answer of the events route of a run, which starts after the event number ``after``."""
     entries: List[FleetLogEntry] = []
-    seq = _event_number(since) or 0
+    seq = after if isinstance(after, int) else 0
     text_of_events = data.get("raw") if isinstance(data, dict) else None
     for line in str(text_of_events or "").split("\n"):
         # Output of a running command comes without an id: it belongs to the event before it.
@@ -479,11 +493,11 @@ def _console_log(
                 data=event,
             )
         )
-    return _later_entries(entries, since, limit)
+    return _later_entries(entries, after, limit)
 
 
 def _studio_log(
-    run: Any, *, since: Optional[Any], limit: Optional[int]
+    run: Any, *, after: int | datetime | None, limit: Optional[int]
 ) -> List[FleetLogEntry]:
     """One entry for each step in the run of an agent server."""
     entries: List[FleetLogEntry] = []
@@ -505,14 +519,20 @@ def _studio_log(
                 data=step,
             )
         )
-    return _later_entries(entries[_event_number(since) or 0 :], since, limit)
+    return _later_entries(entries[after if isinstance(after, int) else 0 :], after, limit)
 
 
 def _later_entries(
-    entries: List[FleetLogEntry], since: Optional[Any], limit: Optional[int]
+    entries: List[FleetLogEntry], after: int | datetime | None, limit: Optional[int]
 ) -> List[FleetLogEntry]:
-    if since is not None and _event_number(since) is None:
-        entries = [entry for entry in entries if (entry.timestamp or "") > str(since)]
+    if isinstance(after, datetime):
+        later: List[FleetLogEntry] = []
+        moment: Optional[datetime] = None
+        for entry in entries:
+            moment = time_of(entry.timestamp) or moment  # an entry without a time belongs to the one before it
+            if moment is None or moment > after:
+                later.append(entry)
+        entries = later
     return entries if limit is None else entries[: max(0, limit)]
 
 
@@ -1997,20 +2017,23 @@ class FleetClient:
                     break
                 time.sleep(1)
 
-        ``data`` holds the whole event or step. The console sends what a running command has printed so far again
-        with each call, under the ``seq`` of the event before it.
+        A time may have an offset, such as ``+05:30``; without one it is UTC. ``data`` holds the whole event or step.
+        The console sends what a running command has printed so far again with each call, under the ``seq`` of the
+        event before it. An agent server lists an agent step when it is over: a tool call that waits for approval is
+        in ``approvals()``.
         """
+        after = _log_after(since)
         rseg = _quote_seg(run_id)
         if self._effective_mode() == "studio":
             run = self._request_json("GET", f"/studio/v1/runs/{rseg}")
-            return _studio_log(run, since=since, limit=limit)
+            return _studio_log(run, after=after, limit=limit)
         data = self._request_json(
             "GET",
             f"/workspace/conversations/{rseg}/events",
             params=_LOG_QUERY,
-            headers=_log_headers(since),
+            headers=_log_headers(after),
         )
-        return _console_log(data, since=since, limit=limit)
+        return _console_log(data, after=after, limit=limit)
 
     def fork(
         self,
@@ -3030,17 +3053,18 @@ class AsyncFleetClient:
         limit: Optional[int] = None,
     ) -> List[FleetLogEntry]:
         """What a run did so far, oldest first. See :meth:`FleetClient.logs`."""
+        after = _log_after(since)
         rseg = _quote_seg(run_id)
         if self._effective_mode() == "studio":
             run = await self._request_json("GET", f"/studio/v1/runs/{rseg}")
-            return _studio_log(run, since=since, limit=limit)
+            return _studio_log(run, after=after, limit=limit)
         data = await self._request_json(
             "GET",
             f"/workspace/conversations/{rseg}/events",
             params=_LOG_QUERY,
-            headers=_log_headers(since),
+            headers=_log_headers(after),
         )
-        return _console_log(data, since=since, limit=limit)
+        return _console_log(data, after=after, limit=limit)
 
     async def fork(
         self,
