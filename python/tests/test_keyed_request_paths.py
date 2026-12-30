@@ -11,6 +11,7 @@ import asyncio
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +23,7 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway import AgentCCError, APIStatusError, AsyncGateway, Gateway
 from fi.gateway._utils import check_valid_key, health_check
 from fi.platform import Client
+from fi.utils import _http_guard
 from tests.test_plain_http_key_guards import CODE, KEY, PLAIN, SECRET, _attempt, _marker_forms, net, refused  # noqa: F401
 
 KEYED = {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -434,7 +436,9 @@ def test_opted_in_redirect_within_the_origin_is_followed_directly_past_environme
     pytest.param("http://api.futureagi.com:{port}/x", id="other-host"),
     pytest.param("https://api.futureagi.com:{port}/x", id="other-host-https"),
     pytest.param("http://" + PLAIN + ":{port}/x", id="other-port"),
-    pytest.param("https://" + PLAIN + ":{port}/x", id="same-host-https"),
+    pytest.param("https://" + PLAIN + ".:{port}/x", id="same-host-with-a-dot-https"),
+    pytest.param("https://sub." + PLAIN + ":{port}/x", id="name-below-the-host-https"),
+    pytest.param("https://" + PLAIN + "@api.futureagi.com:{port}/x", id="other-host-after-userinfo-https"),
 ])
 @pytest.mark.parametrize("call", [
     pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
@@ -451,6 +455,40 @@ def test_opted_in_redirect_to_another_origin_is_refused(monkeypatch, net, sites,
     assert len(site.requests) == 1
     net.nothing_sent()
     refused(exc, ValueError)
+
+
+@pytest.mark.parametrize("opt_in", ["argument", "environment"])
+@pytest.mark.parametrize("host", [PLAIN, PLAIN.upper()], ids=["as-written", "upper-case"])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
+    pytest.param(lambda base, **kwargs: _kb(base, **kwargs).create_kb(name="docs"), id="knowledge-base"),
+])
+def test_opted_in_redirect_to_https_on_the_same_host_is_followed(monkeypatch, net, sites, call, host, opt_in):
+    kwargs = {}
+    if opt_in == "argument":
+        kwargs["allow_insecure_http"] = True
+    else:
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    site = sites(lambda method, path: (307, {"Location": f"https://{host}:{net.target.port}/x"}, b""))
+    exc = _attempt(lambda: call(f"http://{PLAIN}:{site.port}", **kwargs))
+    # The listener speaks no TLS, so the handshake fails: the client connected, and sent no key in plain text.
+    assert net.target.connections >= 1, net.report()
+    assert net.target.marker_bytes() == 0
+    assert not isinstance(getattr(exc, "code", None), str)
+
+
+@pytest.mark.parametrize("location", [
+    pytest.param("http://" + PLAIN + "/final", id="back-to-http"),
+    pytest.param("https://api.futureagi.com/final", id="on-to-another-host"),
+    pytest.param("https://" + PLAIN + ":8443/final", id="on-to-another-port"),
+])
+def test_a_redirect_after_the_one_to_https_is_judged_from_there(location):
+    hook = _http_guard.requests_redirect_check(keyed=True, allow_insecure_http=True)
+    response = SimpleNamespace(
+        is_redirect=True, url=f"https://{PLAIN}/v1/ping", headers={"location": location}, request=SimpleNamespace(headers=KEYED)
+    )
+    with pytest.raises(ValueError, match="across origins"):
+        hook(response)
 
 
 @pytest.mark.parametrize("scheme", ["http", "https"])
