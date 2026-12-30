@@ -43,7 +43,8 @@ describe("configuration", () => {
   ] as const)("printing or serializing any part of a client shows its settings and no credentials (%#)", (keys) => {
     const client = new Client({ ...keys, baseUrl: "https://unused", timeout: 1234, maxRetries: 7, defaultHeaders: { "X-Tenant": "print-me-not" }, fetch: ok });
     for (const part of [client, client.transport, client.datasets, client.datasets.rows, client.insights, { ...client.transport }]) {
-      for (const printed of [inspect(part, { depth: Infinity }), format("%o", part), JSON.stringify(part)]) {
+      const hidden = inspect(part, { depth: Infinity, showHidden: true, customInspect: false });
+      for (const printed of [inspect(part, { depth: Infinity }), format("%o", part), JSON.stringify(part), hidden]) {
         expect(printed).not.toContain("print-me-not");
       }
     }
@@ -51,6 +52,42 @@ describe("configuration", () => {
     expect(JSON.parse(JSON.stringify(client.datasets))).toMatchObject({ _t: settings, rows: { _t: settings } });
     expect(inspect(client.transport)).toContain("timeout: 1234");
     expect(client.transport.config.baseUrl).toBe("https://unused");
+  });
+
+  test("a deep copy of a client works, and prints no credentials either", async () => {
+    const deepCopy = (value: any, seen = new Map()): any => {
+      if (typeof value !== "object" || value === null) return value;
+      if (!seen.has(value)) {
+        const copy = Object.create(Object.getPrototypeOf(value));
+        seen.set(value, copy);
+        for (const key of Object.keys(value)) copy[key] = deepCopy(value[key], seen);
+      }
+      return seen.get(value);
+    };
+    const sent: Array<Record<string, string>> = [];
+    const fetch: FetchLike = async (url, init) => (sent.push(init.headers as Record<string, string>), ok(url, init));
+    const copy: Client = deepCopy(new Client({ apiKey: "print-me-not", secretKey: "s", baseUrl: "https://unused", timeout: 1234, fetch }));
+    await copy.datasets.rows.add("d1", { rows: [] } as any);
+    expect(sent).toMatchObject([{ "X-Api-Key": "print-me-not" }]);
+    expect(copy.transport.config.timeout).toBe(1234);
+    expect(inspect(copy.datasets, { depth: Infinity }) + JSON.stringify(copy.datasets)).not.toContain("print-me-not");
+  });
+
+  test("the config can be changed and replaced", () => {
+    const { transport } = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://unused", fetch: ok });
+    transport.config.timeout = 7;
+    expect(transport.config.timeout).toBe(7);
+    (transport as { config: object }).config = { ...transport.config, timeout: 8 };
+    expect(transport.config.timeout).toBe(8);
+  });
+
+  test("printing does not read a default header", () => {
+    const read = jest.fn(() => "t");
+    const defaultHeaders = Object.defineProperty({}, "X-Token", { enumerable: true, get: read });
+    const client = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://unused", defaultHeaders, fetch: ok });
+    read.mockClear();
+    expect(inspect(client.transport)).toContain("'X-Token': '[REDACTED]'");
+    expect(read).not.toHaveBeenCalled();
   });
 
   test("a password in the base URL is not printed", () => {
