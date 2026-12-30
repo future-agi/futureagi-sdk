@@ -505,6 +505,8 @@ export class Transport {
     } else if (!config.apiKey || !config.secretKey) {
       throw new Error("apiKey and secretKey are required without auth");
     }
+    // Every resource holds this object, and loggers print and serialize only enumerable properties.
+    Object.defineProperty(this, "config", { enumerable: false });
     this.headers();
   }
 
@@ -547,6 +549,9 @@ export class Transport {
     }
     if (this.config.workspaceId) headers["X-Workspace-Id"] = this.config.workspaceId;
     let merged = mergeHeaders(headers, defaults, perCall);
+    // fetch rejects such a value with an error that repeats it; name only the header.
+    const unsendable = Object.keys(merged).find((name) => /[^\t\x20-\x7e\x80-\xff]/.test(merged[name].trim()));
+    if (unsendable !== undefined) throw new Error(`${unsendable} holds a character that an HTTP header cannot carry`);
     if (pinnedIdentity) return mergeHeaders(merged, pinnedIdentity);
     for (const [name, value] of Object.entries({ "X-Context-Resolution": options?.resolutionId, "Idempotency-Key": options?.idempotencyKey })) {
       if (value === undefined) continue;

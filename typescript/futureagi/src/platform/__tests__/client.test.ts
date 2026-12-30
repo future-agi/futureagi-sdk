@@ -1,5 +1,7 @@
 // What the catalog guarantees about the generated client, and how it is extended (no backend).
 
+import { inspect } from "node:util";
+
 import { Client } from "../client";
 import { OP_DATASETS_ROWS_ADD } from "../_operations";
 import { DatasetsColumnsResource, DatasetsResource } from "../resources/base";
@@ -31,6 +33,28 @@ describe("configuration", () => {
     delete process.env.FI_SECRET_KEY;
     expect(() => new Client({ fetch: ok })).toThrow(/FI_API_KEY/);
     expect(() => new Client({ apiKey: "k", secretKey: "s", fetch: ok, maxRetries: -1 })).toThrow(/maxRetries/);
+  });
+
+  test.each([
+    { apiKey: "print-me-not", secretKey: "print-me-not" },
+    { auth: { type: "api_key", apiKey: "print-me-not", secretKey: "print-me-not" } },
+    { auth: { type: "context", credential: "print-me-not" } },
+  ] as const)("printing or serializing any part of a client shows no credentials (%#)", (keys) => {
+    const client = new Client({ ...keys, baseUrl: "https://unused", fetch: ok });
+    for (const part of [client, client.transport, client.datasets, client.datasets.rows, client.insights, { ...client.transport }]) {
+      expect(inspect(part, { depth: Infinity })).not.toContain("print-me-not");
+      expect(JSON.stringify(part)).not.toContain("print-me-not");
+    }
+    expect(client.transport.config.baseUrl).toBe("https://unused");
+  });
+
+  test.each(["print\nme-not", "print✓me-not"])("a key that no header can carry is refused by header name (%#)", (secretKey) => {
+    const create = () => new Client({ apiKey: "k", secretKey, baseUrl: "https://unused", fetch: ok });
+    expect(create).toThrow("X-Secret-Key holds a character that an HTTP header cannot carry");
+  });
+
+  test("a key with a line end after it, as read from a file, is accepted", () => {
+    expect(() => new Client({ apiKey: "k\n", secretKey: "s\r\n", baseUrl: "https://unused", fetch: ok })).not.toThrow();
   });
 });
 
