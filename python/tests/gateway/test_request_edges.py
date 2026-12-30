@@ -171,6 +171,26 @@ def test_errors_of_the_retry_loop_are_unchanged(run, call, error) -> None:
     assert type(caught.value) is FROM_THE_RETRY_LOOP[error]
 
 
+@BOTH
+@CALLS
+@pytest.mark.parametrize("parent", RAISED_AS)
+def test_an_error_class_of_the_callers_transport_is_raised_as_it_is(run, call, parent) -> None:
+    class CircuitOpen(parent):
+        pass
+
+    error = CircuitOpen("three failures in a row")
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        raise error
+
+    with pytest.raises(CircuitOpen) as caught:
+        run(handler, call)
+    assert caught.value is error
+    assert len(sent) == 1
+
+
 class _BrokenBody(httpx.SyncByteStream, httpx.AsyncByteStream):
     def __init__(self, error: Exception) -> None:
         self.error = error
@@ -273,6 +293,34 @@ def test_an_html_page_is_an_error(run, call) -> None:
         assert error.status_code == 200
         assert error.response.text == "<html>Sign in</html>"
         assert isinstance(error, json.JSONDecodeError)  # what earlier releases raised
+
+
+@BOTH
+@pytest.mark.parametrize("call", [_models, _chat], ids=["models", "chat"])
+@pytest.mark.parametrize("page", ["<html>Sign in</html>", "<html>Se connecter à l'espace privé</html>"], ids=["ascii", "latin-1"])
+def test_a_page_raises_the_error_json_raised_for_it(run, call, page) -> None:
+    """The caller gets the class that ``response.json()`` raises, with its details."""
+    body = page.encode("latin-1")
+    headers = {"content-type": "text/html; charset=iso-8859-1"}
+    with pytest.raises(ValueError) as before:
+        httpx.Response(200, headers=headers, content=body).json()
+
+    with pytest.raises(APIStatusError, match="Check that base_url") as caught:
+        run(lambda _: httpx.Response(200, headers=headers, content=body), call)
+    names = ("encoding", "object", "start", "end", "reason") if before.type is UnicodeDecodeError else ("msg", "doc", "pos", "lineno", "colno")
+    for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
+        assert isinstance(error, before.type)
+        assert isinstance(error, json.JSONDecodeError) == (before.type is json.JSONDecodeError)
+        assert [getattr(error, name) for name in names] == [getattr(before.value, name) for name in names]
+        assert (error.status_code, error.response.text) == (200, page)
+        assert str(error).startswith("Error code: 200 - The answer is not JSON")
+    assert "Sign in" not in str(redact_callback_error(caught.value))
+
+
+def test_an_error_can_be_made_with_an_answer_that_was_not_read() -> None:
+    response = httpx.Response(500, stream=_BrokenBody(httpx.ReadError("not read")))
+    response.close()
+    assert APIStatusError("failed", status_code=500, response=response).response.content == b""
 
 
 @BOTH

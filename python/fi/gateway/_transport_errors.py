@@ -94,8 +94,7 @@ class AnswerDecodingError(AgentCCError, httpx.DecodingError):
 _LOST = "Connection lost"
 _TIMEOUT = "Request timed out"
 _NOT_SENT = "Connection error"
-# For each error: the class to raise and the start of its text. A subclass that is not listed is raised as the first
-# of its parents that is.
+# For each error httpx itself raises: the class to raise and the start of its text.
 _RAISED_AS: dict[type[Exception], tuple[type[AgentCCError], str]] = {
     httpx.TransportError: (ConnectionLostError, _LOST),
     httpx.NetworkError: (ConnectionLostNetworkError, _LOST),
@@ -128,7 +127,9 @@ def transport_errors() -> Iterator[None]:
     except AgentCCError:  # some of them are httpx errors too
         raise
     except (httpx.TransportError, httpx.DecodingError, httpx.InvalidURL) as exc:
-        raised, text = next(_RAISED_AS[cls] for cls in type(exc).__mro__ if cls in _RAISED_AS)
+        if type(exc) not in _RAISED_AS:
+            raise  # a class of the caller's own transport, which the caller handles by that class
+        raised, text = _RAISED_AS[type(exc)]
         quotes_a_header = isinstance(exc, httpx.LocalProtocolError) and "header" in str(exc).lower()
         if quotes_a_header:
             # The httpx error shows the header value, which can be the API key.
@@ -156,13 +157,41 @@ class AnswerNotJSONError(APIStatusError, _JSONDecodeError):
     pass
 
 
-def not_json_error(response: httpx.Response, content: bytes | None = None) -> AnswerNotJSONError:
+class _UnicodeDecodeError(UnicodeDecodeError):
+    """``UnicodeDecodeError``, made from a text alone."""
+
+    def __init__(self, message: str) -> None:
+        UnicodeDecodeError.__init__(self, "utf-8", b"", 0, 1, message)
+        self.args = (message,)
+
+
+class AnswerNotTextError(APIStatusError, _UnicodeDecodeError):
+    """The body is not JSON and not UTF-8 either."""
+
+    def __reduce__(self) -> Any:
+        make, args, state = super().__reduce__()
+        return make, args, {**state, **{name: getattr(self, name) for name in _DETAILS[UnicodeDecodeError]}}
+
+
+# What the errors of ``response.json()`` hold besides their text.
+_DETAILS = {
+    json.JSONDecodeError: ("msg", "doc", "pos", "lineno", "colno"),
+    UnicodeDecodeError: ("encoding", "object", "start", "end", "reason"),
+}
+
+
+def not_json_error(
+    response: httpx.Response, content: bytes | None = None, cause: ValueError | None = None
+) -> AnswerNotJSONError | AnswerNotTextError:
     """A success status whose body did not come from the gateway, such as a proxy's sign-in page. ``content`` is the
-    body when it was read as a stream."""
+    body when it was read as a stream, ``cause`` the error of ``response.json()``."""
     content_type = response.headers.get("content-type", "no content type")
-    return AnswerNotJSONError(
+    error = (AnswerNotTextError if isinstance(cause, UnicodeDecodeError) else AnswerNotJSONError)(
         f"The answer is not JSON ({content_type}). Check that base_url is the address of the gateway.",
         status_code=response.status_code,
         response=response if content is None else response_for_error(response, content),
         request_id=response.headers.get("x-agentcc-request-id"),
     )
+    for name in _DETAILS.get(type(cause), ()):  # type: ignore[call-overload]
+        setattr(error, name, getattr(cause, name))
+    return error

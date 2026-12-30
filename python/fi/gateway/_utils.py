@@ -61,7 +61,9 @@ def response_for_error(response: Any, content: bytes | None = None) -> Any:
     for name in ("content-encoding", "content-length"):
         headers.pop(name, None)
     if content is None:
-        content = response.content if response.is_closed else b""
+        content = b""
+        with suppress(httpx.ResponseNotRead):
+            content = response.content
     extensions = {"reason_phrase": response.reason_phrase.encode("ascii", "ignore")}
     kept = httpx.Response(response.status_code, headers=headers, content=content, extensions=extensions)
     with suppress(RuntimeError):  # a response made by hand has neither
