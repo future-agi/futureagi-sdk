@@ -897,7 +897,20 @@ class FleetSchedulesClient:
 
 
 class FleetBudgetsClient:
-    """Synchronous sub-client for ``/workspace/cost-caps``."""
+    """Synchronous sub-client for ``/workspace/cost-caps``, the spending limits of a console.
+
+    The console opens these routes to a person who is signed in, not to an API key: pass the token of a console
+    session as the client's ``api_key``. With an API key both methods raise ``FleetAuthError`` with the code
+    ``cost_caps_session_required``. Limits are in millionths of a US dollar; ``None`` removes a limit::
+
+        snapshot = client.budgets.get(agent_id="agent_1")
+        daily = next(cap for cap in snapshot.caps if cap.editable and cap.window["kind"] == "daily")
+        client.budgets.set({
+            "agent_id": "agent_1",
+            "expected_revision": snapshot.revision,
+            "changes": [{"cap_id": daily.cap_id, "limit": 5_000_000}],
+        })
+    """
 
     def __init__(self, parent: "FleetClient") -> None:
         self._parent = parent
@@ -1147,7 +1160,7 @@ class AsyncFleetSchedulesClient:
 
 
 class AsyncFleetBudgetsClient:
-    """Asynchronous sub-client for ``/workspace/cost-caps``."""
+    """Asynchronous sub-client for ``/workspace/cost-caps``. See :class:`FleetBudgetsClient`."""
 
     def __init__(self, parent: "AsyncFleetClient") -> None:
         self._parent = parent
