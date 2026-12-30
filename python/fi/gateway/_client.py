@@ -16,17 +16,6 @@ from fi.gateway._constants import (
 from fi.gateway._env import clean_base_url, env_api_key, env_base_url
 
 
-_Client = TypeVar("_Client")
-
-
-def _blank_copy(client: _Client) -> _Client:
-    """An object of the client's class with its attributes, for `__init__` of the base class to set up. The
-    class's own `__init__` is not called: a subclass may take other arguments."""
-    copy = object.__new__(type(client))
-    copy.__dict__.update(client.__dict__)
-    return copy
-
-
 class AgentCC:
     """Synchronous client for the AgentCC LLM Gateway.
 
@@ -739,3 +728,14 @@ class AsyncAgentCC:
 
     def __repr__(self) -> str:
         return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"
+
+
+_Client = TypeVar("_Client")
+
+
+def _blank_copy(client: _Client) -> _Client:
+    """An object of the client's class with its attributes, for `__init__` of the base class to set up. The
+    class's own `__init__` is not called: a subclass may take other arguments."""
+    copy = object.__new__(type(client))
+    copy.__dict__.update(client.__dict__)
+    return copy
