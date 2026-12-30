@@ -201,7 +201,8 @@ export class KnowledgeBase extends APIKeyAuth {
      * kept in `kb.status`. Files are searchable once it is `Completed`.
      */
     async getStatus(): Promise<string> {
-        await this.ready;
+        // After createKb the Knowledge Base is there although the constructor did not find its name.
+        if (!this.kb?.id) await this.ready;
         if (!this.kb?.id) {
             throw new SDKException('No Knowledge Base is open; use KnowledgeBase.open(name) or createKb first.');
         }

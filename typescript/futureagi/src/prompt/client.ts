@@ -914,19 +914,29 @@ export class Prompt extends APIKeyAuth {
     const labelsToAssign = new Set(this._pendingLabels);
     if (label) labelsToAssign.add(label);
     this._pendingLabels.clear();
-    let labelFailure: PromptLabelAssignmentFailed | undefined;
+    const failures: Array<{ label: string; cause: Error }> = [];
     for (const labelToAssign of labelsToAssign) {
       try {
         await this.labels().assign(labelToAssign);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(`Failed to assign label '${labelToAssign}' after commit: ${err.message}`);
-        labelFailure ??= new PromptLabelAssignmentFailed(labelToAssign, this.template.version, err);
+        failures.push({ label: labelToAssign, cause: err });
       }
     }
 
-    // The commit went through; do not report plain success while the label is missing.
-    if (labelFailure) throw labelFailure;
+    // The commit went through; do not report plain success while a label is missing.
+    if (failures.length > 0) {
+      const [first, ...others] = failures;
+      throw new PromptLabelAssignmentFailed(
+        first.label,
+        this.template.version,
+        first.cause,
+        false,
+        undefined,
+        others.map((failure) => failure.label),
+      );
+    }
     return true;
   }
 
@@ -966,10 +976,18 @@ export class Prompt extends APIKeyAuth {
         labelFailure.cause,
         false,
         draftError as Error,
+        labelFailure.labels.slice(1),
       );
     }
     if (labelFailure) {
-      throw new PromptLabelAssignmentFailed(labelFailure.label, labelFailure.version, labelFailure.cause, true);
+      throw new PromptLabelAssignmentFailed(
+        labelFailure.label,
+        labelFailure.version,
+        labelFailure.cause,
+        true,
+        undefined,
+        labelFailure.labels.slice(1),
+      );
     }
     return this;
   }

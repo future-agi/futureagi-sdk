@@ -174,6 +174,22 @@ describe("Prompt instance", () => {
     expect(posts().filter((c) => c.path.includes("assign-label-by-id"))).toHaveLength(3);
   });
 
+  it("names every label that could not be assigned", async () => {
+    seed({ labelNames: ["Production"], versionNames: ["v1"] });
+    versions[0].is_draft = true;
+    const prompt = loadedPrompt("v1");
+    for (const label of ["Missing A", "Production", "Missing B"]) (prompt as any)._pendingLabels.add(label);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+    (prompt as any)._createNewDraft = async () => undefined;
+    const error: any = await prompt.createNewVersion().catch((e: unknown) => e);
+
+    expect(error.label).toBe("Missing A");
+    expect(error.labels).toEqual(["Missing A", "Missing B"]);
+    expect(error.message).toContain("not assigned either: 'Missing B'");
+    expect(posts().filter((c) => c.path.includes("assign-label-by-id"))).toHaveLength(1);
+  });
+
   it("createNewVersion opens the next draft even when the queued label fails, then rejects", async () => {
     seed({ labelNames: ["Production"], versionNames: ["v1"] });
     versions[0].is_draft = true;

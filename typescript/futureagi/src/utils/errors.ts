@@ -223,9 +223,20 @@ class PromptLabelAssignmentFailed extends SDKException {
   /** Set when opening the next draft failed too (`newDraftOpen` is then false). */
   public readonly draftError?: Error;
 
-  constructor(label: string, version: string | undefined, cause?: Error, newDraftOpen = false, draftError?: Error) {
+  /** Every label that could not be assigned: `label` first, then `otherLabels`. */
+  public readonly labels: string[];
+
+  constructor(
+    label: string,
+    version: string | undefined,
+    cause?: Error,
+    newDraftOpen = false,
+    draftError?: Error,
+    otherLabels: string[] = [],
+  ) {
     super(
       `Version '${version}' was committed, but label '${label}' could not be assigned to it: ${cause?.message ?? 'unknown error'}.` +
+        (otherLabels.length ? ` These labels are not assigned either: ${otherLabels.map((name) => `'${name}'`).join(', ')}.` : '') +
         (newDraftOpen ? ` A new draft is open. To apply the label, call labels().assign('${label}', '${version}').` : '') +
         (draftError
           ? ` Opening a new draft also failed: ${draftError.message}. To apply the label, call labels().assign('${label}', '${version}').`
@@ -233,6 +244,7 @@ class PromptLabelAssignmentFailed extends SDKException {
       cause,
     );
     this.label = label;
+    this.labels = [label, ...otherLabels];
     this.version = version;
     this.newDraftOpen = newDraftOpen;
     this.draftError = draftError;
