@@ -6,8 +6,8 @@ import stat
 import sys
 
 import pytest
-from fi.context._output import print_json, write_private_json
 from fi.context.__main__ import main as context_main
+from fi.context._output import print_json, write_private_json
 from fi.skills.__main__ import main as skills_main
 from test_context_cli import apply, bundle, plan
 from test_context_cli import project as context_project  # noqa: F401 (fixture)
