@@ -111,7 +111,7 @@ class PromptResponseHandler extends ResponseHandler<
       messages = pc.messages || [];
     }
 
-    return new PromptTemplate({
+    const template = new PromptTemplate({
       id: data.id,
       name: data.name,
       description: data.description ?? '',
@@ -127,6 +127,8 @@ class PromptResponseHandler extends ResponseHandler<
       ...(Array.isArray(data.labels) ? { labels: data.labels } : {}),
       placeholders: data.placeholders ?? {},
     });
+    if (data.is_draft === true) draftTemplates.add(template);
+    return template;
   }
 
   public static _parseSuccess(response: AxiosResponse): any {
@@ -274,9 +276,39 @@ export interface PromptOpenOptions {
   fallbackSelector?: PromptFallbackSelector;
   /** Ordered fallback chain evaluated strictly in order after the primary selector fails. */
   fallbackChain?: ReadonlyArray<PromptFallbackSelector>;
-  /** With neither a version nor a label (or at the end of a chain): fetch the server's default version when prior
-   * candidates are missing, with a warning, instead of raising `TemplateNotFound`. */
+  /** With neither a version nor a label (or at the end of a chain): let the server choose a version when prior
+   * candidates are missing, with a warning, instead of raising `TemplateNotFound`. Default: true, but false with a
+   * `fallbackSelector` or a `fallbackChain`. */
   allowDefaultFallback?: boolean;
+}
+
+/** Templates that the server answered with from an uncommitted version. */
+const draftTemplates = new WeakSet<PromptTemplate>();
+const defaultVersionWarned = new Set<string>();
+
+/**
+ * Whether a lookup that names no version or label may use the server's choice when none is labelled 'production'. The
+ * caller's own word counts. Without one it may, unless the caller gave a chain, which says what to try.
+ */
+function mayUseDefaultVersion(allowDefaultFallback: boolean | undefined, hasChain: boolean): boolean {
+  return allowDefaultFallback ?? !hasChain;
+}
+
+/** Takes the version the server chose for a caller who named none, with one warning per prompt name. */
+function acceptDefaultVersion(name: string, template: PromptTemplate): PromptTemplate {
+  if (!defaultVersionWarned.has(name)) {
+    defaultVersionWarned.add(name);
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[futureagi] No version of prompt '${name}' is labelled '${PRODUCTION_LABEL}', so version '${template.version}' is used.` +
+        (draftTemplates.has(template)
+          ? ' This is an uncommitted draft and can change at any time; commit it before you label it.'
+          : '') +
+        ` To choose one, label it with Prompt.assignLabelToTemplateVersion(name, version, '${PRODUCTION_LABEL}'), or ask for one ` +
+        'with the version or label option.',
+    );
+  }
+  return template;
 }
 
 /** The options of a lookup by name. */
@@ -358,10 +390,10 @@ function buildSelectorChain(options: TemplateLookupOptions): {
  * Precedence:
  * 1. Explicit primary selector (`version` > `label` > `environment`), or `label: 'production'` when none is set.
  * 2. Caller-provided `fallbackSelector` and ordered `fallbackChain` candidates.
- * 3. Server default endpoint (`get_template_by_name`) when `allowDefaultFallback` is true.
+ * 3. Server default endpoint (`get_template_by_name`) when `mayUseDefaultVersion` says so.
  *
- * Without a custom chain, missing labels raise `TemplateNotFound` (unless `allowDefaultFallback` is set) and any
- * auth denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+ * Without a custom chain, the server's error for a version or label that the caller named and that is missing, and any
+ * auth denial or server error, is raised immediately. With a custom chain, missing or unauthorized candidates advance
  * to the next selector and fail with an actionable error summarizing the exhausted chain if none succeed.
  */
 async function lookupTemplateByName(
@@ -369,7 +401,7 @@ async function lookupTemplateByName(
   name: string,
   options: TemplateLookupOptions = {},
 ): Promise<PromptTemplate> {
-  const { label, version, environment, allowDefaultFallback = false } = options;
+  const { label, version, environment } = options;
   const get = async (route: string, params: Record<string, any>): Promise<PromptTemplate> =>
     (await client.request(
       {
@@ -399,7 +431,7 @@ async function lookupTemplateByName(
       if (!templateMissing(err)) {
         throw err;
       }
-      if (!allowDefaultFallback) {
+      if (!mayUseDefaultVersion(options.allowDefaultFallback, hasCustomChain)) {
         throw new TemplateNotFound(
           name,
           `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
@@ -409,12 +441,12 @@ async function lookupTemplateByName(
       }
     }
 
-    const template = await get(Routes.get_template_by_name, { name });
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
-    );
-    return template;
+    try {
+      return acceptDefaultVersion(name, await get(Routes.get_template_by_name, { name }));
+    } catch (err) {
+      // The server's answer does not name the template.
+      throw err instanceof TemplateNotFound ? new TemplateNotFound(name, undefined, err) : err;
+    }
   }
 
   const attempts: string[] = [];
@@ -498,12 +530,14 @@ export class Prompt extends APIKeyAuth {
   /**
    * Fetch a template by its exact name.
    *
-   * With a version or a label, that version is fetched. With neither, the version with the 'production' label is
-   * fetched. When no version has that label, `TemplateNotFound` is raised, unless `allowDefaultFallback: true` is
-   * passed: then the server's default version is fetched instead and a warning is written.
+   * With a version or a label, that version is fetched, and an `SDKException` is raised when it does not exist. With
+   * neither, the version with the 'production' label is fetched. When no version has that label, the server chooses: the
+   * default version, else the newest committed one, else the newest draft. One warning per prompt name then says which
+   * version is used, and whether it is an uncommitted draft. `allowDefaultFallback: false` raises `TemplateNotFound`
+   * instead. With `fallbackSelector` or `fallbackChain` the server chooses only with `allowDefaultFallback: true`.
    *
    * `fallback` is a template to use when the server answers that the template, or the version or label asked for, does
-   * not exist (with `allowDefaultFallback`, when the default version is not found either). It is then returned as given,
+   * not exist, and has no version to choose either. It is then returned as given,
    * with a warning, and nothing is fetched for it. Any other failure (a denial, another bad request, a server error, no
    * answer) is raised as it is, with or without these options.
    */
@@ -648,17 +682,9 @@ export class Prompt extends APIKeyAuth {
     const name = this.template.name;
     if (name) {
       try {
-        const hasCustomChain =
-          Boolean(options.fallbackSelector) ||
-          Boolean(options.fallbackChain && options.fallbackChain.length > 0);
-        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. Without a
-        // custom chain, default to `allowDefaultFallback: true` so existing templates without a 'production' label
-        // are adopted instead of failing as a duplicate name.
-        const remote = await lookupTemplateByName(this, name, {
-          ...options,
-          allowDefaultFallback:
-            options.allowDefaultFallback !== undefined ? options.allowDefaultFallback : !hasCustomChain,
-        });
+        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. A template
+        // without a 'production' label is adopted at the version the server chooses.
+        const remote = await lookupTemplateByName(this, name, options);
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
