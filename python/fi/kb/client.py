@@ -158,8 +158,9 @@ class KnowledgeBase(APIKeyAuth):
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
@@ -390,8 +391,9 @@ class KnowledgeBase(APIKeyAuth):
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
