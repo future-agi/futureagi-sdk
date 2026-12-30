@@ -35,6 +35,7 @@ from fi.gateway._constants import (
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
+from fi.utils._retry_after import retry_after_seconds
 
 logger = logging.getLogger("agentcc")
 
@@ -447,14 +448,9 @@ class BaseClient(ABC):
 
         # Check Retry-After header
         if rc.respect_retry_after and response_headers:
-            retry_after = response_headers.get("retry-after") or response_headers.get("Retry-After")
+            retry_after = retry_after_seconds(response_headers.get("retry-after") or response_headers.get("Retry-After"))
             if retry_after is not None:
-                try:
-                    parsed = float(retry_after)
-                    if math.isfinite(parsed) and parsed >= 0:
-                        return min(parsed, rc.backoff_max)
-                except (ValueError, TypeError):
-                    pass
+                return min(retry_after, rc.backoff_max)
 
         # Exponential backoff with jitter
         delay = rc.backoff_factor * (2**attempt)

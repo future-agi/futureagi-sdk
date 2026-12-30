@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import math
 import os
 import random
 import time
@@ -19,6 +18,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from fi.utils import _http_guard as _guard
+from fi.utils._retry_after import retry_after_seconds
 
 from ._errors import (
     APIConnectionError,
@@ -348,6 +348,11 @@ class Config:
                 raise ValueError("explicit auth does not allow URL credentials")
         elif not self.api_key or not self.secret_key:
             raise ValueError("api_key and secret_key are required without auth")
+        else:
+            for name, value in (("api_key", self.api_key), ("secret_key", self.secret_key)):
+                # httpx refuses such a header value with an error that quotes it.
+                if not value.isascii() or not value.isprintable():
+                    raise ValueError(f"{name} contains a line break or another character that cannot be sent in a header")
         self.headers()  # Fail at construction, not after a caller starts staging files.
 
     def validate_headers(self, headers: Mapping[str, str] | None) -> None:
@@ -544,16 +549,7 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
 def _parse_retry_after(response: httpx.Response | None) -> float | None:
-    retry_after = response.headers.get("retry-after") if response is not None else None
-    if not retry_after:
-        return None
-    try:
-        parsed = float(retry_after)
-    except ValueError:
-        return None
-    if math.isfinite(parsed) and parsed >= 0:
-        return parsed
-    return None
+    return retry_after_seconds(response.headers.get("retry-after")) if response is not None else None
 
 
 def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
@@ -632,7 +628,7 @@ class SyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:  # a redirect without a target is not a result
-                raise error_from_response(response, strict_json=op.strict_json)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
@@ -712,7 +708,7 @@ class AsyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:
-                raise error_from_response(response, strict_json=op.strict_json)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     async def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:

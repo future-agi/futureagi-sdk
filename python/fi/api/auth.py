@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import math
 import os
 import random
 import threading as _threading
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import Dict, Generic, Optional, TypeVar, Union
 
 
@@ -33,6 +30,7 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._retry_after import retry_after_seconds as _retry_after_seconds
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
@@ -43,26 +41,8 @@ _MAX_RETRY_AFTER_SECONDS = 60.0
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
     """Parse an HTTP Retry-After header (seconds or HTTP-date) clamped to [0, 60]s."""
-    if not header_value:
-        return None
-    raw = str(header_value).strip()
-    if not raw:
-        return None
-    try:
-        seconds = float(raw)
-        if not math.isfinite(seconds) or seconds < 0:
-            return None
-        return min(seconds, _MAX_RETRY_AFTER_SECONDS)
-    except ValueError:
-        pass
-    try:
-        target = parsedate_to_datetime(raw)
-        if target.tzinfo is None:
-            target = target.replace(tzinfo=timezone.utc)
-        delta = (target - datetime.now(timezone.utc)).total_seconds()
-        return min(max(delta, 0.0), _MAX_RETRY_AFTER_SECONDS)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    seconds = _retry_after_seconds(header_value)
+    return None if seconds is None else min(seconds, _MAX_RETRY_AFTER_SECONDS)
 
 
 def _rate_limit_delay(response: Response, attempt: int, base_delay: float) -> float:
