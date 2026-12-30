@@ -2,7 +2,13 @@ from enum import Enum
 from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from pydantic_core import InitErrorDetails
+from pydantic_core import (
+    ErrorDetails,
+    InitErrorDetails,
+    PydanticCustomError,
+    PydanticKnownError,
+)
+from typing_extensions import Self
 
 
 class HttpMethod(Enum):
@@ -13,8 +19,24 @@ class HttpMethod(Enum):
     PATCH = "PATCH"
 
 
+def _without_value(found: ErrorDetails) -> InitErrorDetails:
+    """The same rule, field and message, without the value that was given."""
+    context = found.get("ctx")
+    try:
+        is_pydantic_rule = PydanticKnownError(found["type"], context).message() == found["msg"]  # type: ignore[arg-type]
+    except (KeyError, TypeError):
+        is_pydantic_rule = False
+    if not is_pydantic_rule:
+        # A subclass can raise a PydanticCustomError with a name and a message of its own.
+        return InitErrorDetails(type=PydanticCustomError(found["type"], found["msg"], context), loc=found["loc"], input=None)
+    details = InitErrorDetails(type=found["type"], loc=found["loc"], input=None)
+    if context is not None:
+        details["ctx"] = context
+    return details
+
+
 class _HoldsKeys(BaseModel):
-    """A model that can hold keys: its validation errors name the field and the rule, never the value."""
+    """A model that can hold keys: its validation errors name the field and the rule, without the value."""
 
     model_config = ConfigDict(hide_input_in_errors=True)
 
@@ -25,10 +47,20 @@ class _HoldsKeys(BaseModel):
         try:
             return handler(value)
         except ValidationError as error:
-            found = error.errors(include_url=False, include_input=False)
-        raise ValidationError.from_exception_data(cls.__name__, [
-            InitErrorDetails(type=item["type"], loc=item["loc"], ctx=item.get("ctx", {}), input=None) for item in found
-        ], hide_input=True)
+            details = [_without_value(found) for found in error.errors(include_input=False)]
+        raise ValidationError.from_exception_data(cls.__name__, details, hide_input=True)
+
+    @classmethod
+    def model_validate_json(cls, json_data: "str | bytes | bytearray", **options: Any) -> Self:
+        try:
+            return super().model_validate_json(json_data, **options)
+        except ValidationError as error:
+            found = error.errors(include_input=False)[0]
+            # Text that is not JSON is refused before the validator above runs.
+            if found["type"] not in ("json_invalid", "json_type"):
+                raise
+            details = [_without_value(found)]
+        raise ValidationError.from_exception_data(cls.__name__, details, input_type="json", hide_input=True)
 
 
 class RequestConfig(_HoldsKeys):
