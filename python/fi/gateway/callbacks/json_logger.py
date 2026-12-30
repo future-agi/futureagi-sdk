@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from fi.gateway._header_contract import warn_once
 from fi.gateway.callbacks.base import (
     CallbackHandler,
     CallbackRequest,
@@ -78,7 +79,10 @@ class JSONLoggingCallbackHandler(CallbackHandler):
     def _write_log(self, entry: dict[str, Any]) -> None:
         line = json.dumps(entry, default=str)
         if self._file_path:
-            with open(self._file_path, "a") as f:
-                f.write(line + "\n")
+            try:
+                with open(self._file_path, "a") as f:
+                    f.write(line + "\n")
+            except OSError as exc:
+                warn_once(f"json_logger {self._file_path}", f"fi.gateway: the JSON log cannot be written: {exc}")
         else:
-            self._logger.log(getattr(logging, self._log_level, logging.INFO), line)
+            self._logger.log(getattr(logging, self._log_level.upper(), logging.INFO), line)

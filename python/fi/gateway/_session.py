@@ -163,18 +163,25 @@ class SessionContext:
             self._client._session_var.reset(self._token)  # type: ignore[attr-defined]
             self._token = None
 
+    def _report(self, event: str, *args: Any) -> None:
+        self._client._get_base_client()._dispatch_callback(event, self._session, *args)
+
     # --- Sync context manager ---
 
     def __enter__(self) -> Session:
-        return self._enter()
+        session = self._enter()
+        self._report("on_session_start")
+        return session
 
     def __exit__(self, *args: Any) -> None:
         self._exit()
+        session = self._session
+        self._report("on_session_end", session.total_cost, session.request_count, session.total_tokens)
 
     # --- Async context manager ---
 
     async def __aenter__(self) -> Session:
-        return self._enter()
+        return self.__enter__()
 
     async def __aexit__(self, *args: Any) -> None:
-        self._exit()
+        self.__exit__()

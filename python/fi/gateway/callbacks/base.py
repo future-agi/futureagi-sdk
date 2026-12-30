@@ -59,28 +59,69 @@ class CallbackHandler:
         """Called before a retry attempt."""
 
     def on_guardrail_warning(self, request: CallbackRequest, warning: Any) -> None:
-        """Called when a guardrail warning (246) is raised."""
+        """Called when a guardrail warned and let the request through, after ``on_request_end``. ``warning``
+        is a ``GuardrailWarning`` (``guardrail_name``, ``completion``). It is raised, and comes after
+        ``on_error``, only for the status 246 of older gateways."""
 
     def on_guardrail_block(self, request: CallbackRequest, error: Any) -> None:
-        """Called when a guardrail block (446) is raised."""
+        """Called after ``on_error`` when a guardrail blocked the request."""
 
     def on_cache_hit(self, request: CallbackRequest, response: CallbackResponse, cache_type: str) -> None:
-        """Called when a cache hit is detected."""
+        """Called after ``on_request_end`` when the gateway answered from its cache. ``cache_type`` is the
+        gateway's cache status, such as ``hit_exact`` or ``hit_semantic``."""
 
     def on_cost_update(self, request: CallbackRequest, cost: float, cumulative_cost: float) -> None:
         """Called after every request when cost is tracked."""
 
     def on_budget_warning(self, request: CallbackRequest, current_spend: float, max_budget: float, percent_used: float) -> None:
-        """Called when spend exceeds warning threshold (default 80%)."""
+        """For your own budget code: no client calls it, because a ``BudgetManager`` is not tied to a client."""
 
     def on_fallback(self, request: CallbackRequest, original_model: str, fallback_model: str, reason: str) -> None:
-        """Called when a fallback provider/model is used."""
+        """Called after ``on_request_end`` when the gateway used a fallback. ``reason`` is empty: the
+        gateway does not name one."""
 
     def on_session_start(self, session: Any) -> None:
-        """Called when a session context manager enters."""
+        """Called when a ``client.session()`` block is entered."""
 
     def on_session_end(self, session: Any, total_cost: float, request_count: int, total_tokens: int) -> None:
-        """Called when a session context manager exits."""
+        """Called when a ``client.session()`` block is left, with the totals of its requests."""
+
+
+def events_after(method_name: str, args: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+    """The more specific events that follow the event ``method_name``, each as (name, *arguments)."""
+    from fi.gateway._constants import HEADER_RESPONSE_GUARDRAIL_ACTION, HEADER_RESPONSE_GUARDRAILS_TRIGGERED
+    from fi.gateway._exceptions import APIStatusError, GuardrailWarning
+
+    if method_name == "on_error":
+        request, error = args
+        if isinstance(error, GuardrailWarning):
+            return [("on_guardrail_warning", request, error)]
+        if isinstance(error, APIStatusError) and (
+            error.status_code == 446 or (error.status_code == 403 and error.type == "guardrail_error")
+        ):
+            return [("on_guardrail_block", request, error)]
+        return []
+    if method_name != "on_request_end":
+        return []
+
+    request, response = args
+    meta = response.agentcc
+    events: list[tuple[Any, ...]] = []
+    if (getattr(meta, "cache_status", None) or "").startswith("hit"):
+        events.append(("on_cache_hit", request, response, meta.cache_status))
+    if getattr(meta, "fallback_used", False):
+        events.append(("on_fallback", request, (request.body or {}).get("model") or "", meta.model_used or "", ""))
+    if response.headers.get(HEADER_RESPONSE_GUARDRAIL_ACTION) == "warn":
+        names = response.headers.get(HEADER_RESPONSE_GUARDRAILS_TRIGGERED) or None
+        warning = GuardrailWarning(
+            message=f"Guardrail warning: {names or 'no name given'}",
+            status_code=response.status_code,
+            request_id=getattr(meta, "request_id", None),
+            completion=response.body,
+        )
+        warning.guardrail_name, warning.guardrail_action = names, "warn"
+        events.append(("on_guardrail_warning", request, warning))
+    return events
 
 
 REDACTED = "[REDACTED]"
@@ -217,7 +258,7 @@ def redact_callback_error(error: Exception) -> Exception:
     redacted_msg = f"{err_cls.__name__} ({REDACTED})"
     if isinstance(error, APIStatusError):
         try:
-            return err_cls(
+            copy = err_cls(
                 message=redacted_msg,
                 status_code=error.status_code,
                 type=error.type,
@@ -227,6 +268,10 @@ def redact_callback_error(error: Exception) -> Exception:
                 body=None,
                 request_id=error.request_id,
             )
+            for name in ("guardrail_name", "guardrail_action"):
+                if hasattr(error, name):
+                    setattr(copy, name, getattr(error, name))
+            return copy
         except TypeError:
             return APIStatusError(
                 message=redacted_msg,
