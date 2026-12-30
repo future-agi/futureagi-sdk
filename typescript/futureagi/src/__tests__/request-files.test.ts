@@ -12,15 +12,18 @@ const FileClass = (globalThis as any).File ?? require('node:buffer').File;
 let server: http.Server;
 let client: HttpClient;
 let bodies: string[];
+let lengths: Array<string | undefined>;
 let answers: Array<{ status: number; headers?: Record<string, string> }>;
 
 beforeEach(async () => {
     bodies = [];
+    lengths = [];
     answers = [];
     server = http.createServer((request, response) => {
         const chunks: Buffer[] = [];
         request.on('data', (chunk) => chunks.push(chunk));
         request.on('end', () => {
+            lengths.push(request.headers['content-length']);
             const boundary = String(request.headers['content-type']).split('boundary=')[1];
             bodies.push(Buffer.concat(chunks).toString('utf8').split(boundary).join('B').replace(/\r\n/g, '\n'));
             const { status, headers } = answers.shift() ?? { status: 200 };
@@ -95,12 +98,49 @@ test('a file stream and bytes are sent with their content, also next to a File a
     }
 });
 
-test('a File is sent whole again on a retry and after a redirect', async () => {
-    answers = [{ status: 503 }, { status: 307, headers: { location: '/moved' } }, { status: 200 }];
-    const files = { file: new FileClass(['again'], 'a.txt') };
-    await client.request({ method: HttpMethod.POST, url: '/up', files, retry_attempts: 2, retry_delay: 1 });
-    expect(bodies).toHaveLength(3);
-    expect(new Set(bodies.map((body) => body.trimEnd()))).toEqual(
-        new Set([part('name="file"; filename="a.txt"', 'application/octet-stream', 'again') + '--B--']),
+test('an ArrayBuffer, a web stream and lists of files are sent with their content, one part for each file', async () => {
+    const shared = new Uint8Array(new SharedArrayBuffer(3), 1);
+    shared.set([67, 68]);
+    const lists = {
+        buffer: new Uint8Array([65, 66]).buffer,
+        shared,
+        files: [new FileClass(['1'], 'a.txt'), new Blob(['2']), Buffer.from('3')],
+    };
+    const listed =
+        part('name="buffer"', 'application/octet-stream', 'AB') +
+        part('name="shared"', 'application/octet-stream', 'CD') +
+        part('name="files"; filename="a.txt"', 'application/octet-stream', '1') +
+        part('name="files"; filename="blob"', 'application/octet-stream', '2') +
+        part('name="files"', 'application/octet-stream', '3');
+    expect(await sent(lists)).toBe(listed);
+    bodies = [];
+    expect(await sent({ ...lists, web: new Blob(['streamed']).stream() }, { text: 'one\ntwo' })).toBe(
+        listed + part('name="web"', 'application/octet-stream', 'streamed') + part('name="text"', undefined, 'one\ntwo'),
     );
+});
+
+const file = () => new FileClass(['again'], 'a.txt');
+const filePart = part('name="file"; filename="a.txt"', 'application/octet-stream', 'again');
+const bytesPart = part('name="bytes"', 'application/octet-stream', 'again');
+
+test.each([
+    ['a File', () => ({ file: file() }), filePart],
+    ['a Buffer', () => ({ bytes: Buffer.from('again') }), bytesPart],
+    ['a Buffer and a File', () => ({ bytes: Buffer.from('again'), file: file() }), bytesPart + filePart],
+])('%s is sent whole again on a retry and after a redirect', async (_name, files, form) => {
+    for (const method of [HttpMethod.POST, HttpMethod.PUT]) {
+        bodies = [];
+        answers = [{ status: 503 }, { status: 307, headers: { location: '/moved' } }, { status: 200 }];
+        await client.request({ method, url: '/up', files: files(), retry_attempts: 2, retry_delay: 1 });
+        expect(bodies).toHaveLength(3);
+        expect(new Set(bodies.map((body) => body.trimEnd()))).toEqual(new Set([`${form}--B--`]));
+    }
+});
+
+test('a large Buffer is sent with its length, also after a redirect', async () => {
+    answers = [{ status: 307, headers: { location: '/moved' } }, { status: 200 }];
+    const large = Buffer.alloc(11 * 1024 * 1024, 'x');
+    await client.request({ method: HttpMethod.POST, url: '/up', files: { bytes: large } });
+    expect(bodies.map((body) => body.length > large.length)).toEqual([true, true]);
+    expect(lengths.every((length) => Number(length) > large.length)).toBe(true);
 });

@@ -5,6 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import { types } from 'node:util';
 import { BoundedExecutor } from '../utils/executor';
 import { 
     MissingAuthError, 
@@ -149,23 +150,53 @@ function bodyConsumed(data: unknown): boolean {
     return !!(data.readableEnded || data.readableDidRead || data.destroyed || data.errored || data._released === true || partialBodies.has(data as object) || readSources.has(data as object));
 }
 
+/** A value of an upload with all kinds of bytes as a Buffer and all kinds of streams as a Node stream. */
+function uploadValue(value: any): any {
+    if (value instanceof ReadableStream) {
+        return Readable.fromWeb(value as any);
+    }
+    if (types.isAnyArrayBuffer(value)) {
+        return uploadValue(new Uint8Array(value));
+    }
+    if (!ArrayBuffer.isView(value)) {
+        return value;
+    }
+    const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    // Shared memory is copied: Node 18 ends the process when a Blob is made from it.
+    return types.isSharedArrayBuffer(value.buffer) ? Buffer.from(bytes) : bytes;
+}
+
+/** The parts of a form: one for each field. A list of files is one part for each file, under the same name. */
+function uploadParts(fields: Array<[string, any]>): Array<[string, any]> {
+    return fields.flatMap(([key, value]) => {
+        const items: any[] = (Array.isArray(value) ? value : [value]).map(uploadValue);
+        const list = Array.isArray(value) && !items.some((item) => isStream(item) || Buffer.isBuffer(item) || item instanceof Blob);
+        return list ? [[key, value]] : items.map((item): [string, any] => [key, item]);
+    });
+}
+
 /**
- * The multipart body of an upload, with its headers. The platform's own FormData takes Files, Blobs and plain values, and
- * can be sent again on a retry. It cannot hold a Node stream or a Buffer: a form with one of those is built with
- * `form-data`, which sends their bytes.
+ * The multipart body of an upload, with its headers. The platform's own FormData can be sent again on a retry and after
+ * a redirect, so it takes every form it can hold. It cannot hold a stream, which can be read only once: a form with one
+ * is built with `form-data`.
  */
-function multipartBody(parts: Array<[string, any]>): { body: unknown; headers: Record<string, string> } {
-    if (!parts.some(([, value]) => isStream(value) || ArrayBuffer.isView(value))) {
+function multipartBody(fields: Array<[string, any]>): { body: unknown; headers: Record<string, string> } {
+    const parts = uploadParts(fields);
+    if (!parts.some(([, value]) => isStream(value))) {
         const form = new FormData();
-        parts.forEach(([key, value]) => form.append(key, value));
+        parts.forEach(([key, value]) => {
+            if (Buffer.isBuffer(value)) {
+                form.append(key, new Blob([value]), ''); // the empty name is left out: the same part as from `form-data`
+            } else {
+                form.append(key, value);
+            }
+        });
         return { body: form, headers: { 'Content-Type': 'multipart/form-data' } };
     }
     const form = new FormDataNode();
     parts.forEach(([key, value]) => {
-        if (isStream(value)) {
+        if (isStream(value) || Buffer.isBuffer(value)) {
             form.append(key, value);
-        } else if (ArrayBuffer.isView(value)) {
-            form.append(key, Buffer.from(value.buffer, value.byteOffset, value.byteLength));
         } else if (value instanceof Blob) {
             form.append(key, Readable.fromWeb(value.stream() as any), {
                 filename: (value as { name?: string }).name ?? 'blob',
@@ -173,7 +204,7 @@ function multipartBody(parts: Array<[string, any]>): { body: unknown; headers: R
                 knownLength: value.size,
             });
         } else {
-            form.append(key, String(value));
+            form.append(key, String(value).replace(/\r?\n|\r/g, '\r\n')); // the line breaks of a form, as FormData sends them
         }
     });
     return { body: form, headers: form.getHeaders() };
