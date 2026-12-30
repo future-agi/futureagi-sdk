@@ -159,6 +159,17 @@ test("JSON and an empty body with the content type of a web page are answers", a
   );
 });
 
+test("a plain HttpClient still reads a web page", async () => {
+  const page = "<!doctype html><title>Docs</title>";
+  await withServer(
+    () => ({ status: 200, body: page, type: "text/html" }),
+    async (options) => {
+      const client = new HttpClient({ baseUrl: options.fiBaseUrl });
+      expect(await client.request({ method: HttpMethod.GET, url: `${options.fiBaseUrl}/docs` })).toMatchObject({ data: page });
+    },
+  );
+});
+
 test.each([402, 403])("a %i while an evaluation is looked up carries the server's reason", async (status) => {
   await withServer(
     () => ({ status, body: { message: "Your plan has no evaluations." } }),

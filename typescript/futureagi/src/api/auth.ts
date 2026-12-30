@@ -995,7 +995,8 @@ export class HttpClient {
      * a status of 400 or more.
      */
     private _settleResponse<T>(response: AxiosResponse, responseHandler?: typeof ResponseHandler): T | AxiosResponse {
-        if (isWebPage(response)) {
+        // A plain HttpClient may read web pages; the clients with API keys talk to the API only.
+        if (isWebPage(response) && (responseHandler || this instanceof APIKeyAuth)) {
             const base = originOf(this._baseUrl);
             const answered = originOf(requestUrl(response.config));
             throw new SDKException(
