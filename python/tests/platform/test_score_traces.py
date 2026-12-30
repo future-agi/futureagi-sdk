@@ -16,7 +16,6 @@ from fi.platform import (
     ScoreTracesTask,
     TraceScore,
 )
-from fi.platform.resources import evals as evals_module
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 TEMPLATE_ID = "22222222-2222-2222-2222-222222222222"
@@ -32,19 +31,15 @@ SPAN_ID_2 = "span-root-2"
 def _make_mock_api(
     *,
     existing_configs: List[Dict[str, Any]] | None = None,
-    trace_eval_sequence: Dict[str, List[Any]] | None = None,
+    task_values: List[Any] | None = None,
+    task_log: Dict[str, Any] | None = None,
     task_status: str = "completed",
     required_keys: List[str] | None = None,
 ) -> tuple[Callable[[httpx.Request], httpx.Response], List[tuple[str, str]]]:
+    """``task_values`` has the answer to each read of the task's values: a value per span, or an error status."""
     calls: List[tuple[str, str]] = []
     configs = list(existing_configs or [])
-    read_counts: Dict[str, int] = {}
-    seq = trace_eval_sequence or {
-        TRACE_UUID: [
-            [],  # initial before-snapshot
-            [{"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Passed", "score": 1.0}],
-        ]
-    }
+    values = list(task_values or [{SPAN_ID: True}])
     req_keys = ["text"] if required_keys is None else required_keys
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -80,12 +75,6 @@ def _make_mock_api(
         if request.method == "GET" and path.startswith("/tracer/trace/"):
             tid = path.rstrip("/").split("/")[-1]
             span_id = SPAN_ID if tid == TRACE_UUID else SPAN_ID_2
-            idx = read_counts.get(tid, 0)
-            read_counts[tid] = idx + 1
-            entries = seq.get(tid, [[]])
-            item = entries[min(idx, len(entries) - 1)]
-            if isinstance(item, int):
-                return httpx.Response(item, json={"message": "lag"})
             return httpx.Response(
                 200,
                 json={
@@ -97,12 +86,23 @@ def _make_mock_api(
                                     "parent_span_id": None,
                                     "start_time": "2026-12-09T10:00:00Z",
                                 },
-                                "eval_scores": item,
+                                # The score of another task: it is never the result of this one.
+                                "eval_scores": [{"eval_config_id": CONFIG_ID, "status": "completed", "result": "OTHER", "score": 7}],
                             }
                         ]
                     }
                 },
             )
+        if request.method == "GET" and path == "/tracer/eval-task/get_usage/":
+            assert dict(request.url.params) == {"eval_task_id": TASK_ID, "eval_id": CONFIG_ID, "span_aggregation": "true"}
+            answer = values.pop(0) if len(values) > 1 else values[0]
+            if isinstance(answer, int):
+                return httpx.Response(answer, json={"message": "not now"})
+            by_span = {span: {"is_json": {"id": CONFIG_ID, "name": "is_json", "value": value}} for span, value in answer.items()}
+            return httpx.Response(200, json={"result": {"span_aggregation": by_span}})
+        if request.method == "GET" and path == "/tracer/eval-task/get_eval_task_logs/":
+            assert dict(request.url.params) == {"eval_task_id": TASK_ID}
+            return httpx.Response(200, json={"result": task_log}) if task_log else httpx.Response(503, json={"message": "no"})
         raise AssertionError(f"Unexpected request: {request.method} {path}")
 
     return handler, calls
@@ -129,8 +129,8 @@ def test_score_traces_sync_end_to_end_and_dedup() -> None:
     assert s.config_id == CONFIG_ID
     assert s.task_id == TASK_ID
     assert s.status == "completed"
-    assert s.result == "Passed"
-    assert s.score == 1.0
+    assert s.result is True
+    assert s.score == 100.0
     assert s.passed is True
     assert s.error is None
     assert ("POST", "/tracer/custom-eval-config/") in calls
@@ -171,13 +171,7 @@ def test_score_traces_sync_reuses_config_and_refuses_mismatch() -> None:
 
 
 def test_score_traces_sync_wait_false_and_failed_task_and_lag() -> None:
-    handler, _ = _make_mock_api(
-        trace_eval_sequence={
-            TRACE_UUID: [[], 503, [{"eval_config_id": CONFIG_ID, "status": "skipped", "skipped": True, "skipped_reason": "empty"}]],
-            TRACE_UUID_2: [[], []],
-        },
-        task_status="failed",
-    )
+    handler, _ = _make_mock_api(task_values=[503, {SPAN_ID_2: True}], task_status="failed")
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http, max_retries=0)
         task = client.evals.score_traces(
@@ -187,90 +181,53 @@ def test_score_traces_sync_wait_false_and_failed_task_and_lag() -> None:
             wait=False,
         )
         assert isinstance(task, ScoreTracesTask)
-        first = task.results()
-        assert first[0].status == "failed"
-        assert first[0].error == "eval task failed"
-        assert first[1].status == "failed"
-
+        # The server cannot give the values yet.
+        assert [score.status for score in task.results()] == ["pending", "pending"]
         second = task.results()
-        assert second[0].status == "failed"
-        assert second[0].error == "skipped: empty"
+        assert (second[0].status, second[0].error) == ("failed", "eval task failed")
+        assert (second[1].status, second[1].passed) == ("completed", True)
 
 
-# A row that every read returns: the old score of the trace, or an equal new one.
-SAME_ROW = {"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Passed", "score": 1.0}
+ERROR = "Error during evaluation: service is down"
+FAILED = {"success_count": 0, "errors_count": 1, "skipped_count": 0, "error_groups": [{"sample": ERROR, "count": 1}]}
+SKIPPED = {"success_count": 0, "errors_count": 0, "skipped_count": 1, "error_groups": []}
+PENDING = ("pending", None, None, None, None)
 
 
-NEW_ROW = {**SAME_ROW, "result": "Failed", "score": 0.0}
-OLD_ERROR = {**SAME_ROW, "status": "errored", "error": True, "explanation": "provider timeout", "result": None, "score": None}
-ALL_GOOD = {"success_count": 1, "errors_count": 0, "skipped_count": 0}
-FAILED = {**ALL_GOOD, "success_count": 0, "errors_count": 1, "error_groups": [{"sample": "model not found", "count": 1}]}
-MIXED = {**ALL_GOOD, "errors_count": 1}
-
-
-def _score_again(mode, handler, log=None, *, trace_ids=(TRACE_UUID,), timeout_s=5.0) -> List[TraceScore]:
-    def with_log(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/tracer/eval-task/get_eval_task_logs/":
-            assert request.url.params["eval_task_id"] == TASK_ID
-            return httpx.Response(200, json={"result": log}) if log else httpx.Response(403, json={"message": "no"})
-        return handler(request)
-
-    transport = httpx.MockTransport(with_log)
-    arguments: Dict[str, Any] = dict(
-        trace_ids=list(trace_ids), eval_template="is_json", project=PROJECT_ID, poll_interval_s=0.001, timeout_s=timeout_s
-    )
-    keys: Dict[str, Any] = dict(api_key="k", secret_key="s", base_url="https://api.example.com")
-
-    async def score_async() -> List[TraceScore]:
-        async with httpx.AsyncClient(transport=transport) as http:
-            return await AsyncClient(**keys, http_client=http).evals.score_traces(**arguments)
-
-    if mode == "async":
-        return asyncio.run(score_async())
-    with httpx.Client(transport=transport) as http:
-        return Client(**keys, http_client=http).evals.score_traces(**arguments)
-
-
-@pytest.mark.parametrize("mode", ["sync", "async"])
-@pytest.mark.parametrize("old", [SAME_ROW, OLD_ERROR], ids=["old-score", "old-error"])
-def test_an_old_row_that_is_still_there_after_the_task_is_not_its_result(mode, old, recwarn) -> None:
-    # The task is completed at once, and its row can be read some seconds later.
-    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[old]] * 5 + [[NEW_ROW]]})
-    [score] = _score_again(mode, handler, ALL_GOOD)
-    assert (score.status, score.score, score.passed, score.confirmed) == ("completed", 0.0, False, True)
-    assert not recwarn.list
-
-
-@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
-    ("log", "expected"),
+    ("answers", "log", "status", "expected"),
     [
-        (ALL_GOOD, ("completed", 1.0, False, None)),
-        (FAILED, ("failed", None, True, "model not found")),
-        ({**ALL_GOOD, "success_count": 0, "skipped_count": 1}, ("failed", None, True, "skipped")),
-        (MIXED, ("pending", None, False, "The score on the trace is from before this task, and 1 evaluations of the task failed")),
-        (None, ("pending", None, False, "the task log could not be read")),
+        ([{SPAN_ID: False}], None, "completed", ("completed", False, 0.0, False, None)),
+        ([{SPAN_ID: 0.734}], None, "completed", ("completed", None, 73.4, None, None)),
+        ([{SPAN_ID: ["good"]}], None, "completed", ("completed", ["good"], None, None, None)),
+        # One trace is ready while the task goes on with the others.
+        ([{SPAN_ID: True}], None, "running", ("completed", True, 100.0, True, None)),
+        ([{}], None, "running", PENDING),
+        ([{}], FAILED, "completed", ("failed", None, None, None, ERROR)),
+        ([{SPAN_ID_2: True}], {**FAILED, "success_count": 1}, "completed", ("failed", None, None, None, ERROR)),
+        ([{}], SKIPPED, "completed", ("failed", None, None, None, "skipped, for example because the span has no value for an input")),
+        # A successful evaluation that cannot be read yet is not a failed one.
+        ([{}], {**FAILED, "success_count": 1}, "completed", PENDING),
+        ([{}], None, "completed", PENDING),
     ],
-    ids=["same-score-again", "failed", "skipped", "some-failed", "no-log"],
 )
-def test_a_row_that_never_changes_is_not_reported_as_a_new_score(monkeypatch, recwarn, mode, log, expected) -> None:
-    monkeypatch.setattr(evals_module, "_SETTLE_S", 0.05)
-    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]})
-    [score] = _score_again(mode, handler, log)
-    status, value, confirmed, error = expected
-    assert (score.status, score.score, score.confirmed) == (status, value, confirmed)
-    assert error in (score.error or "") if error else score.error is None
-    unconfirmed = [item for item in recwarn.list if "could not be confirmed as new" in str(item.message)]
-    assert len(unconfirmed) == (0 if confirmed else 1)
-    assert all(item.filename == __file__ for item in unconfirmed)
+def test_a_score_comes_from_the_task_and_not_from_the_page_of_the_trace(is_async, answers, log, status, expected) -> None:
+    handler, _ = _make_mock_api(task_values=answers, task_log=log, task_status=status)
+    transport = httpx.MockTransport(handler)
+    keys: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com", "max_retries": 0}
+    call: Dict[str, Any] = {"trace_ids": [TRACE_UUID, TRACE_UUID_2], "eval_template": "is_json", "project": PROJECT_ID, "wait": False}
 
+    async def read_async() -> List[TraceScore]:
+        async with httpx.AsyncClient(transport=transport) as http:
+            return await (await AsyncClient(**keys, http_client=http).evals.score_traces(**call)).results()
 
-@pytest.mark.parametrize("mode", ["sync", "async"])
-@pytest.mark.parametrize("status", ["running", "completed"])
-def test_an_unchanged_row_stays_pending_until_the_rows_had_time_to_arrive(mode, status) -> None:
-    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]}, task_status=status)
-    [score] = _score_again(mode, handler, ALL_GOOD, timeout_s=0.05)
-    assert (score.status, score.score) == ("pending", None)
+    if is_async:
+        score = asyncio.run(read_async())[0]
+    else:
+        with httpx.Client(transport=transport) as http:
+            score = Client(**keys, http_client=http).evals.score_traces(**call).results()[0]
+    assert (score.status, score.result, score.score, score.passed, score.error) == expected
 
 
 def test_score_traces_validation_errors_before_any_request() -> None:
@@ -292,15 +249,7 @@ def test_score_traces_validation_errors_before_any_request() -> None:
 
 
 def test_score_traces_async_end_to_end() -> None:
-    handler, _ = _make_mock_api(
-        trace_eval_sequence={
-            TRACE_UUID: [
-                [],
-                [{"eval_config_id": CONFIG_ID, "status": "running"}],
-                [{"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": False, "score": 0.0}],
-            ]
-        }
-    )
+    handler, _ = _make_mock_api(task_values=[{}, 503, {SPAN_ID: False}], task_status="running")
 
     async def _run() -> List[TraceScore]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
