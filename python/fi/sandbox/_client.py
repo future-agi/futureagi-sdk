@@ -82,9 +82,13 @@ def _unwrap_sandbox_record(payload: Any, fallback_id: str = "") -> Dict[str, Any
 
 class SandboxError(RuntimeError):
     """Base error raised by Sandbox client operations. When `fork` fails after it made some copies, `copies` holds
-    them: they keep running."""
+    them: they keep running. A pickled error has no `copies`; its text names them."""
 
     copies: Sequence[Any] = ()
+
+    def __reduce__(self) -> tuple:
+        # A copy holds its client with open connections, which cannot be pickled.
+        return type(self), self.args, {**self.__dict__, "copies": ()}
 
 
 class SandboxNotFoundError(SandboxError):
@@ -256,7 +260,11 @@ def _is_hibernated(exc: APIError) -> bool:
 
 
 def _map_api_error(exc: Union[APIError, APIConnectionError], target: str, secrets: Sequence[str]) -> SandboxError:
-    text = f"{_scrub_secret_text(target, secrets)}: {_scrub_secret_text(str(exc), secrets)}"
+    reason = str(exc)
+    if isinstance(exc, APIConnectionError) and not exc.custom_message:
+        # httpx raises the time limits of its async client without a text; the name tells, such as ReadTimeout.
+        reason = type(exc.__cause__ or exc).__name__
+    text = f"{_scrub_secret_text(target, secrets)}: {_scrub_secret_text(reason, secrets)}"
     if isinstance(exc, APIConnectionError):
         return SandboxConnectionError(text)
     if isinstance(exc, NotFoundError) or exc.status_code == 404:

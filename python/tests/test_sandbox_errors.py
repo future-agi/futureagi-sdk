@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import pickle
 
 import httpx
 import pytest
 from fi import AsyncFutureAGIClient, FutureAGIClient
 from fi._cli import sandbox as commands
 from fi._cli.main import main
-from fi.platform import AsyncClient, Client
+from fi.platform import AsyncClient, Client, RequestOptions
 from fi.sandbox import (
     AsyncSandbox,
     AsyncSandboxes,
@@ -44,6 +45,8 @@ class _Service:
             answer = planned.pop(0)
             if answer == "lost":
                 raise httpx.ReadError("synthetic loss", request=request)
+            if isinstance(answer, Exception):
+                raise answer
             if answer is not None:
                 return httpx.Response(answer[0], json=answer[1])
         self.restored += verb == "restore"
@@ -80,6 +83,31 @@ RUNNERS = pytest.mark.parametrize("run", [_sync, _async], ids=["sync", "async"])
 def test_a_lost_connection_is_a_sandbox_error(run, route, call) -> None:
     with pytest.raises(SandboxConnectionError, match="sandbox sb-0.*: synthetic loss"):
         asyncio.run(run(_Service(**{route: ["lost"]}), call))
+
+
+@RUNNERS
+@pytest.mark.parametrize("loss", [httpx.ReadTimeout, httpx.ConnectTimeout, httpx.ReadError])
+def test_a_loss_without_a_text_is_named(run, loss) -> None:
+    with pytest.raises(SandboxConnectionError, match=f"^sandbox sb-0: {loss.__name__}$"):
+        asyncio.run(run(_Service(exec=[loss("")]), lambda sandbox: sandbox.exec("ls")))
+
+
+@pytest.mark.parametrize("credentials", [KEYS, {"platform_token": "synthetic-token"}], ids=["keys", "token"])
+def test_a_time_limit_of_an_async_command(credentials) -> None:
+    """With the real network client of httpx, whose async time limits have no text."""
+
+    async def never(reader, writer):
+        await reader.read()
+        writer.close()
+
+    async def run():
+        async with await asyncio.start_server(never, "127.0.0.1", 0) as server:
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/omega/api"
+            async with AsyncFutureAGIClient(**credentials, platform_base_url=url, max_retries=0) as client:
+                await client.sandboxes.connect("sb-1", options=RequestOptions(timeout=0.2))
+
+    with pytest.raises(SandboxConnectionError, match="^sandbox sb-1: ReadTimeout$"):
+        asyncio.run(run())
 
 
 def _create(**settings):
@@ -149,6 +177,8 @@ def test_a_fork_that_fails_half_way_names_the_copies(run, answer) -> None:
     with pytest.raises(SandboxError, match=r"2 of 4 copies, still running: sb-1, sb-2") as caught:
         asyncio.run(run(_Service(restore=[None, None, answer]), lambda sandbox: sandbox.fork(count=4)))
     assert [copy.id for copy in caught.value.copies] == ["sb-1", "sb-2"]
+    sent = pickle.loads(pickle.dumps(caught.value))
+    assert (type(sent), str(sent), sent.copies) == (type(caught.value), str(caught.value), ())
 
 
 @RUNNERS
