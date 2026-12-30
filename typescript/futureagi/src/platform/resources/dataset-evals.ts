@@ -2,7 +2,8 @@ import { isRecord } from "../errors";
 import type { DatasetTableColumn, EvalTemplateDetailResponseResult } from "../models";
 import type { RequestOptions, Transport } from "../transport";
 import {
-  codeInputs, declaredInputs, doubtfulInputs, type EvalInputs, getsWholeRow, quoted, templateCode, unknownInputs,
+  codeInputs, declaredInputs, defaultSettings, doubtfulInputs, type EvalInputs, getsWholeRow, quoted, rowInputs,
+  settingsWithSource, templateCode, unknownInputs,
 } from "../eval-inputs";
 import { DatasetsResource } from "./base";
 import type { Evals, TraceScoreStatus } from "./evals";
@@ -14,10 +15,16 @@ export interface EvalRunParams {
   evalTemplates: string | readonly string[];
   /**
    * Input name -> dataset column name or ID, e.g. `{ expected: "answer" }`. Default: each input takes the column with
-   * its name. Replaces the mapping of an evaluation that is attached already.
+   * its name. A parameter of your own evaluator with a text default, e.g. `keyword = "cat"`, does so too, with a
+   * warning, and has its default without such a column. One with a number or boolean default keeps the default, with a
+   * warning when a column has its name: map it to use the column, which reaches the code as text. Replaces the mapping
+   * of an evaluation that is attached already, which keeps its other settings.
    */
   mapping?: Record<string, string>;
-  /** Settings for a newly attached evaluation. A `mapping` in it works like the parameter. */
+  /**
+   * Settings for a newly attached evaluation. A `mapping` in it works like the parameter. Together with a mapping, they
+   * are also added to those of an evaluation that is attached already.
+   */
   config?: Record<string, unknown>;
   model?: string;
   wait?: boolean;
@@ -177,7 +184,8 @@ function completeMapping(
     const names = columns.map(col => col?.name).filter((col): col is string => Boolean(col));
     throw new EvalRunError(
       `Eval template '${name}' needs a value for ${quoted(missing)}, and the dataset has no single column of that name. ` +
-        `Pass mapping, for example { ${JSON.stringify(missing[0])}: "<column>" }. Columns: ${quoted(names) || "none"}.`,
+        `Pass mapping, for example { ${JSON.stringify(missing[0])}: "<column>" }, or config: { data_injection: ` +
+        `{ full_row: true } } when it reads the whole row. Columns: ${quoted(names) || "none"}.`,
     );
   }
   return complete;
@@ -186,6 +194,15 @@ function completeMapping(
 function mappingOf(config: unknown): Record<string, string> {
   const mapping = isRecord(config) && isRecord(config.mapping) ? config.mapping : {};
   return Object.fromEntries(Object.entries(mapping).filter((entry): entry is [string, string] => Boolean(entry[1])));
+}
+
+/** `config` with the settings of `extra`, also inside `run_config` and `params`: the server replaces the whole config. */
+function withSettings(config: Record<string, unknown>, extra: Record<string, unknown>): Record<string, unknown> {
+  const merged = Object.entries(extra).map(([key, value]) => {
+    const old = config[key];
+    return [key, isRecord(old) && isRecord(value) ? { ...old, ...value } : value];
+  });
+  return { ...config, ...Object.fromEntries(merged) };
 }
 
 function sameMapping(a: Record<string, string>, b: Record<string, string>): boolean {
@@ -280,26 +297,39 @@ export async function runDatasetEvals(
     const metric = matches[0];
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
-    // An attached evaluation keeps its own settings unless this call replaces its mapping.
-    const settings = metric && requested == null ? current : params.config ?? {};
+    // An attached evaluation keeps its own settings. This call can replace its mapping and add settings to it.
+    const settings = metric && requested == null ? current : withSettings(current, params.config ?? {});
     const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options);
     let mapping = requested == null ? attachedMapping : resolveColumns(await columns(), requested);
     if (inputs) {
+      const isMapped = Object.keys(mapping).length > 0;
       const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
       if (openInputs(inputs, mapping).length) {
         // An evaluation that is attached already ran without the declared keys that are only possibly needed.
         const ranBefore = metric !== undefined && declaredInputs(template) !== undefined;
-        const needed = inputs.names.filter(key => !inputs.optional.has(key) && (!ranBefore || inputs.required.has(key)));
+        const mayMiss = ranBefore || inputs.readsRow;
+        const needed = inputs.names.filter(key => !inputs.optional.has(key) && (!mayMiss || inputs.required.has(key)));
         mapping = completeMapping(name, await columns(), inputs, mapping, new Set(needsValues ? needed : []));
+        const missing = inputs.names.filter(key => !Object.hasOwn(mapping, key));
+        if (needsValues && inputs.readsRow && !isMapped && missing.length) console.warn(rowInputs(name, missing));
       }
       const doubtful = inputs.names.filter(key => inputs.unsure.has(key) && !Object.hasOwn(mapping, key));
       if (needsValues && inputs.names.length && (requested != null || (metric && !Object.keys(attachedMapping).length))) {
-        if (doubtful.length) console.warn(doubtfulInputs(name, doubtful));
+        if (doubtful.length && (isMapped || !inputs.readsRow)) console.warn(doubtfulInputs(name, doubtful));
       } else if (needsValues && inputs.anyName && !inputs.names.length && !Object.keys(mapping).length && requested == null) {
         console.warn(unknownInputs(name));
       }
+      const open = needsValues ? defaultSettings(inputs, template, mapping, params.config, metric && current) : [];
+      const all = open.length ? await columns() : [];
+      const withColumn = open.filter(key => columnIds(all, key).length === 1);
+      if (withColumn.length) {
+        const taken = withColumn.filter(key => !isMapped && inputs.settings.get(key));
+        console.warn(settingsWithSource(name, taken, withColumn.filter(key => !taken.includes(key)), "dataset column"));
+        mapping = { ...mapping, ...Object.fromEntries(taken.map(key => [key, columnIds(all, key)[0]])) };
+      }
     }
-    const edited = metric !== undefined && !sameMapping(attachedMapping, mapping);
+    const edited = metric !== undefined &&
+      (!sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
     checks.push({ name, id, template, config: { ...settings, mapping }, metric, edited });
   }
 

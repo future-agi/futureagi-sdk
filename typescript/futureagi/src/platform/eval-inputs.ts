@@ -17,12 +17,19 @@ export interface EvalInputs {
   readonly unsure: ReadonlySet<string>;
   /** The template itself lists these as optional. */
   readonly optional: ReadonlySet<string>;
+  /**
+   * Parameters with a default such as "cat", 100 or True, which are not in `names`: the platform counts them as
+   * settings. True when the default is a text. A cell reaches the code as text, so only these can take a column.
+   */
+  readonly settings: ReadonlyMap<string, boolean>;
+  /** The code uses the context, which can hold the whole row, so it may not need an input that has a default. */
+  readonly readsRow?: boolean;
   /** The code may read inputs under names that are not listed here. */
   readonly anyName: boolean;
 }
 
 const NONE: ReadonlySet<string> = new Set();
-const UNREADABLE: EvalInputs = { names: [], required: NONE, unsure: NONE, optional: NONE, anyName: true };
+const UNREADABLE: EvalInputs = { names: [], required: NONE, unsure: NONE, optional: NONE, settings: new Map(), anyName: true };
 
 const STANDARD_INPUTS = new Set(["input", "output", "expected"]);
 // Parameters that the runner fills by itself.
@@ -121,19 +128,25 @@ function pythonInputs(source: string): EvalInputs {
   if (!entry) return UNREADABLE;
   const names: string[] = [];
   const required = new Set<string>();
+  const settings = new Map<string, boolean>();
   let anyName = false;
   for (const { name, default: value } of entry.parameters) {
     if (name.startsWith("**")) {
       anyName = new RegExp(`(?<![\\w.])${name.slice(2).trim()}(?!\\w)`).test(entry.body);
     } else if (name !== "/" && !name.startsWith("*")) {
       if (!PYTHON_NAME.test(name)) return UNREADABLE;
-      const isSetting = value !== undefined && !STANDARD_INPUTS.has(name) && PYTHON_SETTING.test(value);
-      if (NOT_INPUTS.has(name) || isSetting) continue;
+      if (NOT_INPUTS.has(name)) continue;
+      if (value !== undefined && !STANDARD_INPUTS.has(name) && PYTHON_SETTING.test(value)) {
+        settings.set(name, value.includes('"'));
+        continue;
+      }
       names.push(name);
       if (value === undefined) required.add(name);
     }
   }
-  return { names, required, unsure: NONE, optional: NONE, anyName };
+  // A name in a text, as in kwargs["row_context"], is not in `code`.
+  const readsRow = /(?<![\w.])(?:row_)?context(?!\w)/.test(entry.body) || /["']row_context["']/.test(source);
+  return { names, required, unsure: NONE, optional: NONE, settings, readsRow, anyName };
 }
 
 /** Reads `function evaluate({ output, expected, ...rest })`. Nothing there marks an input as required. */
@@ -142,6 +155,7 @@ function javascriptInputs(code: string): EvalInputs {
   if (!entry) return UNREADABLE;
   const names: string[] = [];
   const unsure = new Set<string>();
+  const settings = new Map<string, boolean>();
   let anyName = false;
   for (const part of (entry[1] ?? "").split(",").map((text) => text.trim())) {
     if (part.startsWith("...")) {
@@ -150,13 +164,18 @@ function javascriptInputs(code: string): EvalInputs {
       const parameter = JS_PARAMETER.exec(part);
       if (!parameter) return UNREADABLE;
       const [, name, value] = parameter;
-      const isSetting = value !== undefined && value !== "null" && value !== "undefined" && !STANDARD_INPUTS.has(name);
-      if (NOT_INPUTS.has(name) || isSetting) continue;
+      if (NOT_INPUTS.has(name)) continue;
+      if (value !== undefined && value !== "null" && value !== "undefined" && !STANDARD_INPUTS.has(name)) {
+        settings.set(name, /^["'`]/.test(value));
+        continue;
+      }
       names.push(name);
       if (value === undefined) unsure.add(name);
     }
   }
-  return { names, required: NONE, unsure, optional: NONE, anyName };
+  const body = code.slice(entry.index + entry[0].length).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  const readsRow = /(?<![\w$.])(?:row_)?context(?![\w$])/.test(body);
+  return { names, required: NONE, unsure, optional: NONE, settings, readsRow, anyName };
 }
 
 /** Reads the inputs of a code evaluator from its code. */
@@ -184,7 +203,7 @@ export function declaredInputs(template: EvalTemplateDetailResponseResult): Eval
   // The variables in the prompt of a user's own evaluator count as required keys, but the prompt may handle a missing
   // one ("{% if context %}"), and the server runs it without them.
   const isSystem = template.owner === "system";
-  return { names, required: isSystem ? needed : NONE, unsure: isSystem ? NONE : needed, optional, anyName: false };
+  return { names, required: isSystem ? needed : NONE, unsure: isSystem ? NONE : needed, optional, settings: new Map(), anyName: false };
 }
 
 /** Whether the run hands the evaluator the row itself (`data_injection`), so it needs no mapping. */
@@ -199,11 +218,42 @@ export function getsWholeRow(templateConfig: unknown, bindingConfig: unknown): b
   return false;
 }
 
+/**
+ * The settings that run with the default in the code: `mapping` leaves them out, and neither `config.params` of the call
+ * nor that of the attached evaluation sets another value. The server stores the defaults in the latter. A built-in
+ * evaluator has none here, since its settings win over a mapped value.
+ */
+export function defaultSettings(
+  inputs: EvalInputs, template: EvalTemplateDetailResponseResult, mapping: Record<string, string>,
+  config: unknown, attached?: unknown,
+): string[] {
+  if (template.owner === "system") return [];
+  const paramsOf = (value: unknown) => (isRecord(value) && isRecord(value.params) ? value.params : {});
+  const schema = isRecord(template.config) && isRecord(template.config.function_params_schema) ? template.config.function_params_schema : {};
+  const given = paramsOf(config);
+  const stored = paramsOf(attached);
+  return [...inputs.settings.keys()].filter((key) => {
+    const entry = schema[key];
+    const isChanged = Object.hasOwn(stored, key) && stored[key] !== (isRecord(entry) ? entry.default : undefined);
+    return !Object.hasOwn(mapping, key) && !Object.hasOwn(given, key) && !isChanged;
+  });
+}
+
 export const quoted = (names: Iterable<string>): string => [...names].map((name) => `'${name}'`).join(", ");
 
 export const unknownInputs = (name: string): string =>
   `The inputs of eval template '${name}' cannot be read from its code, so it runs without any value. ` +
   "Pass mapping, or mapping: {} if it needs none.";
+
+/** For settings that have the name of a `source`: those that take its value, and those that keep their default. */
+export const settingsWithSource = (name: string, taken: string[], kept: string[], source: string): string =>
+  `Eval template '${name}' has parameters with a default and the name of a ${source}.` +
+  (taken.length ? ` It takes the ${source} for ${quoted(taken)}; set config.params to use a value instead.` : "") +
+  (kept.length ? ` It keeps the default for ${quoted(kept)}; add it to mapping to use the ${source}, as text.` : "");
+
+export const rowInputs = (name: string, keys: Iterable<string>): string =>
+  `Eval template '${name}' runs without a value for ${quoted(keys)}. Add it to mapping if the score needs it. ` +
+  "If its code reads the whole row, pass config: { data_injection: { full_row: true } }, else it may get an empty row.";
 
 export const doubtfulInputs = (name: string, keys: Iterable<string>): string =>
   `Eval template '${name}' runs without a value for ${quoted(keys)}. Add it to mapping if the score needs it.`;

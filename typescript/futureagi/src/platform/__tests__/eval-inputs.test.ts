@@ -124,6 +124,71 @@ describe("evals.run", () => {
     expect(await server(POSITIONAL, { attached }).run()).toBeUndefined();
   });
 
+  test("an attached evaluation keeps its other settings when the call replaces its mapping", async () => {
+    const attached = {
+      mapping: { output: "output-id", expected: "old-id" },
+      run_config: { pass_threshold: 0.9, agent_mode: "quick" },
+      params: { limit: 7 },
+      reason_column: false,
+    };
+    const mapping = { output: "output", expected: "answer" };
+    const sent = { output: "output-id", expected: "answer-id" };
+    expect(await server(POSITIONAL, { attached }).run({ mapping })).toEqual({ ...attached, mapping: sent });
+    // Settings of the call are added to them, also when the mapping is the same.
+    const config = { run_config: { pass_threshold: 0.5 }, params: { strict: true } };
+    const changed = { ...attached, run_config: { pass_threshold: 0.5, agent_mode: "quick" }, params: { limit: 7, strict: true } };
+    expect(await server(POSITIONAL, { attached }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
+    const same = { ...attached, mapping: sent };
+    expect(await server(POSITIONAL, { attached: same }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
+    expect(await server(POSITIONAL, { attached: same }).run({ mapping, config: { run_config: { pass_threshold: 0.9 } } })).toBeUndefined();
+    expect(warnings()).toEqual([]);
+  });
+
+  describe("a parameter with a text, number or boolean default", () => {
+    const KEYWORD = 'def evaluate(output, keyword: str = "", limit=3, strict=False):\n    return keyword in output\n';
+    const COLUMNS = ["output", "keyword", "limit"];
+    const FROM_COLUMNS = { output: "output-id", keyword: "keyword-id" };
+    const schema = { keyword: { type: "string", default: "" }, limit: { type: "integer", default: 3 }, strict: { type: "boolean", default: false } };
+    const template = { config: { required_keys: [], function_params_schema: schema } };
+    const params = { keyword: "", limit: 3, strict: false };
+
+    test("takes the column with its name when the default is a text, with one warning", async () => {
+      expect(await server(KEYWORD, { columns: COLUMNS, template }).run()).toEqual({ mapping: FROM_COLUMNS });
+      expect(warnings()).toEqual([
+        "Eval template 'quality' has parameters with a default and the name of a dataset column. It takes the dataset column for 'keyword'; " +
+          "set config.params to use a value instead. It keeps the default for 'limit'; add it to mapping to use the dataset column, as text.",
+      ]);
+    });
+
+    test("does so in JavaScript, and in an evaluation that is attached without a mapping", async () => {
+      const code = "function evaluate({ output, keyword = '', limit = 3 }) { return output.includes(keyword); }";
+      expect(await server(code, { language: "javascript", columns: COLUMNS }).run()).toEqual({ mapping: FROM_COLUMNS });
+      expect(await server(KEYWORD, { columns: COLUMNS, template, attached: { mapping: {}, params } }).run()).toEqual({ mapping: FROM_COLUMNS, params });
+      expect(warnings()).toHaveLength(2);
+    });
+
+    test("keeps its default without such a column, and a value that is set", async () => {
+      expect(await server(KEYWORD, { template }).run()).toEqual({ mapping: { output: "output-id" } });
+      const config = { params: { keyword: "cat", limit: 3 } };
+      expect(await server(KEYWORD, { columns: COLUMNS, template }).run({ config })).toEqual({ ...config, mapping: { output: "output-id" } });
+      const attached = { mapping: { output: "output-id" }, params: { ...params, keyword: "cat", limit: 9 } };
+      expect(await server(KEYWORD, { columns: COLUMNS, template, attached }).run()).toBeUndefined();
+      expect(warnings()).toEqual([]);
+    });
+
+    test("keeps its default when a mapping leaves it out, with a warning", async () => {
+      expect(await server(KEYWORD, { columns: COLUMNS, template }).run({ mapping: { output: "output" } })).toEqual({ mapping: { output: "output-id" } });
+      const attached = { mapping: { output: "output-id" }, params };
+      expect(await server(KEYWORD, { columns: COLUMNS, template, attached }).run()).toBeUndefined();
+      expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("column. It keeps the default for 'keyword', 'limit'; add it to mapping")));
+    });
+
+    test("is left alone in a built-in evaluator, whose settings win over a column", async () => {
+      expect(await server(KEYWORD, { columns: COLUMNS, template: { ...template, owner: "system" } }).run()).toEqual({ mapping: { output: "output-id" } });
+      expect(warnings()).toEqual([]);
+    });
+  });
+
   test.each([
     ["def evaluate():\n    return True\n", "python"],
     ["def evaluate(limit=3, strict=True, context=None):\n    return True\n", "python"],
@@ -151,6 +216,25 @@ describe("evals.run", () => {
       expect(await server(code, { template: { config: { data_injection: { full_row: true } } } }).run()).toEqual({ mapping });
     }
     expect(warnings()).toEqual([]);
+  });
+
+  test.each([
+    ["def evaluate(input=None, output=None, context=None, **kwargs):\n    return bool(context)\n", "python"],
+    ["def evaluate(input=None, output=None, **kwargs):\n    return bool(kwargs['row_context'])\n", "python"],
+    ["function evaluate({ input, output, context }) { return Boolean(context.row); }", "javascript"],
+  ])("an evaluator that reads the row may miss an input with a default, with a warning: %j", async (code, language) => {
+    // The server does not tell that such a template was made with data_injection.
+    for (const attached of [undefined, { mapping: {} }]) {
+      expect(await server(code, { language, attached }).run()).toEqual({ mapping: { output: "output-id" } });
+    }
+    expect(warnings()).toEqual(Array(2).fill(expect.stringMatching(/runs without a value for 'input'\. .*full_row: true/)));
+  });
+
+  test.each([
+    "def evaluate(input, output=None, context=None):\n    return bool(context)\n",
+    "def evaluate(input=None, output=None, context=None):\n    # context: the row\n    return bool(output)\n",
+  ])("reading the row does not hide an input that the code needs: %j", async (code) => {
+    await expect(server(code).run()).rejects.toThrow("needs a value for 'input'");
   });
 
   test("the inputs are those of the version that runs", async () => {
@@ -224,6 +308,11 @@ describe("evals.scoreTraces", () => {
     ["def evaluate(**kwargs): return kwargs", {}, {}, "cannot be read from its code"],
     ["def evaluate(**kwargs): return kwargs", { mapping: OUTPUT }, OUTPUT, null],
     ["def evaluate(:", { mapping: OUTPUT }, OUTPUT, null],
+    ['def evaluate(output="", limit=3): ...', {}, OUTPUT, null],
+    ['def evaluate(text: str = "", limit=3): ...', {}, { text: "output.value" }, "It takes the span field for 'text'"],
+    ['def evaluate(output, question="", limit=3): ...', { mapping: OUTPUT }, OUTPUT, "It keeps the default for 'question'"],
+    ["def evaluate(output, answer=3): ...", {}, OUTPUT, "It keeps the default for 'answer'"],
+    ['def evaluate(output, question=""): ...', { config: { params: { question: "why" } } }, OUTPUT, null],
   ])("%j with %j", async (code, params, mapping, warning) => {
     const scored = await score(code, params);
     expect(scored.error).toBeUndefined();

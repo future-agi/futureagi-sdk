@@ -19,7 +19,9 @@ import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
-import { declaredInputs, doubtfulInputs, getsWholeRow, quoted, unknownInputs } from "../eval-inputs";
+import {
+  declaredInputs, defaultSettings, doubtfulInputs, getsWholeRow, quoted, settingsWithSource, unknownInputs,
+} from "../eval-inputs";
 import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
 
 /** What `client.evals.scoreTraces` takes. */
@@ -34,7 +36,8 @@ export interface ScoreTracesParams {
    * Template input -> span field path, e.g. `{ text: "output.value" }`. Default: built from the template's
    * required keys, or the parameters of a code evaluator (`text`, `output`, `response`, `answer`, `actual_output`
    * read `output.value`; `input`, `query`, `question`, `prompt` read `input.value`); any other one that the template
-   * needs must be mapped.
+   * needs must be mapped. A parameter of your own evaluator with one of these names and a text default, e.g.
+   * `text = ""`, reads the span too, with a warning. One with a number or boolean default keeps the default.
    */
   mapping?: Record<string, string>;
   /** Template runtime config. Default `{}`. */
@@ -491,8 +494,16 @@ export class Evals extends EvalsResource {
       const inputs = await templateInputs(this._t, templateId, undefined, template, options);
       if (!inputs) return mapping ?? {};
       if (!mapping && declaredInputs(template)) return defaultMapping(name, [...inputs.names]);
-      const complete = mapping ?? defaultMapping(name, inputs.names.filter((key) => OUTPUT_KEYS.has(key) || INPUT_KEYS.has(key)));
+      const isInSpan = (key: string) => OUTPUT_KEYS.has(key) || INPUT_KEYS.has(key);
+      let complete = mapping ?? defaultMapping(name, inputs.names.filter(isInSpan));
       if (getsWholeRow(template.config, config)) return complete;
+
+      const settings = defaultSettings(inputs, template, complete, config).filter(isInSpan);
+      if (settings.length > 0) {
+        const taken = settings.filter((key) => !mapping && inputs.settings.get(key));
+        console.warn(settingsWithSource(name, taken, settings.filter((key) => !taken.includes(key)), "span field"));
+        complete = { ...complete, ...defaultMapping(name, taken) };
+      }
 
       const missing = inputs.names.filter((key) => !Object.hasOwn(complete, key) && !inputs.optional.has(key));
       const certain = missing.filter((key) => inputs.required.has(key));
