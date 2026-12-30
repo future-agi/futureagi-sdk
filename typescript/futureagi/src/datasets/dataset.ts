@@ -35,6 +35,9 @@ import {
 
 const DEFAULT_API_TIMEOUT = 30000; // 30 seconds in milliseconds
 
+/** Keys of a table row that are not column ids. */
+const ROW_FIELDS = new Set(['row_id', 'order', 'row_meta']);
+
 /**
  * Simple LRU Cache implementation
  */
@@ -95,9 +98,14 @@ export class DatasetResponseHandler extends ResponseHandler {
         const url = response.config.url || '';
 
         if (url.includes(Routes.dataset_names)) {
-            const name = response.config.params?.search_text;
+            // After a redirect the query is part of the URL.
+            const name = response.config.params?.search_text ??
+                new URLSearchParams(url.split('?')[1]).get('search_text');
+            if (typeof name !== 'string') {
+                throw new DatasetError("The dataset lookup was redirected without the dataset name.");
+            }
             const datasets = data.result?.datasets?.filter((dataset: { name: string }) =>
-                typeof name === 'string' && dataset.name === name
+                dataset.name === name
             );
             if (!datasets || datasets.length === 0) {
                 throw new DatasetNotFoundError("No dataset found matching the criteria.");
@@ -130,27 +138,23 @@ export class DatasetResponseHandler extends ResponseHandler {
                 order_index: col.order_index,
             }));
 
-            const rows: Row[] = result.table.map((row: any) => {
-                const cells: Cell[] = [];
-                const rowId = row.row_id;
-                const order = row.order;
-
-                Object.entries(row).forEach(([columnId, value]: [string, any]) => {
-                    if (columnId !== 'row_id' && columnId !== 'order') {
-                        cells.push(createCell({
-                            column_id: columnId,
-                            row_id: rowId,
-                            value: value?.cell_value,
-                            value_infos: value?.value_infos ? [value.value_infos] : [],
-                            metadata: value?.metadata,
-                            status: value?.status,
-                            failure_reason: value?.failure_reason,
-                        }));
-                    }
-                });
-
-                return createRow({ cells, order });
-            });
+            // Stored rows are taken as they are: the limits of createRow and createCell are for new ones, and a row
+            // has no cells yet while the server is still filling the dataset.
+            const rows: Row[] = result.table.map((row: any) => ({
+                id: row.row_id,
+                order: row.order ?? 0,
+                cells: Object.entries(row)
+                    .filter(([key]) => !ROW_FIELDS.has(key))
+                    .map(([columnId, value]: [string, any]): Cell => ({
+                        column_id: columnId,
+                        row_id: row.row_id,
+                        value: value?.cell_value,
+                        value_infos: value?.value_infos ? [value.value_infos] : [],
+                        metadata: value?.metadata ?? {},
+                        status: value?.status,
+                        failure_reason: value?.failure_reason,
+                    })),
+            }));
 
             return {
                 id,
@@ -209,9 +213,11 @@ export class DatasetResponseHandler extends ResponseHandler {
 export class Dataset extends APIKeyAuth {
     private static _datasetInstanceCache = new LRUCache<string, Dataset>(100);
     private _datasetConfig: DatasetConfig | null = null;
+    private readonly _apiTimeout: number;
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
         super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
+        this._apiTimeout = config.timeout || DEFAULT_API_TIMEOUT;
 
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()
@@ -328,7 +334,21 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Rows list cannot be empty.");
         }
 
-        const processedRows: Row[] = rows.map(row => {
+        const byColumnId = rows.some(row => row.cells?.some(cell => !cell.column_name && cell.column_id));
+        const columnNames = byColumnId
+            ? new Map((await this._getColumns()).map(column => [column.id, column.name]))
+            : undefined;
+
+        const processedRows: Row[] = rows.map(given => {
+            const row = columnNames
+                ? {
+                      ...given,
+                      cells: given.cells?.map(cell => ({
+                          ...cell,
+                          column_name: cell.column_name || columnNames.get(cell.column_id ?? ''),
+                      })),
+                  }
+                : given;
             if ('id' in row && row.id) {
                 // Already a complete Row
                 return row as Row;
@@ -365,19 +385,37 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Column name cannot be empty.");
         }
 
-        const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig.id)}`;
+        const column = (await this._getColumns()).find(col => col.name === columnName);
+        return column?.id || null;
+    }
+
+    private async _getColumns(): Promise<Column[]> {
+        const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig?.id ?? '')}`;
         const datasetTable = await this.request<DatasetTable>(
             {
                 method: HttpMethod.GET,
                 url,
                 params: { page_size: 1, current_page_index: 0 },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as DatasetTable;
+        return datasetTable.columns;
+    }
 
-        const column = datasetTable.columns.find(col => col.name === columnName);
-        return column?.id || null;
+    /** `text` with each `{{column name}}` written as `{{column id}}`, which is how the server refers to columns. */
+    private async _withColumnIds(text: string): Promise<string> {
+        const refs = new Set<string>(text.match(/\{\{(.*?)\}\}/g) ?? []);
+        for (const ref of refs) {
+            const columnId = await this.getColumnId(ref.slice(2, -2).trim());
+            if (!columnId) {
+                throw new DatasetError(
+                    `Referenced column '${ref}' not found in dataset '${this._datasetConfig?.name}'`
+                );
+            }
+            text = text.split(ref).join(`{{${columnId}}}`);
+        }
+        return text;
     }
 
     async addRunPrompt(options: {
@@ -427,7 +465,6 @@ export class Dataset extends APIKeyAuth {
 
         // Process messages to handle column references and format conversion (parity with Python SDK)
         const processedMessages = [];
-        const referencedColumns = new Set<string>();
 
         for (const msg of messages) {
             const processedMsg: any = { ...msg };
@@ -438,26 +475,12 @@ export class Dataset extends APIKeyAuth {
             }
 
             if (processedMsg.content) {
-                let content = processedMsg.content;
+                const content = processedMsg.content;
 
                 // Convert string content to the expected list format
                 if (typeof content === "string") {
-                    // Handle column references in string content
-                    const columnRefs = content.match(/\{\{(.*?)\}\}/g) || [];
-                    for (const ref of columnRefs) {
-                        const colName = ref.slice(2, -2); // Remove {{ and }}
-                        const colId = await this.getColumnId(colName);
-                        if (!colId) {
-                            throw new DatasetError(
-                                `Referenced column '${ref}' not found in dataset '${this._datasetConfig.name}'`
-                            );
-                        }
-                        referencedColumns.add(colName);
-                        content = content.replace(ref, `{{${colId}}}`);
-                    }
-
                     // Convert to expected format: list of dictionaries
-                    processedMsg.content = [{ type: "text", text: content }];
+                    processedMsg.content = [{ type: "text", text: await this._withColumnIds(content) }];
 
                 } else if (Array.isArray(content)) {
                     // Handle list content (already in expected format)
@@ -467,20 +490,7 @@ export class Dataset extends APIKeyAuth {
                             const processedItem = { ...contentItem };
                             // Handle column references in dict content
                             if (processedItem.text) {
-                                let textContent = processedItem.text;
-                                const columnRefs = textContent.match(/\{\{(.*?)\}\}/g) || [];
-                                for (const ref of columnRefs) {
-                                    const colName = ref.slice(2, -2); // Remove {{ and }}
-                                    const colId = await this.getColumnId(colName);
-                                    if (!colId) {
-                                        throw new DatasetError(
-                                            `Referenced column '${ref}' not found in dataset '${this._datasetConfig.name}'`
-                                        );
-                                    }
-                                    referencedColumns.add(colName);
-                                    textContent = textContent.replace(ref, `{{${colId}}}`);
-                                }
-                                processedItem.text = textContent;
+                                processedItem.text = await this._withColumnIds(processedItem.text);
                             }
                             processedContent.push(processedItem);
                         } else {
@@ -528,7 +538,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: payload,
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -601,7 +611,7 @@ export class Dataset extends APIKeyAuth {
             {
                 method: HttpMethod.GET,
                 url: `${this._baseUrl}/${Routes.get_eval_templates}`,
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             EvalInfoResponseHandler
         ) as Array<Record<string, any>>;
@@ -637,7 +647,7 @@ export class Dataset extends APIKeyAuth {
                 {
                     method: HttpMethod.GET,
                     url: `${this._baseUrl}/${Routes.evaluate_template.replace('{eval_id}', String(candidateId))}`,
-                    timeout: DEFAULT_API_TIMEOUT,
+                    timeout: this._apiTimeout,
                 },
                 EvalInfoResponseHandler
             ) as Record<string, any>;
@@ -697,7 +707,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: evalConfigPayload,
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -715,7 +725,7 @@ export class Dataset extends APIKeyAuth {
             {
                 method: HttpMethod.GET,
                 url,
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -779,7 +789,7 @@ export class Dataset extends APIKeyAuth {
                         method: HttpMethod.GET,
                         url: metricsUrl,
                         params: { column_id: columnId },
-                        timeout: DEFAULT_API_TIMEOUT,
+                        timeout: this._apiTimeout,
                     },
                     DatasetResponseHandler
                 );
@@ -835,7 +845,7 @@ export class Dataset extends APIKeyAuth {
                     messages: messages || [],
                     user_eval_template_mapping: mapping,
                 },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -851,7 +861,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.GET,
                 url,
                 params: { search_text: datasetName },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as DatasetConfig;
@@ -871,6 +881,12 @@ export class Dataset extends APIKeyAuth {
             return this._createFromFile(config, source);
         }
 
+        if (typeof source.name !== 'string') {
+            throw new DatasetValidationError(
+                "A dataset source is the path of a file or a Hugging Face config with a name. Use addColumns and addRows for rows in memory."
+            );
+        }
+
         return this._createFromHuggingface(config, source);
     }
 
@@ -884,7 +900,7 @@ export class Dataset extends APIKeyAuth {
                     new_dataset_name: config.name,
                     model_type: config.model_type,
                 },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as DatasetConfig;
@@ -910,7 +926,7 @@ export class Dataset extends APIKeyAuth {
                 url,
                 data: formData,
                 headers: formData.getHeaders(),
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as DatasetConfig;
@@ -935,7 +951,7 @@ export class Dataset extends APIKeyAuth {
                     huggingface_dataset_split: hfConfig.split,
                     num_rows: hfConfig.num_rows,
                 },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as DatasetConfig;
@@ -960,7 +976,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.GET,
                 url,
                 params: { page_size: pageSize, current_page_index: pageIndex },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         ) as Promise<DatasetTable>;
@@ -1043,7 +1059,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.DELETE,
                 url,
                 json: { dataset_ids: [this._datasetConfig.id] },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -1060,7 +1076,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: { new_columns_data: columns },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );
@@ -1074,7 +1090,7 @@ export class Dataset extends APIKeyAuth {
     private static _rowForRequest(row: Row): { id?: string; cells: Array<{ column_name: string; value: any }> } {
         const cells = (row.cells || []).map(cell => {
             if (!cell.column_name) {
-                throw new DatasetValidationError("Each cell needs a column_name to be added to a dataset.");
+                throw new DatasetValidationError("Each cell needs a column_name, or the column_id of a column of this dataset.");
             }
             return { column_name: cell.column_name, value: cell.value };
         });
@@ -1098,7 +1114,7 @@ export class Dataset extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 json: { rows: serializedRows },
-                timeout: DEFAULT_API_TIMEOUT,
+                timeout: this._apiTimeout,
             },
             DatasetResponseHandler
         );

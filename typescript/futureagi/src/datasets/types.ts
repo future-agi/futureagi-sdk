@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { ModelProvider } from '../api/types';
+import { DatasetValidationError } from '../utils/errors';
 
 // Data type choices for dataset columns
 export enum DataTypeChoices {
@@ -11,7 +11,11 @@ export enum DataTypeChoices {
     ARRAY = "array",
     IMAGE = "image",
     DATETIME = "datetime",
-    AUDIO = "audio"
+    AUDIO = "audio",
+    IMAGES = "images",
+    DOCUMENT = "document",
+    PERSONA = "persona",
+    OTHERS = "others"
 }
 
 // Source choices for dataset columns
@@ -34,6 +38,7 @@ export enum SourceChoices {
     PYTHON_CODE = "python_code",
     VECTOR_DB = "vector_db",
     CONDITIONAL = "conditional",
+    EVAL_PLAYGROUND = "eval_playground",
     OTHERS = "OTHERS"
 }
 
@@ -55,6 +60,10 @@ export const DataTypeUtils = {
             [DataTypeChoices.IMAGE]: 'string',
             [DataTypeChoices.AUDIO]: 'string',
             [DataTypeChoices.DATETIME]: 'string',
+            [DataTypeChoices.IMAGES]: 'object',
+            [DataTypeChoices.DOCUMENT]: 'string',
+            [DataTypeChoices.PERSONA]: 'object',
+            [DataTypeChoices.OTHERS]: 'string',
         };
         return typeMapping[data_type] || 'string';
     },
@@ -143,10 +152,10 @@ export function createColumn(options: {
     order_index?: number;
 }): Column {
     if (!options.name?.trim()) {
-        throw new Error("Column name cannot be empty");
+        throw new DatasetValidationError("Column name cannot be empty");
     }
     if (options.name.length > 255) {
-        throw new Error("Column name too long (max 255 characters)");
+        throw new DatasetValidationError("Column name too long (max 255 characters)");
     }
 
     return {
@@ -175,8 +184,9 @@ export function createCell(options: {
     status?: string;
     failure_reason?: string;
 }): Cell {
-    if (options.value != null && String(options.value).length > 65535) {
-        throw new Error("Cell value too long (max 65535 characters)");
+    const text = typeof options.value === 'object' ? JSON.stringify(options.value) : String(options.value);
+    if (options.value != null && text.length > 65535) {
+        throw new DatasetValidationError("Cell value too long (max 65535 characters)");
     }
 
     return {
@@ -197,10 +207,10 @@ export function createRow(options: {
     order?: number;
 }): Row {
     if (!options.cells || options.cells.length === 0) {
-        throw new Error("Row must have at least one cell");
+        throw new DatasetValidationError("Row must have at least one cell");
     }
     if (options.order != null && options.order < 0) {
-        throw new Error("Row order must be non-negative");
+        throw new DatasetValidationError("Row order must be non-negative");
     }
 
     const rowId = uuidv4();
@@ -218,37 +228,52 @@ export function createRow(options: {
     };
 }
 
-function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
+const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+
+/** The value of a stored cell in its column's type. The server sends every value as text: text that is not a value of
+ * the type stays as it is, and an empty cell of a typed column is null. */
+function parseCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
     if (value === null || value === undefined) return null;
-    const normalizedType = String(dataType ?? '').toLowerCase();
-    if (normalizedType === DataTypeChoices.JSON) {
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (!trimmed) return value;
+    if (typeof value !== 'string') return value;
+    const text = value.trim();
+    switch (String(dataType ?? '').toLowerCase() as DataTypeChoices) {
+        case DataTypeChoices.BOOLEAN:
+            if (!text) return null;
+            return /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : value;
+        case DataTypeChoices.INTEGER:
+            if (!text) return null;
+            // An integer past the safe range would lose digits as a number.
+            return NUMBER_TEXT.test(text) && Math.abs(Number(text)) <= Number.MAX_SAFE_INTEGER ? Number(text) : value;
+        case DataTypeChoices.FLOAT:
+            if (!text) return null;
+            return NUMBER_TEXT.test(text) ? Number(text) : value;
+        case DataTypeChoices.DATETIME:
+            return text ? value : null;
+        case DataTypeChoices.JSON:
+        case DataTypeChoices.PERSONA:
+            if (!text) return null;
             try {
-                return JSON.parse(trimmed);
+                return JSON.parse(text);
             } catch {
                 return value;
             }
-        }
-        return value;
-    }
-    if (normalizedType === DataTypeChoices.ARRAY) {
-        if (Array.isArray(value)) return value;
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-                try {
-                    const parsed = JSON.parse(trimmed);
-                    if (Array.isArray(parsed)) return parsed;
-                } catch {
-                    return value;
-                }
+        case DataTypeChoices.ARRAY:
+        case DataTypeChoices.IMAGES:
+            if (!text) return null;
+            try {
+                const parsed = JSON.parse(text);
+                return Array.isArray(parsed) ? parsed : value;
+            } catch {
+                return value;
             }
-        }
-        return value;
+        default:
+            return value;
     }
-    return value;
+}
+
+function csvField(value: any): string {
+    const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 // Dataset table utilities
@@ -259,7 +284,7 @@ export const DatasetTableUtils = {
             const record: Record<string, any> = {};
             for (const col of table.columns) {
                 const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
+                record[col.name] = parseCellValue(cell?.value ?? null, col.data_type);
             }
             return record;
         });
@@ -282,27 +307,15 @@ export const DatasetTableUtils = {
      * Convert dataset table to CSV format
      */
     toCsv(table: DatasetTable): string {
-        if (!table.columns.length || !table.rows.length) {
+        if (!table.columns.length) {
             return '';
         }
 
-        // Create header
-        const headers = table.columns.map(col => col.name);
-        const csvLines = [headers.join(',')];
-
-        // Add data rows
+        const csvLines = [table.columns.map(col => csvField(col.name)).join(',')];
         for (const row of table.rows) {
-            const rowData = table.columns.map(col => {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                const value = cell?.value ?? '';
-                // Escape CSV values
-                const stringValue = value !== null && typeof value === 'object'
-                    ? JSON.stringify(value)
-                    : String(value);
-                return stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')
-                    ? `"${stringValue.replace(/"/g, '""')}"`
-                    : stringValue;
-            });
+            const rowData = table.columns.map(col =>
+                csvField(row.cells.find(c => c.column_id === col.id)?.value ?? '')
+            );
             csvLines.push(rowData.join(','));
         }
 
@@ -321,9 +334,12 @@ export const DatasetTableUtils = {
                     if (typeof value === 'boolean') return value;
                     return String(value).toLowerCase() === 'true';
                 case DataTypeChoices.INTEGER:
-                    return parseInt(String(value), 10);
-                case DataTypeChoices.FLOAT:
-                    return parseFloat(String(value));
+                case DataTypeChoices.FLOAT: {
+                    const number = dataType === DataTypeChoices.INTEGER
+                        ? parseInt(String(value), 10)
+                        : parseFloat(String(value));
+                    return Number.isNaN(number) ? String(value) : number;
+                }
                 case DataTypeChoices.JSON:
                     return typeof value === 'string' ? JSON.parse(value) : value;
                 case DataTypeChoices.ARRAY:
