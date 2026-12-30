@@ -324,6 +324,8 @@ with client.sandboxes.create(body={"name": "hello"}) as sbx:
     print(res.stdout)
 ```
 
+A command that fails does not raise: `res.exit_code` and `res.stderr` tell. `timeout_seconds=` sets how long it may run, in whole seconds, and `res.timed_out` says that the service stopped it at that limit; `exit_code` is then `None` or that of the stopped command.
+
 In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
 
 ```python
