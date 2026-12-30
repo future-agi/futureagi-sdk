@@ -61,14 +61,15 @@ describe('AnnotationQueue', () => {
             expect(config.json).toEqual({ name: 'Min', label_ids: ['l1'] });
         });
 
-        it.each([undefined, []])('should refuse labelIds %p, which the server refuses too', async (labelIds) => {
-            await expect(client.create({ name: 'None', labelIds: labelIds as any })).rejects.toThrow('labelIds');
-            expect(mockRequest).not.toHaveBeenCalled();
+        it('should leave a queue without labels to the server', async () => {
+            mockRequest.mockResolvedValueOnce({ id: 'q3', name: 'None' });
+            await client.create({ name: 'None' });
+            expect(mockRequest.mock.calls[0][0].json).toEqual({ name: 'None' });
         });
 
         it('should throw on invalid assignmentStrategy', async () => {
             await expect(
-                client.create({ name: 'Bad', labelIds: ['l1'], assignmentStrategy: 'invalid' as any }),
+                client.create({ name: 'Bad', assignmentStrategy: 'invalid' as any }),
             ).rejects.toThrow('Invalid assignmentStrategy');
         });
     });

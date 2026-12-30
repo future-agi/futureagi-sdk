@@ -95,6 +95,8 @@ export class Annotation extends APIKeyAuth {
       options.projectName
     );
 
+    console.log(`Sending ${backendRecords.length} annotation records via bulk endpoint`);
+
     const config: RequestConfig = {
       method: HttpMethod.POST,
       url: `${this.baseUrl}/${Routes.BULK_ANNOTATION}`,

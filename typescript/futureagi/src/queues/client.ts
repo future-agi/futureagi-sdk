@@ -213,11 +213,8 @@ export class AnnotationQueue extends APIKeyAuth {
             );
         }
 
-        if (!config.labelIds?.length) {
-            throw new SDKException('labelIds must name at least one annotation label (see createLabel and listLabels)');
-        }
-
-        const body: Record<string, any> = { name: config.name, label_ids: config.labelIds };
+        const body: Record<string, any> = { name: config.name };
+        if (config.labelIds != null) body.label_ids = config.labelIds;
         if (config.description != null) body.description = config.description;
         if (config.instructions != null) body.instructions = config.instructions;
         if (config.assignmentStrategy != null) body.assignment_strategy = config.assignmentStrategy;
