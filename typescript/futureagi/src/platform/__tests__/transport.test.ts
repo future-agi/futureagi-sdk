@@ -3,11 +3,12 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
 import { OP_DATASETS_CREATE } from "../_operations";
-import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
+import { FetchLike, FileInput, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
 const BASE = "https://backend.test";
 
@@ -599,6 +600,24 @@ describe("multipart", () => {
     expect(files.map((f) => f.name)).toEqual(["notes.txt", "inline.txt", "upload"]);
     expect(await Promise.all(files.map((f) => f.text()))).toEqual(["from a path", "from a string", "hi"]);
   });
+
+  test("every kind of byte container is uploaded with its content", async () => {
+    const bytes = new TextEncoder().encode("hi");
+    const file = [Buffer.from("hi"), bytes.buffer, new DataView(bytes.buffer), { name: "a", data: bytes.buffer }, { name: "b", data: new Blob(["hi"]) }] as FileInput[];
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    const sent = (calls[0].body as FormData).getAll("file") as File[];
+    expect(await Promise.all(sent.map((f) => f.text()))).toEqual(["hi", "hi", "hi", "hi", "hi"]);
+  });
+
+  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ data: "hi" }]])(
+    "a value that is not a file is refused before anything is sent (%#)",
+    async (value) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await expect(client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] })).rejects.toThrow(/a file must be a path, bytes, a Blob/);
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   test("a list of plain values is a repeated form field; a list of objects stays one JSON field", async () => {
     const { fetch, calls } = fake(json(200, { status: true, result: { kb_id: "kb1", kb_name: "x", file_ids: [] } }));

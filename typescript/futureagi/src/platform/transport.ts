@@ -350,14 +350,21 @@ async function toBlob(file: FileInput): Promise<{ name: string; blob: Blob }> {
     const { basename } = await import("node:path");
     return { name: basename(file), blob: new Blob([new Uint8Array(await readFile(file))]) };
   }
-  if (file instanceof Uint8Array) {
+  if (isBytes(file)) {
     return { name: "upload", blob: new Blob([file]) };
   }
   if (file instanceof Blob) {
     return { name: (file as File).name ?? "upload", blob: file };
   }
-  const data = file.data instanceof Blob ? file.data : new Blob([typeof file.data === "string" ? file.data : new Uint8Array(file.data)]);
-  return { name: file.name, blob: data };
+  const { name, data }: { name?: unknown; data?: unknown } = file ?? {};
+  if (typeof name !== "string" || !(typeof data === "string" || isBytes(data) || data instanceof Blob)) {
+    throw new TypeError("a file must be a path, bytes, a Blob, or { name, data } with text, bytes or a Blob as data");
+  }
+  return { name, blob: data instanceof Blob ? data : new Blob([data]) };
+}
+
+function isBytes(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) || value instanceof ArrayBuffer;
 }
 
 async function buildBody(op: Operation, args: RequestArgs, options?: RequestOptions): Promise<{ body?: RequestInit["body"]; headers: Record<string, string> }> {
