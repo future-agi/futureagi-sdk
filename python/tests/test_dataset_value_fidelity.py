@@ -5,6 +5,7 @@ import logging
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from importlib.util import find_spec
 from types import SimpleNamespace
 
 import numpy as np
@@ -55,13 +56,19 @@ def _answer(monkeypatch, dataset, *results):
 # ----------------------------------------------------------------- reading cells
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"file_path": "out.xlsx"}], ids=str)
+EXCEL = pytest.param(
+    {"file_path": "out.xlsx"},
+    marks=pytest.mark.skipif(find_spec("openpyxl") is None, reason="openpyxl is an optional dependency"),
+)
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, EXCEL], ids=str)
 def test_a_boolean_column_of_ones_and_zeros_keeps_its_values(monkeypatch, workdir, kwargs):  # noqa: F811
     dataset = _served(monkeypatch, {"label": DataTypeChoices.BOOLEAN}, [("1",), ("0",), ("true",), ("Failed",)])
     assert dataset.download(load_to_pandas=True, **kwargs)["label"].tolist() == [True, False, True, False]
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}], ids=str)
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
 def test_an_evaluation_that_errored_is_a_missing_value_and_not_a_fail(monkeypatch, workdir, kwargs):  # noqa: F811
     dataset = _served(monkeypatch, {"passed": DataTypeChoices.BOOLEAN}, [("Passed",), ("error",), ("Failed",)])
     cells = dataset.download(load_to_pandas=True, **kwargs)["passed"]
@@ -79,7 +86,7 @@ def test_json_download_writes_integers_as_numbers(monkeypatch, workdir):  # noqa
 
 
 @pytest.mark.parametrize("texts", [["007", "42"], ["1e3", "2"], ["true", "false"], ["2024-01-02", "2024-01-03"], ["1.50", "2"]], ids=str)
-@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, {"file_path": "out.xlsx"}], ids=str)
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
 @pytest.mark.parametrize("name", ["code", "created_at"])
 def test_pandas_download_keeps_text_that_reads_as_another_type(monkeypatch, workdir, texts, kwargs, name):  # noqa: F811
     dataset = _served(monkeypatch, {name: DataTypeChoices.TEXT}, [(text,) for text in texts])
