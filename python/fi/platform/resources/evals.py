@@ -885,9 +885,13 @@ def _complete_mapping(name, columns, inputs, mapping, needed) -> Dict[str, str]:
         elif key in needed or (ids and needed):
             missing.append(key)
     if missing:
+        whole_row = (
+            " The code reads row_context, but the template does not ask for the row: "
+            'pass config={"run_config": {"data_injection": {"full_row": True}}}.'
+        )
         raise EvalRunError(
             f"Eval template {name!r} needs a value for {quoted(missing)}, and the dataset has no single "
-            f"column of that name. {_mapping_hint(columns, missing[0])}"
+            f"column of that name. {_mapping_hint(columns, missing[0])}{whole_row if inputs.reads_row else ''}"
         )
     return complete
 

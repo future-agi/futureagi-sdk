@@ -344,6 +344,13 @@ def test_a_template_that_asks_for_the_whole_row_runs_without_a_mapping(recwarn, 
     assert not recwarn.list
 
 
+def test_an_evaluator_that_reads_the_row_without_getting_it_is_told_how_to() -> None:
+    code = "def evaluate(output=None, expected=None, **kwargs):\n    return bool(kwargs.get('row_context'))\n"
+    with pytest.raises(EvalRunError, match="pass config=.*full_row"):
+        _CodeEvalServer(code, columns=("q", "a")).run()
+    assert _CodeEvalServer(code, columns=("q", "a")).run(config=WHOLE_ROW) == {**WHOLE_ROW, "mapping": {}}
+
+
 def test_the_inputs_are_those_of_the_version_that_runs() -> None:
     versions = [
         {"id": "v1", "version_number": 1, "is_default": True, "config_snapshot": {"code": OPTIONAL, "language": "python"}},

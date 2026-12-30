@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, FrozenSet, Iterable, List, Mapping, Optional, Tuple, Union
 
 _ENTRY_FUNCTIONS = ("evaluate", "main")
@@ -41,6 +41,8 @@ class EvalInputs:
     any_name: bool = False
     # Parameters with a text, number or boolean as default. They are not in ``names``.
     settings: Mapping[str, Any] = field(default_factory=dict)
+    # The code uses ``row_context``, which it gets only with ``data_injection``.
+    reads_row: bool = False
 
 
 _UNREADABLE = EvalInputs(any_name=True)
@@ -125,7 +127,8 @@ def _javascript_inputs(code: str) -> EvalInputs:
 
 def code_inputs(code: str, language: Optional[str]) -> EvalInputs:
     """Read the inputs of a code evaluator from its code."""
-    return _javascript_inputs(code) if str(language or "python").lower() == "javascript" else _python_inputs(code)
+    read = _javascript_inputs if str(language or "python").lower() == "javascript" else _python_inputs
+    return replace(read(code), reads_row="row_context" in code)
 
 
 def declared_inputs(template: Any) -> Optional[EvalInputs]:
