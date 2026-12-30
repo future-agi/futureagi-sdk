@@ -11,6 +11,7 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
+from fi.api._server_errors import auth_error, request_refused, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -48,17 +49,11 @@ class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
     def _handle_error(cls, response) -> None:
         # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
+            raise auth_error(response)
         if response.status_code == 404:
-            raise TemplateNotFound("Could not find template during polling.")
-        else:
-            try:
-                detail = response.json()
-                raise SDKException(
-                    f"Polling failed: {detail.get('message', response.text)}"
-                )
-            except Exception:
-                response.raise_for_status()
+            reason = server_reason(response) or "The server has no such prompt template, version or label."
+            raise TemplateNotFound(_template_name_param(response), message=reason)
+        raise request_refused(response)
 
 
 class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
@@ -144,7 +139,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
     def _handle_error(cls, response) -> None:
         # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
+            raise auth_error(response)
         if response.status_code == 404:
             raise TemplateNotFound(_template_name_param(response))
         if response.status_code == 400:
@@ -203,8 +198,8 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                 detail.get("message", "Bad request – please verify request body.")
                 if isinstance(detail, dict) else "Bad request – please verify request body."
             )
-        else:
-            response.raise_for_status()
+        if response.status_code >= 400:
+            raise request_refused(response)
 
 
 # "No version 'v2' found for this template" (and "... for template 'x'").
@@ -1016,7 +1011,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 response_handler=None,
             )
 
-            response.raise_for_status()
+            if response.status_code >= 400:
+                raise request_refused(response)
             if not 200 <= response.status_code < 300:
                 raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
             scope = request_scope.value
@@ -1078,7 +1074,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     ),
                     response_handler=None,
                 )
-                response.raise_for_status()
+                if response.status_code >= 400:
+                    raise request_refused(response)
                 if not 200 <= response.status_code < 300:
                     raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
                 scope = request_scope.value

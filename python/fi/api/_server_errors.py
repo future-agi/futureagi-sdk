@@ -1,0 +1,73 @@
+"""What the server says when it refuses a request, as an SDK error."""
+
+import json
+from typing import Any, Optional
+
+import requests
+
+from fi.utils.errors import InvalidAuthError, SDKException
+
+_KEY_HEADERS = ("X-Api-Key", "X-Secret-Key", "Authorization")
+
+# A 403 with one of these codes is about the keys, like a 401.
+_KEY_REFUSALS = (None, "authentication_failed", "not_authenticated")
+
+
+class RequestRefused(SDKException, requests.HTTPError):
+    """An HTTP error status with the server's reason. ``response`` is the answer, as on ``requests.HTTPError``."""
+
+    def __init__(self, message: Optional[str] = None, response: Optional[requests.Response] = None) -> None:
+        super().__init__(message)
+        self.response = response
+        self.request = getattr(response, "request", None)
+
+    def get_error_code(self) -> str:
+        return "REQUEST_REFUSED"
+
+    def __reduce__(self):
+        return type(self), (self.custom_message, self.response)
+
+
+def _body(response: requests.Response) -> dict:
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def without_keys(text: str, response: requests.Response) -> str:
+    """``text`` without the keys the request was sent with, which a server or proxy may echo."""
+    headers = getattr(getattr(response, "request", None), "headers", None) or {}
+    for name in _KEY_HEADERS:
+        value = headers.get(name)
+        if value:
+            value = value.decode("latin-1") if isinstance(value, bytes) else value
+            for secret in (value, value.partition(" ")[2]):
+                if secret:
+                    text = text.replace(secret, "***")
+    return text
+
+
+def server_reason(response: requests.Response) -> Optional[str]:
+    """The reason in the server's JSON answer, or None when it gives none (an HTML page of a proxy, for example)."""
+    body = _body(response)
+    for key in ("message", "detail", "error", "result"):
+        value: Any = body.get(key)
+        if value:
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            return without_keys(text, response)
+    return None
+
+
+def auth_error(response: requests.Response) -> InvalidAuthError:
+    """The error of a 401 or 403. A 403 for another reason than the keys (a missing role, for example) names it."""
+    if response.status_code == 403 and _body(response).get("code") not in _KEY_REFUSALS:
+        return InvalidAuthError(server_reason(response))
+    return InvalidAuthError()
+
+
+def request_refused(response: requests.Response) -> RequestRefused:
+    """The error of any other status."""
+    reason = server_reason(response) or getattr(response, "reason", None) or "the server gave no reason"
+    return RequestRefused(f"HTTP {response.status_code}: {reason}", response)

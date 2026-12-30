@@ -5,6 +5,7 @@ from typing import Dict, List, Optional, Union
 
 import requests
 
+from fi.api._server_errors import auth_error, without_keys
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
@@ -59,51 +60,22 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
     @classmethod
     def _handle_error(cls, response) -> None:
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        elif response.status_code == 429:
-            # Too many requests / quota exceeded – backend typically returns JSON with the reason.
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or "Rate limit exceeded. Please try again later.",
-                    "Rate limit exceeded. Please try again later.",
-                )
-            except Exception:
-                err_msg = "Rate limit exceeded. Please try again later."
-            raise SDKException(err_msg)
-        elif 400 <= response.status_code < 500:
-            # Other client-side errors (validation, not found, etc.)
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or f"Client error {response.status_code}.",
-                    f"Client error {response.status_code}.",
-                )
-            except Exception:
-                err_msg = f"Client error {response.status_code}."
-            raise SDKException(err_msg)
-        elif response.status_code >= 500:
-            # Server-side error
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or "Server encountered an error. Please try again later.",
-                    "Server encountered an error. Please try again later.",
-                )
-            except Exception:
-                err_msg = "Server encountered an error. Please try again later."
-            raise SDKException(err_msg)
+            raise auth_error(response)
+        if response.status_code < 400:
+            return
+        if response.status_code == 429:
+            fallback = "Rate limit exceeded. Please try again later."
+        elif response.status_code < 500:
+            fallback = f"Client error {response.status_code}."
         else:
-            response.raise_for_status()
+            fallback = "Server encountered an error. Please try again later."
+        try:
+            data = response.json()
+            reason = data.get("result") or data.get("detail") or data.get("message")
+        except (ValueError, AttributeError):
+            reason = None
+        raise SDKException(without_keys(_error_message(reason, fallback), response))
+
 
 class KnowledgeBase(APIKeyAuth):
 
