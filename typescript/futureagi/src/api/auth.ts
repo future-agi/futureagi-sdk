@@ -648,7 +648,14 @@ export function responseReason(
     response: AxiosResponse | undefined,
     fields: readonly string[] = ['message', 'detail', 'error', 'result'],
 ): string {
-    const data: any = response?.data;
+    let data: any = response?.data;
+    if (typeof data === 'string' && /^\s*[{[]/.test(data)) {
+        try {
+            data = JSON.parse(data); // a request for text, such as a CSV export, gets its error as text too
+        } catch {
+            /* not JSON: the text itself */
+        }
+    }
     let reason = '';
     if (typeof data === 'string') {
         reason = data.trimStart().startsWith('<') ? '' : data.trim();
@@ -660,17 +667,39 @@ export function responseReason(
             /* a body that cannot be written as text */
         }
     }
-    for (const [name, value] of Object.entries(flattenHeaders([response?.config?.headers]))) {
-        if (isCredentialHeader(name) && value.length >= 8) {
-            reason = reason.split(value).join('[REDACTED]');
-        }
+    for (const secret of sentSecrets(flattenHeaders([response?.config?.headers]))) {
+        reason = reason.split(secret).join('[REDACTED]');
     }
-    return reason.replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]');
+    // What follows "Bearer" is a token when it has a digit or is long, else a word of the sentence.
+    return reason.replace(/\b(Bearer\s+)(?=\S*\d|\S{16})\S+/gi, '$1[REDACTED]');
 }
 
-/** @internal A 401 is about the keys; a 403 is about what they may do, so it carries the server's reason. */
+const PLAIN_WORDS = /^[a-z]{1,12}(?:[-_ ][a-z]{1,12})*$/i;
+/** The header is the credential itself, and does not only tell something about one, as X-Auth-Mode does. */
+const IS_CREDENTIAL = /(?:key|secret|token|passw\w*|credentials?|auth\w*|session|cookie|id)$/i;
+
+/** The credentials in these request headers and their parts, such as the token of "Bearer <token>", longest first. */
+function sentSecrets(headers: Record<string, string>): string[] {
+    const secrets = new Set<string>();
+    for (const [name, value] of Object.entries(headers)) {
+        if (!isCredentialHeader(name)) continue;
+        if (IS_CREDENTIAL.test(name.trim()) || !PLAIN_WORDS.test(value.trim())) secrets.add(value.trim());
+        for (const part of value.split(/[\s;,=]+/)) {
+            if (!PLAIN_WORDS.test(part)) secrets.add(part);
+        }
+    }
+    return [...secrets].filter(secret => secret.length >= 8).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * @internal
+ * The error of a 401 or 403 with the server's reason. A 401 is about the keys, for example an expired one, so the
+ * general advice to check them follows the reason.
+ */
 export function authError(response: AxiosResponse): InvalidAuthError {
-    return new InvalidAuthError(response.status === 403 ? responseReason(response) : undefined);
+    const reason = responseReason(response);
+    if (response.status !== 401 || !reason) return new InvalidAuthError(reason);
+    return new InvalidAuthError(`${reason.replace(/[.\s]+$/, '')}. ${new InvalidAuthError().message}`);
 }
 
 /**

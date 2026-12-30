@@ -1,4 +1,4 @@
-import { APIKeyAuth } from '../api/auth';
+import { APIKeyAuth, authError } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
@@ -349,7 +349,7 @@ export class Annotation extends APIKeyAuth {
     }
     const status = error?.response?.status;
     if (status === 401 || status === 403) {
-      throw new InvalidAuthError();
+      throw authError(error.response);
     }
     if (error instanceof SDKException) {
       throw new SDKException(`${fallbackMessage}: ${error.message}`, error);

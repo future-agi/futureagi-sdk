@@ -451,7 +451,9 @@ async function lookupTemplateByName(
   if (sawAuthError) {
     throw new InvalidAuthError(
       `Unauthorized while resolving prompt template '${name}' across configured fallback chain. ${summary} ` +
+        `The last refusal was: ${sawAuthError.message.replace(/[.\s]+$/, '')}. ` +
         'Verify API credentials/permissions or adjust fallbackChain selectors.',
+      sawAuthError,
     );
   }
   throw new TemplateNotFound(
