@@ -314,11 +314,10 @@ function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, opti
   }
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
-    if (value === undefined || value === null) {
-      continue;
-    }
     for (const item of Array.isArray(value) ? value : [value]) {
-      url.searchParams.append(key, formValue(item));
+      if (item !== undefined && item !== null) {
+        url.searchParams.append(key, formValue(item));
+      }
     }
   }
   return url.toString();

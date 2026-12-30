@@ -489,6 +489,12 @@ describe("retries", () => {
 });
 
 describe("per-call options", () => {
+  test("null and undefined are left out of a query list, as they are alone", async () => {
+    const { fetch, calls } = fake(json(200, {}));
+    await client(fetch).request("GET", "/x/", { query: { ids: ["a", null, undefined, 0, false, ""], none: null } });
+    expect([...new URL(calls[0].url).searchParams]).toEqual([["ids", "a"], ["ids", "0"], ["ids", "false"], ["ids", ""]]);
+  });
+
   test("a Date in the query is sent as ISO 8601 text, alone and in a list", async () => {
     const { fetch, calls } = fake(json(200, {}));
     const at = new Date("2026-12-30T10:00:00Z");
