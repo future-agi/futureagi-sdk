@@ -226,13 +226,49 @@ def test_an_evaluator_without_inputs_runs(code, language) -> None:
     assert server.run() is None
 
 
-@pytest.mark.parametrize("code", [ANY_NAME, "evaluate = lambda output: output\n", "def evaluate(:\n"])
+@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("attached", [None, {"mapping": {}}])
-def test_an_evaluator_with_unknown_inputs_asks_for_a_mapping(code, attached) -> None:
+@pytest.mark.parametrize("code", [
+    ANY_NAME,
+    "evaluate = lambda output: output\n",
+    "def evaluate(:\n",
+    "import functools\n@functools.cache\ndef evaluate(output):\n    return True\n",
+])
+def test_an_evaluator_with_unknown_inputs_runs_with_a_warning(code, attached, is_async) -> None:
     server = _CodeEvalServer(code, attached=attached)
-    with pytest.raises(EvalRunError, match="cannot be read from its code.*Columns: 'output', 'answer'"):
-        server.run()
-    assert server.changes == []
+    with pytest.warns(UserWarning, match="'quality' cannot be read from its code") as caught:
+        assert server.run(is_async) == (None if attached else {"mapping": {}})
+    assert caught[0].filename == __file__
+    assert server.changes[-1][0] == "start_evals_process"
+
+
+@pytest.mark.parametrize("mapping", [{"output": "output"}, {}])
+def test_an_evaluator_that_ignores_its_extra_arguments_is_not_doubted(recwarn, mapping) -> None:
+    code = "def evaluate(**kwargs):\n    return True\n"
+    assert _CodeEvalServer(code).run() == {"mapping": {}}
+    _CodeEvalServer(ANY_NAME).run(mapping=mapping)
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("owner,refused", [("system", True), ("user", False)])
+def test_only_a_system_evaluator_certainly_needs_its_declared_keys(owner, refused) -> None:
+    template = {"required_keys": ["output", "question", "hint"], "config": {"optional_keys": ["hint"]}, "owner": owner,
+                "code": None, "eval_type": "llm"}
+    server = _CodeEvalServer(None, template=template)
+    if refused:
+        with pytest.raises(EvalRunError, match="needs a value for 'question', and"):
+            server.run(mapping={"output": "answer"})
+        assert server.changes == []
+    else:
+        # The prompt of a user may handle a missing variable, and the server runs it.
+        with pytest.warns(UserWarning, match="without a value for 'question'"):
+            assert server.run(mapping={"output": "answer"}) == {"mapping": {"output": "answer-id"}}
+
+
+def test_a_javascript_input_that_is_left_out_gives_a_warning() -> None:
+    server = _CodeEvalServer("function evaluate({ output, expected, note = null }) { return true; }", language="javascript")
+    with pytest.warns(UserWarning, match="without a value for 'expected'. Add"):
+        assert server.run(mapping={"output": "answer"}) == {"mapping": {"output": "answer-id"}}
 
 
 @pytest.mark.parametrize("code", [BOTH, ANY_NAME])

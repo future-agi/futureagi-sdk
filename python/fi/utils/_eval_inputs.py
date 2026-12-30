@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
-from typing import Any, FrozenSet, List, Mapping, Optional, Tuple
+from typing import Any, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 
 _ENTRY_FUNCTIONS = ("evaluate", "main")
 _STANDARD_INPUTS = frozenset({"input", "output", "expected"})
@@ -28,12 +28,16 @@ _JS_PARAMETER = re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
 
 @dataclass(frozen=True)
 class EvalInputs:
-    """``names`` in order, those a mapping may not leave out, and those that need no column at all."""
+    """What is known about the inputs of an evaluator. ``names`` has all of them, in order."""
 
     names: Tuple[str, ...] = ()
+    # Without a value for one of these the score is certainly wrong.
     required: FrozenSet[str] = frozenset()
+    # The evaluator may or may not work without these.
+    unsure: FrozenSet[str] = frozenset()
+    # The template itself lists these as optional.
     optional: FrozenSet[str] = frozenset()
-    # The code takes inputs by any name (``**kwargs``), or its signature cannot be read here.
+    # The code may read inputs under names that are not listed here.
     any_name: bool = False
 
 
@@ -52,6 +56,10 @@ def _literal(node: ast.expr) -> Any:
         return None
 
 
+def _uses(tree: ast.AST, name: str, context: type) -> bool:
+    return any(isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, context) for node in ast.walk(tree))
+
+
 def _python_inputs(code: str) -> EvalInputs:
     try:
         tree = ast.parse(code)
@@ -59,7 +67,8 @@ def _python_inputs(code: str) -> EvalInputs:
         return _UNREADABLE
     functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     entry = next((functions[name] for name in _ENTRY_FUNCTIONS if name in functions), None)
-    if entry is None:
+    # A decorator or a second binding of the name may change what is called.
+    if entry is None or entry.decorator_list or _uses(tree, entry.name, ast.Store):
         return _UNREADABLE
     args = entry.args
     positional = [*args.posonlyargs, *args.args]
@@ -72,15 +81,17 @@ def _python_inputs(code: str) -> EvalInputs:
         names.append(arg.arg)
         if default is None:
             required.add(arg.arg)
-    return EvalInputs(tuple(names), frozenset(required), any_name=args.kwarg is not None)
+    any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
+    return EvalInputs(tuple(names), frozenset(required), any_name=any_name)
 
 
 def _javascript_inputs(code: str) -> EvalInputs:
-    """Read ``function evaluate({ output, expected, ...rest })``; no input there can be marked as required."""
+    """Read ``function evaluate({ output, expected, ...rest })``. Nothing there marks an input as required."""
     entry = _JS_ENTRY.search(code)
     if entry is None:
         return _UNREADABLE
     names: List[str] = []
+    unsure = set()
     any_name = False
     for part in (entry[1] or "").split(","):
         part = part.strip()
@@ -94,7 +105,9 @@ def _javascript_inputs(code: str) -> EvalInputs:
             is_setting = default not in (None, "null", "undefined") and name not in _STANDARD_INPUTS
             if name not in _NOT_INPUTS and not is_setting:
                 names.append(name)
-    return EvalInputs(tuple(names), any_name=any_name)
+                if default is None:
+                    unsure.add(name)
+    return EvalInputs(tuple(names), unsure=frozenset(unsure), any_name=any_name)
 
 
 def code_inputs(code: str, language: Optional[str]) -> EvalInputs:
@@ -109,7 +122,28 @@ def declared_inputs(template: Any) -> Optional[EvalInputs]:
     if not keys:
         return None
     optional = frozenset(config.get("optional_keys") or config.get("optionalKeys") or [])
-    return EvalInputs(tuple(keys), frozenset(keys) - optional, optional)
+    needed = frozenset(keys) - optional
+    # The variables in the prompt of a user's own evaluator count as required keys, but the prompt
+    # may handle a missing one ("{% if context %}"), and the server runs it without them.
+    if template.owner == "system":
+        return EvalInputs(tuple(keys), required=needed, optional=optional)
+    return EvalInputs(tuple(keys), unsure=needed, optional=optional)
+
+
+def running_version(versions: Iterable[Any], pin: Any = None) -> Optional[Mapping[str, Any]]:
+    """The version the runner uses: the pinned one, else the default, else the newest."""
+    kept = [v for v in versions if isinstance(v, Mapping) and not v.get("deleted", False)]
+    return (
+        next((v for v in kept if pin and str(v.get("id")) == str(pin)), None)
+        or next((v for v in kept if v.get("is_default")), None)
+        or max(kept, key=lambda v: int(v.get("version_number") or 0), default=None)
+    )
+
+
+def version_inputs(version: Optional[Mapping[str, Any]], code: str, language: Optional[str]) -> EvalInputs:
+    """The inputs of the code of ``version``, or of ``code`` when the version does not carry its own."""
+    saved = _mapping(_mapping(version).get("config_snapshot"))
+    return code_inputs(saved["code"], saved.get("language")) if saved.get("code") else code_inputs(code, language)
 
 
 def gets_whole_row(template_config: Any, binding_config: Any) -> bool:
@@ -119,6 +153,10 @@ def gets_whole_row(template_config: Any, binding_config: Any) -> bool:
         if chosen is not None:
             return any(_mapping(chosen).get(flag) for flag in _ROW_FLAGS)
     return False
+
+
+def quoted(names: Iterable[str]) -> str:
+    return ", ".join(map(repr, names))
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
