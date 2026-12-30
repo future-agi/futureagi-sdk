@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from fi.gateway import APIConnectionError, AsyncGateway, Gateway
 from fi.gateway._base_client import AsyncBaseClient, SyncBaseClient
@@ -137,7 +138,7 @@ def test_sync_responses_invalid_json_raises_before_stream_start():
             with pytest.raises(json.JSONDecodeError):
                 gw.responses.create(model="m", input="q", stream=True)
 
-    assert seen.events == ["request_start", "error:StreamNotJSONError"]
+    assert seen.events == ["request_start", "error:JSONDecodeError"]
     assert sess.request_count == 0
 
 
@@ -149,10 +150,10 @@ def test_sync_responses_json_validation_error_during_iteration():
         with gw.session(name="s") as sess:
             stream = gw.responses.create(model="m", input="q", stream=True)
             assert seen.events == ["request_start", "stream_start"]
-            with pytest.raises(StreamError, match="type: Field required"):
+            with pytest.raises(ValidationError):
                 next(stream)
 
-    assert seen.events == ["request_start", "stream_start", "error:UnexpectedStreamAnswerError"]
+    assert seen.events == ["request_start", "stream_start", "error:ValidationError"]
     assert sess.request_count == 0
 
 
@@ -166,10 +167,10 @@ def test_async_responses_json_body_failure_is_reported_as_an_error():
         async with AsyncGateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
             async with gw.session(name="s") as sess:
                 stream = await gw.responses.create(model="m", input="q", stream=True)
-                with pytest.raises(StreamError, match="type: Field required"):
+                with pytest.raises(ValidationError):
                     await stream.__anext__()
         assert sess.request_count == 0
-        assert seen.events == ["request_start", "stream_start", "error:UnexpectedStreamAnswerError"]
+        assert seen.events == ["request_start", "stream_start", "error:ValidationError"]
 
     asyncio.run(scenario())
 
@@ -189,7 +190,7 @@ def test_async_responses_json_body_that_cannot_be_decoded_is_reported_as_an_erro
                     await stream.__anext__()
                 await stream.aclose()  # already closed by the failure: no second report
         assert sess.request_count == 0
-        assert seen.events == ["request_start", "stream_start", "error:StreamNotJSONError"]
+        assert seen.events == ["request_start", "stream_start", "error:JSONDecodeError"]
 
     asyncio.run(scenario())
 

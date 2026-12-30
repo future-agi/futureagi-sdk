@@ -17,7 +17,6 @@ from typing import Any, TypeVar
 
 import anyio
 import httpx
-from pydantic import ValidationError
 
 from fi.gateway._constants import (
     AGENTCC_PARAM_TO_HEADER,
@@ -34,7 +33,7 @@ from fi.gateway._constants import (
     __version__,
 )
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
-from fi.gateway._transport_errors import not_json_error, transport_errors, unexpected_answer_error
+from fi.gateway._transport_errors import not_json_error, transport_errors
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
@@ -565,17 +564,14 @@ class BaseClient(ABC):
 
         try:
             body = response.json()
-        except ValueError:
-            raise not_json_error(response) from None
+        except ValueError as exc:
+            raise not_json_error(response, cause=exc) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
             return body  # type: ignore[return-value]
 
-        try:
-            result = response_cls.model_validate(body)  # type: ignore[union-attr]
-        except ValidationError as exc:
-            raise unexpected_answer_error(response, exc) from exc
+        result = response_cls.model_validate(body)  # type: ignore[union-attr]
 
         # Attach AgentCCMetadata
         metadata = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)

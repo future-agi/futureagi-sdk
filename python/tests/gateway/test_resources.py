@@ -9,9 +9,10 @@ import uuid
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from fi.gateway._client import AsyncAgentCC, AgentCC
-from fi.gateway._exceptions import APIStatusError, APITimeoutError, BadGatewayError
+from fi.gateway._exceptions import APITimeoutError, BadGatewayError
 from fi.gateway.types import BatchCancelResponse
 
 # --- Response fixtures ---
@@ -147,9 +148,9 @@ class TestBatches:
         respx.post(f"{base}/-/batches").respond(202, json=body)
         respx.get(f"{base}/-/batches/batch-1").respond(200, json=body)
         client = AgentCC(api_key=ADMIN_TOKEN, base_url=base)
-        with pytest.raises(APIStatusError, match="total: Field required"):
+        with pytest.raises(ValidationError, match="total"):
             client.batches.create(requests=BATCH_REQUESTS)
-        with pytest.raises(APIStatusError, match="total: Field required"):
+        with pytest.raises(ValidationError, match="total"):
             client.batches.retrieve("batch-1")
 
     @pytest.mark.parametrize("first, error", [("stored-502", BadGatewayError), ("stored-timeout", APITimeoutError)])
