@@ -19,10 +19,11 @@ _ANSWER_MARGIN_SECONDS = 30.0
 class ExecResult:
     """How a sandbox command ended. It succeeded only when ``exit_code == 0``.
 
-    ``exit_code`` is None when a signal stopped the command, for example because it ran out of memory; ``signal`` then
-    names it, such as ``SIGKILL``. It is None too when the command never started or its end could not be read; ``error``
-    then says why. ``timed_out`` and ``cancelled`` say that the service stopped it, ``truncated`` that output over the
-    limit was dropped. ``raw`` is the closing record as the service sent it.
+    A command that was killed, for example because memory ran out, has either ``exit_code`` 137 or no exit code (None)
+    with ``signal`` set, such as ``SIGKILL``. ``exit_code == 0`` is false in both cases. ``exit_code`` is None too when
+    the command never started or its end could not be read; ``error`` then says why. ``timed_out`` and ``cancelled`` say
+    that the service stopped it, ``truncated`` that output over the limit was dropped. ``raw`` is the closing record as
+    the service sent it.
     """
 
     stdout: str = ""
