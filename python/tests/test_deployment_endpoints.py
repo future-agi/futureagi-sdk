@@ -2,12 +2,13 @@
 
 import asyncio
 import json
+import pickle
 import socket
 
 import httpx
 import pytest
 
-from fi.gateway import AgentCC, AsyncAgentCC
+from fi.gateway import AgentCC, AsyncAgentCC, BadRequestError
 from fi.platform import AsyncClient, Client, NotFoundError, RequestOptions
 from fi.platform._errors import AuthenticationError, InternalServerError
 
@@ -51,19 +52,25 @@ def test_images_require_model_before_request(arguments, asynchronous):
     async def run_async():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
             async with AsyncAgentCC(api_key="test-key", base_url=BASE_URL, http_client=transport) as client:
-                with pytest.raises(ValueError, match="model"):
+                with pytest.raises(ValueError, match="model") as caught:
                     await client.images.generate(prompt="A tree", **arguments)
+                return caught.value
 
     try:
         if asynchronous:
-            asyncio.run(run_async())
+            error = asyncio.run(run_async())
         else:
             with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
                 with AgentCC(api_key="test-key", base_url=BASE_URL, http_client=transport) as client:
-                    with pytest.raises(ValueError, match="model"):
+                    with pytest.raises(ValueError, match="model") as caught:
                         client.images.generate(prompt="A tree", **arguments)
+                    error = caught.value
     finally:
         assert calls == []
+    # Handlers of the gateway's own answer to such a request catch it as well.
+    assert isinstance(error, BadRequestError)
+    for copy in (error, pickle.loads(pickle.dumps(error))):
+        assert (type(copy), str(copy), copy.status_code, copy.code) == (type(error), str(error), 400, "missing_model")
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
