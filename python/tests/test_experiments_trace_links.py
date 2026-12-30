@@ -448,7 +448,7 @@ def _submitted_experiment(is_async: bool, recorded: list[str]):
         "workflow_id": "workflow-1",
         "dataset_id": "ds-1",
         "status": "Queued",
-        "raw": {"run_id": "workflow-1"},
+        "raw": {"run_id": "workflow-1", "workflow_id": "workflow-1"},
     }
     if is_async:
         return AsyncExperimentRun(AsyncExperiments(_AsyncTransport()), fields), calls  # type: ignore[arg-type]
@@ -459,8 +459,10 @@ def _submitted_experiment(is_async: bool, recorded: list[str]):
 def test_traces_of_a_submitted_experiment_use_its_recorded_run(monkeypatch, is_async):
     monkeypatch.delenv("FI_APP_URL", raising=False)
     run, _ = _submitted_experiment(is_async, ["run-a"])
+    # No run is known before the first refresh, so the link opens the experiment, not a workflow id.
+    assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1")
 
-    res = asyncio.run(run.traces()) if is_async else run.traces()
+    res =asyncio.run(run.traces()) if is_async else run.traces()
 
     assert res["traces"] == [{"trace_id": "trace-of-run-a"}]
     assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1&run=run-a")

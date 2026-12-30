@@ -555,6 +555,8 @@ def _build_experiment_trace_url(
     recorded = _recorded_run_ids(raw)
     if recorded and run_id not in recorded:
         run_id = recorded[0] if len(recorded) == 1 else ""
+    elif not recorded and run_id and run_id == raw.get("workflow_id"):
+        run_id = ""  # just submitted: the recorded runs are not known yet
     if experiment_id and dataset_id:
         url = (
             f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
