@@ -22,7 +22,7 @@ export class UsageEndpointUnavailableError extends NotFoundError {}
 export class UsageOverviewUnavailableError extends UsageEndpointUnavailableError {}
 
 /** The text of a 404 when the server has no such route. With any other text the route exists and the server gives a reason. */
-const NO_SUCH_ROUTE = /^404 (?:HTTP 404|not found\.?)$/i;
+const NO_SUCH_ROUTE = /^404 (?:HTTP 404|not found\.?)?$/i;
 
 function isMissingRoute(error: unknown): error is NotFoundError {
   return error instanceof NotFoundError && NO_SUCH_ROUTE.test(error.message);

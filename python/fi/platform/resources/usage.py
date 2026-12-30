@@ -210,8 +210,8 @@ def _ledger_usage_query(
 
 
 def _is_missing_route(exc: NotFoundError) -> bool:
-    """Whether the server has no such route. With any other text the route exists and the server gives a reason."""
-    return str(exc).lower() in ("404 http 404", "404 not found", "404 not found.")
+    """Whether the server has no such route: it answers with a page or with nothing, or its JSON names no reason."""
+    return isinstance(exc.body, str) or str(exc).strip(" .").lower() in ("404", "404 http 404", "404 not found")
 
 
 def _unavailable(path: str, exc: NotFoundError) -> UsageEndpointUnavailableError:

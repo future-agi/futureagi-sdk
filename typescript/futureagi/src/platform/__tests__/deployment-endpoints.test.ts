@@ -84,7 +84,7 @@ describe("a 404 of a usage method", () => {
   });
 
   test.each(calls)("%s names a server that does not have it", async (_name, call) => {
-    const pages = ["<!doctype html><title>Not Found</title>", "", "{}", '{"detail":"Not Found"}', '{"status":false,"message":"Not found.","detail":"Not found."}'];
+    const pages = ["<!doctype html><title>Not Found</title>", "404 page not found", "", "{}", '{"detail":""}', '{"detail":"Not Found"}', '{"status":false,"message":"Not found.","detail":"Not found."}'];
     for (const page of pages) {
       const error = await errorOf(call, page);
       expect(error).toBeInstanceOf(usage.UsageEndpointUnavailableError);

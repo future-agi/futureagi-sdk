@@ -139,7 +139,7 @@ def test_a_404_of_a_usage_method_gives_the_reason_of_the_server(method, args, as
 def test_a_404_of_a_usage_method_names_a_server_without_it(method, args, asynchronous):
     from fi.platform.resources.usage import UsageEndpointUnavailableError
 
-    pages = ["<!doctype html><title>Not Found</title>", "", "{}", '{"detail":"Not Found"}',
+    pages = ["<!doctype html><title>Not Found</title>", "", "404 page not found", "{}", '{"detail":""}', '{"detail":"Not Found"}',
              '{"status":false,"message":"Not found.","detail":"Not found."}']
     for page in pages:
         error = _usage_404(method, args, page, asynchronous)
