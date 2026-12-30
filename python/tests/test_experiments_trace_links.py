@@ -144,6 +144,98 @@ def test_python_runner_preserves_explicit_trace_and_records_uploaded_trace_urls(
     assert run["traces"][0]["trace_url"] == run["rows"][0]["trace_url"]
 
 
+_RUN_PATH = "/dashboard/develop/ds-1?tab=experiments&run=run-1"
+
+
+@pytest.mark.parametrize(
+    ("app_url", "project_id", "app_env", "expected"),
+    [
+        pytest.param(
+            f"http://localhost:3100{_RUN_PATH}",
+            "proj-7",
+            None,
+            f"http://localhost:3100/dashboard/observe/proj-7/trace/{'a' * 32}",
+            id="origin-of-app-url",
+        ),
+        pytest.param(
+            f"https://host.example/fagi{_RUN_PATH}",
+            "proj-7",
+            None,
+            f"https://host.example/fagi/dashboard/observe/proj-7/trace/{'a' * 32}",
+            id="app-served-under-a-path",
+        ),
+        pytest.param(
+            f"http://localhost:3100{_RUN_PATH}",
+            "proj-7",
+            "https://ui.example/",
+            f"https://ui.example/dashboard/observe/proj-7/trace/{'a' * 32}",
+            id="FI_APP_URL-wins",
+        ),
+        # The app has no page for a trace without its project: link to the run.
+        pytest.param(
+            f"http://localhost:3100{_RUN_PATH}",
+            None,
+            None,
+            f"http://localhost:3100{_RUN_PATH}",
+            id="no-project-links-to-the-run",
+        ),
+        pytest.param(
+            None,
+            "proj-7",
+            None,
+            f"http://localhost:8100/dashboard/observe/proj-7/trace/{'a' * 32}",
+            id="no-app-url-falls-back",
+        ),
+        pytest.param(
+            "not a url",
+            "proj-7",
+            None,
+            f"http://localhost:8100/dashboard/observe/proj-7/trace/{'a' * 32}",
+            id="unusable-app-url-falls-back",
+        ),
+    ],
+)
+def test_python_runner_row_trace_url_uses_the_web_app_not_the_api(
+    tmp_path: Path, capsys, monkeypatch, app_url, project_id, app_env, expected
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "rows.json").write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    target = tmp_path / "eval_web_origin.py"
+    target.write_text(
+        "def score_fn(row):\n    return {'output': 'ok', 'score': 1.0, 'trace_id': 'a' * 32}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FI_API_KEY", "ak-test")
+    monkeypatch.setenv("FI_SECRET_KEY", "sk-test")
+    monkeypatch.setenv("FI_BASE_URL", "http://localhost:8100")
+    for name, value in (("FI_APP_URL", app_env), ("FI_PROJECT_ID", project_id)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    class _FakeExp:
+        def upload_results(self, rows, *, dataset_id, name):
+            return {"run_id": "run-1", **({"app_url": app_url} if app_url else {})}
+
+    class _FakeClient:
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+
+    code = experiments_cli_main(
+        ["run", f"{target}:score_fn", "--dataset", "rows.json", "--dataset-id", "ds-1", "--upload", "--json"]
+    )
+
+    assert code == 0
+    run = json.loads(capsys.readouterr().out)["runs"][0]
+    assert run["rows"][0]["trace_url"] == expected
+    assert run["traces"][0]["trace_url"] == expected
+    if app_url and app_url.startswith("http"):
+        assert run["url"] == app_url
+        assert "8100" not in json.dumps(run)
+
+
 def test_python_experiment_run_traces_trace_url_and_open(monkeypatch):
     monkeypatch.delenv("FI_APP_URL", raising=False)
     calls = []

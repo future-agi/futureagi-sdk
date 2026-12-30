@@ -24,6 +24,7 @@ from fi.datasets.types import (
     DatasetTable,
     HuggingfaceDatasetConfig,
     Row,
+    _json_records,
 )
 from fi.utils.constants import (
     DATASET_TEMP_FILE_PREFIX,
@@ -1008,6 +1009,7 @@ class Dataset(APIKeyAuth):
 
         temp_path = None
         structured_cells: Optional[Dict[str, List[Any]]] = None
+        column_types: Dict[str, DataTypeChoices] = {}
         if not file_path and load_to_pandas:
             if format is None:
                 # The caller asked for a DataFrame, not for CSV: keep JSON and
@@ -1027,7 +1029,10 @@ class Dataset(APIKeyAuth):
 
         try:
             self._write_dataset_pages(
-                file_path, format=format, structured_cells=structured_cells
+                file_path,
+                format=format,
+                structured_cells=structured_cells,
+                column_types=column_types,
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
@@ -1035,7 +1040,7 @@ class Dataset(APIKeyAuth):
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
                     )
-                return frame
+                return self._restore_missing_cells(frame, column_types)
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -1046,6 +1051,7 @@ class Dataset(APIKeyAuth):
         file_path: str,
         format: Optional[str] = None,
         structured_cells: Optional[Dict[str, List[Any]]] = None,
+        column_types: Optional[Dict[str, DataTypeChoices]] = None,
     ) -> None:
         """Write every page of the dataset to ``file_path``.
 
@@ -1064,6 +1070,7 @@ class Dataset(APIKeyAuth):
 
         For CSV pages, a ``structured_cells`` dict is filled with the parsed
         values of every JSON and array column, in row order, by column name.
+        A ``column_types`` dict is filled with the type of every column by name.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1102,6 +1109,11 @@ class Dataset(APIKeyAuth):
                         response_handler=DatasetResponseHandler,
                     )
                     page = dataset_table.to_df()
+                    if column_types is not None:
+                        column_types.update(
+                            (column.name, column.data_type)
+                            for column in dataset_table.columns
+                        )
                     if extension == ".csv":
                         # CSV rows are matched to the header by position, so
                         # later pages take page 1's column order.
@@ -1130,11 +1142,23 @@ class Dataset(APIKeyAuth):
                         # CSV has no native representation for arrays and objects.
                         # Encode those cells as JSON so a round trip never emits
                         # Python's single-quoted repr (for example ``{'x': [1]}``).
-                        page = page.apply(lambda column: column.map(_serialize_csv_value))
+                        # Only object columns can hold them, and they stay object:
+                        # Series.map would infer a dtype and write 42 as 42.0
+                        # next to a missing cell.
+                        page = page.assign(
+                            **{
+                                column_name: pd.Series(
+                                    [_serialize_csv_value(value) for value in page[column_name]],
+                                    index=page.index,
+                                    dtype=object,
+                                )
+                                for column_name in page.columns[page.dtypes == object]
+                            }
+                        )
                         first = params["current_page_index"] == 0
                         page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
                     elif extension in (".json", ".jsonl"):
-                        records.extend(page.to_dict(orient="records"))
+                        records.extend(_json_records(page))
                     else:
                         frames.append(page)
                     params["current_page_index"] += 1
@@ -1164,6 +1188,30 @@ class Dataset(APIKeyAuth):
         finally:
             if os.path.exists(staged):
                 os.remove(staged)
+
+    @staticmethod
+    def _restore_missing_cells(
+        frame: pd.DataFrame, column_types: Dict[str, DataTypeChoices]
+    ) -> pd.DataFrame:
+        """Undo what reading a file back does to the missing cells of a column.
+
+        The pandas readers have no dtype for a boolean column with a missing cell:
+        CSV gives objects with NaN (which is truthy), JSON gives 1.0, 0.0 and NaN.
+        Such a column becomes the nullable ``boolean`` dtype, with ``pd.NA`` for
+        the missing cells. In JSON and array columns a missing cell is ``None``.
+        """
+        for column_name, data_type in column_types.items():
+            if column_name not in frame.columns:
+                continue
+            cells = frame[column_name]
+            if not cells.isna().any():
+                continue
+            if data_type == DataTypeChoices.BOOLEAN:
+                frame[column_name] = cells.astype("boolean")
+            elif data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY):
+                cells = cells.astype(object)
+                frame[column_name] = cells.where(cells.notna(), None)
+        return frame
 
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
         """Load a downloaded dataset file into a DataFrame."""

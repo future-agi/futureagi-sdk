@@ -360,6 +360,18 @@ def _normalize_trace_field(value: Any) -> str | None:
     return text or None
 
 
+def _app_origin(app_url: str | None) -> str | None:
+    """The web app's base URL, from a link into it such as the server's ``app_url``.
+
+    Everything before ``/dashboard`` is kept, so an app served under a path works.
+    """
+    parsed = urlparse(app_url or "")
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    prefix, dashboard, _ = parsed.path.partition("/dashboard/")
+    return f"{parsed.scheme}://{parsed.netloc}{prefix if dashboard else ''}".rstrip("/")
+
+
 def _build_runner_trace_url(
     base_ui: str,
     *,
@@ -621,6 +633,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         uploaded_experiment_id: str | None = None
         uploaded_project_id: str | None = os.environ.get("FI_PROJECT_ID") or None
         ui_origin_for_traces: str | None = None
+        run_app_url: str | None = None
         url_note: Optional[str] = "local run" if args.no_upload else None
         upload_failed = False
         if args.upload and not args.no_upload:
@@ -661,17 +674,20 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                             str(uploaded["project_id"]).strip() or uploaded_project_id
                         )
                     base_ui = os.environ.get("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+                    run_app_url = _normalize_trace_field(uploaded.get("app_url"))
+                    # FI_BASE_URL is the API, which serves no dashboard pages on a
+                    # self-hosted stack: it is only the last resort for a link.
                     ui_origin_for_traces = (
-                        os.environ.get("FI_APP_URL") or base_ui
+                        os.environ.get("FI_APP_URL") or _app_origin(run_app_url) or base_ui
                     ).rstrip("/")
                     # The API returns the canonical app URL.  It may point at a
                     # different UI origin/path than FI_BASE_URL, so preserve it
                     # verbatim instead of constructing an API-host dashboard URL.
-                    url = _normalize_trace_field(uploaded.get("app_url"))
+                    url = run_app_url
                     if not url:
                         url = f"{base_ui}/dashboard/datasets/{upload_dataset_id}/experiments/{run_id}"
                     explicit_trace_url = _normalize_trace_field(
-                        uploaded.get("trace_url") or uploaded.get("app_url")
+                        uploaded.get("trace_url") or run_app_url
                     )
                     trace_url = explicit_trace_url or _build_runner_trace_url(
                         ui_origin_for_traces,
@@ -699,15 +715,20 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             tid = _normalize_trace_field(entry.get("trace_id"))
             if not tid:
                 continue
-            row_trace_url = (
-                _build_runner_trace_url(
+            row_project_id = (
+                _normalize_trace_field(entry.get("project_id")) or uploaded_project_id
+            )
+            row_trace_url: str | None = None
+            if not row_project_id and _app_origin(run_app_url):
+                # The app's page for one trace needs the trace's project. Without
+                # it, link to the run, whose panel lists the run's traces.
+                row_trace_url = run_app_url
+            elif ui_origin_for_traces:
+                row_trace_url = _build_runner_trace_url(
                     ui_origin_for_traces,
                     trace_id=tid,
-                    project_id=_normalize_trace_field(entry.get("project_id")) or uploaded_project_id,
+                    project_id=row_project_id,
                 )
-                if ui_origin_for_traces
-                else None
-            )
             if row_trace_url:
                 entry["trace_url"] = row_trace_url
             if tid not in seen_trace_ids:
