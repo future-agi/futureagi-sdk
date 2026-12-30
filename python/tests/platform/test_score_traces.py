@@ -16,6 +16,7 @@ from fi.platform import (
     ScoreTracesTask,
     TraceScore,
 )
+from fi.platform.resources import evals as evals_module
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 TEMPLATE_ID = "22222222-2222-2222-2222-222222222222"
@@ -196,30 +197,80 @@ def test_score_traces_sync_wait_false_and_failed_task_and_lag() -> None:
         assert second[0].error == "skipped: empty"
 
 
+# A row that every read returns: the old score of the trace, or an equal new one.
 SAME_ROW = {"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Passed", "score": 1.0}
 
 
-@pytest.mark.parametrize("mode", ["sync", "async"])
-@pytest.mark.parametrize(("task_status", "expected"), [("completed", ("completed", 1.0)), ("running", ("pending", None))])
-def test_a_trace_scored_again_with_the_same_result_is_completed_with_its_task(mode, task_status, expected) -> None:
-    # The new score replaces the old one, and both rows look the same.
-    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]}, task_status=task_status)
-    arguments = dict(
-        trace_ids=[TRACE_UUID], eval_template="is_json", project=PROJECT_ID, poll_interval_s=0.001, timeout_s=0.05
+NEW_ROW = {**SAME_ROW, "result": "Failed", "score": 0.0}
+OLD_ERROR = {**SAME_ROW, "status": "errored", "error": True, "explanation": "provider timeout", "result": None, "score": None}
+ALL_GOOD = {"success_count": 1, "errors_count": 0, "skipped_count": 0}
+FAILED = {**ALL_GOOD, "success_count": 0, "errors_count": 1, "error_groups": [{"sample": "model not found", "count": 1}]}
+MIXED = {**ALL_GOOD, "errors_count": 1}
+
+
+def _score_again(mode, handler, log=None, *, trace_ids=(TRACE_UUID,), timeout_s=5.0) -> List[TraceScore]:
+    def with_log(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/tracer/eval-task/get_eval_task_logs/":
+            assert request.url.params["eval_task_id"] == TASK_ID
+            return httpx.Response(200, json={"result": log}) if log else httpx.Response(403, json={"message": "no"})
+        return handler(request)
+
+    transport = httpx.MockTransport(with_log)
+    arguments: Dict[str, Any] = dict(
+        trace_ids=list(trace_ids), eval_template="is_json", project=PROJECT_ID, poll_interval_s=0.001, timeout_s=timeout_s
     )
-    keys = dict(api_key="k", secret_key="s", base_url="https://api.example.com")
+    keys: Dict[str, Any] = dict(api_key="k", secret_key="s", base_url="https://api.example.com")
 
     async def score_async() -> List[TraceScore]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        async with httpx.AsyncClient(transport=transport) as http:
             return await AsyncClient(**keys, http_client=http).evals.score_traces(**arguments)
 
     if mode == "async":
-        scores = asyncio.run(score_async())
-    else:
-        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-            scores = Client(**keys, http_client=http).evals.score_traces(**arguments)
+        return asyncio.run(score_async())
+    with httpx.Client(transport=transport) as http:
+        return Client(**keys, http_client=http).evals.score_traces(**arguments)
 
-    assert (scores[0].status, scores[0].score) == expected
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("old", [SAME_ROW, OLD_ERROR], ids=["old-score", "old-error"])
+def test_an_old_row_that_is_still_there_after_the_task_is_not_its_result(mode, old, recwarn) -> None:
+    # The task is completed at once, and its row can be read some seconds later.
+    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[old]] * 5 + [[NEW_ROW]]})
+    [score] = _score_again(mode, handler, ALL_GOOD)
+    assert (score.status, score.score, score.passed, score.confirmed) == ("completed", 0.0, False, True)
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("log", "expected"),
+    [
+        (ALL_GOOD, ("completed", 1.0, False, None)),
+        (FAILED, ("failed", None, True, "model not found")),
+        ({**ALL_GOOD, "success_count": 0, "skipped_count": 1}, ("failed", None, True, "skipped")),
+        (MIXED, ("pending", None, False, "The score on the trace is from before this task, and 1 evaluations of the task failed")),
+        (None, ("pending", None, False, "the task log could not be read")),
+    ],
+    ids=["same-score-again", "failed", "skipped", "some-failed", "no-log"],
+)
+def test_a_row_that_never_changes_is_not_reported_as_a_new_score(monkeypatch, recwarn, mode, log, expected) -> None:
+    monkeypatch.setattr(evals_module, "_SETTLE_S", 0.05)
+    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]})
+    [score] = _score_again(mode, handler, log)
+    status, value, confirmed, error = expected
+    assert (score.status, score.score, score.confirmed) == (status, value, confirmed)
+    assert error in (score.error or "") if error else score.error is None
+    unconfirmed = [item for item in recwarn.list if "could not be confirmed as new" in str(item.message)]
+    assert len(unconfirmed) == (0 if confirmed else 1)
+    assert all(item.filename == __file__ for item in unconfirmed)
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("status", ["running", "completed"])
+def test_an_unchanged_row_stays_pending_until_the_rows_had_time_to_arrive(mode, status) -> None:
+    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]}, task_status=status)
+    [score] = _score_again(mode, handler, ALL_GOOD, timeout_s=0.05)
+    assert (score.status, score.score) == ("pending", None)
 
 
 def test_score_traces_validation_errors_before_any_request() -> None:
