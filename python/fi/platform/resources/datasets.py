@@ -501,15 +501,21 @@ def _needs_column_uuid_lookup(col_ref: Any) -> bool:
     return isinstance(col_ref, str) and bool(col_ref) and not _UUID_RE.match(col_ref)
 
 
-# ``order_by`` values that name the row itself and not one of its columns.
+# ``order_by`` values that name the row itself, in a dataset without a column of that name.
 _ROW_ORDER_KEYS = ("order", "row_id", "id")
 
 
-def _known_order_column(order_by: str, resolved: str) -> str:
-    """The id found for ``order_by``. An unknown name comes back from the lookup as it went in."""
-    if resolved == order_by and _needs_column_uuid_lookup(order_by):
-        raise ValueError(f"order_by column {order_by!r} is not in the dataset")
-    return resolved
+def _order_column_id(table_payload: Any, order_by: str) -> Optional[str]:
+    """The id of the column to order by, or None for a word that names the row itself.
+
+    A column with that name comes first, also when it is called ``id`` or ``order``.
+    """
+    found = _find_column(table_payload, order_by.lower() if _UUID_RE.match(order_by) else order_by)
+    if found and found.get("id"):
+        return str(found["id"])
+    if order_by in _ROW_ORDER_KEYS:
+        return None
+    raise ValueError(f"order_by column {order_by!r} is not in the dataset")
 
 
 def _infer_rerun_op_from_column(col: Optional[Mapping[str, Any]]) -> Optional[str]:
@@ -1113,8 +1119,12 @@ def _extract_examples_from_table_payload(
     order_by: Optional[str] = None,
     order: str = "asc",
     max_field_chars: Optional[int] = None,
+    server_sorted: bool = False,
 ) -> Dict[str, Any]:
-    """Extract bounded, workspace-scoped dataset examples suitable for application prompts."""
+    """Extract bounded, workspace-scoped dataset examples suitable for application prompts.
+
+    With ``server_sorted`` the rows are in the order of a column already, with regard to its type.
+    """
     data = _unwrap_result(table_payload)
 
     _validate_table_page_scope(dataset_id, data)
@@ -1230,13 +1240,15 @@ def _extract_examples_from_table_payload(
         )
 
     reverse = order == "desc"
-    if order_by in _ROW_ORDER_KEYS:
+    if server_sorted:
+        pass
+    elif order_by:
         key = "order" if order_by == "order" else "row_id"
         parsed_rows.sort(key=lambda item: item[key], reverse=reverse)
-    elif not order_by and requested_row_ids is not None:
+    elif requested_row_ids is not None:
         pos = {rid: i for i, rid in enumerate(requested_row_ids)}
         parsed_rows.sort(key=lambda item: pos.get(item["row_id"], len(pos)), reverse=reverse)
-    elif not order_by:  # The server has already sorted by a column, with regard to its type.
+    else:
         parsed_rows.sort(key=lambda item: int(item["order"]), reverse=reverse)
 
     total_available = len(parsed_rows)
@@ -1343,8 +1355,8 @@ class Datasets(DatasetsResource):
 
         Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
         (``order_by``, ``order``), and per-field character caps (``max_field_chars``). ``order_by``
-        is the name or id of a column, or ``"order"`` or ``"row_id"``; these two read the whole
-        dataset. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
+        is the name or id of a column. When no column has that name, ``"order"`` is the position of
+        the row and ``"row_id"`` or ``"id"`` its id; these read the whole dataset. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
         """
         ds_id, norm_order = _validate_examples_params(
             dataset_id,
@@ -1354,10 +1366,16 @@ class Datasets(DatasetsResource):
             max_field_chars=max_field_chars,
         )
         order_column_id = None
-        if order_by and order_by not in _ROW_ORDER_KEYS:
-            resolved = self._resolve_column_uuid(ds_id, order_by, options=options)
-            order_column_id = _known_order_column(order_by, resolved)
-        all_rows = order_by in _ROW_ORDER_KEYS  # The server does not sort by these, so the client needs every row.
+        if order_by:
+            table = self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={"column_config_only": "true"},
+                unwrap=None,
+                options=options,
+            )
+            order_column_id = _order_column_id(table, order_by)
+        all_rows = bool(order_by) and order_column_id is None  # The server does not sort by the row itself.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
@@ -1392,6 +1410,7 @@ class Datasets(DatasetsResource):
             order_by=order_by,
             order=norm_order,
             max_field_chars=max_field_chars,
+            server_sorted=order_column_id is not None,
         )
 
     def _resolve_column_uuid(
@@ -2523,10 +2542,16 @@ class AsyncDatasets(AsyncDatasetsResource):
             max_field_chars=max_field_chars,
         )
         order_column_id = None
-        if order_by and order_by not in _ROW_ORDER_KEYS:
-            resolved = await self._resolve_column_uuid(ds_id, order_by, options=options)
-            order_column_id = _known_order_column(order_by, resolved)
-        all_rows = order_by in _ROW_ORDER_KEYS  # The server does not sort by these, so the client needs every row.
+        if order_by:
+            table = await self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={"column_config_only": "true"},
+                unwrap=None,
+                options=options,
+            )
+            order_column_id = _order_column_id(table, order_by)
+        all_rows = bool(order_by) and order_column_id is None  # The server does not sort by the row itself.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
@@ -2561,6 +2586,7 @@ class AsyncDatasets(AsyncDatasetsResource):
             order_by=order_by,
             order=norm_order,
             max_field_chars=max_field_chars,
+            server_sorted=order_column_id is not None,
         )
 
     async def _resolve_column_uuid(

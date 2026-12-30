@@ -215,7 +215,8 @@ def test_datasets_get_examples_orders_the_whole_dataset(order_by, is_async) -> N
     rows = [{"row_id": f"r-{i:04d}", "order": i, "col-q": {"cell_value": str(i)}} for i in range(500)]
 
     def answer(method, path, query):
-        start, size = query["current_page_index"] * query["page_size"], query["page_size"]
+        size = query.get("page_size", 1)  # the lookup of the columns has no page
+        start = query.get("current_page_index", 0) * size
         return {"result": {
             "column_config": [{"id": "col-q", "name": "question"}],
             "table": rows[start : start + size],
@@ -232,6 +233,26 @@ def test_datasets_get_examples_orders_the_whole_dataset(order_by, is_async) -> N
     last = examples(480)
     assert [row["order"] for row in last["examples"]] == list(range(19, -1, -1))
     assert (examples(0)["has_more"], last["has_more"]) == (True, False)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("name", ["id", "order", "row_id"])
+def test_datasets_get_examples_orders_by_a_column_with_the_name_of_a_row_key(name, is_async) -> None:
+    column = "0f0e0d0c-0b0a-4908-8706-050403020100"
+    rows = [{"row_id": f"r-{9 - i}", "order": 9 - i, column: {"cell_value": str(i)}} for i in range(3)]
+    transport = (_StubAsyncTransport if is_async else _StubSyncTransport)(lambda m, p, q: {
+        "result": {"column_config": [{"id": column, "name": name}], "table": rows, "metadata": {"has_more": False}}})
+
+    def examples(order_by):
+        if is_async:
+            return asyncio.run(AsyncDatasets(transport).get_examples("ds-1", order_by=order_by))  # type: ignore[arg-type]
+        return Datasets(transport).get_examples("ds-1", order_by=order_by)  # type: ignore[arg-type]
+
+    for order_by in (name, column, column.upper()):
+        assert [row["values"][name] for row in examples(order_by)["examples"]] == ["0", "1", "2"]
+        assert json.loads(transport.calls[-1][2]["sort"]) == [{"column_id": column, "type": "ascending"}]
+    with pytest.raises(ValueError, match="'1f0e0d0c-0b0a-4908-8706-050403020100' is not in the dataset"):
+        examples("1f0e0d0c-0b0a-4908-8706-050403020100")
 
 
 def test_datasets_get_examples_json_encodes_search_query() -> None:
