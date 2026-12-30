@@ -18,6 +18,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import unusable_header_text
 from fi.utils._retry_after import retry_after_seconds
 
 from ._errors import (
@@ -348,14 +349,6 @@ class Config:
                 raise ValueError("explicit auth does not allow URL credentials")
         elif not self.api_key or not self.secret_key:
             raise ValueError("api_key and secret_key are required without auth")
-        else:
-            for name, value in (("api_key", self.api_key), ("secret_key", self.secret_key)):
-                # httpx refuses such a header value with an error that quotes it.
-                if isinstance(value, str) and (not value.isascii() or not value.isprintable() or value != value.strip()):
-                    raise ValueError(
-                        f"{name} starts or ends with a space, or contains a line break or another character that "
-                        "cannot be sent in a header"
-                    )
         self.headers()  # Fail at construction, not after a caller starts staging files.
 
     def validate_headers(self, headers: Mapping[str, str] | None) -> None:
@@ -599,6 +592,8 @@ class SyncTransport:
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := unusable_header_text(exc, request.headers):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
@@ -679,6 +674,8 @@ class AsyncTransport:
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := unusable_header_text(exc, request.headers):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc

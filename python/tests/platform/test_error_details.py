@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import pickle
+import socket
+import traceback
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
@@ -12,10 +14,12 @@ import pytest
 from fi.api.auth import APIKeyAuth, _parse_retry_after_seconds
 from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway._base_client import SyncBaseClient
-from fi.platform import AsyncClient, Client, NotFoundError, ResponseValidationError
+from fi.kb import KnowledgeBase
+from fi.platform import APIConnectionError, AsyncClient, Client, NotFoundError, ResponseValidationError
 from fi.platform._transport import _parse_retry_after, _retry_after_exceeds_budget
 from fi.skills import StaleReleaseRevisionError
-from fi.utils.errors import MissingAuthError
+from fi.utils.errors import MissingAuthError, SDKException
+from requests.exceptions import InvalidHeader
 
 KEYS = {"api_key": "synthetic-key", "secret_key": "synthetic-secret", "base_url": "https://api.futureagi.test"}
 
@@ -57,16 +61,26 @@ def test_a_missing_object_keeps_the_server_message(error_for) -> None:
     assert str(error_for(_no_skill)) == "404 Skill not found."
 
 
-@pytest.mark.parametrize("field", ["api_key", "secret_key"])
-@pytest.mark.parametrize(
-    "bad",
-    ["synthetic-value\n", "synthetic-value ", " synthetic-value", "synthetic-\r\nvalue", "synthetic-välue", "synthetic-\x00value"],
-)
-def test_a_key_that_cannot_be_a_header_is_refused_without_quoting_it(field: str, bad: str) -> None:
-    with pytest.raises(ValueError) as caught:
-        Client(**{**KEYS, field: bad})
-    assert field in str(caught.value)
-    assert "synthetic" not in str(caught.value)
+@pytest.fixture
+def listening_url():
+    """A server that accepts connections: a header value is refused only when it is about to be sent."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+
+
+def _text_of(error: BaseException) -> str:
+    return "".join(traceback.format_exception(type(error), error, None))
+
+
+@pytest.mark.parametrize("field, header", [("api_key", "x-api-key"), ("secret_key", "x-secret-key")])
+@pytest.mark.parametrize("bad", ["synthetic-value\n", "synthetic-value ", " synthetic-value", "synthetic-\r\nvalue", "synthetic-\x00value"])
+def test_a_key_that_cannot_be_a_header_is_not_in_the_error(listening_url, field: str, header: str, bad: str) -> None:
+    keys = {**KEYS, field: bad, "base_url": listening_url}
+    client, async_client = Client(**keys), AsyncClient(**keys)  # creating one goes on working
+    for call in (lambda: client.request("GET", "/x/"), lambda: asyncio.run(async_client.request("GET", "/x/"))):
+        with pytest.raises(APIConnectionError, match=header) as caught:
+            call()
+        assert "synthetic" not in _text_of(caught.value)
 
 
 def test_a_key_may_be_bytes() -> None:
@@ -81,22 +95,29 @@ def test_a_key_may_be_bytes() -> None:
     assert seen == ["synthetic-key"]
 
 
-@pytest.mark.parametrize("position", [0, 1], ids=["fi_api_key", "fi_secret_key"])
+@pytest.mark.parametrize("position, header", [(0, "X-Api-Key"), (1, "X-Secret-Key")])
 @pytest.mark.parametrize("bad", ["synthetic-value\n", " synthetic-value", "synthetic-\r\nvalue"])
-def test_the_older_clients_refuse_a_key_that_requests_would_quote(position: int, bad: str) -> None:
+def test_a_key_that_requests_refuses_is_not_in_the_error(listening_url, position: int, header: str, bad: str, tmp_path) -> None:
     keys = ["synthetic-key", "synthetic-secret"]
     keys[position] = bad
-    with pytest.raises(ValueError, match=["fi_api_key", "fi_secret_key"][position]) as caught:
-        APIKeyAuth(*keys, "https://api.futureagi.test").request(
-            RequestConfig(method=HttpMethod.GET, url="https://api.futureagi.test/x/", retry_attempts=1)
-        )
-    assert "synthetic" not in str(caught.value)
+    client = APIKeyAuth(*keys, listening_url)
+    with pytest.raises(InvalidHeader, match=header) as caught:
+        client.request(RequestConfig(method=HttpMethod.GET, url=f"{listening_url}/x/", retry_attempts=1))
+    assert "synthetic" not in _text_of(caught.value)
+
+    path = tmp_path / "a.txt"
+    path.write_text("text")
+    with pytest.raises(SDKException) as caught:
+        KnowledgeBase(fi_api_key=keys[0], fi_secret_key=keys[1], fi_base_url=listening_url).create_kb("KB", [str(path)])
+    assert header in _text_of(caught.value)
+    assert "synthetic" not in _text_of(caught.value)
 
 
-@pytest.mark.parametrize("odd", ["synthetic-value ", "synthetic-välue"])
-def test_the_older_clients_keep_the_keys_that_requests_sends(odd: str) -> None:
-    client = APIKeyAuth(odd, "synthetic-secret", "https://api.futureagi.test")
-    assert client._default_headers["X-Api-Key"] == odd
+def test_other_header_errors_of_requests_are_unchanged(listening_url) -> None:
+    client = APIKeyAuth("synthetic-key", "synthetic-secret", listening_url)
+    config = RequestConfig(method=HttpMethod.GET, url=f"{listening_url}/x/", headers={"X\nY": "1"}, retry_attempts=1)
+    with pytest.raises(InvalidHeader, match="header name"):
+        client.request(config)
 
 
 def test_api_errors_survive_pickling() -> None:

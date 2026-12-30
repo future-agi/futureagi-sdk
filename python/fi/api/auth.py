@@ -30,6 +30,7 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import unusable_header_text as _unusable_header_text
 from fi.utils._retry_after import retry_after_seconds as _retry_after_seconds
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
@@ -37,6 +38,13 @@ from fi.utils.utils import ApiKeyName
 _redirect_origin = _guard.redirect_origin_or_unreadable
 
 _MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+def _refuse_unusable_header(exc: Exception, headers) -> None:
+    """Raise ``InvalidHeader`` without the header value when ``exc`` quotes one that cannot be sent."""
+    text = _unusable_header_text(exc, headers) if isinstance(exc, ValueError) else None
+    if text is not None:
+        raise _requests.exceptions.InvalidHeader(text) from None
 
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
@@ -246,6 +254,7 @@ class HttpClient:
         except Exception as exc:
             if judging is not None and judging.answered:
                 _mark_answered(exc)
+            _refuse_unusable_header(exc, headers)
             raise
 
     def request(
@@ -334,10 +343,6 @@ class APIKeyAuth(HttpClient):
         secret_key = fi_secret_key or os.environ.get(SECRET_KEY_ENVVAR_NAME)
         if api_key is None or secret_key is None:
             raise MissingAuthError(api_key, secret_key)
-        for name, value in (("fi_api_key", api_key), ("fi_secret_key", secret_key)):
-            # requests refuses such a header value with an error that quotes it.
-            if isinstance(value, str) and (value[:1].isspace() or "\n" in value or "\r" in value):
-                raise ValueError(f"{name} starts with a space or contains a line break, so it cannot be sent in a header")
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 
@@ -427,6 +432,9 @@ def _prepare(session: _requests.Session, request: _requests.Request, allow_insec
         return session.prepare_request(request)
     except _requests.exceptions.InvalidURL:
         _guard.requires_direct(request.url, True, allow_insecure_http, ValueError)
+        raise
+    except _requests.exceptions.InvalidHeader as exc:
+        _refuse_unusable_header(exc, request.headers or {})
         raise
 
 
@@ -564,7 +572,11 @@ def _send_prepared(
     _judge_session_sends(session)
     hooks.insert(0, _guard.requests_redirect_check(keyed, allow_insecure_http, session))
     hooks.insert(0, _judged_connection_hook(allow_insecure_http))
-    return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    try:
+        return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    except ValueError as exc:
+        _refuse_unusable_header(exc, prepared.headers)
+        raise
 
 
 def _may_add_key_later(session: _requests.Session, url: str, hooks=None) -> bool:
