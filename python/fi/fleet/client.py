@@ -711,10 +711,27 @@ def _runs_only(exc: FleetNotFoundError) -> FleetNotFoundError:
     )
 
 
+_NAME_LINE = re.compile(
+    r"""([ \t]*)name[ \t]*:[ \t]+(?:"([^"\\]*)"|'([^']*)'|([^\s"'|>&*!\[{#](?:.*?\S)?))[ \t]*(?:[ \t]#.*)?"""
+)
+
+
 def _definition_name(markdown: str) -> Optional[str]:
-    """The name in the front matter of an agent definition."""
-    found = re.search(r"""^name:[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n]*?)[ \t]*(?:[ \t]#.*)?$)""", markdown, re.MULTILINE)
-    return next((text for text in found.groups() if text is not None), None) if found else None
+    """The name in the front matter of an agent definition, whatever its line ends. None when it is not on one plain
+    line: then only the server can read it."""
+    indent = None
+    for line in re.split(r"\r\n|\r|\n", markdown.strip())[1:]:
+        text = line.strip()
+        if text == "---":
+            break
+        if not text or text.startswith("#"):
+            continue
+        if indent is None:
+            indent = line[: len(line) - len(line.lstrip())]
+        found = _NAME_LINE.fullmatch(line)
+        if found and found[1] == indent:  # not the name of something inside another key
+            return next(value for value in found.groups()[1:] if value is not None)
+    return None
 
 
 def _is_not_for_workspace(exc: FleetError) -> bool:
@@ -737,6 +754,8 @@ def _agent_requests(
     unattended: Optional[bool],
 ) -> List[Tuple[str, Dict[str, Any]]]:
     """Where to create the agent and with what body, in the order to try. Refuses what a server would leave out."""
+    if markdown:
+        markdown = markdown.lstrip("\ufeff")  # the byte order mark that some editors write before the text
     if not markdown and not name:
         raise FleetValidationError(
             400, "validation", "Provide `markdown` or `name` when creating an agent."
@@ -758,9 +777,10 @@ def _agent_requests(
     def console() -> Tuple[str, Dict[str, Any]]:
         _refuse_arguments("An agent definition of the console", workforce_only)
         if markdown and markdown.lstrip().startswith("---"):
+            other_name = None if _definition_name(markdown) in (name, None) else name
             _refuse_arguments(
                 "`markdown` with front matter is the whole definition, so `create`",
-                {"name": None if name == _definition_name(markdown) else name, "model_id": model_id, **described},
+                {"name": other_name, "model_id": model_id, **described},
                 " Write it into the front matter or the text.",
             )
             return "/os/agents", {"markdown": markdown}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
 
 import httpx
@@ -95,12 +96,49 @@ def test_auto_goes_to_the_other_routes_when_the_first_are_missing() -> None:
     assert [r.url.path for r in sent] == ["/os/agents", "/workspace/workforce/agents"]
 
 
-def test_the_name_of_the_definition_may_be_given_too() -> None:
-    for line in ("name: triage", 'name: "triage"', "name: 'triage'", "name:   triage  # the first one"):
-        markdown = f"---\n{line}\ndescription: d\n---\nname: other"
-        assert definition(name="triage", markdown=markdown) == markdown
-        error, sent = on_both("create", made, name="other", markdown=markdown)
+@pytest.mark.parametrize(
+    "front_matter",
+    [
+        "name: triage",
+        'name: "triage"',
+        "name: 'triage'  # c",
+        "name:   triage  # the first one",
+        "name : triage",
+        "description: d\nname: triage   ",
+        "  # c\n\n  name: triage",
+        "model:\n  name: other\nname: triage",
+    ],
+)
+def test_the_name_of_the_definition_may_be_given_too(front_matter: str) -> None:
+    markdown = f"---\n{front_matter}\n---\nname: other"
+    assert definition(name="triage", markdown=markdown) == markdown
+    error, sent = on_both("create", made, name="other", markdown=markdown)
+    assert ("does not take `name`" in error.message, sent) == (True, [])
+
+
+@pytest.mark.parametrize("front_matter", ["description: d", '"name": triage', "name: >-\n  triage", 'name: "tri\\u0061ge"'])
+def test_a_name_that_only_the_server_can_read_is_left_to_it(front_matter: str) -> None:
+    markdown = f"---\n{front_matter}\n---\nname: other"
+    assert definition(name="triage", markdown=markdown) == markdown
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_a_definition_from_a_file(tmp_path: Path, encoding: str, line_end: str) -> None:
+    lines = ["---", "name: triage", "description: Prüft", "approvals:", "  unattended: false", "---", "Help.", ""]
+    file = tmp_path / "triage.md"
+    file.write_bytes(line_end.join(lines).encode(encoding))
+    markdown = file.read_bytes().decode("utf-8")
+    assert markdown.startswith("\ufeff") == (encoding == "utf-8-sig")
+    for mode in ("console", "auto"):
+        for name in (None, "triage"):
+            assert definition(name=name, markdown=markdown, mode=mode) == line_end.join(lines)
+        error, sent = on_both("create", made, name="other", markdown=markdown, mode=mode)
         assert ("does not take `name`" in error.message, sent) == (True, [])
+
+
+def test_instructions_from_a_file_with_a_byte_order_mark() -> None:
+    assert definition(name="a", markdown="\ufeffHelp.") == definition(name="a", markdown="Help.")
 
 
 def test_auto_goes_to_the_console_when_the_workforce_is_closed_to_the_key() -> None:
