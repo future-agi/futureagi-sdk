@@ -41,6 +41,7 @@ def _model(context: int, output: int | None, usd_in: float, usd_out: float, feat
 # - Llama, which the catalogue lists per hosting provider only, and the retired Gemini 1.5;
 # - the window of claude-sonnet-4, whose 1,000,000 tokens need a beta header;
 # - the 8192 output tokens of gpt-4, and that o1-mini takes no images: OpenAI's model pages say so;
+# - tools for gpt-4-32k and gpt-3.5-turbo-16k, which the catalogue leaves open;
 # - json for models with JSON mode but without response schemas (gpt-4-turbo, gpt-3.5-turbo from 1106 on,
 #   the first gpt-4o and its audio previews), which the catalogue does not say.
 MODEL_INFO: dict[str, ModelInfo] = {
@@ -68,12 +69,12 @@ MODEL_INFO: dict[str, ModelInfo] = {
     "gpt-4-1106-vision-preview": _model(128000, 4096, 10, 30, "vision"),
     "gpt-4": _model(8192, 8192, 30, 60, "tools"),
     "gpt-4-0314": _model(8192, 8192, 30, 60),
-    "gpt-4-32k": _model(32768, 4096, 60, 120),
+    "gpt-4-32k": _model(32768, 4096, 60, 120, "tools"),
     "gpt-3.5-turbo": _model(16385, 4096, 0.5, 1.5, "tools json"),
     "gpt-3.5-turbo-1106": _model(16385, 4096, 1, 2, "tools json"),
     "gpt-3.5-turbo-0613": _model(4097, 4096, 1.5, 2, "tools"),
     "gpt-3.5-turbo-0301": _model(4097, 4096, 1.5, 2),
-    "gpt-3.5-turbo-16k": _model(16385, 4096, 3, 4),
+    "gpt-3.5-turbo-16k": _model(16385, 4096, 3, 4, "tools"),
     "gpt-3.5-turbo-instruct": _model(8192, 4096, 1.5, 2),
     "o1": _model(200000, 100000, 15, 60, "vision tools json"),
     "o1-pro": _model(200000, 100000, 150, 600, "vision tools json"),
