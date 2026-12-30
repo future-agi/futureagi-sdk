@@ -803,11 +803,11 @@ class SyncBaseClient(BaseClient):
         if response.status_code == 246:
             self._process_guardrail_warning(response)
 
+        if response.status_code < 300 and not options.may_answer_html:
+            _refuse_web_page(response)
+
         if response.status_code >= 300:
             self._process_error(response)
-
-        if not options.may_answer_html:
-            _refuse_web_page(response)
 
         self._record_raw_cost(options, response)
         return response.content, response
@@ -1197,11 +1197,11 @@ class AsyncBaseClient(BaseClient):
         if response.status_code == 246:
             self._process_guardrail_warning(response)
 
+        if response.status_code < 300 and not options.may_answer_html:
+            _refuse_web_page(response)
+
         if response.status_code >= 300:
             self._process_error(response)
-
-        if not options.may_answer_html:
-            _refuse_web_page(response)
 
         self._record_raw_cost(options, response)
         return response.content, response
