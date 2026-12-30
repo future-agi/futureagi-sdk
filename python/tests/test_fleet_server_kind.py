@@ -92,16 +92,36 @@ def test_an_unknown_agent_of_a_console_is_reported_by_the_console() -> None:
     assert error.message == "Agent not found: x."
 
 
-def test_a_person_without_a_team_uses_the_agents_of_the_workspace() -> None:
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        {"code": "forbidden", "message": "This read requires an operator credential."},
+        {"error": {"code": "scope_denied", "message": "The console requires a team."}},
+        {"error": "route_not_allowed", "reason": "route_not_in_manifest"},
+    ],
+    ids=["person", "person without a team", "gateway that passes on the workspace only"],
+)
+def test_where_the_console_routes_are_closed_the_workspace_is_used(refusal: Any) -> None:
     def answer(request: httpx.Request) -> Any:
-        if request.url.path.startswith("/os/"):
-            return 403, {"error": {"code": "scope_denied", "message": "The console requires a team."}}
         if request.url.path == "/workspace/workforce":
             return 200, {"agents": [{"id": "agent_1", "name": "Billing"}]}
-        return MISSING
+        if request.url.path == "/workspace/conversations":
+            return 200, {"conversations": [{"id": "conv_1", "agentId": "agent_1"}]}
+        return 403, refusal
 
     agents, _ = on_both("list", answer, mode="auto")
     assert [a.name for a in agents] == ["Billing"]
+    runs, _ = on_both("runs", answer, "agent_1", mode="auto")
+    assert [run.id for run in runs] == ["conv_1"]
+
+
+def test_a_refusal_of_the_workspace_is_reported() -> None:
+    refusal = {"error": {"code": "forbidden", "message": "Viewers cannot do this."}}
+    for call in (("runs", "agent_1"), ("list",), ("invoke", "agent_1", "hi"), ("get", "agent_1")):
+        method, *arguments = call
+        error, sent = on_both(method, lambda request: (403, refusal), *arguments, mode="auto")
+        assert (error.status_code, error.message) == (403, "Viewers cannot do this."), method
+        assert not any(r.method == "POST" and r.url.path.startswith("/studio/") for r in sent)
 
 
 def test_a_web_page_is_not_an_agent_server() -> None:

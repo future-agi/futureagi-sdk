@@ -247,10 +247,10 @@ def _render_agent_markdown(
 
 
 def _is_route_missing_error(exc: FleetError) -> bool:
-    """Whether another kind of route may answer: this one is not there, or the console keeps ``/os`` from the caller
-    (its agents belong to a team, those of ``/workspace`` to anyone)."""
+    """Whether another kind of route may answer: this one is not there, a gateway in front of the console does not pass
+    it on, or it is not for the caller (``/os`` belongs to the operator of a console, ``/workspace`` to its users)."""
     return exc.status_code in (404, 405, 501) or (
-        exc.status_code == 403 and exc.code == "scope_denied"
+        exc.status_code == 403 and exc.code in ("forbidden", "scope_denied", "route_not_allowed")
     )
 
 
@@ -1438,10 +1438,9 @@ class FleetClient:
                 self._resolved_mode = "workspace"
                 return [_parse_agent(item) for item in _extract_list(data, "agents")]
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2):
+                if not _is_route_missing_error(exc2) or not self._is_agent_server():
                     raise
                 data = self._request_json("GET", "/studio/v1/entries")
-                self._resolved_mode = "studio"
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
@@ -2513,10 +2512,9 @@ class AsyncFleetClient:
                 self._resolved_mode = "workspace"
                 return [_parse_agent(item) for item in _extract_list(data, "agents")]
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2):
+                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
                     raise
                 data = await self._request_json("GET", "/studio/v1/entries")
-                self._resolved_mode = "studio"
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
