@@ -179,17 +179,21 @@ def test_a_wait_uses_the_timeout_the_client_was_made_with(timeout):
 
     def handler(request):
         sent.append(request.extensions["timeout"])
-        return _ok(_job("completed" if len(sent) > 1 else "running"))
+        return _ok(_job("running" if len(sent) == 2 else "completed"))
 
     async def go():
         http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         await fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, timeout=timeout, http_client=http).simulation.wait_for_job("j1", timeout=3)
 
-    fp.Client(
+    client = fp.Client(
         api_key="k", secret_key="s", base_url=BASE, timeout=timeout, http_client=httpx.Client(transport=httpx.MockTransport(handler))
-    ).simulation.wait_for_job("j1", timeout=3)
+    )
+    client.simulation.jobs.get("j1")
+    client.simulation.wait_for_job("j1", timeout=3)
     asyncio.run(go())
-    assert sent == [httpx.Timeout(timeout).as_dict()] * 3
+    # The limits of a plain call, whose first request is this one, and not the 3 seconds of the wait.
+    assert sent[0]["read"] == httpx.Timeout(timeout).read
+    assert sent == [sent[0]] * 4
 
 
 @both_clients
