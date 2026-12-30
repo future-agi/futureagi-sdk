@@ -7,8 +7,8 @@ from typing import Any, Dict, Mapping, Optional
 
 import httpx
 
-from fi.futureagi_client import _is_loopback_origin, _resolve_sandbox_base_url
-from fi.platform import APIError, AsyncClient, NotFoundError, RequestOptions
+from fi.futureagi_client import _bearer_answer, _is_loopback_origin, _resolve_sandbox_base_url
+from fi.platform import APIConnectionError, APIError, AsyncClient, RequestOptions
 from fi.sandbox import (
     AsyncSandbox,
     AsyncSandboxes,
@@ -73,14 +73,13 @@ class _AsyncBearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
-        resp = await self._http.request(method, url, params=query, json=body, headers=headers)
-        if resp.status_code == 404:
-            raise NotFoundError(resp.text or "Not found", status_code=404)
-        if resp.status_code >= 400:
-            raise APIError(resp.text or f"HTTP {resp.status_code}", status_code=resp.status_code)
-        if not resp.content:
-            return {}
-        return resp.json()
+        try:
+            resp = await self._http.request(
+                method, url, params=query, json=body, headers=headers, follow_redirects=False
+            )
+        except httpx.TransportError as exc:
+            raise APIConnectionError(str(exc)) from exc
+        return _bearer_answer(resp)
 
 
 class _AsyncClientSandboxes:

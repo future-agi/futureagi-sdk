@@ -8,7 +8,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from fi.platform import APIError, Client, NotFoundError, RequestOptions
+from fi.platform import APIConnectionError, APIError, Client, RequestOptions
+from fi.platform._errors import error_from_response
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
 
 
@@ -39,6 +40,21 @@ def _resolve_sandbox_base_url(
         cleaned = env_base.rstrip("/")
         return cleaned if cleaned.endswith("/omega/api") else f"{cleaned}/omega/api"
     return None
+
+
+def _bearer_answer(resp: httpx.Response) -> Any:
+    """The JSON of a sandbox answer, or the platform client's typed error."""
+    if resp.status_code >= 300:
+        raise error_from_response(resp)
+    if not resp.content:
+        return {}
+    try:
+        return resp.json()
+    except ValueError:
+        content_type = resp.headers.get("content-type", "unknown")
+        raise APIError(
+            f"{resp.status_code} non-JSON response ({content_type})", response=resp, body=resp.text
+        ) from None
 
 
 class _BearerSandboxTransportClient:
@@ -95,14 +111,13 @@ class _BearerSandboxTransportClient:
             headers.update(options.headers)
 
         url = f"{self._base_url}/{path.lstrip('/')}"
-        resp = self._http.request(method, url, params=query, json=body, headers=headers)
-        if resp.status_code == 404:
-            raise NotFoundError(resp.text or "Not found", status_code=404)
-        if resp.status_code >= 400:
-            raise APIError(resp.text or f"HTTP {resp.status_code}", status_code=resp.status_code)
-        if not resp.content:
-            return {}
-        return resp.json()
+        try:
+            resp = self._http.request(
+                method, url, params=query, json=body, headers=headers, follow_redirects=False
+            )
+        except httpx.TransportError as exc:
+            raise APIConnectionError(str(exc)) from exc
+        return _bearer_answer(resp)
 
 
 class _ClientSandboxes:
