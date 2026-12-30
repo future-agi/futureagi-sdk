@@ -79,7 +79,7 @@ class _AsyncBearerSandboxTransportClient:
             raise APIConnectionError(_BAD_HEADER) from None
         except httpx.TransportError as exc:
             raise APIConnectionError(str(exc)) from exc
-        return _bearer_answer(resp)
+        return _bearer_answer(resp, f"{method} {path}")
 
 
 class _AsyncClientSandboxes:
