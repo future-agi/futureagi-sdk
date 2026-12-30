@@ -17,7 +17,7 @@
 
 import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
-import type { RequestOptions } from "../transport";
+import type { RequestOptions, Transport } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
 import { type EvalRunParams, type EvalRunResult, runDatasetEvals } from "./dataset-evals";
 
@@ -112,6 +112,8 @@ const INPUT_KEYS = new Set(["input", "query", "question", "prompt"]);
 // A trace read that answers these counts as "no result yet": the trace or its rows are still being ingested.
 const READBACK_LAG = new Set([400, 404, 503]);
 const BUSY_ROW = new Set(["pending", "running"]);
+/** How long a trace may still show the result from before a task that has written a new one (seconds, by design). */
+const TRACE_LAG_MS = 25_000;
 // A margin around the root spans' start times for the task's date range (half-open on the server).
 const DATE_MARGIN_MS = 60_000;
 // Project name lookups read up to PROJECT_PAGES pages of PROJECT_PAGE_SIZE substring matches.
@@ -299,6 +301,11 @@ interface Scoring {
   spanIds: string[];
   /** Each root span's rows for this config before the task started (rows from earlier runs). */
   before: Json[][];
+  transport: Transport;
+  /** When the task was first seen to have settled a trace, by index. */
+  settledAt: Map<number, number>;
+  /** The server has no list of the scores of a task. */
+  listsNoScores?: boolean;
 }
 
 /** This config's rows on the span, from a trace detail read. */
@@ -326,23 +333,103 @@ function newRows(rows: Json[], before: Json[]): Json[] {
   });
 }
 
-async function readTrace(s: Scoring, index: number, options: RequestOptions | undefined): Promise<TraceScore> {
-  const traceId = s.traceIds[index];
-  const spanId = s.spanIds[index];
-  const base: TraceScore = { traceId, spanId, evalName: s.evalName, configId: s.configId, taskId: s.taskId, status: "pending", result: null, score: null, passed: null, error: null };
-  let detail: models.TraceDetailResult;
+const pendingScore = (s: Scoring, index: number): TraceScore => ({
+  traceId: s.traceIds[index], spanId: s.spanIds[index], evalName: s.evalName, configId: s.configId, taskId: s.taskId,
+  status: "pending", result: null, score: null, passed: null, error: null,
+});
+
+/** The config's rows on a trace's span now, or undefined while the trace cannot be read. */
+async function traceRows(s: Scoring, index: number, options: RequestOptions | undefined): Promise<Json[] | undefined> {
   try {
-    detail = await s.traces.get(traceId, { project_id: s.projectId }, options);
+    const detail = await s.traces.get(s.traceIds[index], { project_id: s.projectId }, options);
+    return configRows(detail, s.spanIds[index], s.configId);
   } catch (error) {
-    if (error instanceof APIError && READBACK_LAG.has(error.status)) return base;
+    if (error instanceof APIError && READBACK_LAG.has(error.status)) return undefined;
     throw error;
   }
-  const mine = newRows(configRows(detail, spanId, s.configId), s.before[index] ?? []);
-  return fromRow(base, mine.find((row) => !BUSY_ROW.has(String(row.status))) ?? mine[0]);
 }
 
-/** One round: every trace's row, then the task's status when a trace is still pending. */
+const settledRow = (rows: Json[]) => rows.find((row) => !BUSY_ROW.has(String(row.status)));
+
+async function readTrace(s: Scoring, index: number, options: RequestOptions | undefined): Promise<TraceScore> {
+  const mine = newRows((await traceRows(s, index, options)) ?? [], s.before[index] ?? []);
+  return fromRow(pendingScore(s, index), settledRow(mine) ?? mine[0]);
+}
+
+/** The scores that this task has written, by span, or undefined when the server does not list them. */
+async function taskScores(s: Scoring, options: RequestOptions | undefined): Promise<Map<string, Json> | undefined> {
+  const scores = new Map<string, Json>();
+  if (s.listsNoScores) return undefined;
+  try {
+    for (let page = 1; ; page++) {
+      const query = { eval_task_id: s.taskId, eval_id: s.configId, include_summary: false, period: "365d", page_size: 100, page };
+      const answer = await s.transport.raw("GET", "/tracer/eval-task/get_usage/", { query }, options);
+      const logs = isRecord(answer) && isRecord(answer.logs) ? answer.logs : {};
+      if (!Array.isArray(logs.results)) return undefined;
+      for (const item of logs.results) {
+        if (isRecord(item) && nonEmpty(item.span_id)) scores.set(String(item.span_id), item);
+      }
+      if (logs.has_more !== true) return scores;
+    }
+  } catch (error) {
+    if (!(error instanceof APIError)) throw error;
+    s.listsNoScores = error.status === 404 || error.status === 400;
+    return undefined;
+  }
+}
+
+/** A score of the task as the trace shows it, or undefined for a type that only the trace gives in full (choices, text). */
+function fromTask(base: TraceScore, item: Json): TraceScore | undefined {
+  const { output_type: type, output_bool: passed, output_float: score, output_str: text } = isRecord(item.detail) ? item.detail : ({} as Json);
+  const done = { ...base, evalName: nonEmpty(item.eval_name) ? item.eval_name : base.evalName, status: "completed" as const };
+  if (text) return undefined;
+  if (type === "pass_fail" && typeof passed === "boolean") return { ...done, result: passed, score: passed ? 100 : 0, passed };
+  if (type === "percentage" && typeof score === "number") return { ...done, score: Number((score * 100).toFixed(2)) };
+  return undefined;
+}
+
+/**
+ * The result on the trace once the task has settled it: `status` says as what. The trace can show the result from
+ * before the task for some seconds, so one that has not changed counts only after that time.
+ */
+async function fromTrace(s: Scoring, index: number, status: "completed" | "failed", isSettled: boolean, options: RequestOptions | undefined): Promise<TraceScore> {
+  const base = pendingScore(s, index);
+  if (isSettled && !s.settledAt.has(index)) s.settledAt.set(index, clockMs());
+  const rows = await traceRows(s, index, options);
+  if (!rows) return base;
+  const changed = fromRow(base, settledRow(newRows(rows, s.before[index] ?? [])));
+  if (changed.status === status) return changed;
+  if (clockMs() - (s.settledAt.get(index) ?? Infinity) < TRACE_LAG_MS || !isSettled) return base;
+  const same = fromRow(base, settledRow(rows));
+  if (same.status === status) return same;
+  return status === "failed" ? { ...base, status, error: "the evaluation gave no result" } : base;
+}
+
+/** One round: what the task has written, and the trace for what it does not list. */
 async function readScores(s: Scoring, options: RequestOptions | undefined): Promise<TraceScore[]> {
+  let listed = await taskScores(s, options);
+  let status: unknown;
+  if (listed && s.spanIds.some((id) => !listed!.has(id))) {
+    status = (await s.evals.tasks.get(s.taskId, options))?.status;
+    // A score that is still missing after the end of the task does not come any more.
+    if (status === "completed") listed = await taskScores(s, options);
+  }
+  if (!listed) return readTraces(s, options);
+  const scores: TraceScore[] = [];
+  for (let i = 0; i < s.traceIds.length; i++) {
+    const item = listed.get(s.spanIds[i]);
+    if (item) {
+      scores.push(fromTask(pendingScore(s, i), item) ?? (await fromTrace(s, i, "completed", true, options)));
+      continue;
+    }
+    const score = await fromTrace(s, i, "failed", status === "completed", options);
+    scores.push(score.status === "pending" && status === "failed" ? { ...score, status: "failed", error: "eval task failed" } : score);
+  }
+  return scores;
+}
+
+/** One round with a server that does not list the scores of a task: every trace's row, then the status of the task. */
+async function readTraces(s: Scoring, options: RequestOptions | undefined): Promise<TraceScore[]> {
   const scores: TraceScore[] = [];
   for (let i = 0; i < s.traceIds.length; i++) {
     scores.push(await readTrace(s, i, options));
@@ -426,7 +513,9 @@ export class Evals extends EvalsResource {
       throw new ScoreTracesError(`the eval task for config ${configId} was created without an id`);
     }
 
-    const scoring: Scoring = { evals: this, traces, projectId, configId, taskId: created.id, evalName, traceIds, spanIds, before };
+    const scoring: Scoring = {
+      evals: this, traces, transport: this._t, projectId, configId, taskId: created.id, evalName, traceIds, spanIds, before, settledAt: new Map(),
+    };
     const defaults = { timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS, pollIntervalMs: params.pollIntervalMs ?? DEFAULT_POLL_MS };
     const task: ScoreTracesTask = {
       taskId: created.id,

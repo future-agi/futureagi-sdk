@@ -82,6 +82,10 @@ interface Backend {
   projectPages?: Json[][];
   /** Root-span rows from earlier runs: present before the task is created, and kept after it. */
   earlier?: Record<string, Json[]>;
+  /** What the task lists as written, one entry per read; the last one repeats. Without it the server has no such list. */
+  written?: Json[][];
+  /** The rows in `scores` take the place of the earlier ones, as when the server writes a new result. */
+  replaces?: boolean;
   /** Answer `${method} ${path}` with this status and body instead. */
   fail?: Record<string, { status: number; body: unknown }>;
 }
@@ -110,6 +114,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
   const calls: Seen[] = [];
   let taskCreated = false;
   let taskReads = 0;
+  let listReads = 0;
   const readbacks: Record<string, number> = {};
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
@@ -157,6 +162,12 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       taskReads += 1;
       return json(200, { id: TASK, project: PROJECT, name: "task", status, run_type: "historical", row_type: "spans", evals: [CONFIG] });
     }
+    if (method === "GET" && u.pathname === "/tracer/eval-task/get_usage/" && state.written) {
+      const items = state.written[Math.min(listReads++, state.written.length - 1)];
+      // Two for each page.
+      const page = Number(u.searchParams.get("page"));
+      return json(200, ok({ eval_task_id: TASK, logs: { count: items.length, results: items.slice(page * 2 - 2, page * 2), has_more: items.length > page * 2 } }));
+    }
     const trace = /^\/tracer\/trace\/([^/]+)\/$/.exec(u.pathname);
     if (method === "GET" && trace && ROOT[trace[1]]) {
       const id = trace[1];
@@ -164,7 +175,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       if (taskCreated) {
         readbacks[id] = (readbacks[id] ?? 0) + 1;
         const sequence = state.scores?.[id] ?? [[]];
-        rows = [...rows, ...sequence[Math.min(readbacks[id] - 1, sequence.length - 1)]];
+        rows = [...(state.replaces ? [] : rows), ...sequence[Math.min(readbacks[id] - 1, sequence.length - 1)]];
       }
       return json(200, traceDetail(id, rows));
     }
@@ -586,6 +597,103 @@ describe("client.evals.scoreTraces", () => {
     const lookups = calls.filter((c) => c.path === "/tracer/project/");
     expect(lookups.map((c) => [c.query.page_number, c.query.page_size])).toEqual([["0", "100"], ["1", "100"]]);
     expect(scores[0].status).toBe("completed");
+  });
+
+  describe("with a server that lists what a task has written", () => {
+    const LIST = "GET /tracer/eval-task/get_usage/";
+    const TRACE = `GET /tracer/trace/${T1}/`;
+    const wrote = (id: string, detail: Json) => ({ span_id: ROOT[id], eval_name: "is_json", detail: { output_bool: null, output_float: null, output_str: "", ...detail } });
+    const yes = { output_type: "pass_fail", output_bool: true };
+    const params = { project: PROJECT, traceIds: [T1], evalTemplate: "is_json" };
+    const run = async (state: Partial<Backend>, extra: Json = {}) => {
+      const { fetch, calls } = backend({ configs: [existing()], replaces: true, ...state });
+      const scores = (await scorer(client(fetch)).scoreTraces({ ...params, ...fast, ...extra })) as Score[];
+      const after = routes(calls).slice(routes(calls).indexOf("POST /tracer/eval-task/") + 1);
+      return { scores, after, calls };
+    };
+    /** Two reads of the results: right after the task, and 26 seconds later. */
+    const twoReads = async (state: Partial<Backend>) => {
+      const { fetch } = backend({ configs: [existing()], replaces: true, taskStatus: ["completed"], ...state });
+      const handle = (await scorer(client(fetch)).scoreTraces({ ...params, wait: false })) as Handle;
+      const first = await handle.results();
+      const now = Date.now();
+      const clock = jest.spyOn(Date.prototype, "getTime").mockImplementation(() => now + 26_000);
+      try {
+        return [first[0], (await handle.results())[0]];
+      } finally {
+        clock.mockRestore();
+      }
+    };
+
+    test("the same score again is completed as soon as the task has written it", async () => {
+      const old = row({ result: true, score: 100 });
+      const { scores, after, calls } = await run({ earlier: { [T1]: [old] }, scores: { [T1]: [[old]] }, written: [[], [wrote(T1, yes)]] });
+      expect(scores).toEqual([
+        { traceId: T1, spanId: ROOT[T1], evalName: "is_json", configId: CONFIG, taskId: TASK, status: "completed", result: true, score: 100, passed: true, error: null },
+      ]);
+      expect(after.filter((r) => r === LIST)).toHaveLength(2);
+      expect(calls.find((c) => c.path.endsWith("/get_usage/"))!.query).toMatchObject({ eval_task_id: TASK, eval_id: CONFIG });
+    });
+
+    test.each([
+      [{ output_type: "percentage", output_float: 0.170525 }, { result: null, score: 17.05, passed: null }],
+      [{ output_type: "pass_fail", output_bool: false }, { result: false, score: 0, passed: false }],
+    ])("a new score is returned while the trace still shows the old one: %j", async (detail, score) => {
+      const old = row({ result: true, score: 40.2 });
+      const { scores, after } = await run({ earlier: { [T1]: [old] }, scores: { [T1]: [[old]] }, written: [[wrote(T1, detail)]] });
+      expect(scores[0]).toMatchObject({ status: "completed", ...score });
+      expect(after).toEqual([LIST]);
+    });
+
+    test("a score on the trace that this task has not written is not its result", async () => {
+      const { scores } = await run({ scores: { [T1]: [[passed]] }, written: [[]] });
+      expect(scores[0]).toMatchObject({ status: "pending", result: null });
+    });
+
+    test("a failed evaluation is read from the trace, also while the task runs", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom" });
+      const { scores } = await run({ scores: { [T1]: [[failed]] }, written: [[]] });
+      expect(scores[0]).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    test("one that fails again in the same way is failed after the time that a trace may lag", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom" });
+      const [first, later] = await twoReads({ earlier: { [T1]: [failed] }, scores: { [T1]: [[failed]] }, written: [[]] });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    test("an old score is never the result of a task that wrote none", async () => {
+      const [first, later] = await twoReads({ earlier: { [T1]: [passed] }, scores: { [T1]: [[passed]] }, written: [[]] });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result" });
+    });
+
+    test("a choice is read from the trace: at once when it is another one, else after that time", async () => {
+      const written = [[wrote(T1, { output_type: "deterministic", output_str: '{"choice": "good"}' })]];
+      const good = row({ result: ["good"], output_type: "choices" });
+      const bad = row({ result: ["bad"], output_type: "choices" });
+      expect((await run({ earlier: { [T1]: [bad] }, scores: { [T1]: [[bad], [good]] }, written })).scores[0]).toMatchObject({ status: "completed", result: ["good"], score: null });
+      const [first, later] = await twoReads({ earlier: { [T1]: [good] }, scores: { [T1]: [[good]] }, written });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "completed", result: ["good"] });
+    });
+
+    test("every page of the list is read, and a failed task ends the wait for the others", async () => {
+      const { scores, after } = await run(
+        { taskStatus: ["failed"], written: [[wrote(T1, yes), wrote(T2, yes), wrote(T3, yes)]] },
+        { traceIds: [T1, T2, T3, T4] },
+      );
+      expect(scores.map((s) => [s.status, s.error])).toEqual([["completed", null], ["completed", null], ["completed", null], ["failed", "eval task failed"]]);
+      expect(after.filter((r) => r === LIST)).toHaveLength(2);
+    });
+
+    test("a server without the list is asked for it once", async () => {
+      const { scores, after } = await run({ scores: { [T1]: [[], [], [passed]] } }, { timeoutMs: 5000 });
+      expect(scores[0]).toMatchObject({ status: "completed", result: "Passed" });
+      expect(after.filter((r) => r === LIST)).toHaveLength(1);
+      expect(after.filter((r) => r === TRACE)).toHaveLength(3);
+    });
   });
 
   test("an empty mapping path is refused before any request", async () => {
