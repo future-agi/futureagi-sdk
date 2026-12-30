@@ -240,6 +240,9 @@ class GuardrailBlockedError(PermissionDeniedError):
 
     ``code`` says why, for example ``content_blocked``. The gateway names the check in its message only, so
     ``guardrail_name`` is ``None`` when that text has no name.
+
+    With ``stream=True``, a check that blocks the answer ends the stream with a ``StreamError`` instead, because
+    the call has already returned.
     """
 
     guardrail_name: str | None
@@ -274,11 +277,11 @@ class GuardrailBlockedError(PermissionDeniedError):
 
     def _parse_guardrail_text(self, message: str) -> None:
         """Read what the 403 has no header for from "Request blocked by guardrail: <name> — <why>"."""
-        prefix, _, why = message.partition(" — ")
-        named = why and prefix.startswith("Request blocked by guardrail: ")
+        prefix, dash, why = message.partition(" — ")
+        named = dash and prefix.startswith("Request blocked by guardrail: ")
         self.guardrail_name = self.guardrail_name or (prefix.partition(": ")[2] if named else None)
         self.guardrail_action = self.guardrail_action or "block"
-        self.guardrail_message = self.guardrail_message or (why if named else message)
+        self.guardrail_message = self.guardrail_message or (why if named else "") or message
 
 
 class GuardrailWarning(APIStatusError):

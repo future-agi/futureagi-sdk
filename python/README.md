@@ -502,7 +502,7 @@ print(reply.choices[0].message.content)
 
 - `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
 - Routing, fallbacks, caching and guardrails: pass `config=fi.gateway.GatewayConfig(...)`.
-- A request that a guardrail blocks raises `GuardrailBlockedError`, which is also a `PermissionDeniedError`. A check that only warns lets the reply through: `reply.agentcc.guardrail_action` is `"warn"` and `reply.agentcc.guardrails_triggered` names the checks.
+- A request that a guardrail blocks raises `GuardrailBlockedError`, which is also a `PermissionDeniedError`. An answer that a guardrail blocks raises it too, but with `stream=True` the call has already returned: reading the stream then raises a `StreamError` with the reason in its text. A check that only warns lets the reply through: `reply.agentcc.guardrail_action` is `"warn"` and `reply.agentcc.guardrails_triggered` names the checks.
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.
 - Managing gateways (keys, providers, request logs, analytics) is a platform API: `fi.Client().gateway`.
