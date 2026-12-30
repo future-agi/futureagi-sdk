@@ -39,6 +39,7 @@ from fi.gateway._exceptions import (
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
+    UnexpectedAnswerError,
     shape_problem,
 )
 from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
@@ -315,7 +316,7 @@ def _unexpected_answer(response: httpx.Response, problem: str | None = None) -> 
     what is wrong with a body that is JSON."""
     content_type = response.headers.get("content-type", "no content type")
     expected = f"as expected ({problem})" if problem else f"JSON ({content_type})"
-    return APIStatusError(
+    return UnexpectedAnswerError(
         f"The answer is not {expected}. Check that base_url is the address of the gateway.",
         status_code=response.status_code,
         response=response,

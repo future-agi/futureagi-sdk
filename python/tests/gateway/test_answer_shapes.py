@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import pickle
 
 import httpx
 import pytest
@@ -60,7 +61,7 @@ both = pytest.mark.parametrize("mode", ["sync", "async"])
 @pytest.mark.parametrize("scenario", [_chat, _models])
 def test_json_of_another_shape_is_a_status_error_with_the_answer(mode, scenario):
     error = _call(mode, scenario, b'["private text"]', {**JSON, "x-agentcc-request-id": "R1"})
-    assert type(error) is APIStatusError
+    assert isinstance(error, APIStatusError) and isinstance(error, ValueError)
     assert (error.status_code, error.request_id, error.response.json()) == (200, "R1", ["private text"])
     assert "not as expected" in str(error) and "base_url" in str(error)
     assert "private" not in str(error)
@@ -80,7 +81,7 @@ def test_the_error_names_the_field(mode):
 )
 def test_a_json_answer_to_a_stream_request_that_is_unusable_is_a_stream_error(mode, content, said):
     error = _call(mode, _first_chunk, content, JSON)
-    assert type(error) is StreamError
+    assert isinstance(error, StreamError) and isinstance(error, ValueError)
     assert said in str(error)
 
 
@@ -88,4 +89,12 @@ def test_a_json_answer_to_a_stream_request_that_is_unusable_is_a_stream_error(mo
 @pytest.mark.parametrize("scenario", [_final_text, _final_message])
 def test_a_stream_without_a_message_is_a_stream_error(mode, scenario):
     error = _call(mode, scenario, b"data: [DONE]\n\n", EVENTS)
-    assert (type(error), str(error)) == (StreamError, "The stream ended without a message")
+    assert isinstance(error, StreamError) and isinstance(error, IndexError)
+    assert str(error) == "The stream ended without a message"
+
+
+@pytest.mark.parametrize("scenario", [_chat, _final_text, _first_chunk])
+def test_the_errors_can_be_pickled(scenario):
+    error = _call("sync", scenario, b"[1]" if scenario is not _final_text else b"", JSON if scenario is not _final_text else EVENTS)
+    copy = pickle.loads(pickle.dumps(error))
+    assert (type(copy), str(copy)) == (type(error), str(error))

@@ -348,6 +348,22 @@ class StreamError(AgentCCError):
     """Error during streaming: malformed SSE, unexpected connection drop."""
 
 
+# Each of these is also the built-in kind of error that earlier releases raised in its place, so code that
+# catches that one still does.
+
+
+class UnexpectedAnswerError(APIStatusError, ValueError):
+    """A success status with an answer that is not JSON, or not what the endpoint answers."""
+
+
+class UnreadableStreamError(StreamError, ValueError):
+    """The JSON answer to a stream request cannot be read."""
+
+
+class EmptyStreamError(StreamError, IndexError):
+    """The stream ended without a message."""
+
+
 def shape_problem(exc: Exception) -> str:
     """The first field a pydantic ``ValidationError`` is about, and what is wrong with it. The answer's own text is
     not repeated."""

@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from fi.gateway._exceptions import StreamError, shape_problem
+from fi.gateway._exceptions import EmptyStreamError, StreamError, UnreadableStreamError, shape_problem
 from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 from fi.gateway.types.chat.chat_completion import ChatCompletion, Choice
 from fi.gateway.types.chat.chat_completion_chunk import (
@@ -212,7 +212,7 @@ def _json_body(content: bytes) -> Any:
     try:
         return _json.loads(content)
     except ValueError as e:
-        raise StreamError(f"The answer is not valid JSON: {e}") from e
+        raise UnreadableStreamError(f"The answer is not valid JSON: {e}") from e
 
 
 def _only_chunk(convert: Callable[[Any], Any], body: Any) -> Any:
@@ -220,12 +220,12 @@ def _only_chunk(convert: Callable[[Any], Any], body: Any) -> Any:
     try:
         return convert(body)
     except (AttributeError, TypeError, ValueError) as e:
-        raise StreamError(f"The answer is not as expected ({shape_problem(e)}).") from e
+        raise UnreadableStreamError(f"The answer is not as expected ({shape_problem(e)}).") from e
 
 
 def _final_message(completion: ChatCompletion) -> ChatCompletionMessage:
     if not completion.choices:
-        raise StreamError("The stream ended without a message")
+        raise EmptyStreamError("The stream ended without a message")
     return completion.choices[0].message
 
 
