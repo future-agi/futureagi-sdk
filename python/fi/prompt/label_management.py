@@ -1,4 +1,4 @@
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
@@ -106,14 +106,35 @@ class LabelManagementMixin:
                 return str(entry[key])
         return None
 
+    def _waiting_labels(self) -> List[str]:
+        """The labels that wait for the commit of the current template. A client may work on several in turn."""
+        return self._pending_labels.setdefault(str(self.template.id), [])
+
+    def _queue_label(self, label: str) -> None:
+        """Remember ``label`` for the next commit of this template. Label names are case-insensitive."""
+        waiting = self._waiting_labels()
+        if label.lower() not in (queued.lower() for queued in waiting):
+            waiting.append(label)
+
+    def _unqueue_label(self, label: str, version: Optional[str]) -> bool:
+        """Forget a label that waits for the commit of the current draft. False when it does not wait."""
+        waiting = self._waiting_labels()
+        kept = [queued for queued in waiting if queued.lower() != label.lower()]
+        if version != self.template.version or len(kept) == len(waiting):
+            return False
+        waiting[:] = kept
+        return True
+
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:
-        """Assign a label by name to the given or current version (creates the label if missing)."""
+        """Assign a label by name to the given or current version (creates the label if missing).
+
+        A draft gets its labels when it is committed: every label assigned to it before, and the one given to
+        ``commit_current_version``. ``remove_label`` takes a waiting label back.
+        """
         # Prevent assignment to drafts
-        if version is None and self._current_version_is_draft():
-            self._pending_label = label
-            return {"detail": "Label will be assigned after commit", "queued": True}
-        if version is not None and version == (self.template.version if self.template else None) and self._current_version_is_draft():
-            self._pending_label = label
+        is_current = version is None or version == (self.template.version if self.template else None)
+        if is_current and self._current_version_is_draft():
+            self._queue_label(label)
             return {"detail": "Label will be assigned after commit", "queued": True}
         return self._assign_label_by_name(label, version=version)
 
@@ -121,6 +142,8 @@ class LabelManagementMixin:
         """Detach a label by name from the client's current version."""
         if not self.template or not self.template.id or not self.template.version:
             raise ValueError("Template and current version must be loaded")
+        if self._unqueue_label(label, self.template.version):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, self.template.version)
 
     def remove_label(self, label: str, *, version: Optional[str] = None) -> Dict:
@@ -130,6 +153,8 @@ class LabelManagementMixin:
         version_name = version or self.template.version
         if not version_name:
             raise ValueError("Version must be specified or available on the client")
+        if self._unqueue_label(label, version_name):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, version_name)
 
     @classmethod
@@ -206,9 +231,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_set_default.value,
                     json={"template_name": template_name, "version": version},
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -241,9 +266,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_template_labels.value,
                     params=params,
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -388,7 +413,8 @@ class LabelManagementMixin:
         entry = self._find_version_entry(str(self.template.id), version_name)
         return self._entry_version_id(entry) if entry else None
 
-    def _get_simple_json_response_handler(self):
+    @staticmethod
+    def _get_simple_json_response_handler():
         """Return the SimpleJsonResponseHandler class for use in requests."""
         # Import here to avoid circular imports
         from fi.prompt.client import SimpleJsonResponseHandler
