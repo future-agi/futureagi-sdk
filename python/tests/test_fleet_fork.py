@@ -35,7 +35,8 @@ def studio(request: httpx.Request) -> Any:
 
 def console(request: httpx.Request) -> Any:
     if request.method == "GET":
-        messages = [{"id": "m1", "role": "user"}, {"id": "task_1:final", "role": "agent"}, {"id": "m3", "role": "user"}]
+        named = [("m1", "user"), ("decision_1", "agent"), ("task_1:final", "agent"), ("task_1:truncated", "agent")]
+        messages = [{"id": name, "role": role} for name, role in [*named, ("m3", "user")]]
         return 200, {"conversation": {"id": "conv_1", "status": "done"}, "messages": messages}
     return 201, {"conversation": {"id": "conv_2", "status": "done"}}
 
@@ -67,10 +68,12 @@ def test_a_step_that_the_run_does_not_have_is_refused() -> None:
 @pytest.mark.parametrize("mode", ["console", "workspace", "auto"])
 def test_console_forks_at_a_message(mode: str) -> None:
     # The answer of a task has one id in the list of messages, and others that the console takes for it.
-    for message in ("m3", "task_1:final", "task_1:answer", "task_1:unnarrated"):
+    # It does not take the id of a decision or a notice, so the question that they belong to is sent.
+    known = {name: name for name in ("m1", "m3", "task_1:final", "task_1:answer", "task_1:unnarrated")}
+    for message, sent_as in {**known, "decision_1": "m1", "task_1:truncated": "m1"}.items():
         result, sent = on_both("fork", console, "conv_1", up_to_message_id=message, mode=mode)
         assert [r.url.path for r in sent] == ["/workspace/conversations/conv_1", "/workspace/conversations/conv_1/fork"]
-        assert body(sent[1]) == {"upToMessageId": message}
+        assert body(sent[1]) == {"upToMessageId": sent_as}
         assert (result.id, result.up_to_message_id, result.source_run_id) == ("conv_2", message, "conv_1")
     _, sent = on_both("fork", console, "conv_1", mode=mode)
     assert [body(r) for r in sent] == [{}]

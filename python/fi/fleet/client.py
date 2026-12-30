@@ -406,20 +406,32 @@ def _require_fork_point(*point: Any) -> None:
         )
 
 
-def _require_message(run: Any, run_id: str, message_id: str) -> None:
-    """Refuse a message that a console run does not have: the console copies the whole run for one.
+def _fork_message(run: Any, run_id: str, message_id: str) -> str:
+    """The id by which a console finds ``message_id``. It copies the whole run for an id that it does not find.
 
-    The answer of a task may be named with another ending than the one it is listed with: the console takes them all.
+    It finds a question, and the answer of a task by any of three endings. Other messages of an answer, such as a
+    decision or a notice, are part of the turn that their question begins, so the question stands for them.
     """
-    listed = {str(item["id"]) for item in _extract_list(run, "messages") if isinstance(item, dict) and item.get("id")}
-    task, colon, ending = str(message_id).rpartition(":")
-    same_answer = ending in ("final", "answer", "unnarrated") and any(name.startswith(task + colon) for name in listed)
-    if listed and message_id not in listed and not (task and same_answer):
-        raise FleetValidationError(
-            400,
-            "unknown_message",
-            f"Run {run_id} has no message {message_id}. Pass the id of one of `get_run(run_id).messages`.",
-        )
+    message_id = str(message_id)
+    task, colon, ending = message_id.rpartition(":")
+    is_answer = bool(task) and ending in ("final", "answer", "unnarrated")
+    question: Optional[str] = None
+    listed = [item for item in _extract_list(run, "messages") if isinstance(item, dict) and item.get("id")]
+    for item in listed:
+        name = str(item["id"])
+        if item.get("role") == "user":
+            question = name
+        if name == message_id:
+            return message_id if is_answer or question is None else question
+        if is_answer and name.startswith(task + colon):
+            return message_id
+    if not listed:  # the console says what is wrong with it
+        return message_id
+    raise FleetValidationError(
+        400,
+        "unknown_message",
+        f"Run {run_id} has no message {message_id}. Pass the id of one of `get_run(run_id).messages`.",
+    )
 
 
 def _checkpoint_at(run: Any, run_id: str, step: int) -> str:
@@ -2045,10 +2057,11 @@ class FleetClient:
         """Copy a run up to a point, without changing the run itself.
 
         On the console the new conversation holds everything up to and including ``up_to_message_id`` (the ``id`` of
-        an entry in ``get_run(run_id).messages``), or everything when it is left out. An agent server starts a new
-        run from one of the run's checkpoints: ``step`` is a step of the run (1 is the first, its input) and
-        ``checkpoint_id`` a checkpoint from ``get_run(run_id).checkpoints``. Arguments the server does not take are
-        refused before anything is sent, and a message or step that the run does not have before anything is copied.
+        an entry in ``get_run(run_id).messages``), or everything when it is left out. A question and its answer are
+        copied together, whichever of the two you name. An agent server starts a new run from one of the run's
+        checkpoints: ``step`` is a step of the run (1 is the first, its input) and ``checkpoint_id`` a checkpoint
+        from ``get_run(run_id).checkpoints``. Arguments the server does not take are refused before anything is sent,
+        and a message or step that the run does not have before anything is copied.
         """
         surface = _fork_surface(
             self._effective_mode(),
@@ -2069,8 +2082,7 @@ class FleetClient:
         else:
             if up_to_message_id is not None:
                 run = self._request_json("GET", f"/workspace/conversations/{rseg}")
-                _require_message(run, run_id, up_to_message_id)
-                body["upToMessageId"] = up_to_message_id
+                body["upToMessageId"] = _fork_message(run, run_id, up_to_message_id)
             path = f"/workspace/conversations/{rseg}/fork"
         data = self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_fork_result(
@@ -3137,8 +3149,7 @@ class AsyncFleetClient:
         else:
             if up_to_message_id is not None:
                 run = await self._request_json("GET", f"/workspace/conversations/{rseg}")
-                _require_message(run, run_id, up_to_message_id)
-                body["upToMessageId"] = up_to_message_id
+                body["upToMessageId"] = _fork_message(run, run_id, up_to_message_id)
             path = f"/workspace/conversations/{rseg}/fork"
         data = await self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_fork_result(
