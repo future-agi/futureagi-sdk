@@ -382,7 +382,7 @@ def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
     from fi.platform.resources.simulation import RlEvalPolicy, RlRunPolicy
 
     assert RlRunPolicy.__required_keys__ == frozenset({"base_url", "api_key"})
-    assert RlRunPolicy.__optional_keys__ == frozenset()
+    assert RlRunPolicy.__optional_keys__ == frozenset({"url_mode", "model"})
     assert RlEvalPolicy.__required_keys__ == frozenset({"base_url", "api_key"})
     assert RlEvalPolicy.__optional_keys__ == frozenset({"model"})
 

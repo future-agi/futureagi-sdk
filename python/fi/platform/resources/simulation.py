@@ -128,19 +128,19 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
-class RlRunPolicy(TypedDict):
+class _RlPolicyRequired(TypedDict):
+    base_url: str
+    api_key: str
+
+
+class RlRunPolicy(_RlPolicyRequired, total=False):
     """Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys)."""
 
-    base_url: str
-    api_key: str
+    url_mode: Literal["header", "path"]
+    model: str
 
 
-class _RlEvalPolicyRequired(TypedDict):
-    base_url: str
-    api_key: str
-
-
-class RlEvalPolicy(_RlEvalPolicyRequired, total=False):
+class RlEvalPolicy(_RlPolicyRequired, total=False):
     """Trainer endpoint passed to RL evaluations; ``model`` is required in ``policy_only`` mode and omitted in ``hosted_agent`` mode."""
 
     model: str
