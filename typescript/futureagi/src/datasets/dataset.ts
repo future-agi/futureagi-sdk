@@ -775,7 +775,8 @@ export class Dataset extends APIKeyAuth {
         return this;
     }
 
-    async getEvalStats(): Promise<Record<string, any>> {
+    /** Statistics of the dataset's evaluations; `column_ids` limits them to those that use a column. */
+    async getEvalStats(params?: { column_ids?: string }): Promise<Record<string, any>> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset must be configured with an ID to get evaluation stats.");
         }
@@ -785,6 +786,7 @@ export class Dataset extends APIKeyAuth {
             {
                 method: HttpMethod.GET,
                 url,
+                params,
                 timeout: this._apiTimeout,
             },
             DatasetResponseHandler
@@ -864,7 +866,7 @@ export class Dataset extends APIKeyAuth {
 
         if (evalTemplateIds.length === 0) {
             try {
-                const evalStats = await this.getEvalStats();
+                const evalStats = await this.getEvalStats({ column_ids: columnId });
                 const list = Array.isArray(evalStats)
                     ? evalStats
                     : Array.isArray(evalStats?.result)

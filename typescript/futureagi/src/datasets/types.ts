@@ -231,69 +231,37 @@ export function createRow(options: {
     };
 }
 
-const BOOLEAN_TEXT = new Map([
-    ['true', true], ['1', true], ['1.0', true], ['passed', true],
-    ['false', false], ['0', false], ['0.0', false], ['failed', false],
-]);
-
-/** The digits of a decimal number and its power of ten, without the zeros around them: '1.50' and '15e-1' are '15e-1'. */
-function decimalDigits(text: string): string {
-    const [, whole, fraction = '', exponent = '0'] = /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
-    const digits = `${whole}${fraction}`.replace(/^0+/, '');
-    let end = digits.length;
-    while (digits[end - 1] === '0') end -= 1;
-    return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
-}
-
-/** The number a text stands for, or undefined when the number would lose a part of the text, as in '02134', '+1415' or
- * more digits than a number holds. */
-function exactNumber(text: string, integer: boolean): number | undefined {
-    const number = Number(text);
-    if (integer) {
-        return Number.isSafeInteger(number) && String(number) === text ? number : undefined;
-    }
-    if (!/^-?(0|[1-9]\d*)?(\.\d*)?(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return undefined;
-    return decimalDigits(String(number)) === decimalDigits(text) ? number : undefined;
-}
-
-/** The value of a stored cell in its column's type. The server sends every value as text: text that is not a value of
- * the type, or that would lose a part, stays as it is, and an empty cell of a typed column is null. */
-function parseCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
+function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
     if (value === null || value === undefined) return null;
-    if (typeof value !== 'string') return value;
-    const text = value.trim();
-    switch (String(dataType ?? '').toLowerCase() as DataTypeChoices) {
-        case DataTypeChoices.BOOLEAN:
-            if (!text) return null;
-            return BOOLEAN_TEXT.get(text.toLowerCase()) ?? value;
-        case DataTypeChoices.INTEGER:
-            if (!text) return null;
-            return exactNumber(text, true) ?? value;
-        case DataTypeChoices.FLOAT:
-            if (!text) return null;
-            return exactNumber(text, false) ?? value;
-        case DataTypeChoices.DATETIME:
-            return text ? value : null;
-        case DataTypeChoices.JSON:
-        case DataTypeChoices.PERSONA:
-            if (!text) return null;
+    const normalizedType = String(dataType ?? '').toLowerCase();
+    if (normalizedType === DataTypeChoices.JSON) {
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed) return value;
             try {
-                return JSON.parse(text);
+                return JSON.parse(trimmed);
             } catch {
                 return value;
             }
-        case DataTypeChoices.ARRAY:
-        case DataTypeChoices.IMAGES:
-            if (!text) return null;
-            try {
-                const parsed = JSON.parse(text);
-                return Array.isArray(parsed) ? parsed : value;
-            } catch {
-                return value;
-            }
-        default:
-            return value;
+        }
+        return value;
     }
+    if (normalizedType === DataTypeChoices.ARRAY) {
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (Array.isArray(parsed)) return parsed;
+                } catch {
+                    return value;
+                }
+            }
+        }
+        return value;
+    }
+    return value;
 }
 
 function csvField(value: any): string {
@@ -309,7 +277,7 @@ export const DatasetTableUtils = {
             const record: Record<string, any> = {};
             for (const col of table.columns) {
                 const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = parseCellValue(cell?.value ?? null, col.data_type);
+                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
             }
             return record;
         });

@@ -203,52 +203,6 @@ test("an evaluation of a template that declares no keys sends every mapped key",
   expect(sent.filter((request) => request.method === "POST")).toHaveLength(posts);
 });
 
-test("records hold each value in its column's type", () => {
-  const cases: Array<[DataTypeChoices, unknown, unknown]> = [
-    [DataTypeChoices.BOOLEAN, "True", true],
-    [DataTypeChoices.BOOLEAN, "false", false],
-    [DataTypeChoices.BOOLEAN, "1", true],
-    [DataTypeChoices.BOOLEAN, "0", false],
-    [DataTypeChoices.BOOLEAN, "Passed", true],
-    [DataTypeChoices.BOOLEAN, "Failed", false],
-    [DataTypeChoices.BOOLEAN, "1.0", true],
-    [DataTypeChoices.BOOLEAN, "0.0", false],
-    [DataTypeChoices.BOOLEAN, "error", "error"],
-    [DataTypeChoices.INTEGER, "0", 0],
-    [DataTypeChoices.INTEGER, "-7", -7],
-    [DataTypeChoices.INTEGER, " 7 ", 7],
-    // A number only when it loses nothing of the text.
-    ...["02134", "+14155550100", "-0", "9007199254740993", "1e3", "abc"].map(
-      (text): [DataTypeChoices, unknown, unknown] => [DataTypeChoices.INTEGER, text, text],
-    ),
-    [DataTypeChoices.FLOAT, "0", 0],
-    [DataTypeChoices.FLOAT, "1.5", 1.5],
-    [DataTypeChoices.FLOAT, "-0.10", -0.1],
-    [DataTypeChoices.FLOAT, ".5", 0.5],
-    [DataTypeChoices.FLOAT, "0.30000000000000004", 0.30000000000000004],
-    [DataTypeChoices.FLOAT, "1e300", 1e300],
-    [DataTypeChoices.FLOAT, "1.5E-7", 1.5e-7],
-    [DataTypeChoices.FLOAT, "123456789000000000000000", 1.23456789e23],
-    ...["02134.5", "+1.5", "1e400", "1e-400", "0.12345678901234567890", "9007199254740993", "nan", "."].map(
-      (text): [DataTypeChoices, unknown, unknown] => [DataTypeChoices.FLOAT, text, text],
-    ),
-    [DataTypeChoices.JSON, '{"a":[1]}', { a: [1] }],
-    [DataTypeChoices.ARRAY, "[1]", [1]],
-    [DataTypeChoices.TEXT, "007", "007"],
-    [DataTypeChoices.TEXT, "true", "true"],
-    [DataTypeChoices.TEXT, "", ""],
-    [DataTypeChoices.INTEGER, "", null],
-    [DataTypeChoices.DATETIME, "", null],
-    [DataTypeChoices.JSON, "", null],
-  ];
-  const typed: DatasetTable = {
-    id: DATASET_ID,
-    columns: cases.map(([data_type], i) => ({ id: `c${i}`, name: `c${i}`, data_type })),
-    rows: [{ id: ROW_ID, cells: cases.map(([, value], i) => ({ column_id: `c${i}`, value })) }],
-  };
-  expect(Object.values(DatasetTableUtils.toRecords(typed)[0])).toEqual(cases.map(([, , expected]) => expected));
-});
-
 test("CSV quotes names and values that need it, and keeps the header of a dataset without rows", () => {
   const columns = [{ id: "c1", name: 'a, "b"', data_type: DataTypeChoices.TEXT }];
   const rows = [{ id: ROW_ID, cells: [{ column_id: "c1", value: "x\ry" }] }];
@@ -288,6 +242,7 @@ test("an optimization names the dataset's evaluations when the server lists none
         ? { body: { status: true, result: [{ id: "template-1", name: "one_line", result: [{ id: "evaluation-1", name: "e" }] }] } }
         : { body: table([]) };
   await dataset().addOptimization({ optimizationName: "o", promptColumnName: "prompt" });
+  expect(sent.find((request) => request.url.includes("eval-stats"))?.url).toContain(`column_ids=${COLUMN.prompt}`);
   expect(sent[sent.length - 1].body).toMatchObject({
     user_eval_template_ids: ["evaluation-1"],
     user_eval_template_mapping: { "evaluation-1": "evaluation-1" },
