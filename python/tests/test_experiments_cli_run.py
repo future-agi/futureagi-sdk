@@ -658,7 +658,7 @@ def test_cli_wait_failure_keeps_the_uploaded_run(tmp_path, capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("score", ["nan", "inf"])
-def test_cli_score_that_is_not_finite_fails_its_row(tmp_path, capsys, score):
+def test_cli_score_that_is_not_finite_fails_the_gate(tmp_path, capsys, score):
     source = f"def run(row):\n    return {{'output': float('nan'), 'score': float('{score}') if row['n'] else 1.0}}\n"
     target = tmp_path / "eval_t.py"
     target.write_text(source, encoding="utf-8")
@@ -670,15 +670,40 @@ def test_cli_score_that_is_not_finite_fails_its_row(tmp_path, capsys, score):
     def refuse(constant):
         raise AssertionError(f"{constant} is not valid JSON")
 
-    rows = json.loads(capsys.readouterr().out, parse_constant=refuse)["runs"][0]["rows"]
+    [run] = json.loads(capsys.readouterr().out, parse_constant=refuse)["runs"]
     assert code == 5
-    assert [row["status"] for row in rows] == ["completed", "failed"]
-    assert rows[1]["error"] == f"ValueError: score is not a finite number: {score}"
+    assert run["status"] == "failed"
+    assert run["summary"]["mean_score"] == 1.0
+    assert [row["passed"] for row in run["rows"]] == [True, False]
+    assert run["rows"][1]["score_error"] == f"score is not a finite number: {score}"
+    assert "score" not in run["rows"][1]
+
+
+@pytest.mark.parametrize("result", ["{'output': 'answer', 'score': float('nan'), 'passed': True}", "float('nan')"])
+def test_cli_uploads_the_output_of_a_row_whose_local_score_is_not_finite(tmp_path, capsys, monkeypatch, result):
+    source = f"def run(row):\n    return {result} if row['n'] else {{'output': 'other', 'score': 1.0}}\n"
+    rows = [{"row_id": ROW_1, "n": 1}, {"row_id": ROW_2, "n": 0}]
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+
+    code, report = _run(tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--upload", "--no-trace")
+
+    assert code == 5
+    [first, second] = transport.calls[-1][2]["items"]
+    output = "answer" if "answer" in result else None
+    assert (first["status"], first.get("output"), first.get("error")) == ("completed", output, None)
+    assert "score_error" not in first
+    assert (second["status"], second["output"]) == ("completed", "other")
+    # The error rate still counts the row that has no usable score.
+    code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", "0.4")
+    assert code == 5
+    code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", "0.5")
+    assert code == 0
 
 
 @pytest.mark.parametrize(
     "result",
-    ["np.float32(1)", "np.int64(1)", "np.bool_(True)", "{'score': np.float32(1)}", "{'passed': np.bool_(True)}"],
+    ["np.array([1.0])", "{'score': np.array([[1.0]])}", "np.float32(1)","np.int64(1)", "np.bool_(True)", "{'score': np.float32(1)}", "{'passed': np.bool_(True)}"],
 )
 def test_cli_counts_numpy_scores(tmp_path, capsys, result):
     source = f"import numpy as np\ndef run(row):\n    return {result}\n"

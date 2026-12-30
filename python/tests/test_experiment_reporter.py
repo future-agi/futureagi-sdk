@@ -19,6 +19,19 @@ from fi.experiments import (
 )
 
 
+def test_numpy_scores_count_and_a_nan_score_leaves_the_mean_alone() -> None:
+    np = pytest.importorskip("numpy")
+    reporter = ExperimentTestReporter(dry_run=True)
+    reporter.record("t-1", scores={"acc": np.float32(1), "n": np.int64(3), "ok": np.bool_(True)})
+    reporter.record("t-2", scores={"acc": float("nan"), "only": float("nan")})
+    summary = reporter.finalize().summary
+
+    assert reporter.records[0].scores["ok"] == {"score": 1.0, "passed": True}
+    assert summary["per_evaluator"]["acc"] == {"mean_score": 1.0, "count": 1}
+    assert summary["per_evaluator"]["only"] == {"mean_score": None, "count": 0}
+    assert summary["mean_score"] == pytest.approx(5 / 3)
+
+
 def test_the_report_file_is_strict_json(tmp_path: Path) -> None:
     reporter = ExperimentTestReporter(dry_run=True, output_file=tmp_path / "report.json")
     reporter.record("t-1", output={"at": Path("a/b")}, scores={"judge": float("nan")})

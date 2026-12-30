@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import time
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Union
 
-from fi.utils._json_values import to_json_value
+from fi.utils._json_values import to_builtin, to_json_value
 
 try:
     import pytest  # type: ignore[import-not-found]
@@ -28,6 +29,7 @@ def _utc_now_iso() -> str:
 
 
 def _normalize_score(raw: ScoreInput) -> dict[str, Any]:
+    raw = to_builtin(raw)
     if isinstance(raw, bool):
         return {"score": 1.0 if raw else 0.0, "passed": raw}
     if isinstance(raw, (int, float)):
@@ -322,8 +324,10 @@ class ExperimentTestReporter:
         for rec in self._records:
             for eval_name, payload in rec.scores.items():
                 val = float(payload["score"])
-                per_eval_vals.setdefault(eval_name, []).append(val)
-                all_scores.append(val)
+                per_eval_vals.setdefault(eval_name, [])
+                if math.isfinite(val):  # one NaN would make every mean NaN
+                    per_eval_vals[eval_name].append(val)
+                    all_scores.append(val)
 
         per_evaluator = {
             eval_name: {

@@ -30,6 +30,7 @@ _RESULT_KEYS = frozenset(
         "error",
         "status",
         "score",
+        "score_error",
         "passed",
         "latency_ms",
         "trace_id",
@@ -358,7 +359,10 @@ def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
 
 
 def _coerce_score(value: Any) -> Optional[float]:
+    is_array = bool(getattr(value, "ndim", 0))
     value = to_builtin(value)
+    while is_array and isinstance(value, list) and len(value) == 1:
+        value = value[0]  # an array with one element, as a model returns for one input
     if isinstance(value, bool):
         return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
@@ -698,6 +702,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         )
         completed = 0
         failed = 0
+        unscored = 0  # completed rows with a score that is not finite
         scores: List[float] = []
         row_results: List[Dict[str, Any]] = []
         enable_trace = not bool(args.no_trace)
@@ -720,13 +725,15 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 row_entry["trace_id"] = row_trace_id
             if row_span_id:
                 row_entry["root_span_id"] = row_span_id
-            score: Optional[float] = None
             if row_exc is None:
                 score = _coerce_score(out)
                 if score is not None and not math.isfinite(score):
-                    # A NaN mean is never below --fail-under, so the gate would pass.
-                    row_exc = ValueError(f"score is not a finite number: {score}")
-            if row_exc is None:
+                    # A NaN mean is never below --fail-under, so such a score fails the gate by itself.
+                    # The target did its work: the row keeps its output, also in an upload.
+                    row_entry["score_error"] = f"score is not a finite number: {score}"
+                    row_entry["passed"] = False
+                    unscored += 1
+                    score = None
                 if score is not None:
                     scores.append(score)
                 completed += 1
@@ -742,7 +749,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     else:
                         row_entry["output"] = to_json_value(out)
                     passed = to_builtin(out.get("passed"))
-                    if isinstance(passed, bool):
+                    if isinstance(passed, bool) and "score_error" not in row_entry:
                         row_entry["passed"] = passed
                 else:
                     row_entry["output"] = to_json_value(out)
@@ -762,15 +769,15 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         # A run with no numeric scorer output has no evidence of success.  Do
         # not use a vacuous 1.0, which would incorrectly satisfy --fail-under.
         mean_score = (sum(scores) / len(scores)) if scores else 0.0
-        error_rate = (failed / trials) if trials > 0 else 0.0
+        error_rate = ((failed + unscored) / trials) if trials > 0 else 0.0
 
         gate_code = 0
         if args.fail_under is not None and (not scores or mean_score < args.fail_under):
             gate_code = 1
         elif args.max_error_rate is not None and error_rate > args.max_error_rate:
             gate_code = 5
-        elif failed > 0 and args.max_error_rate is None:
-            # Failed rows have no score, so the --fail-under mean does not show them.
+        elif failed + unscored > 0 and args.max_error_rate is None:
+            # These rows have no score, so the --fail-under mean does not show them.
             gate_code = 5
 
         if gate_code == 1 or (gate_code == 5 and worst == 0):
@@ -926,7 +933,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             "label": label,
             "run_id": run_id,
             "name": args.name or label,
-            "status": "completed" if failed == 0 and not upload_failed else "failed",
+            "status": "completed" if failed + unscored == 0 and not upload_failed else "failed",
             "url": url,
             "trace_url": trace_url,
             "trace_ids": trace_ids,
