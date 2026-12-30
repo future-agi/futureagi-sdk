@@ -194,7 +194,8 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                 if _MISSING_VERSION.search(text):
                     raise TemplateNotFound(_template_name_param(response))
 
-            raise SDKException(server_reason(response) or "Bad request – please verify request body.")
+            message = detail.get("message") if isinstance(detail, dict) else None
+            raise SDKException(server_reason(response) if message else "Bad request – please verify request body.")
         if response.status_code >= 400:
             raise request_refused(response)
 

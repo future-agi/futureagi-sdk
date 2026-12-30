@@ -122,8 +122,13 @@ def test_an_error_of_a_sent_request_can_be_pickled_without_the_keys():
     assert (str(copy), copy.response.status_code) == (str(caught.value), 429)
 
 
-# The knowledge base client has a text of its own for such a 400.
-@pytest.mark.parametrize("handler", [h for h in ALL if h is not KBResponseHandler])
+def test_a_reason_that_is_not_text_can_be_printed():
+    body = {"message": {"name": ["Too long"]}}
+    assert str(_refusal(PromptResponseHandler, _response(400, body))) == '{"name": ["Too long"]}'
+
+
+# The prompt and knowledge base clients have a text of their own for such a 400.
+@pytest.mark.parametrize("handler", [h for h in ALL if h not in (PromptResponseHandler, KBResponseHandler)])
 @pytest.mark.parametrize(
     ("body", "text"),
     [({"name": ["This field is required."]}, "This field is required."), (["Bad row"], "Bad row"), (b"File is too large", "File is too large")],
