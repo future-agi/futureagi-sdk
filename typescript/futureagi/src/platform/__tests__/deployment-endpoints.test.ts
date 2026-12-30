@@ -51,10 +51,52 @@ test("saving a draft sends false without changing its other fields", async () =>
   }
 });
 
+describe("a 404 of a usage method", () => {
+  const LEDGER = { error: { code: "not_found", message: "No such billing resource." } };
+  const calls: Array<[string, (client: Client) => Promise<unknown>]> = [
+    ["overview", (c) => c.usage.overview()],
+    ["timeSeries", (c) => c.usage.timeSeries("traces")],
+    ["workspaceBreakdown", (c) => c.usage.workspaceBreakdown("traces")],
+    ["billingOverview", (c) => c.usage.billingOverview()],
+    ["plansAndAddons", (c) => c.usage.plansAndAddons()],
+    ["pricingCatalog", (c) => c.usage.pricingCatalog()],
+    ["effectiveLimits", (c) => c.usage.effectiveLimits()],
+    ["budgets", (c) => c.usage.budgets()],
+    ["invoices", (c) => c.usage.invoices()],
+    ["balance", (c) => c.usage.balance()],
+    ["ledgerUsage", (c) => c.usage.ledgerUsage()],
+    ["ledgerEntries", (c) => c.usage.ledgerEntries()],
+    ["ledgerInvoices", (c) => c.usage.ledgerInvoices()],
+  ];
+  const errorOf = async (call: (client: Client) => Promise<unknown>, text: string) => {
+    const fetch = async () => new Response(text, { status: 404, headers: { "x-request-id": "r1" } });
+    const client = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://deployment.example.invalid", fetch, maxRetries: 0 });
+    return call(client).then(() => undefined, (error: unknown) => error as NotFoundError);
+  };
+
+  test.each(calls)("%s gives the reason of the server", async (_name, call) => {
+    for (const [body, reason] of [[{ status: false, detail: "No data for this period" }, "No data for this period"], [LEDGER, "No such billing resource."]] as const) {
+      const error = await errorOf(call, JSON.stringify(body));
+      expect(error!.constructor).toBe(NotFoundError);
+      expect(error!.message).toContain(reason);
+      expect(error).toMatchObject({ status: 404, body, requestId: "r1" });
+    }
+  });
+
+  test.each(calls)("%s names a server that does not have it", async (_name, call) => {
+    const pages = ["<!doctype html><title>Not Found</title>", "", "{}", '{"detail":"Not Found"}', '{"status":false,"message":"Not found.","detail":"Not found."}'];
+    for (const page of pages) {
+      const error = await errorOf(call, page);
+      expect(error).toBeInstanceOf(usage.UsageEndpointUnavailableError);
+      expect(error!.message).toContain("This deployment does not provide");
+    }
+  });
+});
+
 test.each([
   [404, NotFoundError], [401, AuthenticationError], [500, InternalServerError],
 ] as const)("usage overview keeps compatible errors for status %s", async (status, oldType) => {
-  const body = { detail: "unavailable", type: "test-type", code: "test-code" };
+  const body = { detail: "Not found.", type: "test-type", code: "test-code" };
   const fetch = jest.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), {
     status, headers: { "x-request-id": "test-request" },
   }));
