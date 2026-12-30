@@ -188,3 +188,32 @@ def test_excel_of_a_dataset_without_columns(tmp_path):
     _write_excel(pd.DataFrame(), str(target))
 
     assert pd.read_excel(target).empty
+
+
+@pytest.mark.parametrize("through", ["download", "table"])
+def test_excel_writes_tz_aware_datetimes_converted_to_utc_naive(monkeypatch, workdir, through):  # noqa: F811
+    pytest.importorskip("openpyxl")
+    work, _ = workdir
+    target = work / "tz.xlsx"
+    types = {
+        "when": DataTypeChoices.DATETIME,
+        "text": DataTypeChoices.TEXT,
+        "meta": DataTypeChoices.JSON,
+    }
+    rows = [
+        ("2026-03-01T10:11:12+00:00", "=1+1", '{"k": 1}'),
+        ("2026-03-01T15:41:12+05:30", "plain", '{"k": 2}'),
+        ("", "empty-dt", "{}"),
+    ]
+    if through == "download":
+        _served(monkeypatch, types, rows).download(str(target))
+    else:
+        _pages(types, rows)[0].to_file(str(target))
+
+    frame = pd.read_excel(target, keep_default_na=False)
+    assert len(frame) == 3
+    assert pd.Timestamp(frame["when"][0]) == pd.Timestamp("2026-03-01 10:11:12")
+    assert pd.Timestamp(frame["when"][1]) == pd.Timestamp("2026-03-01 10:11:12")
+    assert frame["when"][2] == "" or pd.isna(frame["when"][2])
+    assert frame["text"][0] == "=1+1"
+    assert json.loads(frame["meta"][0]) == {"k": 1}

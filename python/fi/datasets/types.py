@@ -3,7 +3,7 @@ import importlib.util
 import os
 import uuid
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -340,6 +340,34 @@ def _serialize_structured_columns(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def _strip_excel_timezone_value(value: Any) -> Any:
+    if isinstance(value, pd.Timestamp):
+        if pd.isna(value):
+            return pd.NaT
+        return value.tz_convert("UTC").tz_localize(None) if value.tzinfo is not None else value
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _strip_excel_timezones(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop timezones (after converting to UTC) because Excel forbids tz-aware datetimes."""
+    updates: Dict[str, Any] = {}
+    for name in df.columns:
+        series = df[name]
+        if isinstance(series.dtype, pd.DatetimeTZDtype):
+            updates[name] = series.dt.tz_convert("UTC").dt.tz_localize(None)
+        elif pd.api.types.is_object_dtype(series) and any(
+            isinstance(v, datetime) and v.tzinfo is not None for v in series
+        ):
+            updates[name] = pd.Series(
+                [_strip_excel_timezone_value(v) for v in series],
+                index=df.index,
+                dtype=object,
+            )
+    return df.assign(**updates) if updates else df
+
+
 def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     """Write ``df`` to a workbook, with every text cell stored as text.
 
@@ -347,7 +375,7 @@ def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     openpyxl stores text such as ``#N/A`` as an error value. Text that starts
     with ``+``, ``-`` or ``@`` is already stored as text.
     """
-    df = _serialize_structured_columns(df)
+    df = _strip_excel_timezones(_serialize_structured_columns(df))
     texts = [
         *df.columns,
         *(
@@ -468,7 +496,13 @@ class DatasetTable(BaseModel):
             elif data_type == DataTypeChoices.BOOLEAN:
                 df[col_name] = df[col_name].astype("boolean")
             elif data_type == DataTypeChoices.DATETIME:
-                df[col_name] = pd.to_datetime(df[col_name], errors="coerce")
+                has_tz = any(
+                    isinstance(v, datetime) and v.tzinfo is not None
+                    for v in df[col_name]
+                )
+                df[col_name] = pd.to_datetime(
+                    df[col_name], errors="coerce", utc=has_tz
+                )
         return df
 
     def to_json(self, file_path: str, append: bool = True) -> str:
