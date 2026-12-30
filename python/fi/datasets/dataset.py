@@ -1102,7 +1102,8 @@ class Dataset(APIKeyAuth):
         values of every JSON and array column, in row order, by column name.
         For every file type, a ``text_cells`` dict is filled the same way with the
         values of every text column, and a ``column_types`` dict with the type of
-        every column by name.
+        every column by name. A column that stays text because a cell would lose
+        something in its type counts as a text column in all three.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1133,13 +1134,34 @@ class Dataset(APIKeyAuth):
         columns: Optional[List[str]] = None
         records: List[Dict[str, Any]] = []
         frames: List[pd.DataFrame] = []
+        # A column gets its type only when every cell of the dataset keeps its exact value.
+        stored_texts: Dict[str, List[Optional[str]]] = {}
+        as_text = set()
+        typed_pages = set()
+        zones: Dict[str, bool] = {}
+        row_count = 0
         try:
             with tqdm(desc="Downloading dataset") as pbar:
                 while params["current_page_index"] < max_pages:
                     pbar.set_postfix({"page": params["current_page_index"] + 1})
                     first_page = params["current_page_index"] == 0
                     dataset_table = self._get_imported_page(params) if first_page else self._get_page(params)
-                    page = dataset_table.to_df()
+                    page, page_texts, page_as_text = dataset_table._to_typed_df()
+                    for column_name, values in page_texts.items():
+                        # A column that a page does not have is missing in its rows.
+                        texts = stored_texts.setdefault(column_name, [])
+                        texts.extend([None] * (row_count - len(texts)) + values)
+                        if column_name in page_as_text:
+                            as_text.add(column_name)
+                        elif pd.api.types.is_datetime64_any_dtype(page[column_name]) and any(values):
+                            zoned = page[column_name].dt.tz is not None
+                            if zones.setdefault(column_name, zoned) != zoned:
+                                as_text.add(column_name)
+                        if column_name in as_text:
+                            page[column_name] = pd.Series(values, index=page.index, dtype=object)
+                        elif any(values):
+                            typed_pages.add(column_name)
+                    row_count += len(page)
                     if column_types is not None:
                         column_types.update(
                             (column.name, column.data_type)
@@ -1198,6 +1220,25 @@ class Dataset(APIKeyAuth):
                     if has_more is False or total_pages <= params["current_page_index"] or not dataset_table.rows:
                         pbar.update(1)
                         break
+            # A cell on one page can keep a column as text: the other pages follow.
+            late = {name: stored_texts[name] for name in as_text & typed_pages}
+            for column_name in as_text:
+                stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
+                if column_name in late:
+                    for record, value in zip(records, late[column_name]):
+                        if column_name in record:
+                            record[column_name] = value
+                if text_cells is not None:
+                    text_cells[column_name] = stored_texts[column_name]
+                if structured_cells is not None:
+                    structured_cells.pop(column_name, None)
+                if column_types is not None:
+                    column_types[column_name] = DataTypeChoices.TEXT
+            if extension == ".csv" and late:
+                staged_rows = pd.read_csv(
+                    staged, dtype=str, keep_default_na=False, header=0, names=columns, skip_blank_lines=False
+                )
+                staged_rows.assign(**late).to_csv(staged, index=False)
             if extension == ".json":
                 with open(staged, "w") as f:
                     json.dump(records, f)
@@ -1206,7 +1247,10 @@ class Dataset(APIKeyAuth):
                     for record in records:
                         f.write(json.dumps(record) + "\n")
             elif extension in (".xlsx", ".xls"):
-                _write_excel(pd.concat(frames, ignore_index=True), staged)
+                rows = pd.concat(frames, ignore_index=True)
+                for column_name, values in late.items():
+                    rows[column_name] = pd.Series(values, index=rows.index, dtype=object)
+                _write_excel(rows, staged)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
                 shutil.copyfileobj(source, target)
         finally:
@@ -1223,12 +1267,14 @@ class Dataset(APIKeyAuth):
         True, and ``read_json`` reads "NaN" so next to numbers. A column that lost text
         this way gets the values of the dataset, with NaN for its missing cells; every
         other column stays as pandas read it, so plain numbers in a text column load as numbers.
-        An integer column with a value such as "007" becomes text as a whole.
+        A typed column with a value such as "007" is a text column here, as a whole.
         """
 
         def is_same(read: Any, text: Any) -> bool:
             if pd.api.types.is_scalar(read) and pd.isna(read):
                 return False
+            if isinstance(text, int) and isinstance(read, str):
+                return False  # an integer with more digits than Excel keeps is in the file as text
             if isinstance(read, float) and read.is_integer():
                 # A number next to a missing cell: 2 is read as 2.0.
                 return str(text) in (str(read), str(int(read)))
@@ -1240,16 +1286,14 @@ class Dataset(APIKeyAuth):
             missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
             if not all(gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)):
                 kept = [value for value, gone in zip(values, missing) if not gone]
-                if any(isinstance(value, int) for value in kept):
-                    if all(isinstance(value, int) for value in kept):
-                        # Only a column with missing cells comes here; as floats, large integers lose digits.
-                        frame[column_name] = pd.Series(
-                            [None if gone else value for value, gone in zip(values, missing)],
-                            index=frame.index,
-                            dtype="Int64",
-                        )
-                        continue
-                    values = [str(value) for value in values]
+                if kept and all(isinstance(value, int) for value in kept):
+                    # As floats next to missing cells, or in Excel, large integers lose digits.
+                    frame[column_name] = pd.Series(
+                        [None if gone else value for value, gone in zip(values, missing)],
+                        index=frame.index,
+                        dtype="Int64" if missing.any() else "int64",
+                    )
+                    continue
                 frame[column_name] = pd.Series(
                     [float("nan") if gone else value for value, gone in zip(values, missing)],
                     index=frame.index,

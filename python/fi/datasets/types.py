@@ -12,7 +12,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as _time  # "import *" of this module must not replace a caller's time module
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -297,7 +297,7 @@ def _parse_json_cell(value: Any, *, array_only: bool = False) -> Any:
 
 
 # The server types a column of 0 and 1 as boolean and sends its cells as they were uploaded.
-# Evaluation columns hold Passed and Failed. Any other text is not a boolean: a missing value.
+# Evaluation columns hold Passed and Failed. Any other text is not a boolean: the column stays text.
 _BOOLEAN_CELLS = {
     "true": True,
     "1": True,
@@ -320,6 +320,114 @@ _EMPTY_IS_MISSING = frozenset(
         DataTypeChoices.ARRAY,
     }
 )
+
+_INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
+_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?")
+_ISO_DATETIME = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?")
+
+
+class _NotExact(ValueError):
+    """A stored text that would lose a part in the type of its column."""
+
+
+def _exact_float(text: str) -> float:
+    """The number ``text`` stands for. ``1.10`` is not exact: as a number it is 1.1."""
+    if text.lower() == "nan":
+        return float("nan")  # a missing number
+    number = float(text) if _NUMBER.fullmatch(text) else math.inf
+    if math.isfinite(number):
+        digits = _decimal.Decimal(text).as_tuple()
+        if digits == _decimal.Decimal(repr(number)).as_tuple() or (number.is_integer() and text == str(int(number))):
+            return number
+    raise _NotExact(text)
+
+
+def _exact_json(text: str, *, array_only: bool) -> Any:
+    """The object or array in ``text``, unless a number in it would lose digits or a repeated key its value."""
+
+    def number(token: str) -> float:
+        value = float(token)
+        if not math.isfinite(value) or _decimal.Decimal(token) != _decimal.Decimal(repr(value)):
+            raise _NotExact(token)
+        return value
+
+    def integer(token: str) -> int:
+        if len(token) > 20 or int(token) not in _INT64:
+            raise _NotExact(token)
+        return int(token)
+
+    def pairs(items: List[Any]) -> Dict[str, Any]:
+        if len(dict(items)) != len(items):
+            raise _NotExact(text)
+        return dict(items)
+
+    def constant(token: str) -> None:
+        raise _NotExact(token)
+
+    try:
+        parsed = json.loads(
+            text, parse_float=number, parse_int=integer, parse_constant=constant, object_pairs_hook=pairs
+        )
+    except json.JSONDecodeError:
+        parsed = _parse_json_cell(text, array_only=array_only)
+        if isinstance(parsed, str):
+            raise _NotExact(text) from None
+        try:
+            tree = ast.parse(text, mode="eval")
+        except (SyntaxError, ValueError):
+            # JSON with single quotes: {'a': true}
+            return _exact_json(text.replace("'", '"'), array_only=array_only)
+        # Python's own notation, as older versions of this SDK stored it: {'a': True}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, float):
+                number(ast.get_source_segment(text, node).replace("_", ""))
+        try:
+            _exact_json(json.dumps(parsed), array_only=array_only)
+        except TypeError:  # a set or bytes, which JSON does not have
+            raise _NotExact(text) from None
+        return parsed
+    if array_only and not isinstance(parsed, list):
+        raise _NotExact(text)
+    return parsed
+
+
+def _exact_value(value: Any, data_type: DataTypeChoices) -> Any:
+    """A stored cell in the type of its column. ``None`` is a missing cell; ``_NotExact`` means that it must stay text."""
+    if data_type not in _EMPTY_IS_MISSING or value is None:
+        return value
+    if data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY) and not isinstance(value, str):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    if data_type == DataTypeChoices.BOOLEAN:
+        if text.lower() not in _BOOLEAN_CELLS:
+            raise _NotExact(text)
+        return _BOOLEAN_CELLS[text.lower()]
+    if data_type == DataTypeChoices.INTEGER:
+        # The server types text such as 02134 or +1415 as integer and keeps it as it was uploaded.
+        if not re.fullmatch(r"0|-?[1-9]\d{0,18}", text) or int(text) not in _INT64:
+            raise _NotExact(text)
+        return int(text)
+    if data_type == DataTypeChoices.FLOAT:
+        return _exact_float(text)
+    if data_type == DataTypeChoices.DATETIME:
+        if isinstance(value, datetime):
+            return pd.to_datetime(value)
+        # Any other notation, such as 01/02/2024 or 10:00, would be a guess.
+        if not _ISO_DATETIME.fullmatch(text):
+            raise _NotExact(text)
+        try:
+            return pd.to_datetime(text)
+        except (ValueError, TypeError) as error:
+            raise _NotExact(text) from error
+    return _exact_json(text, array_only=data_type == DataTypeChoices.ARRAY)
+
+
+def _cell_text(value: Any) -> Optional[str]:
+    """The text of a stored cell, for a column that stays text."""
+    return value if value is None or isinstance(value, str) else str(_serialize_structured_value(value))
+
 
 # Values whose str() is what they mean.
 _TEXT_VALUES = (uuid.UUID, _decimal.Decimal, _pathlib.PurePath, pd.Period)
@@ -530,6 +638,28 @@ def _fit_excel_cells(df: pd.DataFrame) -> pd.DataFrame:
     return df.assign(**updates)
 
 
+_EXCEL_MAX_INTEGER = 10**15  # Excel keeps 15 digits of a number
+
+
+def _keep_excel_digits(df: pd.DataFrame) -> pd.DataFrame:
+    """``df`` with the columns as text that hold an integer or a time with more digits than Excel keeps."""
+    updates: Dict[str, Any] = {}
+    for name in df.columns:
+        cells = df[name]
+        present = [value for value in cells if pd.api.types.is_scalar(value) and not pd.isna(value)]
+        if pd.api.types.is_datetime64_any_dtype(cells):
+            too_long = any(value.microsecond % 1000 or value.nanosecond for value in present)
+        else:
+            too_long = any(
+                isinstance(value, (int, np.integer)) and not isinstance(value, bool) and abs(int(value)) >= _EXCEL_MAX_INTEGER
+                for value in present
+            )
+        if too_long:
+            text = [None if pd.isna(value) else str(value) for value in cells]
+            updates[name] = pd.Series(text, index=df.index, dtype=object)
+    return df.assign(**updates) if updates else df
+
+
 def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     """Write ``df`` to a workbook, with every text cell stored as text.
 
@@ -537,7 +667,7 @@ def _write_excel(df: pd.DataFrame, file_path: str) -> None:
     openpyxl stores text such as ``#N/A`` as an error value. Text that starts
     with ``+``, ``-`` or ``@`` is already stored as text.
     """
-    df = _fit_excel_cells(_strip_excel_timezones(_serialize_structured_columns(df)))
+    df = _fit_excel_cells(_strip_excel_timezones(_keep_excel_digits(_serialize_structured_columns(df))))
     texts = [
         *df.columns,
         *(
@@ -581,33 +711,60 @@ class DatasetTable(BaseModel):
 
         Every row gives one value to every column. A row may have no cell for a
         column (one that is still being filled, for example): it reads as missing.
+
+        A column gets its type only when every cell in it keeps its exact value. With
+        one cell that would lose something, such as 02134 in a column of integers or
+        1.10 in a column of numbers, the whole column stays text.
         """
+        return self._to_typed_df()[0]
+
+    def _to_typed_df(self) -> Tuple[pd.DataFrame, Dict[str, List[Optional[str]]], set]:
+        """The DataFrame, the texts of its typed columns, and the names of those that stayed text."""
         try:
-            columns_by_id = {col.id: col for col in self.columns}
-            column_types = {col.name: col.data_type for col in self.columns}
-            if self.rows and len(column_types) != len(self.columns):
-                raise ValueError("Dataset has more than one column with the same name")
-            data: Dict[str, List[Any]] = {name: [] for name in column_types}
-
-            for row in self.rows:
-                values: Dict[str, Any] = dict.fromkeys(column_types)
-                for cell in row.cells:
-                    col = columns_by_id.get(cell.column_id)
-                    if col is None:
-                        raise ValueError(f"Column not found for cell {cell.column_id}")
-                    values[col.name] = self._convert_value(cell.value, col.data_type)
-                for name, value in values.items():
-                    data[name].append(value)
-
-            df = pd.DataFrame(
-                {
-                    name: self._column_series(values, column_types[name])
-                    for name, values in data.items()
-                }
-            )
-            return self._set_column_types(df, column_types)
+            types = {col.name: col.data_type for col in self.columns}
+            series: Dict[str, pd.Series] = {}
+            texts: Dict[str, List[Optional[str]]] = {}
+            as_text = set()
+            for name, values in self._stored_cells().items():
+                data_type = types[name]
+                if data_type in _EMPTY_IS_MISSING:
+                    texts[name] = [_cell_text(value) for value in values]
+                try:
+                    exact = [_exact_value(value, data_type) for value in values]
+                    if data_type == DataTypeChoices.DATETIME and len({v.tzinfo is None for v in exact if v is not None}) > 1:
+                        raise _NotExact(name)  # some with a time zone, some without
+                except _NotExact:
+                    as_text.add(name)
+                    exact, types[name] = texts[name], DataTypeChoices.TEXT
+                series[name] = self._column_series(exact, types[name])
+            return self._set_column_types(pd.DataFrame(series), types), texts, as_text
         except Exception as e:
             raise ValueError(f"Error converting to DataFrame: {str(e)}")
+
+    def _stored_cells(self) -> Dict[str, List[Any]]:
+        """The cells of every column as the server has them, ``None`` for a missing one."""
+        columns_by_id = {col.id: col for col in self.columns}
+        data: Dict[str, List[Any]] = {col.name: [] for col in self.columns}
+        if self.rows and len(data) != len(self.columns):
+            raise ValueError("Dataset has more than one column with the same name")
+        for row in self.rows:
+            values: Dict[str, Any] = dict.fromkeys(data)
+            for cell in row.cells:
+                col = columns_by_id.get(cell.column_id)
+                if col is None:
+                    raise ValueError(f"Column not found for cell {cell.column_id}")
+                value = cell.value
+                if col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
+                    # An evaluation that failed has the text "error" and no value.
+                    failed = value == "error" and (
+                        cell.status not in (None, "pass") or "evaluation" in (col.source or "")
+                    )
+                    if failed or not value.strip():
+                        value = None
+                values[col.name] = value
+            for name, value in values.items():
+                data[name].append(value)
+        return data
 
     @staticmethod
     def _column_series(values: List[Any], data_type: DataTypeChoices) -> pd.Series:
@@ -620,40 +777,6 @@ class DatasetTable(BaseModel):
         ):
             return pd.Series(values, dtype=object)
         return pd.Series(values)
-
-    def _convert_value(self, value: Any, data_type: DataTypeChoices) -> Any:
-        """Convert a cell value to the type of its column; ``None`` is a missing cell"""
-        if value is None:
-            return None
-        if (
-            data_type in _EMPTY_IS_MISSING
-            and isinstance(value, str)
-            and not value.strip()
-        ):
-            return None
-        try:
-            if data_type == DataTypeChoices.FLOAT:
-                return float(value)
-            elif data_type == DataTypeChoices.BOOLEAN:
-                # str() also takes a real bool.
-                return _BOOLEAN_CELLS.get(str(value).strip().lower())
-            elif data_type == DataTypeChoices.INTEGER:
-                number = int(value)
-                # The server types text such as 02134 or +1415 as integer and keeps it as it was uploaded.
-                if isinstance(value, str) and str(number) != value.strip():
-                    return value
-                # pandas reads no larger integer back from a JSON file.
-                return number if -(2**63) <= number < 2**63 else value
-            elif data_type == DataTypeChoices.DATETIME:
-                return pd.to_datetime(value)
-            elif data_type == DataTypeChoices.JSON:
-                return _parse_json_cell(value)
-            elif data_type == DataTypeChoices.ARRAY:
-                return _parse_json_cell(value, array_only=True)
-                
-            return value
-        except (ValueError, TypeError):
-            return value if data_type == DataTypeChoices.INTEGER else None
 
     def _set_column_types(
         self, df: pd.DataFrame, column_types: Dict[str, DataTypeChoices]

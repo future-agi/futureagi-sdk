@@ -89,19 +89,117 @@ def test_a_boolean_column_of_ones_and_zeros_keeps_its_values(monkeypatch, workdi
 
 @pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
 def test_an_evaluation_that_errored_is_a_missing_value_and_not_a_fail(monkeypatch, workdir, kwargs):  # noqa: F811
-    dataset = _served(monkeypatch, {"passed": DataTypeChoices.BOOLEAN}, [("Passed",), ("error",), ("Failed",)])
-    cells = dataset.download(load_to_pandas=True, **kwargs)["passed"]
-    assert cells.isna().tolist() == [False, True, False]
-    assert cells.dropna().tolist() == [True, False]
+    for data_type, cells, values in (("boolean", ("Passed", "error", "Failed"), [True, False]), ("float", ("0.5", "error", "1"), [0.5, 1])):
+        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells, origin="evaluation"))
+        read = dataset.download(load_to_pandas=True, **kwargs)["value"]
+        assert read.isna().tolist() == [False, True, False]
+        assert read.dropna().tolist() == values
 
 
 def test_json_download_writes_integers_as_numbers(monkeypatch, workdir):  # noqa: F811
     work, _ = workdir
-    cells = [("7",), ("",), ("9007199254740993",), ("n/a",), (str(2**70),)]
+    cells = [("7",), ("",), ("9007199254740993",)]
     _served(monkeypatch, {"count": DataTypeChoices.INTEGER}, cells).download("out.json")
-    assert [row["count"] for row in json.loads((work / "out.json").read_text())] == [
-        7, None, 9007199254740993, "n/a", str(2**70),
+    assert [row["count"] for row in json.loads((work / "out.json").read_text())] == [7, None, 9007199254740993]
+
+
+def _values(name, column="value"):
+    """The cells of ``column`` in a downloaded file, as the file has them."""
+    if name.endswith(".xlsx"):
+        read = pd.read_excel(name, dtype=object, keep_default_na=False)[column].tolist()
+    elif name.endswith(".csv"):
+        read = pd.read_csv(name, dtype=str, keep_default_na=False)[column].tolist()
+    else:
+        text = open(name).read()
+
+        def refuse(constant):
+            raise AssertionError(f"{constant} is not valid JSON")
+
+        rows = [json.loads(line, parse_constant=refuse) for line in (text.splitlines() if name.endswith("l") else [text])]
+        read = [row[column] for row in (rows if name.endswith("l") else rows[0])]
+    return [None if value == "" else value for value in read]
+
+
+NOT_EXACT = [
+    ("integer", ["02134", "10001"]),
+    ("integer", ["7", "n/a"]),
+    ("integer", ["1234567890123456789", "99999999999999999999"]),
+    ("float", ["1.1", "1.10"]),
+    ("float", ["2.5", "1e400"]),
+    ("float", ["0.5", "0.1234567890123456789"]),
+    ("float", ["1", "2.50"]),
+    ("boolean", ["true", "maybe"]),
+    ("datetime", ["2024-01-02", "10:30"]),
+    ("datetime", ["2024-01-02", "03/04/2024"]),
+    ("datetime", ["2024-01-02T10:00:00", "2024-01-02T10:00:00Z"]),
+    ("json", ['{"id": 1}', '{"x": 0.1234567890123456789}']),
+    ("json", ['{"id": 1}', '{"x": 1e400}']),
+    ("json", ['{"id": 1}', '{"x": NaN}']),
+    ("json", ['{"id": 1}', '{"x": 1, "x": 2}']),
+    ("json", ['{"id": 1}', "{'x': 0.1234567890123456789}"]),
+    ("json", ['{"id": 1}', "not json"]),
+    ("array", ["[1]", "[99999999999999999999]"]),
+]
+
+
+@pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME, None])
+@pytest.mark.parametrize("order", ["one page", "last page", "first page"])
+@pytest.mark.parametrize("data_type,cells", NOT_EXACT, ids=str)
+def test_a_column_with_a_cell_that_would_change_stays_text(monkeypatch, workdir, data_type, cells, order, name):  # noqa: F811
+    """One cell that a number, date or object cannot hold exactly keeps the whole column as text, on every page."""
+    if order == "first page":
+        cells = cells[::-1]
+    pages = [["", *cells]] if order == "one page" else [[cells[0], ""], [cells[1]]]
+    tables = [{**_table(data_type, page), "metadata": {"total_pages": len(pages)}} for page in pages]
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), *tables)
+    if name is None:
+        frame = dataset.download(load_to_pandas=True)
+        read = [None if pd.isna(value) else str(value) for value in frame["value"]]
+    else:
+        dataset.download(name)
+        read = _values(name)
+    assert read == [cell or None for page in pages for cell in page]
+
+
+@pytest.mark.parametrize("name", ["out.json", "out.jsonl", EXCEL_NAME])
+def test_a_column_where_every_cell_keeps_its_value_is_typed(monkeypatch, workdir, name):  # noqa: F811
+    for data_type, cells, values in (
+        ("integer", ["7", "-1", "999999999999999"], [7, -1, 999999999999999]),
+        ("float", ["1", "1.0", "0.85", "1e-05"], [1, 1, 0.85, 1e-05]),
+        ("boolean", ["true", "0"], [True, False]),
+    ):
+        _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(name)
+        assert _values(name) == values
+        assert not any(isinstance(value, str) for value in _values(name))
+
+
+@pytest.mark.parametrize("name", ["out.json", "out.jsonl"])
+def test_an_object_keeps_every_digit_of_its_numbers(monkeypatch, workdir, name):  # noqa: F811
+    cells = ['{"id": 1234567890123456789, "x": 0.1, "price": 1.50}', "{'id': 9007199254740993, 'ok': True}"]
+    _answer(monkeypatch, _dataset(ID_A, "a"), _table("json", cells)).download(name)
+    assert _values(name) == [
+        {"id": 1234567890123456789, "x": 0.1, "price": 1.5}, {"id": 9007199254740993, "ok": True},
     ]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
+def test_a_persona_keeps_its_text(monkeypatch, workdir, kwargs):  # noqa: F811
+    persona = '{"id": 1234567890123456789, "x": 1.10}'
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table("persona", [persona]))
+    assert dataset.download(load_to_pandas=True, **kwargs)["value"].tolist() == [persona]
+
+
+@_NEEDS_OPENPYXL
+def test_excel_gets_as_text_what_its_numbers_and_dates_cannot_hold(monkeypatch, workdir):  # noqa: F811
+    for data_type, cells, text in (
+        ("integer", ["1234567890123456789", "5"], ["1234567890123456789", "5"]),
+        ("datetime", ["2024-01-02T03:04:05.123456", "2024-01-02"], ["2024-01-02 03:04:05.123456", "2024-01-02 00:00:00"]),
+    ):
+        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells))
+        frame = dataset.download("out.xlsx", load_to_pandas=True)
+        assert _values("out.xlsx") == text
+        # Read back by the SDK they have their type again.
+        assert frame["value"].tolist() == [(int if data_type == "integer" else pd.Timestamp)(cell) for cell in cells]
 
 
 @pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME])
