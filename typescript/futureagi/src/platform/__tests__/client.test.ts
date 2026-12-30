@@ -27,14 +27,28 @@ describe("configuration", () => {
     expect(calls[0][1].headers).toMatchObject({ "X-Api-Key": "env-key", "X-Secret-Key": "env-secret" });
   });
 
-  test.each(["", "  "])("refuses a blank FI_BASE_URL (%j) and takes an address given in the code", async (blank) => {
-    process.env.FI_BASE_URL = blank;
+  test("an empty FI_BASE_URL is the cloud with one warning, only spaces are refused, and an address in the code wins", () => {
     const keys = { apiKey: "k", secretKey: "s" };
-    expect(() => new Client({ ...keys, fetch: ok })).toThrow(/FI_BASE_URL is empty/);
-    expect(() => new APIKeyAuth({ fiApiKey: "k", fiSecretKey: "s" })).toThrow(/FI_BASE_URL is empty/);
-    expect(new Client({ ...keys, fetch: ok, baseUrl: "https://own.test" }).transport.config.baseUrl).toBe("https://own.test");
-    delete process.env.FI_BASE_URL;
-    expect(new Client({ ...keys, fetch: ok }).transport.config.baseUrl).toBe("https://api.futureagi.com");
+    const address = (baseUrl?: string) => new Client({ ...keys, fetch: ok, baseUrl }).transport.config.baseUrl;
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      delete process.env.FI_BASE_URL;
+      expect(address()).toBe("https://api.futureagi.com");
+      process.env.FI_BASE_URL = "";
+      expect(address("https://own.test")).toBe("https://own.test");
+      expect(warn).not.toHaveBeenCalled();
+      expect(address()).toBe("https://api.futureagi.com");
+      expect(new APIKeyAuth({ fiApiKey: "k", fiSecretKey: "s" }).baseUrl).toBe("https://api.futureagi.com");
+      expect(warn.mock.calls).toEqual([
+        ["[futureagi] FI_BASE_URL is empty, so requests go to https://api.futureagi.com. Set it to the address of your server, or remove the variable."],
+      ]);
+      process.env.FI_BASE_URL = "  ";
+      expect(address("https://own.test")).toBe("https://own.test");
+      expect(() => address()).toThrow(/FI_BASE_URL is empty/);
+      expect(() => new APIKeyAuth({ fiApiKey: "k", fiSecretKey: "s" })).toThrow(/FI_BASE_URL is empty/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("fails fast without keys", () => {
