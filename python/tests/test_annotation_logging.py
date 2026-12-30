@@ -8,6 +8,7 @@ import pytest
 import requests
 
 from fi.annotations import Annotation, AnnotationLabel
+from fi.annotations import annotation as annotation_module
 from fi.annotations.types import BulkAnnotationResponse, Project
 from fi.queues import AnnotationQueue
 
@@ -65,8 +66,8 @@ def test_each_label_is_looked_up_once(client):
 
 @pytest.mark.parametrize(
     ("values", "expected"),
-    [([True, False], [True, False]), (["up", "down"], [True, False]), (["True", "False"], [True, False]), ([np.bool_(True), np.bool_(False)], [True, False])],
-    ids=["bool", "up-down", "text", "numpy"],
+    [([True, False], [True, False]), (["up", "down"], [True, False]), (["True", "False"], [True, False]), ([np.bool_(True), np.bool_(False)], [True, False]), (["1", "0"], [True, False]), (["Yes", "No"], [True, False]), ([1, 0], [True, False])],
+    ids=["bool", "up-down", "text", "numpy", "digits", "yes-no", "numbers"],
 )
 def test_thumbs_down_is_never_sent_as_up(client, values, expected):
     client.log_annotations(_frame(annotation__helpful__thumbs=values))
@@ -79,7 +80,7 @@ def test_thumbs_down_is_never_sent_as_up(client, values, expected):
         (pd.DataFrame({"span": ["s1"], "annotation.quality.text": ["a"]}), "context.span_id"),
         (_frame(annotation__quality=["a", "b"]), "Unknown annotation column 'annotation.quality'"),
         (_frame(annotation__quality__txt=["a", "b"]), "Unknown annotation column 'annotation.quality.txt'"),
-        (_frame(annotation__helpful__thumbs=["yes!", "no"]), "takes True, False, 'up' or 'down'"),
+        (_frame(annotation__helpful__thumbs=["yes!", "no"]), "'yes', 'no', '1' or '0', not 'yes!'"),
         (_frame(annotation__missing__text=["a", "b"]), "No annotation label found for name 'missing'"),
     ],
     ids=["no-span-column", "no-type", "unknown-type", "unknown-thumb", "unknown-label"],
@@ -100,8 +101,46 @@ def test_a_project_is_found_by_its_exact_name(client, monkeypatch):
     )
     client.log_annotations(_frame(annotation__quality__text=["a", None]), project_name="checkout")
     assert client.label_requests == ["p-checkout"]
-    with pytest.raises(ValueError, match="'check' not found"):
-        client.log_annotations(_frame(annotation__quality__text=["a", None]), project_name="check")
+
+
+@pytest.mark.parametrize(
+    ("names", "wanted", "found"),
+    [
+        (["My Project"], "my project", "My Project"),
+        (["My Project", "My Project 2"], "my project", "My Project"),
+        (["Checkout (prod)"], "checkout", "Checkout (prod)"),
+        (["Demo", "demo"], "demo", "demo"),
+        ([], "demo", "Project 'demo' not found"),
+        (["Demo", "DEMO"], "demo", "Multiple projects found for 'demo'"),
+        (["demo-1", "demo-2"], "demo", "Multiple projects found for 'demo'"),
+    ],
+)
+def test_a_project_name_may_differ_in_case_or_be_a_unique_part(client, monkeypatch, names, wanted, found):
+    # As the server: every project whose name contains the text, in any case.
+    monkeypatch.setattr(
+        client, "list_projects",
+        lambda *, name, page_number, page_size: [Project(id=f"p-{n}", name=n) for n in names if name.lower() in n.lower()],
+    )
+    frame = _frame(annotation__quality__text=["a", None])
+    if found in names:
+        client.log_annotations(frame, project_name=wanted)
+        assert client.label_requests == [f"p-{found}"]
+    else:
+        with pytest.raises(ValueError, match=found):
+            client.log_annotations(frame, project_name=wanted)
+
+
+def test_notes_of_one_label_are_left_out_with_a_warning(client, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(annotation_module.logger, "warning", lambda message, *args: warnings.append(message % args))
+    client.log_annotations(_frame(annotation__quality__text=["a", "b"], annotation__quality__notes=["n", None]))
+    assert [record["annotations"][0]["value"] for record in client.sent] == ["a", "b"]
+    assert warnings == ["Not sent: annotation.quality.notes. Notes go in the column 'annotation.notes'."]
+
+
+def test_a_categorical_cell_may_be_an_array(client):
+    client.log_annotations(_frame(annotation__category__label=[np.array(["x", "y"]), "z"]))
+    assert [record["annotations"][0]["value_str_list"] for record in client.sent] == [["x", "y"], ["z"]]
 
 
 # ----------------------------------------------------------------- queues

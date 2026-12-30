@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
 from requests import Response
 
@@ -107,7 +108,10 @@ _LABEL_TYPES = {
     "thumbs": "thumbs_up_down",
 }
 
-_THUMBS = {"up": True, "true": True, "down": False, "false": False}
+_THUMBS = {
+    "up": True, "true": True, "yes": True, "1": True, "1.0": True,
+    "down": False, "false": False, "no": False, "0": False, "0.0": False,
+}
 
 
 def _split_annotation_column(column: str) -> Tuple[str, str]:
@@ -131,7 +135,7 @@ def _annotation_value(column: str, value: Any) -> Dict[str, Any]:
     if value_type == "thumbs":
         if isinstance(value, str):
             if value.strip().lower() not in _THUMBS:
-                raise ValueError(f"'{column}' takes True, False, 'up' or 'down', not {value!r}")
+                raise ValueError(f"'{column}' takes True, False, 'up', 'down', 'yes', 'no', '1' or '0', not {value!r}")
             return {"value_bool": _THUMBS[value.strip().lower()]}
         return {"value_bool": bool(value)}
     return {"value_float": float(value)}
@@ -221,6 +225,10 @@ class Annotation(APIKeyAuth):
         if "context.span_id" not in df.columns:
             raise ValueError("The DataFrame needs a 'context.span_id' column with the span of each row")
         columns = [col for col in df.columns if str(col).startswith("annotation.") and col != "annotation.notes"]
+        label_notes = [col for col in columns if str(col).endswith(".notes")]
+        if label_notes:
+            logger.warning("Not sent: %s. Notes go in the column 'annotation.notes'.", ", ".join(map(str, label_notes)))
+            columns = [col for col in columns if col not in label_notes]
         for col in columns:
             _split_annotation_column(col)
         label_ids: Dict[str, str] = {}
@@ -240,6 +248,8 @@ class Annotation(APIKeyAuth):
             # Process annotation columns
             for col in columns:
                 value = row[col]
+                if isinstance(value, np.ndarray):  # a list column read from Parquet
+                    value = value.tolist()
                 if isinstance(value, (list, tuple)) or pd.notna(value):
                     if col not in label_ids:
                         label_ids[col] = self._get_column_label_id(col, project_name)
@@ -267,16 +277,24 @@ class Annotation(APIKeyAuth):
         return label_id
 
     def _get_project_id(self, project_name: str) -> str:
-        """Get project ID by exact name. Raises ValueError if not found or ambiguous."""
-        projects: List[Project] = []
+        """The id of the project with this name, else of the only one that has it in another case or as a part.
+
+        Raises ValueError when there is none, or when several fit equally well.
+        """
+        found: List[Project] = []
         page_number = 0
         while True:
-            # The server also returns projects whose name only contains project_name.
+            # The server returns every project whose name contains project_name, in any case.
             page = self.list_projects(name=project_name, page_number=page_number, page_size=100)
-            projects += [project for project in page if project.name == project_name]
+            found += page
             page_number += 1
             if len(page) < 100:
                 break
+        projects = (
+            [project for project in found if project.name == project_name]
+            or [project for project in found if project.name.lower() == project_name.lower()]
+            or found
+        )
         if not projects:
             raise ValueError(f"Project '{project_name}' not found")
         if len(projects) > 1:
