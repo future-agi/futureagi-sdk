@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from fi.platform import APIConnectionError, APIError, Client, NotFoundError, RequestOptions
+from fi.platform import APIConnectionError, Client, NotFoundError, RequestOptions
 from fi.platform._errors import error_from_response
 from fi.platform._transport import (
     Operation,
@@ -23,7 +23,8 @@ from fi.platform._transport import (
     _retry_after_exceeds_budget,
     raw_operation,
 )
-from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+from fi.sandbox import Sandbox, Sandboxes, SandboxError
+from fi.sandbox._client import _sandbox_errors
 from fi.utils import _http_guard as _guard
 from fi.utils._timeouts import limit_connect
 
@@ -192,7 +193,7 @@ class _ClientSandboxes:
         auto_delete: bool = True,
         options: Optional[RequestOptions] = None,
     ) -> Sandbox:
-        try:
+        with _sandbox_errors("sandbox create", self._api._client):
             record = self._api.create(
                 body=body,
                 template=template,
@@ -206,12 +207,6 @@ class _ClientSandboxes:
                 metadata=metadata,
                 options=options,
             )
-        except APIError as exc:
-            if exc.status_code == 404:
-                raise SandboxNotFoundError(str(exc)) from exc
-            if exc.status_code == 409 and "hibernat" in str(exc).lower():
-                raise SandboxHibernatedError(str(exc)) from exc
-            raise SandboxError(str(exc)) from exc
         sb_id = str(record.get("id") or record.get("sandbox_id") or "")
         if not sb_id:
             raise SandboxError("sandbox create returned no id")
@@ -223,12 +218,8 @@ class _ClientSandboxes:
         *,
         options: Optional[RequestOptions] = None,
     ) -> Sandbox:
-        try:
+        with _sandbox_errors(f"sandbox {sandbox_id}", self._api._client):
             record = self._api.get(sandbox_id, options=options)
-        except APIError as exc:
-            if exc.status_code == 404:
-                raise SandboxNotFoundError(str(exc)) from exc
-            raise SandboxError(str(exc)) from exc
         return Sandbox(sandbox_id, self._api, info=record, _owns_sandboxes=False, _delete_on_exit=False)
 
     def __getattr__(self, name: str) -> Any:
