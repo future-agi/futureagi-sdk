@@ -50,7 +50,7 @@ _LAZY_IMPORTS = {
     "platform": ("fi.platform", None),
     "queues": ("fi.queues", None),
     "utils": ("fi.utils", None),
-    "Annotation":("fi.annotations", "Annotation"),
+    "Annotation": ("fi.annotations", "Annotation"),
     "BulkAnnotationResponse": ("fi.annotations", "BulkAnnotationResponse"),
     "AnnotationQueue": ("fi.queues", "AnnotationQueue"),
     "AnnotationLabel": ("fi.queues", "AnnotationLabel"),

@@ -78,6 +78,16 @@ def test_submodules_are_reachable_after_importing_only_the_package(imported, rea
     _imported_modules(f"import {imported}\n{reached}")
 
 
+def test_star_import_of_utils_brings_its_submodules_and_nothing_else():
+    names = "{name for name in dir() if not name.startswith('__')}"
+    expected = {"constants", "errors", "executor", "logging", "routes", "types", "utils"}
+    _imported_modules(
+        "from fi.utils import *\n"
+        f"assert {names} == {expected!r}, dir()\n"
+        "types.ModelTypes.GENERATIVE_LLM"
+    )
+
+
 def test_submodules_are_listed_by_dir():
     import fi.context
     import fi.platform
