@@ -349,6 +349,40 @@ def _parse_schedule(data: Any) -> FleetSchedule:
     return FleetSchedule()
 
 
+# How each server names the fields of `schedules.create` and `schedules.update`. Both answer a field that they do not
+# have with an error that names it, so any other name is sent as it is.
+_CONSOLE_SCHEDULE_FIELDS = {"agent_id": "agentId", "run_time_ms": "runTimeMs"}
+_CRON_FIELDS = {"prompt": "input", "cadence": "schedule", "end_time": "endTime"}
+
+
+def _schedule_fields(mode: str, given: Mapping[str, Any]) -> Dict[str, Any]:
+    names = _CRON_FIELDS if mode == "studio" else _CONSOLE_SCHEDULE_FIELDS
+    fields = {names.get(name, name): value for name, value in given.items()}
+    if mode == "studio" and "enabled" in fields:
+        fields["paused"] = not fields.pop("enabled")
+    return fields
+
+
+def _new_schedule(
+    mode: str, agent_id: Optional[str], given: Mapping[str, Any]
+) -> Tuple[str, Dict[str, Any]]:
+    """Where a schedule is created, and the body."""
+    body = _schedule_fields(mode, {name: value for name, value in given.items() if value is not None})
+    if agent_id is not None:
+        body["entry" if mode == "studio" else "agentId"] = agent_id
+    return ("/studio/v1/crons" if mode == "studio" else "/workspace/schedules"), body
+
+
+def _parse_fired_run(data: Any) -> FleetRun:
+    """The run that ``run_now`` started. The console answers with the firing, which names its conversation."""
+    firing = data.get("run") if isinstance(data, dict) else None
+    if not isinstance(firing, dict) or "scheduleId" not in firing:
+        return _parse_run(data)
+    fields = {**firing, "id": firing.get("conversationId") or "", "firing_id": firing.get("id")}
+    fields.setdefault("createdAt", firing.get("firedAt"))
+    return FleetRun.model_validate(fields)
+
+
 def _parse_approval_decision(
     data: Any, *, approval_id: str, default_decision: str
 ) -> FleetApprovalDecision:
@@ -816,33 +850,19 @@ class FleetSchedulesClient:
     ) -> FleetSchedule:
         key = idempotency_key or f"sched_{uuid.uuid4().hex}"
         headers = {"Idempotency-Key": key}
-        if self._parent._effective_mode() == "studio":
-            body: Dict[str, Any] = {
-                "schedule": cadence,
-                "input": prompt,
-                "paused": not enabled,
-            }
-            if agent_id is not None:
-                body["entry"] = agent_id
-            data = self._parent._request_json(
-                "POST", "/studio/v1/crons", json_body=body, headers=headers
-            )
-            return _parse_schedule(data)
-
-        body = {
-            "prompt": prompt,
-            "cadence": cadence,
-            "enabled": enabled,
-        }
-        if title is not None:
-            body["title"] = title
-        if kind is not None:
-            body["kind"] = kind
-        if automation is not None:
-            body["automation"] = dict(automation)
-        data = self._parent._request_json(
-            "POST", "/workspace/schedules", json_body=body, headers=headers
+        path, body = _new_schedule(
+            self._parent._effective_mode(),
+            agent_id,
+            {
+                "prompt": prompt,
+                "cadence": cadence,
+                "enabled": enabled,
+                "title": title,
+                "kind": kind,
+                "automation": automation,
+            },
         )
+        data = self._parent._request_json("POST", path, json_body=body, headers=headers)
         return _parse_schedule(data)
 
     def get(self, schedule_id: str) -> FleetSchedule:
@@ -857,19 +877,32 @@ class FleetSchedulesClient:
         return _parse_schedule(data)
 
     def update(self, schedule_id: str, **patch: Any) -> FleetSchedule:
+        """Change a schedule: ``enabled``, ``prompt`` and ``cadence`` on every server.
+
+        The console also takes ``title``, ``kind``, ``automation``, ``agent_id`` and ``run_time_ms``, an agent
+        server ``timezone``, ``metadata`` and ``end_time``. A field the server does not have raises
+        ``FleetValidationError``.
+        """
         prefix = (
             "/studio/v1/crons"
             if self._parent._effective_mode() == "studio"
             else "/workspace/schedules"
         )
+        body = _schedule_fields(self._parent._effective_mode(), patch)
         data = self._parent._request_json(
-            "PATCH", f"{prefix}/{_quote_seg(schedule_id)}", json_body=patch
+            "PATCH", f"{prefix}/{_quote_seg(schedule_id)}", json_body=body
         )
         return _parse_schedule(data)
 
     def run_now(
         self, schedule_id: str, *, idempotency_key: Optional[str] = None
     ) -> FleetRun:
+        """Start the schedule now and return its run, whose ``id`` ``get_run`` and ``logs`` take.
+
+        On the console ``status`` says how the start went (``"fired"``, ``"skipped"`` or ``"error"``, with the
+        reason in ``note``), ``firing_id`` names this entry of ``schedules.get(schedule_id).runs``, and ``id`` is
+        empty when the schedule started no agent.
+        """
         prefix = (
             "/studio/v1/crons"
             if self._parent._effective_mode() == "studio"
@@ -882,7 +915,7 @@ class FleetSchedulesClient:
             json_body={},
             headers=headers,
         )
-        return _parse_run(data)
+        return _parse_fired_run(data)
 
     def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
@@ -1066,32 +1099,20 @@ class AsyncFleetSchedulesClient:
     ) -> FleetSchedule:
         key = idempotency_key or f"sched_{uuid.uuid4().hex}"
         headers = {"Idempotency-Key": key}
-        if self._parent._effective_mode() == "studio":
-            body: Dict[str, Any] = {
-                "schedule": cadence,
-                "input": prompt,
-                "paused": not enabled,
-            }
-            if agent_id is not None:
-                body["entry"] = agent_id
-            data = await self._parent._request_json(
-                "POST", "/studio/v1/crons", json_body=body, headers=headers
-            )
-            return _parse_schedule(data)
-
-        body = {
-            "prompt": prompt,
-            "cadence": cadence,
-            "enabled": enabled,
-        }
-        if title is not None:
-            body["title"] = title
-        if kind is not None:
-            body["kind"] = kind
-        if automation is not None:
-            body["automation"] = dict(automation)
+        path, body = _new_schedule(
+            self._parent._effective_mode(),
+            agent_id,
+            {
+                "prompt": prompt,
+                "cadence": cadence,
+                "enabled": enabled,
+                "title": title,
+                "kind": kind,
+                "automation": automation,
+            },
+        )
         data = await self._parent._request_json(
-            "POST", "/workspace/schedules", json_body=body, headers=headers
+            "POST", path, json_body=body, headers=headers
         )
         return _parse_schedule(data)
 
@@ -1112,8 +1133,9 @@ class AsyncFleetSchedulesClient:
             if self._parent._effective_mode() == "studio"
             else "/workspace/schedules"
         )
+        body = _schedule_fields(self._parent._effective_mode(), patch)
         data = await self._parent._request_json(
-            "PATCH", f"{prefix}/{_quote_seg(schedule_id)}", json_body=patch
+            "PATCH", f"{prefix}/{_quote_seg(schedule_id)}", json_body=body
         )
         return _parse_schedule(data)
 
@@ -1132,7 +1154,7 @@ class AsyncFleetSchedulesClient:
             json_body={},
             headers=headers,
         )
-        return _parse_run(data)
+        return _parse_fired_run(data)
 
     async def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
