@@ -12,6 +12,7 @@ from fi.platform import APIConnectionError, APIError, Client, NotFoundError, Req
 from fi.platform._errors import error_from_response
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
 from fi.utils import _http_guard as _guard
+from fi.utils._timeouts import limit_connect
 
 
 def _is_loopback_origin(url: str) -> bool:
@@ -94,7 +95,7 @@ class _BearerSandboxTransportClient:
         self._owns_client = http_client is None
         self._transport = self
         self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.Client(timeout=timeout)
+        self._http = http_client or httpx.Client(timeout=limit_connect(timeout))
 
     def close(self) -> None:
         if self._owns_client:

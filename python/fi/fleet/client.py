@@ -23,12 +23,14 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
+    Union,
 )
 from urllib.parse import quote
 
 import httpx
 
 from fi.utils import _http_guard as _guard
+from fi.utils._timeouts import limit_connect, seconds_and_connect_limit
 
 from .errors import (
     FleetError,
@@ -1210,7 +1212,7 @@ class FleetClient:
         api_key: Optional[str] = None,
         *,
         mode: FleetMode = "auto",
-        timeout: float = 45.0,
+        timeout: Union[float, httpx.Timeout] = 45.0,
         max_retries: int = 2,
         headers: Optional[Mapping[str, str]] = None,
         transport: Optional[httpx.BaseTransport] = None,
@@ -1232,7 +1234,7 @@ class FleetClient:
         self._api_key: Optional[str] = _resolve_api_key(api_key)
         self.mode: FleetMode = mode
         self._resolved_mode: Optional[FleetMode] = None if mode == "auto" else mode
-        self.timeout: float = float(timeout)
+        self.timeout, self._connect_limit = seconds_and_connect_limit(timeout)
         self.max_retries: int = int(max_retries)
         self._poll_interval: float = float(poll_interval)
         self._retry_base_delay: float = float(retry_base_delay)
@@ -1248,7 +1250,7 @@ class FleetClient:
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout, self._connect_limit),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -1320,7 +1322,7 @@ class FleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout, self._connect_limit),
                 }
                 if params:
                     kwargs["params"] = {
@@ -1758,7 +1760,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -1818,7 +1820,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -2262,7 +2264,7 @@ class AsyncFleetClient:
         api_key: Optional[str] = None,
         *,
         mode: FleetMode = "auto",
-        timeout: float = 45.0,
+        timeout: Union[float, httpx.Timeout] = 45.0,
         max_retries: int = 2,
         headers: Optional[Mapping[str, str]] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -2284,7 +2286,7 @@ class AsyncFleetClient:
         self._api_key: Optional[str] = _resolve_api_key(api_key)
         self.mode: FleetMode = mode
         self._resolved_mode: Optional[FleetMode] = None if mode == "auto" else mode
-        self.timeout: float = float(timeout)
+        self.timeout, self._connect_limit = seconds_and_connect_limit(timeout)
         self.max_retries: int = int(max_retries)
         self._poll_interval: float = float(poll_interval)
         self._retry_base_delay: float = float(retry_base_delay)
@@ -2300,7 +2302,7 @@ class AsyncFleetClient:
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout, self._connect_limit),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -2372,7 +2374,7 @@ class AsyncFleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout, self._connect_limit),
                 }
                 if params:
                     kwargs["params"] = {
@@ -2816,7 +2818,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
@@ -2876,7 +2878,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
