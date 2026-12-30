@@ -229,6 +229,16 @@ class MissingAuthError(SDKException):
         return f"MissingAuthError(missing_api_key={self.missing_api_key}, missing_secret_key={self.missing_secret_key})"
 
 
+class EmptyBaseURLError(SDKException, ValueError):
+    """FI_BASE_URL is set but blank, so the address of the server is not known."""
+
+    def get_message(self) -> str:
+        return "FI_BASE_URL is empty. Set it to the address of your server, or remove the variable to use https://api.futureagi.com."
+
+    def get_error_code(self) -> str:
+        return "EMPTY_BASE_URL"
+
+
 class InvalidAuthError(SDKException):
     """
     Exception raised when API authentication fails due to invalid credentials.

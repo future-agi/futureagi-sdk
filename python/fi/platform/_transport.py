@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 import os
 import random
 import time
@@ -31,6 +32,8 @@ from ._errors import (
 from ._pagination import AsyncPager, SyncPager, _get
 from ._wire import WireResponse
 
+logger = logging.getLogger(__name__)
+
 # A timeout, a 5xx or a dropped connection may have happened after a write was applied,
 # so those are retried only for methods that are safe to repeat. A 429 is no proof that
 # nothing happened either: the server may answer it after work (and billing) started, and
@@ -40,7 +43,7 @@ from ._wire import WireResponse
 RETRY_RATE_LIMITED = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
-BODY_RESENDING_METHODS = frozenset({"POST", "PATCH"})
+BODY_METHODS = frozenset({"POST", "PATCH"})
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 
@@ -312,11 +315,16 @@ def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tu
         )
     if response.status_code == 303 or (response.status_code in (301, 302) and method == "POST"):
         method = "GET"  # the way browsers and httpx re-issue these
-    if method in BODY_RESENDING_METHODS:
-        raise APIConnectionError(
-            f"{response.status_code} redirect to {target} was not followed: it would re-send the {method} request body"
-        )
     return target, method
+
+
+def _log_redirected_write(transport: SyncTransport | AsyncTransport, status: int, method: str, target: str) -> None:
+    """One line for each client: its writes work, but each of them takes a second request."""
+    if method not in BODY_METHODS or transport._logged_redirected_write:
+        return
+    transport._logged_redirected_write = True
+    address = httpx.URL(target).copy_with(username="", password="", query=None, fragment=None)
+    logger.warning("%s redirect: %s was sent again to %s. Check that FI_BASE_URL is the final address of your server.", status, method, address)
 
 
 def _follows(options: RequestOptions | None) -> bool:
@@ -565,6 +573,8 @@ def _backoff(attempt: int, response: httpx.Response | None) -> float:
 
 
 class SyncTransport:
+    _logged_redirected_write = False
+
     def __init__(self, config: Config, http_client: httpx.Client | None = None) -> None:
         self.config = config
         # A caller's client is used as given (absolute URLs, per-request timeout) and never
@@ -616,6 +626,7 @@ class SyncTransport:
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
                 url, method = _follow_redirect(self.config.base_url, response, method)
+                _log_redirected_write(self, response.status_code, method, url)
                 query = None  # the target URL carries whatever query it needs
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
@@ -656,6 +667,8 @@ class SyncTransport:
 
 
 class AsyncTransport:
+    _logged_redirected_write = False
+
     def __init__(self, config: Config, http_client: httpx.AsyncClient | None = None) -> None:
         self.config = config
         self._owns_http = http_client is None
@@ -698,6 +711,7 @@ class AsyncTransport:
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
                 url, method = _follow_redirect(self.config.base_url, response, method)
+                _log_redirected_write(self, response.status_code, method, url)
                 query = None  # the target URL carries whatever query it needs
                 if method != op.method:
                     payload = {}
