@@ -187,7 +187,7 @@ class _OnError(CallbackHandler):
 def test_a_request_is_not_sent_again_after_the_helper_has_returned(busy, close):
     policy = RetryPolicy(ServiceUnavailableRetries=5)
     client = Gateway(api_key="test", base_url="https://gateway.test", retry_policy=policy, callbacks=[_OnError(busy)])
-    client._get_base_client()._calculate_delay = lambda *_: 0.5
+    client._get_base_client()._calculate_delay = lambda *_: 2 * WAIT
     assert batch_completion_models(client, ["busy", "good"], MSG).model == "good"
     if close:
         client.close()
