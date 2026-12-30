@@ -27,6 +27,32 @@ function scripted(routes: Record<string, unknown[]>): { fetch: FetchLike; seen: 
 
 const client = (fetch: FetchLike) => new Client({ apiKey: "k", secretKey: "s", baseUrl: BASE, fetch, maxRetries: 0 });
 
+test("a dataset helper that waits returns the values of cells that are keyed by their column's id", async () => {
+  const cell = { cell_value: "Paris", status: "pass" };
+  const table = (metadata: object) => ({
+    result: {
+      column_config: [{ id: "col-1", name: "capital", status: "completed" }],
+      table: [{ row_id: "r1", order: 0, "col-1": cell }, { row_id: "r2", order: 1, "col-1": { cell_value: null, status: "error" } }],
+      metadata,
+    },
+  });
+  const { fetch } = scripted({
+    "/model-hub/develops/add_run_prompt_column/": [{ result: { column_id: "col-1" } }],
+    "/model-hub/develops/ds-1/get-dataset-table/": [table({ total_pages: 1, has_more: false })],
+  });
+  const done = await client(fetch).datasets.runPrompt("ds-1", {
+    name: "capital",
+    model: "m",
+    messages: [{ role: "user", content: "hi" }],
+    wait: true,
+    pollIntervalMs: 1,
+  });
+  expect(done.rows).toEqual([
+    expect.objectContaining({ row_id: "r1", output: "Paris", cell }),
+    expect.objectContaining({ row_id: "r2", output: null, cell: { cell_value: null, status: "error" } }),
+  ]);
+});
+
 describe("simulation wait helpers", () => {
   test("waitForJob polls until a terminal state", async () => {
     const { fetch, seen } = scripted({ [JOB]: [ok(job("running")), ok(job("running")), ok(job("completed"))] });
@@ -64,6 +90,40 @@ describe("simulation wait helpers", () => {
     const { fetch } = scripted({ [JOB]: [ok(job("running"))] });
     await expect(client(fetch).simulation.waitForJob("j1", { timeoutMs: 5, pollIntervalMs: 5 })).rejects.toBeInstanceOf(WaitTimeoutError);
     await expect(client(fetch).simulation.waitForJob("j1", { timeoutMs: 0 })).rejects.toBeInstanceOf(RangeError);
+  });
+
+  test("a wait uses its whole time when the interval is longer, and reads once more at the end", async () => {
+    const { fetch, seen } = scripted({ [JOB]: [ok(job("running")), ok(job("completed"))] });
+    const started = Date.now();
+    const result = await client(fetch).simulation.waitForJob("j1", { timeoutMs: 200, pollIntervalMs: 60_000 });
+    expect((result.status as { state: string }).state).toBe("completed");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    expect(seen).toHaveLength(2);
+  });
+
+  test("a stalled read and its retries end with the wait", async () => {
+    let calls = 0;
+    const stalled: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        calls += 1;
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    const patient = new Client({ apiKey: "k", secretKey: "s", baseUrl: BASE, fetch: stalled, timeout: 300, maxRetries: 100 });
+    const started = Date.now();
+    await expect(patient.simulation.waitForJob("j1", { timeoutMs: 1_500, pollIntervalMs: 1 })).rejects.toThrow("job j1 did not finish within 1500ms");
+    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(calls).toBeGreaterThan(1);
+  });
+
+  test("waitForRun shares one limit between the job and its execution, and reports the caller's", async () => {
+    const { fetch } = scripted({ [JOB]: [ok(job("completed"))], "/simulate/test-executions/te1/": [{ status: "evaluating" }] });
+    const wait = client(fetch).simulation.waitForRun("j1", { timeoutMs: 50, pollIntervalMs: 60_000, testExecutionId: "te1" });
+    await expect(wait).rejects.toThrow("test execution te1 did not finish within 50ms");
+  });
+
+  test("a limit that a timer cannot hold is a limit all the same", async () => {
+    const { fetch } = scripted({ [JOB]: [ok(job("running")), ok(job("completed"))] });
+    expect(await client(fetch).simulation.waitForJob("j1", { timeoutMs: Infinity, pollIntervalMs: 1 })).toMatchObject({ status: { state: "completed" } });
   });
 
   test("waitForRun waits for grading after a completed, failed or canceled job", async () => {

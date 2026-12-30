@@ -106,22 +106,56 @@ function jobSettled(job: unknown): boolean {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function poll<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, opts: WaitOptions | undefined, defaultTimeoutMs: number): Promise<T> {
-  const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
-  const every = opts?.pollIntervalMs ?? 5000;
-  if (!(timeoutMs > 0) || !(every > 0)) {
-    throw new RangeError("timeoutMs and pollIntervalMs must be positive");
+const HOUR_MS = 3_600_000;
+/** What the last read of a wait gets, which starts when the time is up. */
+const LAST_READ_MS = 1_000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** The time limit of one wait, shared by all its reads. */
+class Wait {
+  private readonly timeoutMs: number;
+  private readonly every: number;
+  private readonly deadline: number;
+
+  constructor(private readonly transport: Transport, opts: WaitOptions | undefined, defaultTimeoutMs = HOUR_MS) {
+    this.timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
+    this.every = opts?.pollIntervalMs ?? 5000;
+    if (!(this.timeoutMs > 0) || !(this.every > 0)) {
+      throw new RangeError("timeoutMs and pollIntervalMs must be positive");
+    }
+    this.deadline = Date.now() + this.timeoutMs;
   }
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await read();
-    if (done(value)) {
-      return value;
+
+  async until<T>(done: (value: T) => boolean, what: string, read: (options: RequestOptions) => Promise<T>): Promise<T> {
+    for (;;) {
+      const value = await this.read(what, read);
+      if (done(value)) {
+        return value;
+      }
+      const left = this.deadline - Date.now();
+      if (left <= 0) {
+        throw new WaitTimeoutError(what, this.timeoutMs);
+      }
+      await sleep(Math.min(this.every, left));
     }
-    if (Date.now() + every > deadline) {
-      throw new WaitTimeoutError(what, timeoutMs);
+  }
+
+  /** One read, which ends with the wait: neither a stalled request nor its retries outlast the limit. */
+  private async read<T>(what: string, read: (options: RequestOptions) => Promise<T>): Promise<T> {
+    const limit = Math.max(Math.ceil(this.deadline - Date.now()), LAST_READ_MS);
+    const answer = read({ timeout: Math.min(this.transport.config.timeout, limit) });
+    if (limit > MAX_TIMER_MS) {
+      return answer;
     }
-    await sleep(every);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new WaitTimeoutError(what, this.timeoutMs)), limit);
+    });
+    try {
+      return await Promise.race([answer, expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -203,14 +237,12 @@ export class Simulation extends SimulationResource {
    * canceled and its builder chat is idle (see `conversationBusy`), or until the builder asks a
    * question (see `openQuestion`). Resolves to the job.
    */
-  waitForJob(jobId: string, opts?: WaitOptions): Promise<Json> {
-    return poll(
-      async () => (await this.jobs.get(jobId)) as Json,
-      jobSettled,
-      `job ${jobId}`,
-      opts,
-      3_600_000,
-    );
+  async waitForJob(jobId: string, opts?: WaitOptions): Promise<Json> {
+    return this._settledJob(new Wait(this._t, opts), jobId);
+  }
+
+  private _settledJob(wait: Wait, jobId: string): Promise<Json> {
+    return wait.until(jobSettled, `job ${jobId}`, async (options) => (await this.jobs.get(jobId, {}, options)) as Json);
   }
 
   /**
@@ -220,26 +252,22 @@ export class Simulation extends SimulationResource {
    * `job.test_execution_id`; `executionStatus` is null when the run has no execution to read.
    */
   async waitForRun(jobId: string, opts?: WaitOptions & { testExecutionId?: string | null }): Promise<{ job: Json; executionStatus: string | null }> {
-    const started = Date.now();
-    const timeoutMs = opts?.timeoutMs ?? 3_600_000;
-    const job = await this.waitForJob(jobId, opts);
+    const wait = new Wait(this._t, opts);
+    const job = await this._settledJob(wait, jobId);
     const fromJob = field(job, "job.test_execution_id");
     const executionId = opts?.testExecutionId || (typeof fromJob === "string" ? fromJob : "");
     if (!executionId) {
       return { job, executionStatus: null };
     }
     const executionPath = `/simulate/test-executions/${pathSegment("simulation.waitForRun", "testExecutionId", executionId)}/`;
-    const every = opts?.pollIntervalMs ?? 5000;
-    const status = await poll(
-      async () => {
-        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }), "status");
+    const status = await wait.until(
+      // An execution without a status cannot be waited on (the CLI's pollRun returns then too).
+      (value: string) => value === "" || EXECUTION_TERMINAL.has(value),
+      `test execution ${executionId}`,
+      async (options) => {
+        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }, options), "status");
         return typeof value === "string" ? value : "";
       },
-      // An execution without a status cannot be waited on (the CLI's pollRun returns then too).
-      (value) => value === "" || EXECUTION_TERMINAL.has(value),
-      `test execution ${executionId}`,
-      { pollIntervalMs: every, timeoutMs: Math.max(timeoutMs - (Date.now() - started), every) },
-      timeoutMs,
     );
     return { job, executionStatus: status || null };
   }
@@ -248,31 +276,27 @@ export class Simulation extends SimulationResource {
    * Poll an environment's agent version until its connection check leaves `pending`
    * (`preflight_status`), after `versions.createAgent`, `versions.retryAgent` or `jobs.setSecretValues`.
    */
-  waitForAgentVersion(environmentId: string, versionId: string, opts?: WaitOptions): Promise<models.HarnessVersion & { preflight_status?: string }> {
-    return poll(
-      async () => {
-        const versions = await this.environments.versions.list(environmentId);
+  async waitForAgentVersion(environmentId: string, versionId: string, opts?: WaitOptions): Promise<models.HarnessVersion & { preflight_status?: string }> {
+    return new Wait(this._t, opts).until(
+      (version) => version.preflight_status !== "pending",
+      `agent version ${versionId}`,
+      async (options) => {
+        const versions = await this.environments.versions.list(environmentId, options);
         const version = (versions.agent ?? []).find((v) => v?.id === versionId);
         if (!version) {
           throw new Error(`agent version ${versionId} is no longer listed for environment ${environmentId}`);
         }
         return version as models.HarnessVersion & { preflight_status?: string };
       },
-      (version) => version.preflight_status !== "pending",
-      `agent version ${versionId}`,
-      opts,
-      3_600_000,
     );
   }
 
   /** Poll a run's Insights (after `executions.insights.start`) until completed or failed. */
-  waitForInsights(testExecutionId: string, opts?: WaitOptions): Promise<models.TestExecutionDebugAnalysisResponse> {
-    return poll(
-      () => this.executions.insights.get(testExecutionId),
+  async waitForInsights(testExecutionId: string, opts?: WaitOptions): Promise<models.TestExecutionDebugAnalysisResponse> {
+    return new Wait(this._t, opts, HOUR_MS / 2).until(
       (analysis) => INSIGHTS_TERMINAL.has(String(analysis.status)),
       `insights of ${testExecutionId}`,
-      opts,
-      1_800_000,
+      (options) => this.executions.insights.get(testExecutionId, options),
     );
   }
 }
