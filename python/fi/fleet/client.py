@@ -214,6 +214,11 @@ def _serialize_trigger_body(payload: Any) -> bytes:
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
+def _yaml_text(value: str) -> str:
+    """``value`` as one quoted YAML scalar, whatever is in it."""
+    return json.dumps(str(value), ensure_ascii=False)
+
+
 def _render_agent_markdown(
     *,
     name: str,
@@ -221,25 +226,33 @@ def _render_agent_markdown(
     purpose: Optional[str] = None,
     responsibilities: Optional[Sequence[str]] = None,
     model_id: Optional[str] = None,
+    unattended: Optional[bool] = None,
+    instructions: Optional[str] = None,
 ) -> str:
-    lines = ["---", f"name: {name}"]
-    if role:
-        lines.append(f"role: {role}")
+    """An agent definition as the console reads it. ``name``, ``description`` and instructions are required there."""
+    default = f"Managed Fleet agent `{name}`."
+    lines = [
+        "---",
+        f"name: {_yaml_text(name)}",
+        f"description: {_yaml_text(' '.join((purpose or role or default).split()))}",
+    ]
     if model_id:
-        lines.append(f"model: {model_id}")
-    lines.append("---")
-    lines.append("")
+        lines.append(f"model: {_yaml_text(model_id)}")
+    if unattended is not None:
+        lines.extend(["approvals:", f"  unattended: {'true' if unattended else 'false'}"])
+    lines.extend(["---", ""])
+    if role:
+        lines.extend([f"Role: {role}", ""])
     if purpose:
-        lines.append(purpose)
-        lines.append("")
+        lines.extend([purpose, ""])
+    if instructions:
+        lines.extend([instructions, ""])
     if responsibilities:
         lines.append("## Responsibilities")
-        for item in responsibilities:
-            lines.append(f"- {item}")
+        lines.extend(f"- {item}" for item in responsibilities)
         lines.append("")
-    if not purpose and not responsibilities:
-        lines.append(f"Managed Fleet agent `{name}`.")
-        lines.append("")
+    if not (role or purpose or instructions or responsibilities):
+        lines.extend([default, ""])
     return "\n".join(lines)
 
 
@@ -654,6 +667,136 @@ def _build_workforce_create_payload(
     if unattended is not None:
         payload["unattended"] = unattended
     return payload
+
+
+def _refuse_arguments(where: str, given: Mapping[str, Any], instead: str = "") -> None:
+    names = [f"`{name}`" for name, value in given.items() if value is not None]
+    if names:
+        raise FleetValidationError(
+            400, "unsupported_argument", f"{where} does not take {', '.join(names)}.{instead}"
+        )
+
+
+def _no_agents_here(what: str) -> FleetValidationError:
+    return FleetValidationError(400, "unsupported_in_studio_mode", f"An agent server {what}.")
+
+
+def _check_undeploy(mode: str) -> None:
+    if mode == "studio":
+        raise _no_agents_here("undeploys no agents: its entries come from the project")
+    if mode == "workspace":
+        raise FleetValidationError(
+            400,
+            "unsupported_in_workspace_mode",
+            "The workforce of a workspace has no undeploy: `pause` stops an agent and `delete` retires it.",
+        )
+
+
+def _check_control(mode: str, target_kind: str, reason: Optional[str]) -> None:
+    """What a server cannot pause or resume, said before anything is sent."""
+    if target_kind != "agent":
+        return
+    if mode == "studio":
+        raise _no_agents_here(
+            'pauses and resumes runs, not agents: pass the id of a run and `target_kind="run"`'
+        )
+    if mode == "workspace":
+        _refuse_arguments("Pausing or resuming an agent of the workforce", {"reason": reason})
+
+
+def _agent_requests(
+    mode: str,
+    *,
+    name: Optional[str],
+    markdown: Optional[str],
+    role: Optional[str],
+    purpose: Optional[str],
+    responsibilities: Optional[Sequence[str]],
+    model_id: Optional[str],
+    work_mode: Optional[str],
+    connector_binding_ids: Optional[Sequence[str]],
+    sharing: Optional[Mapping[str, Any]],
+    unattended: Optional[bool],
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """Where to create the agent and with what body, in the order to try. Refuses what a server would leave out."""
+    if not markdown and not name:
+        raise FleetValidationError(
+            400, "validation", "Provide `markdown` or `name` when creating an agent."
+        )
+    if mode == "studio":
+        raise _no_agents_here("creates no agents: its entries come from the project")
+    workforce_only = {
+        "work_mode": work_mode,
+        "connector_binding_ids": connector_binding_ids,
+        "sharing": sharing,
+    }
+    described = {
+        "role": role,
+        "purpose": purpose,
+        "responsibilities": responsibilities,
+        "unattended": unattended,
+    }
+
+    def console() -> Tuple[str, Dict[str, Any]]:
+        _refuse_arguments("An agent definition of the console", workforce_only)
+        if markdown and markdown.lstrip().startswith("---"):
+            _refuse_arguments(
+                "`markdown` with front matter is the whole definition, so `create`",
+                {"name": name, "model_id": model_id, **described},
+                " Write it into the front matter or the text.",
+            )
+            return "/os/agents", {"markdown": markdown}
+        if not name:
+            raise FleetValidationError(
+                400,
+                "validation",
+                "`markdown` without front matter needs a `name`: pass one, or start the text with "
+                "`---`, `name:`, `description:` and `---`.",
+            )
+        return "/os/agents", {
+            "markdown": _render_agent_markdown(
+                name=name,
+                role=role,
+                purpose=purpose,
+                responsibilities=responsibilities,
+                model_id=model_id,
+                unattended=unattended,
+                instructions=markdown,
+            )
+        }
+
+    def workforce() -> Tuple[str, Dict[str, Any]]:
+        _refuse_arguments(
+            "The workforce of a workspace",
+            {"markdown": markdown},
+            " Describe the agent with `purpose` and `responsibilities`.",
+        )
+        if not name:
+            raise FleetValidationError(
+                400, "validation", "Workspace mode requires `name` when creating an agent."
+            )
+        return "/workspace/workforce/agents", _build_workforce_create_payload(
+            name=name,
+            role=role,
+            purpose=purpose,
+            responsibilities=responsibilities,
+            model_id=model_id,
+            work_mode=work_mode or "on_demand",
+            connector_binding_ids=connector_binding_ids,
+            sharing=sharing,
+            unattended=unattended,
+        )
+
+    if mode == "workspace":
+        return [workforce()]
+    given = {**described, **workforce_only}
+    if mode == "console" or markdown:
+        return [console()]
+    if all(value is None for value in given.values()):
+        return [console(), workforce()]
+    if any(value is not None for value in workforce_only.values()):
+        return [workforce()]
+    return [workforce(), console()]
 
 
 def _approval_list_params(
@@ -1426,110 +1569,49 @@ class FleetClient:
         responsibilities: Optional[Sequence[str]] = None,
         model_id: Optional[str] = None,
         *,
-        work_mode: str = "on_demand",
+        work_mode: Optional[str] = None,
         connector_binding_ids: Optional[Sequence[str]] = None,
         sharing: Optional[Mapping[str, Any]] = None,
         unattended: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetAgent:
-        if not markdown and not name:
-            raise FleetValidationError(
-                400,
-                "validation",
-                "Provide `markdown` or `name` when creating an agent.",
-            )
+        """Create a managed agent; an agent server has none, its entries come from the project.
+
+        On a console give either ``markdown``, a definition with front matter, or a ``name`` with ``role``,
+        ``purpose``, ``responsibilities``, ``model_id``, ``unattended`` and ``markdown`` as the instructions::
+
+            client.create("triage", markdown="Label each new issue.", purpose="Triage of new issues")
+
+        In the workforce of a workspace (``mode="workspace"``) use ``purpose`` and ``responsibilities`` instead of
+        ``markdown``; ``work_mode`` (``"on_demand"`` or ``"always_on"``), ``connector_binding_ids`` and ``sharing``
+        exist only there. With ``mode="auto"``, ``markdown`` or a name alone goes to the console and other fields
+        to the workforce. An argument that the server does not take is refused before anything is sent.
+        """
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         mode = self._effective_mode()
-
-        if mode == "studio":
-            raise FleetValidationError(
-                400,
-                "unsupported_in_studio_mode",
-                "Studio mode serves project entries and does not create managed agents over HTTP.",
-            )
-
-        if mode == "workspace":
-            if not name:
-                raise FleetValidationError(
-                    400,
-                    "validation",
-                    "Workspace mode requires `name` when creating an agent.",
-                )
-            payload = _build_workforce_create_payload(
-                name=name,
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-                work_mode=work_mode,
-                connector_binding_ids=connector_binding_ids,
-                sharing=sharing,
-                unattended=unattended,
-            )
-            data = self._request_json(
-                "POST", "/workspace/workforce/agents", json_body=payload, headers=headers
-            )
-            return _parse_agent(data)
-
-        if mode == "console" and self.mode == "console":
-            md = markdown or _render_agent_markdown(
-                name=name or "agent",
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-            )
-            data = self._request_json(
-                "POST", "/os/agents", json_body={"markdown": md}, headers=headers
-            )
-            return _parse_agent(data)
-
-        if markdown is not None:
-            data = self._request_json(
-                "POST", "/os/agents", json_body={"markdown": markdown}, headers=headers
-            )
-            return _parse_agent(data)
-
-        # mode == "auto" without markdown: prefer Workforce when structured fields are given.
-        has_workforce_fields = any(
-            v is not None
-            for v in (role, purpose, responsibilities, connector_binding_ids, sharing, unattended)
-        )
-        if has_workforce_fields and name:
-            payload = _build_workforce_create_payload(
-                name=name,
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-                work_mode=work_mode,
-                connector_binding_ids=connector_binding_ids,
-                sharing=sharing,
-                unattended=unattended,
-            )
-            try:
-                data = self._request_json(
-                    "POST",
-                    "/workspace/workforce/agents",
-                    json_body=payload,
-                    headers=headers,
-                )
-                return _parse_agent(data)
-            except FleetError as exc:
-                if not _is_route_missing_error(exc):
-                    raise
-
-        md = _render_agent_markdown(
-            name=name or "agent",
+        requests = _agent_requests(
+            self.mode if mode == "console" else mode,
+            name=name,
+            markdown=markdown,
             role=role,
             purpose=purpose,
             responsibilities=responsibilities,
             model_id=model_id,
+            work_mode=work_mode,
+            connector_binding_ids=connector_binding_ids,
+            sharing=sharing,
+            unattended=unattended,
         )
-        data = self._request_json(
-            "POST", "/os/agents", json_body={"markdown": md}, headers=headers
-        )
-        return _parse_agent(data)
+        for path, body in requests[:-1]:
+            try:
+                return _parse_agent(
+                    self._request_json("POST", path, json_body=body, headers=headers)
+                )
+            except FleetError as exc:
+                if not _is_route_missing_error(exc):
+                    raise
+        path, body = requests[-1]
+        return _parse_agent(self._request_json("POST", path, json_body=body, headers=headers))
 
     def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
@@ -1562,6 +1644,13 @@ class FleetClient:
                 headers=headers,
             )
             return _parse_agent(data)
+
+    def undeploy(self, agent: str) -> FleetAgent:
+        """Stop a deployed agent of the console; ``delete`` takes only an agent that is not deployed."""
+        _check_undeploy(self._effective_mode())
+        return _parse_agent(
+            self._request_json("POST", f"/os/agents/{_quote_seg(agent)}/undeploy", json_body={})
+        )
 
     # --- Runs & Streaming ---
 
@@ -2082,6 +2171,7 @@ class FleetClient:
         seg = _quote_seg(target)
         mode = self._effective_mode()
         body: Dict[str, Any] = {"reason": reason} if reason is not None else {}
+        _check_control(mode, target_kind, reason)
 
         if mode == "studio":
             data = self._request_json(
@@ -2127,6 +2217,7 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            _check_control("workspace", target_kind, reason)
             data = self._request_json(
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
@@ -2152,10 +2243,14 @@ class FleetClient:
         seg = _quote_seg(target)
         mode = self._effective_mode()
         body: Dict[str, Any] = {"reason": reason} if reason is not None else {}
+        _check_control(mode, target_kind, reason)
 
         if mode == "studio":
             data = self._request_json(
-                "POST", f"/studio/v1/runs/{seg}/resume", json_body=body
+                "POST",
+                f"/studio/v1/runs/{seg}/resume",
+                json_body=body,
+                headers={"Prefer": "respond-async"},  # answer when the run goes on, not when it has ended
             )
             return _parse_control_result(
                 data,
@@ -2197,6 +2292,7 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            _check_control("workspace", target_kind, reason)
             data = self._request_json(
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
@@ -2213,8 +2309,7 @@ class FleetClient:
             data = self._request_json("DELETE", f"/workspace/workforce/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            data = self._request_json("DELETE", f"/studio/v1/runs/{seg}")
-            return data if isinstance(data, dict) else {"deleted": True, "id": agent}
+            raise _no_agents_here("deletes no agents: its entries come from the project")
         try:
             data = self._request_json("DELETE", f"/os/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
@@ -2479,109 +2574,51 @@ class AsyncFleetClient:
         responsibilities: Optional[Sequence[str]] = None,
         model_id: Optional[str] = None,
         *,
-        work_mode: str = "on_demand",
+        work_mode: Optional[str] = None,
         connector_binding_ids: Optional[Sequence[str]] = None,
         sharing: Optional[Mapping[str, Any]] = None,
         unattended: Optional[bool] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetAgent:
-        if not markdown and not name:
-            raise FleetValidationError(
-                400,
-                "validation",
-                "Provide `markdown` or `name` when creating an agent.",
-            )
+        """Create a managed agent; an agent server has none, its entries come from the project.
+
+        On a console give either ``markdown``, a definition with front matter, or a ``name`` with ``role``,
+        ``purpose``, ``responsibilities``, ``model_id``, ``unattended`` and ``markdown`` as the instructions::
+
+            client.create("triage", markdown="Label each new issue.", purpose="Triage of new issues")
+
+        In the workforce of a workspace (``mode="workspace"``) use ``purpose`` and ``responsibilities`` instead of
+        ``markdown``; ``work_mode`` (``"on_demand"`` or ``"always_on"``), ``connector_binding_ids`` and ``sharing``
+        exist only there. With ``mode="auto"``, ``markdown`` or a name alone goes to the console and other fields
+        to the workforce. An argument that the server does not take is refused before anything is sent.
+        """
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         mode = self._effective_mode()
-
-        if mode == "studio":
-            raise FleetValidationError(
-                400,
-                "unsupported_in_studio_mode",
-                "Studio mode serves project entries and does not create managed agents over HTTP.",
-            )
-
-        if mode == "workspace":
-            if not name:
-                raise FleetValidationError(
-                    400,
-                    "validation",
-                    "Workspace mode requires `name` when creating an agent.",
-                )
-            payload = _build_workforce_create_payload(
-                name=name,
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-                work_mode=work_mode,
-                connector_binding_ids=connector_binding_ids,
-                sharing=sharing,
-                unattended=unattended,
-            )
-            data = await self._request_json(
-                "POST", "/workspace/workforce/agents", json_body=payload, headers=headers
-            )
-            return _parse_agent(data)
-
-        if mode == "console" and self.mode == "console":
-            md = markdown or _render_agent_markdown(
-                name=name or "agent",
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-            )
-            data = await self._request_json(
-                "POST", "/os/agents", json_body={"markdown": md}, headers=headers
-            )
-            return _parse_agent(data)
-
-        if markdown is not None:
-            data = await self._request_json(
-                "POST", "/os/agents", json_body={"markdown": markdown}, headers=headers
-            )
-            return _parse_agent(data)
-
-        has_workforce_fields = any(
-            v is not None
-            for v in (role, purpose, responsibilities, connector_binding_ids, sharing, unattended)
-        )
-        if has_workforce_fields and name:
-            payload = _build_workforce_create_payload(
-                name=name,
-                role=role,
-                purpose=purpose,
-                responsibilities=responsibilities,
-                model_id=model_id,
-                work_mode=work_mode,
-                connector_binding_ids=connector_binding_ids,
-                sharing=sharing,
-                unattended=unattended,
-            )
-            try:
-                data = await self._request_json(
-                    "POST",
-                    "/workspace/workforce/agents",
-                    json_body=payload,
-                    headers=headers,
-                )
-                return _parse_agent(data)
-            except FleetError as exc:
-                if not _is_route_missing_error(exc):
-                    raise
-
-        md = _render_agent_markdown(
-            name=name or "agent",
+        requests = _agent_requests(
+            self.mode if mode == "console" else mode,
+            name=name,
+            markdown=markdown,
             role=role,
             purpose=purpose,
             responsibilities=responsibilities,
             model_id=model_id,
+            work_mode=work_mode,
+            connector_binding_ids=connector_binding_ids,
+            sharing=sharing,
+            unattended=unattended,
         )
-        data = await self._request_json(
-            "POST", "/os/agents", json_body={"markdown": md}, headers=headers
+        for path, body in requests[:-1]:
+            try:
+                return _parse_agent(
+                    await self._request_json("POST", path, json_body=body, headers=headers)
+                )
+            except FleetError as exc:
+                if not _is_route_missing_error(exc):
+                    raise
+        path, body = requests[-1]
+        return _parse_agent(
+            await self._request_json("POST", path, json_body=body, headers=headers)
         )
-        return _parse_agent(data)
 
     async def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
@@ -2616,6 +2653,15 @@ class AsyncFleetClient:
                 headers=headers,
             )
             return _parse_agent(data)
+
+    async def undeploy(self, agent: str) -> FleetAgent:
+        """Stop a deployed agent of the console; ``delete`` takes only an agent that is not deployed."""
+        _check_undeploy(self._effective_mode())
+        return _parse_agent(
+            await self._request_json(
+                "POST", f"/os/agents/{_quote_seg(agent)}/undeploy", json_body={}
+            )
+        )
 
     # --- Runs & Streaming ---
 
@@ -3135,6 +3181,7 @@ class AsyncFleetClient:
         seg = _quote_seg(target)
         mode = self._effective_mode()
         body: Dict[str, Any] = {"reason": reason} if reason is not None else {}
+        _check_control(mode, target_kind, reason)
 
         if mode == "studio":
             data = await self._request_json(
@@ -3180,6 +3227,7 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            _check_control("workspace", target_kind, reason)
             data = await self._request_json(
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
@@ -3205,10 +3253,14 @@ class AsyncFleetClient:
         seg = _quote_seg(target)
         mode = self._effective_mode()
         body: Dict[str, Any] = {"reason": reason} if reason is not None else {}
+        _check_control(mode, target_kind, reason)
 
         if mode == "studio":
             data = await self._request_json(
-                "POST", f"/studio/v1/runs/{seg}/resume", json_body=body
+                "POST",
+                f"/studio/v1/runs/{seg}/resume",
+                json_body=body,
+                headers={"Prefer": "respond-async"},  # answer when the run goes on, not when it has ended
             )
             return _parse_control_result(
                 data,
@@ -3250,6 +3302,7 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            _check_control("workspace", target_kind, reason)
             data = await self._request_json(
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
@@ -3268,8 +3321,7 @@ class AsyncFleetClient:
             )
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            data = await self._request_json("DELETE", f"/studio/v1/runs/{seg}")
-            return data if isinstance(data, dict) else {"deleted": True, "id": agent}
+            raise _no_agents_here("deletes no agents: its entries come from the project")
         try:
             data = await self._request_json("DELETE", f"/os/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
