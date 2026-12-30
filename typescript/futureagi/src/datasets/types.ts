@@ -232,14 +232,18 @@ function decimalDigits(text: string): string {
     return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
 }
 
+/** The number with the value of the text: '1.50' is 1.5. Undefined for a text that is no plain number or that a number
+ * would change, as '02134', '+1415', '1e400' or more digits than a number holds. */
+function exactNumber(text: string): number | undefined {
+    const number = Number(text);
+    if (!/^-?(0|[1-9]\d*)?(\.\d*)?(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return undefined;
+    return decimalDigits(String(number)) === decimalDigits(text) ? number : undefined;
+}
+
 /** Whether every number in a JSON text can be held: more digits than a number has would make two ids the same. */
 function holdsNumbers(json: string): boolean {
     const tokens = json.match(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g) ?? [];
-    return tokens.every(token => {
-        if (token.startsWith('"')) return true;
-        const number = Number(token);
-        return Number.isFinite(number) && decimalDigits(String(number)) === decimalDigits(token);
-    });
+    return tokens.every(token => token.startsWith('"') || exactNumber(token) !== undefined);
 }
 
 /** The object or array in a cell, or the cell as it is when it holds none or would lose digits. */
@@ -252,12 +256,6 @@ function parseJsonCell(value: string, type: string): any {
     }
 }
 
-/** The number that is written exactly like the text, so not for '02134', '1.10' or more digits than a number has. */
-function parseNumberCell(value: string): number | undefined {
-    const number = Number(value);
-    return Number.isFinite(number) && String(number) === value ? number : undefined;
-}
-
 /** Reads the text of a cell in a column of this type: undefined when it is not a value of it. A text column has none. */
 function cellParser(type: string): ((value: string) => any) | undefined {
     switch (type) {
@@ -265,7 +263,7 @@ function cellParser(type: string): ((value: string) => any) | undefined {
             return value => BOOLEAN_TEXT.get(value.trim().toLowerCase());
         case 'integer':
         case 'float':
-            return parseNumberCell;
+            return value => exactNumber(value.trim());
         case 'datetime':
             return value => value;
         case 'json':
@@ -280,7 +278,8 @@ function cellParser(type: string): ((value: string) => any) | undefined {
 
 /**
  * The cells of a column in its type. The server sends every value as text. A column holds numbers or booleans only when
- * each of its cells is one and loses nothing, else all of them stay text. An empty cell of a typed column is null.
+ * each of its cells is one and keeps its value, else all of them stay text. An empty cell of a typed column is null and
+ * does not count for this.
  */
 function parseColumn(cells: any[], dataType: DataTypeChoices | string | undefined): any[] {
     const parse = cellParser(String(dataType ?? '').toLowerCase());
