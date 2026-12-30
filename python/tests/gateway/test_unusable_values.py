@@ -38,6 +38,7 @@ async def _finish(coroutine):
 def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(client_cls, key, monkeypatch):
     with pytest.raises(AgentCCError, match="api_key cannot be sent: character") as caught:
         client_cls(api_key=key, base_url=BASE)
+    assert isinstance(caught.value, httpx.LocalProtocolError)  # what earlier releases raised for a line break
     assert "0123456789" not in repr(caught.value)
     monkeypatch.setenv("FI_GATEWAY_API_KEY", key.replace("\x00", "\n"))
     with pytest.raises(AgentCCError, match="api_key cannot be sent: character"):

@@ -14,10 +14,8 @@ def env_api_key() -> str:
 
 
 def _check_header_text(what: str, text: object) -> None:
-    """Raise ``AgentCCError`` when ``text`` cannot be part of an HTTP header. The error names the place of the
-    character and not the text, which can be a key."""
-    from fi.gateway._exceptions import AgentCCError
-
+    """Raise an ``AgentCCError`` when ``text`` cannot be part of an HTTP header. The error names the place of the
+    character and not the text, which can be a key. It is also the ``httpx`` error for such a request."""
     for position, character in enumerate(text if isinstance(text, str) else "", start=1):
         if character in "\r\n":
             problem = "a line break"
@@ -27,7 +25,9 @@ def _check_header_text(what: str, text: object) -> None:
             problem = "a character that is not ASCII"
         else:
             continue
-        raise AgentCCError(f"{what} cannot be sent: character {position} is {problem}.")
+        from fi.gateway._transport_errors import InvalidRequestError
+
+        raise InvalidRequestError(f"{what} cannot be sent: character {position} is {problem}.")
 
 
 def check_header(name: str, value: object) -> None:

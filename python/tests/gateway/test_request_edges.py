@@ -17,10 +17,12 @@ from fi.gateway import (
     AgentCCError,
     APIConnectionError,
     APIStatusError,
+    APITimeoutError,
     AsyncAgentCC,
     ConnectionLostError,
     NotFoundError,
 )
+from fi.gateway.callbacks.base import CallbackHandler, redact_callback_error
 
 BASE = "https://gateway.example.invalid"
 KEY = "sk-agentcc-synthetic"
@@ -28,13 +30,14 @@ MESSAGES = [{"role": "user", "content": "Hello"}]
 
 
 def _sync(handler, call, **options):
-    return call(AgentCC(api_key=KEY, base_url=BASE, http_client=httpx.Client(transport=httpx.MockTransport(handler)), **options))
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    return call(AgentCC(**{"api_key": KEY, "base_url": BASE, "http_client": http, **options}))
 
 
 def _async(handler, call, **options):
     async def run():
         http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        return await call(AsyncAgentCC(api_key=KEY, base_url=BASE, http_client=http, **options))
+        return await call(AsyncAgentCC(**{"api_key": KEY, "base_url": BASE, "http_client": http, **options}))
 
     return asyncio.run(run())
 
@@ -51,7 +54,14 @@ def _chat(client):
 
 
 def _stream(client):
-    return client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+    result = client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+    if not hasattr(result, "__await__"):
+        return list(result)
+
+    async def read():
+        return [chunk async for chunk in await result]
+
+    return read()
 
 
 @BOTH
@@ -83,30 +93,108 @@ def test_a_call_with_a_query_of_its_own_keeps_it(run) -> None:
     assert [dict(url.params) for url in seen] == [expected, {**expected, "region": "eu"}, {"purpose": "batch"}]
 
 
+# Every error httpx has for a request, and the error of this package it is raised as. A handler for either one, and
+# for any parent of the httpx error, catches it. Callers release a budget, or send again, on an APIConnectionError.
+LOST, NOT_SENT = ConnectionLostError, APIConnectionError
+RAISED_AS = {
+    httpx.TransportError: LOST,
+    httpx.NetworkError: LOST,
+    httpx.ReadError: LOST,
+    httpx.WriteError: LOST,
+    httpx.CloseError: LOST,
+    httpx.ProtocolError: LOST,
+    httpx.RemoteProtocolError: LOST,
+    httpx.LocalProtocolError: AgentCCError,
+    httpx.UnsupportedProtocol: NOT_SENT,
+    httpx.ProxyError: NOT_SENT,
+    httpx.DecodingError: AgentCCError,
+}
+# Raised by the retry loops, as in earlier releases: errors of this package that are not httpx errors. They become
+# httpx errors too when they come from the body of a refused stream, which no retry loop reads.
+FROM_THE_RETRY_LOOP = {
+    httpx.ConnectError: NOT_SENT,
+    httpx.TimeoutException: APITimeoutError,
+    httpx.ConnectTimeout: APITimeoutError,
+    httpx.ReadTimeout: APITimeoutError,
+    httpx.WriteTimeout: APITimeoutError,
+    httpx.PoolTimeout: APITimeoutError,
+}
+OF_A_BODY = {**RAISED_AS, **FROM_THE_RETRY_LOOP, httpx.ConnectError: LOST}
+CALLS = pytest.mark.parametrize("call", [_models, _chat, _stream], ids=["models", "chat", "stream"])
+
+
+def _caught_by_both(caught: AgentCCError, error: type[Exception], ours: type[AgentCCError]) -> None:
+    for copy in (caught, pickle.loads(pickle.dumps(caught))):
+        for handler in [ours, *(cls for cls in error.__mro__ if cls.__module__.startswith("httpx"))]:
+            assert isinstance(copy, handler), handler
+        assert isinstance(copy, APIConnectionError) == issubclass(ours, APIConnectionError)
+        assert "synthetic failure" in str(copy)
+        assert copy.request.method in ("GET", "POST")
+        assert "authorization" not in copy.request.headers
+    redacted = redact_callback_error(caught)
+    assert type(redacted) is type(caught) and "synthetic failure" not in str(redacted)
+
+
+def test_the_tables_name_every_error_httpx_has_for_a_request() -> None:
+    def below(cls: type) -> set[type]:
+        return {cls}.union(*(below(child) for child in cls.__subclasses__())) if cls.__module__.startswith("httpx") else set()
+
+    not_possible = {httpx.TooManyRedirects}  # redirects are not followed
+    assert set(OF_A_BODY) == below(httpx.RequestError) - {httpx.RequestError} - not_possible
+
+
 @BOTH
-@pytest.mark.parametrize("call", [_models, _chat, _stream], ids=["models", "chat", "stream"])
-@pytest.mark.parametrize(
-    "error, raised",
-    [
-        (httpx.ReadError, ConnectionLostError),
-        (httpx.WriteError, ConnectionLostError),
-        (httpx.RemoteProtocolError, ConnectionLostError),
-        (httpx.UnsupportedProtocol, APIConnectionError),
-        (httpx.ProxyError, APIConnectionError),
-    ],
-)
-def test_a_lost_connection_is_an_sdk_error_and_is_not_sent_again(run, call, error, raised) -> None:
+@CALLS
+@pytest.mark.parametrize("error", RAISED_AS)
+def test_handlers_for_our_error_and_for_the_httpx_error_catch_it(run, call, error) -> None:
     sent: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(request)
         raise error("synthetic failure", request=request)
 
-    with pytest.raises(raised, match="synthetic failure"):
+    with pytest.raises(RAISED_AS[error]) as caught:
         run(handler, call)
+    _caught_by_both(caught.value, error, RAISED_AS[error])
     assert len(sent) == 1
-    # Callers release a budget, or send again, on an APIConnectionError.
-    assert issubclass(raised, APIConnectionError) == (error in (httpx.UnsupportedProtocol, httpx.ProxyError))
+
+
+@BOTH
+@CALLS
+@pytest.mark.parametrize("error", FROM_THE_RETRY_LOOP)
+def test_errors_of_the_retry_loop_are_unchanged(run, call, error) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error("synthetic failure", request=request)
+
+    with pytest.raises(APIConnectionError, match="synthetic failure") as caught:
+        run(handler, call, max_retries=0)
+    assert type(caught.value) is FROM_THE_RETRY_LOOP[error]
+
+
+class _BrokenBody(httpx.SyncByteStream, httpx.AsyncByteStream):
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def __iter__(self):
+        yield b"{"
+        raise self.error
+
+    async def __aiter__(self):
+        yield b"{"
+        raise self.error
+
+
+@BOTH
+@pytest.mark.parametrize("error", OF_A_BODY)
+def test_an_error_in_the_body_of_a_refused_stream_is_caught_by_both(run, error) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, stream=_BrokenBody(error("synthetic failure", request=request)))
+
+    with pytest.raises(OF_A_BODY[error]) as caught:
+        run(handler, _stream)
+    _caught_by_both(caught.value, error, OF_A_BODY[error])
+
+
 
 
 @pytest.fixture
@@ -141,6 +229,15 @@ OWN = pytest.mark.parametrize("cls", [AgentCC, AsyncAgentCC], ids=["sync", "asyn
 
 
 @OWN
+@CALLS
+@pytest.mark.parametrize("url, error", [("gateway.example.invalid", httpx.UnsupportedProtocol), ("https://gateway:port", httpx.InvalidURL)])
+def test_a_base_url_httpx_cannot_use_is_caught_by_both(cls, call, url, error) -> None:
+    for handler in (error, APIConnectionError):
+        with pytest.raises(handler):
+            _call(cls, call, api_key=KEY, base_url=url)
+
+
+@OWN
 @pytest.mark.parametrize("call", [_chat, _stream], ids=["chat", "stream"])
 def test_a_connection_closed_by_the_server_is_a_lost_connection(closing_server, cls, call) -> None:
     url = f"http://127.0.0.1:{closing_server.server_address[1]}"
@@ -148,7 +245,7 @@ def test_a_connection_closed_by_the_server_is_a_lost_connection(closing_server, 
         _call(cls, call, api_key=KEY, base_url=url)
     assert len(closing_server.received) == 1
     for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
-        assert type(error) is ConnectionLostError and isinstance(error, AgentCCError)
+        assert isinstance(error, ConnectionLostError) and isinstance(error, httpx.RemoteProtocolError)
         assert (error.request.method, str(error.request.url)) == ("POST", f"{url}/v1/chat/completions")
     assert KEY.encode() not in pickle.dumps(caught.value)
 
@@ -159,6 +256,7 @@ def test_a_key_that_cannot_be_a_header_is_not_in_the_error(closing_server, cls, 
     url = f"http://127.0.0.1:{closing_server.server_address[1]}"
     with pytest.raises(AgentCCError, match="not valid HTTP") as caught:
         _call(cls, call, api_key=KEY, base_url=url, default_headers={"Authorization": f"Bearer {KEY} "})
+    assert isinstance(caught.value, httpx.LocalProtocolError)
     assert KEY not in "".join(traceback.format_exception(type(caught.value), caught.value, None))
     assert closing_server.received in ([], [b""])
 
@@ -171,8 +269,37 @@ def test_an_html_page_is_an_error(run, call) -> None:
 
     with pytest.raises(APIStatusError, match="Check that base_url") as caught:
         run(handler, call)
-    assert caught.value.status_code == 200
-    assert caught.value.response.text == "<html>Sign in</html>"
+    for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
+        assert error.status_code == 200
+        assert error.response.text == "<html>Sign in</html>"
+        assert isinstance(error, json.JSONDecodeError)  # what earlier releases raised
+
+
+@BOTH
+def test_an_event_stream_labelled_as_html_is_read(run) -> None:
+    chunk = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": []}
+    events = f"data: {json.dumps(chunk)}\n\n".encode()
+
+    def handler(body: bytes):
+        return lambda _: httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, content=body)
+
+    assert [chunk.id for chunk in run(handler(events * 2 + b"data: [DONE]\n\n"), _stream)] == ["c", "c"]
+    assert run(handler(b"data: [DONE]\n\n"), _stream) == []
+    assert run(handler(b""), _stream) == []
+
+
+def test_a_page_instead_of_a_stream_is_reported_as_an_error() -> None:
+    class Seen(CallbackHandler):
+        def on_error(self, request, error) -> None:
+            seen.append(error)
+
+        def on_request_end(self, request, response) -> None:
+            seen.append("end")
+
+    seen: list = []
+    with pytest.raises(APIStatusError) as caught:
+        _sync(lambda _: httpx.Response(200, html="<html>Sign in</html>"), _stream, callbacks=[Seen()])
+    assert seen == [caught.value]
 
 
 @BOTH
@@ -181,6 +308,9 @@ def test_an_html_page_is_an_error(run, call) -> None:
     [
         (lambda client: client.files.delete("a/../../models"), "/v1/files/a%2F..%2F..%2Fmodels"),
         (lambda client: client.files.retrieve("a b?c"), "/v1/files/a%20b%3Fc"),
+        (lambda client: client.files.retrieve("a%2Fb"), "/v1/files/a%2Fb"),
+        (lambda client: client.files.retrieve("100% a"), "/v1/files/100%25%20a"),
+        (lambda client: client.files.retrieve(" a "), "/v1/files/%20a%20"),
         (lambda client: client.responses.retrieve("a/b"), "/v1/responses/a%2Fb"),
         (lambda client: client.batches.cancel("../models"), "/-/batches/..%2Fmodels/cancel"),
         (lambda client: client.models.retrieve("openai/gpt-4o"), "/v1/models/openai/gpt-4o"),
@@ -199,7 +329,7 @@ def test_ids_stay_in_their_path_segment(run, call, path) -> None:
 
 
 @BOTH
-@pytest.mark.parametrize("bad", ["", " ", ".", ".."])
+@pytest.mark.parametrize("bad", ["", " ", ".", "..", "%2e%2e"])
 def test_an_id_that_would_change_the_route_is_refused(run, bad: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise AssertionError(f"sent {request.url}")
