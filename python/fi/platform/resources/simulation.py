@@ -26,7 +26,13 @@ from typing import Any, Awaitable, Callable, Dict, Literal, Optional, TypedDict
 import httpx
 
 from .. import models
-from .._errors import APIConnectionError, APIError, InternalServerError, NotFoundError, RateLimitError
+from .._errors import (
+    APIConnectionError,
+    APIError,
+    InternalServerError,
+    NotFoundError,
+    RateLimitError,
+)
 from .._transport import (
     NOT_GIVEN,
     RETRY_IDEMPOTENT,
