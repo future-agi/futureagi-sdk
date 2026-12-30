@@ -116,17 +116,19 @@ def _not_json(token: str) -> Any:
 
 
 def _with_problems(message: str | None, problems: Any) -> str | None:
-    """`message` with the `problems` a refusal lists (`[{field, message}]`), so that the text names each field."""
-    named = {
-        f"{problem['field']}: {problem['message']}": problem["message"]
+    """`message` with the `problems` a refusal lists (`[{field, message}]`), so that the text gives each reason once,
+    with its field when the server names one."""
+    reasons = [
+        (problem.get("field"), problem["message"])
         for problem in (problems if isinstance(problems, list) else [])
-        if isinstance(problem, dict) and problem.get("field") and problem.get("message")
-    }
-    if not named:
+        if isinstance(problem, dict) and isinstance(problem.get("message"), str) and problem["message"]
+    ]
+    if not reasons:
         return message
-    listed = "; ".join(named)
-    # The message is often a copy of the first problem's text, which the list then already holds.
-    return listed if not message or message in named.values() else f"{message} {listed}"
+    texts = [text for _, text in reasons]
+    listed = "; ".join(dict.fromkeys(f"{field}: {text}" if field and isinstance(field, str) else text for field, text in reasons))
+    # Some refusals already carry one reason, or all of them joined with a space, as their message.
+    return listed if not message or message in (*texts, " ".join(texts)) else f"{message} {listed}"
 
 
 def error_from_response(response: httpx.Response, *, strict_json: bool = False) -> APIError:
