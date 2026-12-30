@@ -754,6 +754,13 @@ def _agent_requests(
     unattended: Optional[bool],
 ) -> List[Tuple[str, Dict[str, Any]]]:
     """Where to create the agent and with what body, in the order to try. Refuses what a server would leave out."""
+    if markdown is not None and not isinstance(markdown, str):
+        raise FleetValidationError(
+            400,
+            "validation",
+            f"`markdown` takes text, not {type(markdown).__name__}. "
+            "Read the file with encoding='utf-8-sig' and pass what is in it.",
+        )
     if markdown:
         markdown = markdown.lstrip("\ufeff")  # the byte order mark that some editors write before the text
     if not markdown and not name:
@@ -784,6 +791,13 @@ def _agent_requests(
                 " Write it into the front matter or the text.",
             )
             return "/os/agents", {"markdown": markdown}
+        # A byte order mark read as cp1252 is three letters. As instructions the tools and approvals would do nothing.
+        if markdown and re.split(r"[\r\n]", markdown.strip(), maxsplit=1)[0].rstrip().endswith("---"):
+            raise FleetValidationError(
+                400,
+                "validation",
+                "Something stands before the front matter of `markdown`. Read the file with encoding='utf-8-sig'.",
+            )
         if not name:
             raise FleetValidationError(
                 400,
