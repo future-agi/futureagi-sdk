@@ -84,6 +84,7 @@ class RequestOptions:
     timeout: httpx.Timeout | None = None
     max_retries: int | None = None
     idempotent: bool = True  # False: resent only when the server did not act on it
+    may_answer_html: bool = False  # True: a web page can be the answer itself, such as a stored file
 
 
 def _callback_response(
@@ -836,6 +837,9 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        if _is_html(response) and not options.may_answer_html:
+            raise _unexpected_answer(response)
+
         self._record_raw_cost(options, response)
         return response.content, response
 
@@ -1228,6 +1232,9 @@ class AsyncBaseClient(BaseClient):
 
         if response.status_code >= 300:
             self._process_error(response)
+
+        if _is_html(response) and not options.may_answer_html:
+            raise _unexpected_answer(response)
 
         self._record_raw_cost(options, response)
         return response.content, response
