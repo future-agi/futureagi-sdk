@@ -165,10 +165,12 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
 
 
 def _exit_code(res: ExecResult) -> int:
-    """The exit code of the command, 1 when it has none. Says on stderr what the output cannot show."""
+    """The exit code of the command, 124 at its time limit (as `timeout` has it) and 1 when it has none. Says on stderr
+    what the output cannot show."""
     if res.timed_out:
         sys.stderr.write("error: the command reached its time limit and was stopped\n")
-    elif res.exit_code is None:
+        return 124
+    if res.exit_code is None:
         sys.stderr.write(f"error: the command has no exit code: {res.error or res.signal or 'no reason given'}\n")
     if res.truncated:
         sys.stderr.write("warning: the output is cut: it was longer than the service returns\n")

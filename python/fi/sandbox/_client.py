@@ -625,7 +625,8 @@ class Sandbox:
         under ``/workspace``, written relative to it. ``timeout_seconds`` is a whole number of seconds after which the
         service stops the command (its default is 60); the request waits at least that long, unless ``options`` has a
         ``timeout``. Raises ``CommandIncompleteError`` when the answer ends before the command's exit status and
-        ``CommandFailedError`` when the service fails while the command runs.
+        ``CommandFailedError`` when the service fails while the command runs. When the connection is lost, the output
+        so far is lost too, and the service stops the command.
         """
         with self._target():
             return self._sandboxes.exec(

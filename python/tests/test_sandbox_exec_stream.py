@@ -191,7 +191,7 @@ def test_json_output_with_the_option_after_the_id(monkeypatch, capsys) -> None:
     [
         (ENDED, 0, ""),
         ({**ENDED, "exitCode": 3}, 3, ""),
-        ({**ENDED, "exitCode": 143, "timedOut": True}, 143, "error: the command reached its time limit"),
+        ({**ENDED, "exitCode": None, "signal": "SIGTERM", "timedOut": True}, 124, "error: the command reached its time limit"),
         ({**ENDED, "exitCode": None, "error": "could not start"}, 1, "error: the command has no exit code: could not start"),
         ({**ENDED, "truncated": True}, 0, "warning: the output is cut"),
     ],
