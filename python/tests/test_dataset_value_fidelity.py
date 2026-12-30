@@ -206,7 +206,8 @@ def test_a_text_that_is_no_json_leaves_the_other_objects_alone(monkeypatch, work
     dataset = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells))
     dataset.download("out.json")
     assert _values("out.json") == values
-    assert dataset.download(load_to_pandas=True)["value"].tolist() == values
+    assert dataset.download(load_to_pandas=True, parse_json=True)["value"].tolist() == values
+    assert dataset.download(load_to_pandas=True)["value"].tolist() == [str(value) for value in values]
 
 
 @pytest.mark.parametrize("name", ["out.csv", "out.json", "out.jsonl", EXCEL_NAME])
@@ -242,9 +243,12 @@ def test_pandas_download_keeps_integers_as_the_server_has_them(monkeypatch, work
 @pytest.mark.parametrize("other", ["hello", "5"])
 @pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}], ids=str)
 @pytest.mark.parametrize("data_type", [DataTypeChoices.TEXT, DataTypeChoices.OTHERS])
-def test_pandas_download_keeps_the_text_nan(monkeypatch, workdir, other, kwargs, data_type):  # noqa: F811
+def test_pandas_download_keeps_007_next_to_a_missing_cell(monkeypatch, workdir, other, kwargs, data_type):  # noqa: F811
     dataset = _served(monkeypatch, {"note": data_type}, [("nan",), (other,), ("007",)])
-    assert dataset.download(load_to_pandas=True, **kwargs)["note"].tolist() == ["nan", other, "007"]
+    note = dataset.download(load_to_pandas=True, **kwargs)["note"]
+    assert note.tolist()[1:] == [other, "007"]
+    # read_json keeps the text "nan" next to words, as in 0.9.0.
+    assert note[0] == "nan" if kwargs == {"format": "json"} and other == "hello" else pd.isna(note[0])
 
 
 @pytest.mark.parametrize("data_type", ["text", "float", "boolean"])
@@ -269,7 +273,8 @@ def test_a_price_a_score_or_a_flag_with_an_empty_cell_loads_as_in_the_released_v
     (["31/12/2024", "03/04/2024"], ["2024-12-31", "2024-03-04"],
      "Column 'value': '03/04/2024' is read with the month first, as 2024-03-04, and '31/12/2024' with the day first."),
     (["2024-01-02T10:00:00Z", "2024-01-03 10:00:00"], ["2024-01-02", "2024-01-03"],
-     "Column 'value': some dates have a time zone and some do not, such as '2024-01-03 10:00:00', which is read as UTC."),
+     "Column 'value': some dates have a time zone and some do not, such as '2024-01-03 10:00:00', which is read as UTC. "
+     "All are given in UTC."),
     (["12/31/2024", "2024-01-02 03:04:05", "05/05/2024"], ["2024-12-31", "2024-01-02", "2024-05-05"], None),
 ])
 def test_dates_load_as_in_the_released_version_with_one_warning(monkeypatch, workdir, caplog, texts, days, note):  # noqa: F811
@@ -284,6 +289,44 @@ def test_dates_load_as_in_the_released_version_with_one_warning(monkeypatch, wor
     if "Z" not in texts[0]:
         frame = _answer(monkeypatch, _dataset(ID_A, "a"), _table("datetime", texts)).download(load_to_pandas=True, format="json")
         assert frame["value"].dt.strftime("%Y-%m-%d").tolist() == days
+
+
+INDIA = ["2026-01-01 00:30+05:30", "", "2026-01-02T10:00:00+05:30"]
+MIXED = ["2026-01-01 00:30+05:30", "", "2026-01-02T10:00:00+01:00"]
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["one-page", "a-page-per-row"])
+@pytest.mark.parametrize(
+    ("texts", "csv", "excel", "note"),
+    [
+        (INDIA, ["2026-01-01 00:30:00+05:30", "2026-01-02 10:00:00+05:30"], ["2026-01-01 00:30:00", "2026-01-02 10:00:00"], None),
+        (MIXED, ["2025-12-31 19:00:00+00:00", "2026-01-02 09:00:00+00:00"], ["2025-12-31 19:00:00", "2026-01-02 09:00:00"],
+         "Column 'value': the dates have different time zones. All are given in UTC."),
+    ],
+    ids=["one-zone", "several-zones"],
+)
+def test_dates_keep_their_time_zone_when_they_have_the_same_one(monkeypatch, workdir, caplog, texts, csv, excel, note, split):  # noqa: F811
+    """A change to UTC moves a row to another day."""
+    parts = [[text] for text in texts] if split else [texts]
+    pages = [{**_table("datetime", part), "metadata": {"total_pages": len(parts)}} for part in parts]
+
+    def download(*args, **kwargs):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            result = _answer(monkeypatch, _dataset(ID_A, "a"), *pages).download(*args, **kwargs)
+        assert [record.getMessage() for record in caplog.records] == ([note] if note else [])
+        return result
+
+    download("out.csv")
+    assert _values("out.csv")[::2] == csv
+    for name in ("out.json", "out.jsonl"):
+        download(name)
+        assert _values(name) == [csv[0].replace(" ", "T"), None, csv[1].replace(" ", "T")]
+    assert download(load_to_pandas=True)["value"].dropna().tolist() == csv
+    assert [str(value) for value in download(load_to_pandas=True, format="json")["value"].dropna()] == csv
+    if find_spec("openpyxl"):
+        download("out.xlsx")
+        assert [str(value) for value in pd.read_excel("out.xlsx")["value"].dropna()] == excel
 
 
 @pytest.mark.parametrize("fmt", ["json", "jsonl"])

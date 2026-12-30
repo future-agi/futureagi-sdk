@@ -28,7 +28,10 @@ from fi.datasets.types import (
     SourceChoices,
     _EMPTY_IS_MISSING,
     _date_note,
+    _has_several_zones,
+    _in_utc,
     _is_number,
+    _released_text,
     _json_line,
     _json_records,
     _request_value,
@@ -376,7 +379,13 @@ class Dataset(APIKeyAuth):
         file_path: Optional[Union[str, os.PathLike]] = None,
         load_to_pandas: bool = False,
         format: Optional[str] = None,
+        parse_json: bool = False,
     ) -> Union[str, pd.DataFrame, "Dataset"]:
+        """Download the dataset to a file, or with ``load_to_pandas`` into a DataFrame.
+
+        In a DataFrame the cells of JSON and array columns are text, such as ``"{'a': [1]}"``.
+        ``parse_json=True`` gives dicts and lists, with ``None`` for a missing cell.
+        """
         if file_path is not None:
             file_path = os.fspath(file_path)
         if not self.dataset_config or not self.dataset_config.name:
@@ -385,7 +394,7 @@ class Dataset(APIKeyAuth):
             raise DatasetError(f"Dataset '{self.dataset_config.name}' must have an ID to be downloaded. Fetch config first if ID is missing.")
 
         download_result = self._download_dataset(
-            self.dataset_config.name, file_path, load_to_pandas, format=format
+            self.dataset_config.name, file_path, load_to_pandas, format=format, parse_json=parse_json
         )
         if load_to_pandas:
             return download_result  
@@ -1019,6 +1028,7 @@ class Dataset(APIKeyAuth):
         file_path: Optional[str] = None,
         load_to_pandas: bool = False,
         format: Optional[str] = None,
+        parse_json: bool = False,
     ) -> Union[str, pd.DataFrame]:
         """Internal method for dataset download"""
         if not self.dataset_config or not self.dataset_config.id:
@@ -1037,11 +1047,9 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None
         text_cells: Optional[Dict[str, List[Any]]] = {} if load_to_pandas else None
         column_types: Dict[str, DataTypeChoices] = {}
+        if parse_json and load_to_pandas:
+            structured_cells = {}
         if not file_path and load_to_pandas:
-            if format is None:
-                # The caller asked for a DataFrame, not for CSV: keep JSON and
-                # array cells as objects instead of the text CSV holds.
-                structured_cells = {}
             # A private file for this call only, removed once it has been read.
             temp_path = get_tempfile_path(
                 DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
@@ -1100,12 +1108,12 @@ class Dataset(APIKeyAuth):
         different set of columns raises ``DatasetError``. JSON and Excel pages
         are collected and written once.
 
-        For CSV pages, a ``structured_cells`` dict is filled with the parsed
-        values of every JSON and array column, in row order, by column name.
-        For every file type, a ``text_cells`` dict is filled the same way with the
-        values of every text column, and a ``column_types`` dict with the type of
-        every column by name. A column that stays text because a cell would lose
-        something in its type counts as a text column in all three.
+        A ``structured_cells`` dict is filled with the parsed values of every JSON
+        and array column, in row order, by column name, a ``text_cells`` dict the same
+        way with the values of every text column, and a ``column_types`` dict with the
+        type of every column by name. A column that stays text because a cell would lose
+        something in its type counts as a text column in all three. Without
+        ``structured_cells`` so do the JSON and array columns of a CSV file.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1172,6 +1180,12 @@ class Dataset(APIKeyAuth):
                             # Integers too: the server keeps text such as 007 in an integer column.
                             if column.data_type == DataTypeChoices.INTEGER or column.data_type not in _EMPTY_IS_MISSING:
                                 text_cells.setdefault(column.name, []).extend(page[column.name])
+                    if structured_cells is not None:
+                        for column in dataset_table.columns:
+                            if column.data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY):
+                                cells = page[column.name].astype(object)
+                                # pandas may hold a missing cell as NaN.
+                                structured_cells.setdefault(column.name, []).extend(cells.where(cells.notna(), None))
                     if extension == ".csv":
                         # CSV rows are matched to the header by position, so
                         # later pages take page 1's column order.
@@ -1185,18 +1199,6 @@ class Dataset(APIKeyAuth):
                             )
                         else:
                             page = page[columns]
-                        if structured_cells is not None:
-                            if params["current_page_index"] == 0:
-                                structured_cells.update(
-                                    (column.name, [])
-                                    for column in dataset_table.columns
-                                    if column.data_type
-                                    in (DataTypeChoices.JSON, DataTypeChoices.ARRAY)
-                                )
-                            for column_name, values in structured_cells.items():
-                                cells = page[column_name].astype(object)
-                                # pandas may hold a missing cell as NaN.
-                                values.extend(cells.where(cells.notna(), None).tolist())
                         # CSV has no native representation for arrays and objects.
                         # Encode those cells as JSON so a round trip never emits
                         # Python's single-quoted repr (for example ``{'x': [1]}``).
@@ -1222,20 +1224,31 @@ class Dataset(APIKeyAuth):
                         break
             for note in filter(None, (_date_note(name, stored_texts[name]) for name in sorted(dates - as_text))):
                 logging.warning(note)
-            # A cell on one page can keep a column as text: the other pages follow.
-            late = {name: stored_texts[name] for name in as_text & typed_pages}
+            # A cell on one page can keep a column as text, or its dates in UTC: the other pages follow.
+            late: Dict[str, List[Any]] = {name: stored_texts[name] for name in as_text & typed_pages}
+            for column_name in dates - as_text:
+                stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
+                if _has_several_zones(stored_texts[column_name]):
+                    write = {".csv": str, ".xlsx": pd.Timestamp}.get(extension, pd.Timestamp.isoformat)
+                    late[column_name] = [None if date is None else write(date) for date in _in_utc(stored_texts[column_name])]
             for column_name in as_text:
                 stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
-                if column_name in late:
-                    for record, value in zip(records, late[column_name]):
-                        if column_name in record:
-                            record[column_name] = value
                 if text_cells is not None:
                     text_cells[column_name] = stored_texts[column_name]
                 if structured_cells is not None:
                     structured_cells.pop(column_name, None)
                 if column_types is not None:
                     column_types[column_name] = DataTypeChoices.TEXT
+            for column_name, values in late.items():
+                for record, value in zip(records, values):
+                    if column_name in record:
+                        record[column_name] = value
+            if extension == ".csv" and format is None and text_cells is not None and column_types and structured_cells is None:
+                # A DataFrame has the text of the released version. The file itself holds JSON.
+                for column_name, data_type in column_types.items():
+                    if data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY):
+                        text_cells[column_name] = [_released_text(text, data_type) for text in stored_texts[column_name]]
+                        column_types[column_name] = DataTypeChoices.TEXT
             if extension == ".csv" and late:
                 staged_rows = pd.read_csv(
                     staged, dtype=str, keep_default_na=False, header=0, names=columns, skip_blank_lines=False
@@ -1265,11 +1278,10 @@ class Dataset(APIKeyAuth):
     ) -> pd.DataFrame:
         """Put back the text that the pandas readers change.
 
-        ``read_csv`` reads "", "NaN", "None" and "null" as NaN, "007" as 7 and "true" as
-        True, and ``read_json`` reads "NaN" so next to numbers. A column that lost text
-        this way gets the values of the dataset, with NaN for its missing cells; every
-        other column stays as pandas read it, so numbers in a text column load as numbers,
-        next to empty cells too.
+        ``read_csv`` reads "007" as 7. A column with such a value gets the values of the
+        dataset. Every other column stays as pandas read it: numbers in a text column load
+        as numbers, and what the reader takes for a missing cell, such as "", "N/A", "NaN"
+        or "None" in a CSV file, is missing, as in version 0.9.0.
         A typed column with a value such as "007" is a text column here, as a whole.
         """
 
@@ -1282,21 +1294,11 @@ class Dataset(APIKeyAuth):
                 return _is_number(str(text), read)
             return str(read) == str(text)
 
-        def is_changed(cells: pd.Series, texts: List[Any], gone: pd.Series) -> bool:
-            unread = cells.isna()
-            # An empty cell between numbers or booleans is a missing one, and between words an empty text.
-            typed = any(isinstance(read, (int, float)) for read in cells[~unread])
-            return not all(
-                (typed and not str(text).strip()) if empty else is_same(read, text)
-                for read, text, empty, skip in zip(cells, texts, unread, gone)
-                if not skip
-            )
-
         for column_name, values in text_cells.items():
             if column_name not in frame.columns or len(values) != len(frame):
                 continue
-            missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
-            if is_changed(frame[column_name], values, missing):
+            missing = frame[column_name].isna() | pd.isna(pd.Series(values, index=frame.index, dtype=object))
+            if not all(gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)):
                 kept = [value for value, gone in zip(values, missing) if not gone]
                 if kept and all(isinstance(value, int) for value in kept):
                     # As floats next to missing cells, or in Excel, large integers lose digits.

@@ -356,6 +356,34 @@ def _exact_float(text: str) -> float:
     return number
 
 
+_ZONE = re.compile(r":\d{2}.*(?:z|[+-]\d{2}:?\d{2}|utc|gmt)$", re.IGNORECASE)
+
+
+def _has_several_zones(texts: List[Optional[str]]) -> bool:
+    """Whether the dates of a column have different time zones, or only some of them have one."""
+    present = [text.strip() for text in texts if text and text.strip()]
+    if not any(map(_ZONE.search, present)):
+        return False
+    return len({_exact_datetime(text).utcoffset() for text in present}) > 1
+
+
+def _in_utc(texts: List[Optional[str]]) -> List[Any]:
+    """The dates of ``texts`` as timestamps in UTC, ``None`` for a missing one."""
+    dates = pd.to_datetime([_exact_datetime(text.strip()) if text and text.strip() else pd.NaT for text in texts], utc=True)
+    return [None if pd.isna(date) else date for date in dates]
+
+
+def _released_text(text: Optional[str], data_type: DataTypeChoices) -> Optional[str]:
+    """The text that a JSON or array cell has in a DataFrame of version 0.9.0: ``{'a': [1]}``."""
+    if text is None or (data_type == DataTypeChoices.ARRAY and not (text.startswith("[") and text.endswith("]"))):
+        return text
+    try:
+        value = json.loads(text.replace("'", '"'))
+    except ValueError:
+        return text
+    return None if value is None else str(value)
+
+
 def _date_note(name: str, texts: List[Optional[str]]) -> Optional[str]:
     """A sentence about how the dates of a column are read, when they can be read in another way."""
     present = [text.strip() for text in texts if text and text.strip()]
@@ -365,10 +393,12 @@ def _date_note(name: str, texts: List[Optional[str]]) -> Optional[str]:
         note = f"Column {name!r}: {either[0]!r} is read with the month first, as {pd.to_datetime(either[0]).date()}"
         first_day = next((match[0] for match in starts if int(match[1]) > 12), None)
         return f"{note}, and {first_day!r} with the day first." if first_day else f"{note}."
-    zoned = [bool(re.search(r":\d{2}.*(?:[zZ]|[+-]\d{2}:?\d{2}|utc|gmt)$", text, re.IGNORECASE)) for text in present]
-    if any(zoned) and not all(zoned):
-        return f"Column {name!r}: some dates have a time zone and some do not, such as {present[zoned.index(False)]!r}, which is read as UTC."
-    return None
+    if not _has_several_zones(present):
+        return None
+    without = next((text for text in present if not _ZONE.search(text)), None)
+    if without:
+        return f"Column {name!r}: some dates have a time zone and some do not, such as {without!r}, which is read as UTC. All are given in UTC."
+    return f"Column {name!r}: the dates have different time zones. All are given in UTC."
 
 
 def _exact_datetime(text: str) -> Any:
@@ -621,31 +651,29 @@ def _serialize_structured_columns(df: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def _strip_excel_timezone_value(value: Any) -> Any:
-    if isinstance(value, pd.Timestamp):
-        if pd.isna(value):
-            return pd.NaT
-        return value.tz_convert("UTC").tz_localize(None) if value.tzinfo is not None else value
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(timezone.utc).replace(tzinfo=None)
-    return value
-
-
 def _strip_excel_timezones(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop timezones (after converting to UTC) because Excel forbids tz-aware datetimes."""
+    """Drop the time zone of every datetime, because Excel has none.
+
+    With one time zone in a column its cells keep their day and time, with several they are given in UTC.
+    """
     updates: Dict[str, Any] = {}
     for name in df.columns:
         series = df[name]
         if isinstance(series.dtype, pd.DatetimeTZDtype):
-            updates[name] = series.dt.tz_convert("UTC").dt.tz_localize(None)
-        elif pd.api.types.is_object_dtype(series) and any(
-            isinstance(v, datetime) and v.tzinfo is not None for v in series
-        ):
-            updates[name] = pd.Series(
-                [_strip_excel_timezone_value(v) for v in series],
-                index=df.index,
-                dtype=object,
-            )
+            updates[name] = series.dt.tz_localize(None)
+        elif pd.api.types.is_object_dtype(series):
+            offsets = {v.utcoffset() for v in series if isinstance(v, datetime) and not pd.isna(v)}
+            if offsets - {None}:
+                updates[name] = pd.Series(
+                    [
+                        (v.astimezone(timezone.utc) if len(offsets) > 1 else v).replace(tzinfo=None)
+                        if isinstance(v, datetime) and not pd.isna(v) and v.tzinfo is not None
+                        else v
+                        for v in series
+                    ],
+                    index=df.index,
+                    dtype=object,
+                )
     return df.assign(**updates) if updates else df
 
 
@@ -820,12 +848,10 @@ class DatasetTable(BaseModel):
             elif data_type == DataTypeChoices.BOOLEAN:
                 df[col_name] = df[col_name].astype("boolean")
             elif data_type == DataTypeChoices.DATETIME:
-                has_tz = any(
-                    isinstance(v, datetime) and v.tzinfo is not None
-                    for v in df[col_name]
-                )
+                # One time zone stays as it is. pandas has no column for several, so those become UTC.
+                offsets = {v.utcoffset() for v in df[col_name] if isinstance(v, datetime) and not pd.isna(v)}
                 df[col_name] = pd.to_datetime(
-                    df[col_name], errors="coerce", utc=has_tz
+                    df[col_name], errors="coerce", utc=len(offsets) > 1
                 )
         return df
 
