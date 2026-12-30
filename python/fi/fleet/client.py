@@ -368,6 +368,62 @@ def _parse_approval_decision(
     return FleetApprovalDecision(approval_id=approval_id, decision=default_decision)
 
 
+def _fork_surface(
+    mode: str,
+    *,
+    step: Optional[int],
+    up_to_message_id: Optional[str],
+    checkpoint_id: Optional[str],
+) -> str:
+    """Which server the arguments of a fork are for, or an error when ``mode`` does not take them."""
+
+    def refuse(message: str) -> FleetValidationError:
+        return FleetValidationError(400, "unsupported_argument", message)
+
+    given = sum(value is not None for value in (step, up_to_message_id, checkpoint_id))
+    if given > 1:
+        raise refuse("Pass one of `step`, `checkpoint_id` and `up_to_message_id`.")
+    if mode == "studio":
+        if step is None and checkpoint_id is None:
+            raise refuse("An agent server forks a run at a checkpoint: pass `step` or `checkpoint_id`.")
+        return "studio"
+    if step is None and checkpoint_id is None:
+        return "workspace"
+    if mode != "auto":
+        raise refuse(
+            "The console forks a run at a message, not at a step: pass `up_to_message_id`, "
+            "the id of one of `get_run(run_id).messages`."
+        )
+    return "studio"  # only an agent server has steps and checkpoints
+
+
+def _require_fork_point(*point: Any) -> None:
+    if all(value is None for value in point):
+        raise FleetValidationError(
+            400,
+            "validation",
+            "Say where to go back to: `up_to_message_id` on the console, `step` or `checkpoint_id` on an agent server.",
+        )
+
+
+def _checkpoint_at(run: Any, run_id: str, step: int) -> str:
+    """The checkpoint an agent server wrote at ``step``: 1 is the first step, 0 the input of the run."""
+    found: Dict[int, str] = {}
+    for item in _extract_list(run, "checkpoints"):
+        if isinstance(item, dict) and isinstance(item.get("superstep"), int) and item.get("id"):
+            number = item["superstep"] + 1
+            # A step that waited for a person has more than one checkpoint: the one after it finished counts.
+            if number not in found or item.get("phase") != "waiting":
+                found[number] = str(item["id"])
+    if step not in found:
+        raise FleetValidationError(
+            400,
+            "unknown_step",
+            f"Run {run_id} has no checkpoint at step {step}. Its steps: {', '.join(map(str, sorted(found))) or 'none'}.",
+        )
+    return found[step]
+
+
 def _parse_fork_result(
     data: Any,
     *,
@@ -377,6 +433,11 @@ def _parse_fork_result(
 ) -> FleetForkResult:
     if isinstance(data, dict):
         merged = dict(data)
+        plan = merged.get("plan")
+        if isinstance(plan, dict):  # an agent server says what it runs again, and from where
+            for key in ("checkpointId", "step"):
+                if plan.get(key) is not None:
+                    merged.setdefault(key, plan[key])
         if "sourceRunId" not in merged and "source_run_id" not in merged:
             merged["sourceRunId"] = source_run_id
         if step is not None and "step" not in merged:
@@ -1962,21 +2023,37 @@ class FleetClient:
         *,
         step: Optional[int] = None,
         up_to_message_id: Optional[str] = None,
+        checkpoint_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetForkResult:
-        rseg = _quote_seg(run_id)
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        body: Dict[str, Any] = {}
-        if up_to_message_id is not None:
-            body["upToMessageId"] = up_to_message_id
-        if step is not None:
-            body["step"] = step
+        """Copy a run up to a point, without changing the run itself.
 
-        path = (
-            f"/studio/v1/runs/{rseg}/fork"
-            if self._effective_mode() == "studio"
-            else f"/workspace/conversations/{rseg}/fork"
+        On the console the new conversation holds everything up to and including ``up_to_message_id`` (the ``id`` of
+        an entry in ``get_run(run_id).messages``), or everything when it is left out. An agent server starts a new
+        run from one of the run's checkpoints: ``step`` is a step of the run (1 is the first, 0 its input) and
+        ``checkpoint_id`` a checkpoint from ``get_run(run_id).checkpoints``. Arguments the server does not take are
+        refused before anything is sent.
+        """
+        surface = _fork_surface(
+            self._effective_mode(),
+            step=step,
+            up_to_message_id=up_to_message_id,
+            checkpoint_id=checkpoint_id,
         )
+        rseg = _quote_seg(run_id)
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        body: Dict[str, Any] = {}
+        if surface == "studio":
+            if step is not None:
+                run = self._request_json("GET", f"/studio/v1/runs/{rseg}")
+                checkpoint_id = _checkpoint_at(run, run_id, step)
+            body["checkpointId"] = checkpoint_id
+            headers["Prefer"] = "respond-async"
+            path = f"/studio/v1/runs/{rseg}/fork"
+        else:
+            if up_to_message_id is not None:
+                body["upToMessageId"] = up_to_message_id
+            path = f"/workspace/conversations/{rseg}/fork"
         data = self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_fork_result(
             data,
@@ -1991,12 +2068,16 @@ class FleetClient:
         *,
         step: Optional[int] = None,
         up_to_message_id: Optional[str] = None,
+        checkpoint_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetForkResult:
+        """:meth:`fork` with a point to go back to, which is required here."""
+        _require_fork_point(step, up_to_message_id, checkpoint_id)
         return self.fork(
             run_id,
             step=step,
             up_to_message_id=up_to_message_id,
+            checkpoint_id=checkpoint_id,
             idempotency_key=idempotency_key,
         )
 
@@ -3015,21 +3096,30 @@ class AsyncFleetClient:
         *,
         step: Optional[int] = None,
         up_to_message_id: Optional[str] = None,
+        checkpoint_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetForkResult:
-        rseg = _quote_seg(run_id)
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        body: Dict[str, Any] = {}
-        if up_to_message_id is not None:
-            body["upToMessageId"] = up_to_message_id
-        if step is not None:
-            body["step"] = step
-
-        path = (
-            f"/studio/v1/runs/{rseg}/fork"
-            if self._effective_mode() == "studio"
-            else f"/workspace/conversations/{rseg}/fork"
+        """Copy a run up to a point, without changing the run itself. See :meth:`FleetClient.fork`."""
+        surface = _fork_surface(
+            self._effective_mode(),
+            step=step,
+            up_to_message_id=up_to_message_id,
+            checkpoint_id=checkpoint_id,
         )
+        rseg = _quote_seg(run_id)
+        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+        body: Dict[str, Any] = {}
+        if surface == "studio":
+            if step is not None:
+                run = await self._request_json("GET", f"/studio/v1/runs/{rseg}")
+                checkpoint_id = _checkpoint_at(run, run_id, step)
+            body["checkpointId"] = checkpoint_id
+            headers["Prefer"] = "respond-async"
+            path = f"/studio/v1/runs/{rseg}/fork"
+        else:
+            if up_to_message_id is not None:
+                body["upToMessageId"] = up_to_message_id
+            path = f"/workspace/conversations/{rseg}/fork"
         data = await self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_fork_result(
             data,
@@ -3044,12 +3134,16 @@ class AsyncFleetClient:
         *,
         step: Optional[int] = None,
         up_to_message_id: Optional[str] = None,
+        checkpoint_id: Optional[str] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetForkResult:
+        """:meth:`fork` with a point to go back to, which is required here."""
+        _require_fork_point(step, up_to_message_id, checkpoint_id)
         return await self.fork(
             run_id,
             step=step,
             up_to_message_id=up_to_message_id,
+            checkpoint_id=checkpoint_id,
             idempotency_key=idempotency_key,
         )
 
