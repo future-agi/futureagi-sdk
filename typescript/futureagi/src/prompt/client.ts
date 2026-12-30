@@ -4,6 +4,7 @@ import {
   APIKeyAuthConfig,
   ResponseHandler,
   authError,
+  responseReason,
 } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
@@ -211,19 +212,9 @@ class PromptResponseHandler extends ResponseHandler<
         }
       }
 
-      const msg =
-        detail.result ||
-        detail.message ||
-        detail.error ||
-        (() => {
-          try {
-            return JSON.stringify(detail);
-          } catch {
-            return undefined;
-          }
-        })() ||
-        'Bad request – please verify request body.';
-      throw new SDKException(msg);
+      throw new SDKException(
+        responseReason(response, ['result', 'message', 'error']) || 'Bad request – please verify request body.',
+      );
     }
 
     return super._handleError(response);

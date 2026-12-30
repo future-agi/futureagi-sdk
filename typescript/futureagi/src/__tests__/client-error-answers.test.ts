@@ -13,7 +13,8 @@ import {
   ProviderAPIKeyClient,
   SDKException,
 } from "../index";
-import { ModelProvider } from "../api/types";
+import { HttpClient } from "../api/auth";
+import { HttpMethod, ModelProvider } from "../api/types";
 
 const API_KEY = "fi_api_key_sentinel_9911";
 const SECRET_KEY = "fi_secret_key_sentinel_8822";
@@ -120,10 +121,67 @@ describe.each(CALLS)("%s", (_name, call) => {
   });
 });
 
-test("a 403 does not repeat the credentials that the server echoes", async () => {
+describe.each(CALLS)("%s", (_name, call) => {
+  test("a 400 page of a proxy is not the message", async () => {
+    await withServer(
+      () => ({ status: 400, body: "<html><h1>Bad request page</h1></html>", type: "text/html" }),
+      async (options) => {
+        const error = await failure(call(options));
+        expect(error).toBeInstanceOf(SDKException);
+        expect(error.message).not.toContain("<h1>");
+      },
+    );
+  });
+});
+
+test("a reason in the 'error' field is the message", async () => {
+  await withServer(
+    () => ({ status: 400, body: { error: "Column not found" } }),
+    async (options) => {
+      expect((await failure(Dataset.getDatasetConfig("d", options))).message).toBe("Column not found");
+    },
+  );
+});
+
+test("JSON and an empty body with the content type of a web page are answers", async () => {
+  await withServer(
+    () => ({ status: 200, body: { result: { datasets: [{ dataset_id: "id", name: "d" }] } }, type: "text/html" }),
+    async (options) => {
+      expect((await Dataset.getDatasetConfig("d", options)).id).toBe("id");
+    },
+  );
+  await withServer(
+    () => ({ status: 200, body: "", type: "text/html" }),
+    async (options) => {
+      const client = new HttpClient({ baseUrl: options.fiBaseUrl });
+      expect(await client.request({ method: HttpMethod.DELETE, url: `${options.fiBaseUrl}/x` })).toMatchObject({ status: 200 });
+    },
+  );
+});
+
+test.each([402, 403])("a %i while an evaluation is looked up carries the server's reason", async (status) => {
+  await withServer(
+    () => ({ status, body: { message: "Your plan has no evaluations." } }),
+    async (options) => {
+      const dataset = new Dataset({ ...options, datasetConfig: { id: "id", name: "d" } });
+      const evaluation = { name: "e", evalTemplate: "t", model: "m", requiredKeysToColumnNames: { output: "a" } };
+      expect((await failure(dataset.addEvaluation(evaluation))).message).toContain("Your plan has no evaluations.");
+    },
+  );
+});
+
+test("a credential in a header of the caller's own is not in the error", async () => {
+  const headers = { "X-Gateway-Token": "gateway_token_sentinel_3311" };
+  const options = { fiApiKey: API_KEY, fiSecretKey: SECRET_KEY, fiBaseUrl: NOTHING_LISTENS, defaultHeaders: headers };
+  const error = await failure(new Annotation(options).getLabels());
+  expect(error.cause ?? error).toHaveProperty("config");
+  expect(inspect(error, { depth: null })).not.toContain("sentinel");
+});
+
+test.each([400, 403])("a %i does not repeat the credentials that the server echoes", async (status) => {
   const body = { message: `no access for ${API_KEY} / ${SECRET_KEY}, Bearer tok_sentinel_5544` };
   await withServer(
-    () => ({ status: 403, body }),
+    () => ({ status, body }),
     async (options) => {
       for (const [, call] of CALLS) {
         const error = await failure(call(options));

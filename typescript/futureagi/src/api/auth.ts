@@ -627,11 +627,14 @@ function isRefusal(status: number): boolean {
     return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
 }
 
-/** Whether a successful answer is an HTML page: the base URL is that of a website, for example of the app. */
+/** Whether a successful answer is an HTML page: the base URL is that of a website, for example of the app. An answer
+ * that only has the content type of one, as a gateway may give JSON or an empty body, is not. */
 function isWebPage(response: AxiosResponse): boolean {
     return (
         response.status >= 200 &&
         response.status < 300 &&
+        typeof response.data === 'string' &&
+        response.data.trimStart().startsWith('<') &&
         /^\s*text\/html/i.test(String(getHeaderCaseInsensitive(response.headers, 'content-type') ?? ''))
     );
 }
@@ -639,15 +642,18 @@ function isWebPage(response: AxiosResponse): boolean {
 /**
  * @internal
  * The reason the server gives in an error response, without the credentials the request carried; '' when it gives none
- * (an HTML page, as a proxy answers with, is not a reason).
+ * (an HTML page, as a proxy answers with, is not a reason). `fields` are the parts of the body to look in, in order.
  */
-export function responseReason(response: AxiosResponse | undefined): string {
+export function responseReason(
+    response: AxiosResponse | undefined,
+    fields: readonly string[] = ['message', 'detail', 'error', 'result'],
+): string {
     const data: any = response?.data;
     let reason = '';
     if (typeof data === 'string') {
         reason = data.trimStart().startsWith('<') ? '' : data.trim();
     } else if (data) {
-        const stated = data.message || data.detail || data.result || data;
+        const stated = fields.map(field => data[field]).find(Boolean) || (Object.keys(data).length ? data : '');
         try {
             reason = typeof stated === 'string' ? stated : JSON.stringify(stated) ?? '';
         } catch {
@@ -1114,21 +1120,13 @@ export class APIKeyAuth extends HttpClient {
     }
 }
 
-const SENSITIVE_HEADER_NAMES = new Set([
-    'x-api-key',
-    'x-secret-key',
-    'authorization',
-    'proxy-authorization',
-    'cookie',
-]);
-
 function redactHeadersInPlace(headers: unknown): void {
     if (!headers || typeof headers !== 'object') {
         return;
     }
     if (headers instanceof AxiosHeaders) {
         for (const key of Object.keys(headers.toJSON())) {
-            if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+            if (isCredentialHeader(key)) {
                 headers.set(key, '[REDACTED]');
             }
         }
@@ -1136,7 +1134,7 @@ function redactHeadersInPlace(headers: unknown): void {
     }
     const record = headers as Record<string, unknown>;
     for (const key of Object.keys(record)) {
-        if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+        if (isCredentialHeader(key)) {
             record[key] = '[REDACTED]';
         }
     }
