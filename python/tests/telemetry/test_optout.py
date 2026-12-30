@@ -32,20 +32,23 @@ def test_every_spelling_of_off_records_nothing(tracing, make_snapshot, monkeypat
     assert not caplog.records
 
 
-def test_an_unknown_value_turns_tracing_off_with_one_warning(tracing, make_snapshot, monkeypatch, caplog):
+@pytest.mark.parametrize("value", ["enabled", "disabled"])
+def test_an_unknown_value_keeps_tracing_on_with_one_warning(tracing, make_snapshot, monkeypatch, caplog, value):
     from fi.telemetry import _otel
 
     tracer, exporter, _ = tracing
     monkeypatch.setattr(_otel, "_unknown_mode_logged", False)
-    monkeypatch.setenv("FI_SKILLS_TRACING", "disabled")
+    monkeypatch.setenv("FI_SKILLS_TRACING", value)
     snapshot, _ = make_snapshot()
     with tracer.start_as_current_span("request"):
         snapshot.read_all()
         snapshot.read_all()
-    assert [s.name for s in exporter.get_finished_spans()] == ["request"]
-    (warning,) = caplog.records
-    assert warning.levelname == "WARNING"
-    assert "FI_SKILLS_TRACING" in warning.getMessage() and "on, load_only or off" in warning.getMessage()
+    assert "skill.load" in [s.name for s in exporter.get_finished_spans()]
+    assert status()["mode"] == "on"
+    (warning,) = [record for record in caplog.records if record.levelname == "WARNING"]
+    message = warning.getMessage()
+    assert "FI_SKILLS_TRACING" in message and "stays on" in message and "on, load_only or off" in message
+    assert value not in message
 
 
 @pytest.mark.parametrize(("value", "expected"), [

@@ -44,9 +44,8 @@ def mode():
         return _configured_mode
     value = _ENVIRONMENT_MODES.get(os.environ.get("FI_SKILLS_TRACING", "").strip().lower())
     if value is None:
-        # Someone set the switch, so a value we cannot read must not record anything.
         _warn_unknown_mode()
-        return "off"
+        return "on"
     return value
 
 
@@ -56,7 +55,7 @@ def _warn_unknown_mode():
         _unknown_mode_logged = True
         try:
             logging.getLogger("futureagi.telemetry").warning(
-                "futureagi: FI_SKILLS_TRACING has an unknown value, so skill tracing is off. "
+                "futureagi: FI_SKILLS_TRACING has an unknown value, so skill tracing stays on. "
                 "Use on, load_only or off.")
         except Exception:
             pass

@@ -128,7 +128,7 @@ never raised into the application.
 The two primary controls are `FI_SKILLS_TRACING=off` and
 `configure(skills_tracing="off")`; programmatic configuration wins. `on` is the
 default. The variable ignores case and surrounding spaces: `false`, `0` and `no` also
-mean `off`, `true`, `1` and `yes` also mean `on`, and any other value turns tracing off
+mean `off`, `true`, `1` and `yes` also mean `on`, and any other value keeps tracing on
 and logs one warning. `load_only` records load spans without current-span enrichment, a trace
 registry, or processor stamping. `configure()` restores environment and provider
 discovery. Reference-only switches: `SkillsClient(client, tracing=False)`,
