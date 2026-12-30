@@ -251,7 +251,9 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetError(`Dataset '${this._datasetConfig.name}' appears to already exist with ID: ${this._datasetConfig.id}.`);
         }
 
-        const responseConfig = await this._createDataset(this._datasetConfig, source);
+        // Optional in the config, but the server refuses a file or a Hugging Face source without one.
+        const model_type = this._datasetConfig.model_type ?? ModelTypes.GENERATIVE_LLM;
+        const responseConfig = await this._createDataset({ ...this._datasetConfig, model_type }, source);
         this._datasetConfig = {
             ...this._datasetConfig,
             id: responseConfig.id,

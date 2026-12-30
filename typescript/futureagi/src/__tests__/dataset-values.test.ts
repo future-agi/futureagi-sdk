@@ -198,6 +198,12 @@ test("a run prompt may write spaces around a column name", async () => {
   expect(sent[sent.length - 1].body.config.messages[0].content[0].text).toBe(`{{${COLUMN.prompt}}} {{${COLUMN.prompt}}}`);
 });
 
+test("a source is sent with a model type also when the config has none", async () => {
+  answer = () => ({ body: { result: { dataset_id: DATASET_ID, dataset_name: "d" } } });
+  await Dataset.createDataset({ name: "d" }, { name: "squad", split: "train" }, options());
+  expect(sent[0].body.model_type).toBe("GenerativeLLM");
+});
+
 test("rows in memory as a source, and values that cannot be stored, are refused with a DatasetValidationError", async () => {
   const config = { name: "d" };
   await expect(Dataset.createDataset(config, [{ a: 1 }] as any, options())).rejects.toBeInstanceOf(DatasetValidationError);
