@@ -29,7 +29,14 @@ from typing import (
 )
 from urllib.parse import quote
 
-from fi.utils._eval_inputs import EvalInputs, declared_inputs, gets_whole_row, quoted, running_version, version_inputs
+from fi.utils._eval_inputs import (
+    EvalInputs,
+    declared_inputs,
+    gets_whole_row,
+    quoted,
+    running_version,
+    version_inputs,
+)
 
 from .._errors import APIError
 from .._transport import NOT_GIVEN, NotGiven, RequestOptions
