@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
 
 from fi.platform._errors import BadRequestError, ConflictError
@@ -49,6 +51,16 @@ def test_run_local_fetches_pages_and_preserves_row_ids() -> None:
     assert [item["example_id"] for item in uploaded] == ["r-1", "r-2"]
     assert uploaded[1]["status"] == "failed"
     assert result["run_id"] == "run-1"
+
+
+def test_run_local_uploads_numpy_and_missing_outputs() -> None:
+    outputs = iter([np.int64(4), {"output": [np.float32(0.5), float("nan")], "latency_ms": np.float64(2.0)}])
+    transport = _Transport()
+    Experiments(transport).run_local("ds-1", lambda values: next(outputs), wait=False)  # type: ignore[arg-type]
+
+    items = json.loads(json.dumps(transport.calls[-1][3], allow_nan=False))["items"]
+    assert [item["output"] for item in items] == [4, [0.5, None]]
+    assert items[1]["latency_ms"] == 2.0
 
 
 def test_upload_results_allows_dataset_without_saved_version() -> None:

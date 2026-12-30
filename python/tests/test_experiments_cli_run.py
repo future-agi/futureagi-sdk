@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 from fi.experiments.__main__ import main as experiments_cli_main
@@ -553,6 +554,45 @@ def test_cli_run_id_attaches_without_creating_a_run(tmp_path, capsys, monkeypatc
     assert posts == [f"/model-hub/experiment-runs/{RUN_ID}/results/"]
     assert report["runs"][0]["run_id"] == RUN_ID
     assert report["runs"][0]["url"] == app_url
+
+
+def _conflict(message: str):
+    from fi.platform._errors import ConflictError
+
+    return ConflictError(message, response=httpx.Response(409, request=httpx.Request("POST", "https://x")), body={})
+
+
+def test_cli_resume_uploads_only_the_rows_without_a_result(tmp_path, capsys, monkeypatch):
+    stored = {ROW_2}
+
+    class Transport(_Transport):
+        def raw(self, method, path, *, body=None, **kwargs):
+            if path.endswith("/results/"):
+                ids = {item["example_id"] for item in body["items"]}
+                if ids & stored:
+                    raise _conflict("409 terminal run item cannot be overwritten")
+                stored.update(ids)
+            return super().raw(method, path, body=body, **kwargs)
+
+    _use_platform(monkeypatch, Transport())
+    rows = [{"row_id": row} for row in (ROW_1, ROW_2, ROW_3)]
+
+    code, report = _run(tmp_path, capsys, _ECHO, rows, "--resume", RUN_ID, "--upload", "--no-trace")
+
+    assert code == 0, report
+    assert stored == {ROW_1, ROW_2, ROW_3}
+    assert report["runs"][0]["url_note"] == f"1 of 3 rows already had a result in run {RUN_ID} and keep it"
+
+
+def test_cli_resume_still_reports_another_conflict(tmp_path, capsys, monkeypatch):
+    class Transport(_Transport):
+        def raw(self, method, path, **kwargs):
+            raise _conflict("409 run plan contains an example outside the dataset version")
+
+    _use_platform(monkeypatch, Transport())
+    code, report = _run(tmp_path, capsys, _ECHO, [{"row_id": ROW_1}], "--resume", RUN_ID, "--upload", "--no-trace")
+    assert code == 5
+    assert "outside the dataset version" in report["runs"][0]["url_note"]
 
 
 @pytest.mark.parametrize(
