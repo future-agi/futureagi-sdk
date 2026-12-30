@@ -8,6 +8,8 @@ from fi.platform import AsyncClient, Client
 from fi.platform.resources.gateway import AsyncGateway, Gateway
 from fi.prompt import Prompt
 from fi.prompt.types import PromptTemplate
+from fi.utils.errors import TemplateNotFound
+from fi.utils.routes import Routes
 
 KEYS = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.invalid"}
 
@@ -63,20 +65,23 @@ def test_without_a_value_of_its_own_a_client_has_the_resources_of_the_package():
 
 @pytest.mark.parametrize("label,assigned", [(None, ["Staging"]), ("Production", ["Staging", "Production"])])
 def test_a_label_given_before_create_waits_for_the_first_commit(monkeypatch, label, assigned):
-    prompt = Prompt(
-        template=PromptTemplate(name="greeting", messages=[{"role": "user", "content": "hi"}]),
-        fi_api_key="k", fi_secret_key="s", fi_base_url=KEYS["base_url"],
-    )
     asked, labels = [], []
 
-    def request(config, **kwargs):
+    def request(self, config, **kwargs):
         asked.append(config.url)
+        if config.url.endswith(Routes.get_template_by_name.value):
+            raise TemplateNotFound("greeting")
         if config.method.value == "GET":
             return {"results": [{"template_version": "v1", "is_draft": not labels}]}
         return {"id": "t-1", "name": "greeting", "template_version": "v1"}
 
-    monkeypatch.setattr(prompt, "request", request)
-    monkeypatch.setattr(prompt, "_assign_label_by_name", lambda name, **kwargs: labels.append(name))
+    monkeypatch.setattr(Prompt, "request", request)
+    monkeypatch.setattr(Prompt, "_assign_label_by_name", lambda self, name, **kwargs: labels.append(name))
+    prompt = Prompt(
+        template=PromptTemplate(name="greeting", messages=[{"role": "user", "content": "hi"}]),
+        fi_api_key="k", fi_secret_key="s", fi_base_url=KEYS["base_url"],
+    )
+    asked.clear()
     assert prompt.assign_label("Staging") == {"detail": "Label will be assigned after commit", "queued": True}
     # The server is not asked for a template that it does not have.
     assert asked == []
