@@ -734,6 +734,26 @@ def _definition_name(markdown: str) -> Optional[str]:
     return None
 
 
+_DEFINITION_KEY = re.compile(r"""["']?(?:name|description|tools|approvals)["']?\s*:""")
+
+
+def _has_front_matter_inside(markdown: str) -> bool:
+    """Whether a text that does not start with front matter has one further down, or one behind other letters, as when a
+    byte order mark was read as cp1252. A line of dashes, a table and a heading are none."""
+    lines = [line.strip() for line in re.split(r"\r\n|\r|\n", markdown.strip())]
+    if lines[0].endswith("---"):
+        return True
+    opened = found = False
+    for line in lines:
+        if line == "---" and found:
+            return True
+        if line.endswith("---"):
+            opened, found = True, False
+        elif opened and _DEFINITION_KEY.match(line):
+            found = True
+    return False
+
+
 def _is_not_for_workspace(exc: FleetError) -> bool:
     """Whether the workforce is closed to this key, as to the key of the operator of a console."""
     return exc.status_code == 403 and exc.code == "unauthenticated"
@@ -783,6 +803,13 @@ def _agent_requests(
 
     def console() -> Tuple[str, Dict[str, Any]]:
         _refuse_arguments("An agent definition of the console", workforce_only)
+        if markdown and "\0" in markdown:
+            raise FleetValidationError(
+                400,
+                "validation",
+                "`markdown` has NUL characters, as a UTF-16 file has when it is read in another encoding. Read the file "
+                "with encoding='utf-16'.",
+            )
         if markdown and markdown.lstrip().startswith("---"):
             other_name = None if _definition_name(markdown) in (name, None) else name
             _refuse_arguments(
@@ -791,12 +818,13 @@ def _agent_requests(
                 " Write it into the front matter or the text.",
             )
             return "/os/agents", {"markdown": markdown}
-        # A byte order mark read as cp1252 is three letters. As instructions the tools and approvals would do nothing.
-        if markdown and re.split(r"[\r\n]", markdown.strip(), maxsplit=1)[0].rstrip().endswith("---"):
+        # As instructions, the tools and approvals of a front matter would do nothing.
+        if markdown and _has_front_matter_inside(markdown):
             raise FleetValidationError(
                 400,
                 "validation",
-                "Something stands before the front matter of `markdown`. Read the file with encoding='utf-8-sig'.",
+                "Something stands before the front matter of `markdown`, which has to come first. If it is not in the "
+                "file, read the file with encoding='utf-8-sig'.",
             )
         if not name:
             raise FleetValidationError(

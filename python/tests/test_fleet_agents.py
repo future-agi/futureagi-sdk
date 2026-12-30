@@ -147,11 +147,63 @@ def test_a_definition_read_in_another_encoding_is_refused(tmp_path: Path, encodi
         for name in (None, "triage", "other"):
             error, sent = on_both("create", made, name=name, markdown=markdown, mode=mode)
             assert isinstance(error, FleetValidationError)
-            assert ("Read the file with encoding='utf-8-sig'" in error.message, sent) == (True, [])
+            assert ("read the file with encoding='utf-8-sig'" in error.message, sent) == (True, [])
 
 
-def test_instructions_may_hold_a_line_of_dashes() -> None:
-    assert "Help.\n---\nBe kind." in definition(name="a", markdown="Help.\n---\nBe kind.")
+FRONT_MATTER = "---\nname: triage\ndescription: d\ntools: [file_read]\napprovals:\n  riskyActions: deny\n---\nHelp.\n"
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "# My agent\n" + FRONT_MATTER,
+        "<!-- keep this file -->\n\n" + FRONT_MATTER,
+        "My agent\n---\nHelp.\n" + FRONT_MATTER,
+        "```\n" + FRONT_MATTER + "```\n",
+        "# My agent\n" + FRONT_MATTER.replace("name: triage\n", ""),
+        "# My agent\n" + FRONT_MATTER.replace("name:", '"name" :'),
+        "\ufffd\ufffd" + FRONT_MATTER,
+    ],
+)
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_front_matter_that_is_not_first_is_refused(markdown: str, line_end: str) -> None:
+    for mode in ("console", "auto"):
+        for name in (None, "triage"):
+            error, sent = on_both("create", made, name=name, markdown=markdown.replace("\n", line_end), mode=mode)
+            assert isinstance(error, FleetValidationError)
+            assert ("Something stands before the front matter" in error.message, sent) == (True, [])
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "cp1251", "latin-1", "cp437", "utf-16"])
+def test_a_definition_from_a_utf_16_file(tmp_path: Path, encoding: str) -> None:
+    file = tmp_path / "triage.md"
+    file.write_text(FRONT_MATTER, encoding="utf-16")
+    markdown = file.read_text(encoding=encoding)
+    if encoding == "utf-16":
+        assert definition(name="triage", markdown=markdown) == FRONT_MATTER
+        return
+    for name in (None, "triage"):
+        error, sent = on_both("create", made, name=name, markdown=markdown)
+        assert isinstance(error, FleetValidationError)
+        assert ("encoding='utf-16'" in error.message, sent) == (True, [])
+
+
+@pytest.mark.parametrize(
+    "instructions",
+    [
+        "Help.\n---\nBe kind.",
+        "Help.\n\n---\n\nBe kind.\n\n---\n\nAsk for the name: it is needed.",
+        "Rules\n---\nBe kind.\n\nTone\n---\nCalm.",
+        "| name | tools |\n|---|---|\n| a | b |\n\n---\nHelp.",
+        "name | tools\n--- | ---\na | b\n\n---\nHelp.",
+        "name: the name of the customer\ntools: none\n---\nHelp.",
+        "Help.\n---\nname: the name of the customer",
+        "***\nHelp.\n***",
+    ],
+)
+def test_instructions_may_hold_rules_tables_and_headings(instructions: str) -> None:
+    for mode in ("console", "auto"):
+        assert instructions in definition(name="a", markdown=instructions, mode=mode)
 
 
 @pytest.mark.parametrize("markdown", [b"---\nname: a\n---\nx", b"", Path("a.md")])
