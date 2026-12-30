@@ -1,5 +1,6 @@
 // What the catalog guarantees about the generated client, and how it is extended (no backend).
 
+import { APIKeyAuth } from "../../api/auth";
 import { Client } from "../client";
 import { OP_DATASETS_ROWS_ADD } from "../_operations";
 import { DatasetsColumnsResource, DatasetsResource } from "../resources/base";
@@ -24,6 +25,16 @@ describe("configuration", () => {
     await client.request("GET", "/x/");
     expect(calls[0][0]).toBe("https://env.test/x/");
     expect(calls[0][1].headers).toMatchObject({ "X-Api-Key": "env-key", "X-Secret-Key": "env-secret" });
+  });
+
+  test.each(["", "  "])("refuses a blank FI_BASE_URL (%j) and takes an address given in the code", async (blank) => {
+    process.env.FI_BASE_URL = blank;
+    const keys = { apiKey: "k", secretKey: "s" };
+    expect(() => new Client({ ...keys, fetch: ok })).toThrow(/FI_BASE_URL is empty/);
+    expect(() => new APIKeyAuth({ fiApiKey: "k", fiSecretKey: "s" })).toThrow(/FI_BASE_URL is empty/);
+    expect(new Client({ ...keys, fetch: ok, baseUrl: "https://own.test" }).transport.config.baseUrl).toBe("https://own.test");
+    delete process.env.FI_BASE_URL;
+    expect(new Client({ ...keys, fetch: ok }).transport.config.baseUrl).toBe("https://api.futureagi.com");
   });
 
   test("fails fast without keys", () => {

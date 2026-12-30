@@ -32,8 +32,15 @@ export function get_base_url(): string {
     
     Returns:
         str: The base URL for the FutureAGI API
+
+    Throws when FI_BASE_URL is set but blank: the API keys of someone who runs
+    their own server must not go to the cloud address instead.
     */
-    return process.env.FI_BASE_URL || "https://api.futureagi.com";
+    const baseUrl = process.env.FI_BASE_URL ?? "https://api.futureagi.com";
+    if (!baseUrl.trim()) {
+        throw new Error("FI_BASE_URL is empty. Set it to the address of your server, or remove the variable to use https://api.futureagi.com.");
+    }
+    return baseUrl;
 }
 
 // Session settings (milliseconds, matching platform/client.ts)
