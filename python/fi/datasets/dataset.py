@@ -49,6 +49,7 @@ from fi.utils.errors import (
 from fi.utils import _http_guard as _guard
 from fi.utils._eval_inputs import (
     NO_INPUTS,
+    PROMPT_EVALUATORS,
     EvalInputs,
     code_inputs,
     gets_whole_row,
@@ -60,8 +61,6 @@ from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
 DEFAULT_API_TIMEOUT = 30  # seconds
-# These read the variables of their prompt, which they declare as required keys.
-_PROMPT_EVALUATORS = ("CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator")
 
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
@@ -748,7 +747,7 @@ class Dataset(APIKeyAuth):
     ) -> Tuple[EvalInputs, bool]:
         """The inputs of an evaluator that declares none, and whether the runner gives it the whole row."""
         template_config = template_config or {}
-        if template_config.get("eval_type_id") in _PROMPT_EVALUATORS:
+        if template_config.get("eval_type_id") in PROMPT_EVALUATORS:
             return NO_INPUTS, False
         whole_row = gets_whole_row(template_config, None)
         code = template_config.get("code")

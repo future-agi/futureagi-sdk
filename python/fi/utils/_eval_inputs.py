@@ -56,7 +56,8 @@ class EvalInputs:
 
 
 _UNREADABLE = EvalInputs(any_name=True, readable=False)
-# An evaluator with a prompt: it reads its variables, which it declares, and nothing else.
+# The ``eval_type_id`` of evaluators with a prompt. They read its variables, which they declare as required keys.
+PROMPT_EVALUATORS = ("CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator")
 NO_INPUTS = EvalInputs(accepted=frozenset())
 
 
