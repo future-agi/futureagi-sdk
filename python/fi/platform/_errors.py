@@ -115,6 +115,20 @@ def _not_json(token: str) -> Any:
     raise ValueError(f"{token} is not a JSON value")
 
 
+def _with_problems(message: str | None, problems: Any) -> str | None:
+    """`message` with the `problems` a refusal lists (`[{field, message}]`), so that the text names each field."""
+    named = {
+        f"{problem['field']}: {problem['message']}": problem["message"]
+        for problem in (problems if isinstance(problems, list) else [])
+        if isinstance(problem, dict) and problem.get("field") and problem.get("message")
+    }
+    if not named:
+        return message
+    listed = "; ".join(named)
+    # The message is often a copy of the first problem's text, which the list then already holds.
+    return listed if not message or message in named.values() else f"{message} {listed}"
+
+
 def error_from_response(response: httpx.Response, *, strict_json: bool = False) -> APIError:
     """The typed error for a non-2xx answer. With `strict_json` (the operation's policy), a
     body holding NaN or Infinity is read as text: the status and subclass stay, but no
@@ -128,7 +142,8 @@ def error_from_response(response: httpx.Response, *, strict_json: bool = False) 
         message = body.get("message") or body.get("error") or body.get("detail")
         if message is not None and not isinstance(message, str):
             message = json.dumps(message, default=str)  # DRF field errors: {"field": ["..."]}
+        message = _with_problems(message, body.get("problems"))
     if not isinstance(message, str):
         message = f"HTTP {response.status_code}"
-    cls = _BY_STATUS.get(response.status_code) or (InternalServerError if response.status_code >= 500 else APIError)
+    cls =_BY_STATUS.get(response.status_code) or (InternalServerError if response.status_code >= 500 else APIError)
     return cls(f"{response.status_code} {message}", response=response, body=body)
