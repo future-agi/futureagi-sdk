@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import traceback
 
 import httpx
 import pytest
@@ -80,6 +82,41 @@ def test_a_lost_sandbox_connection_is_an_sdk_error(run) -> None:
 
     with pytest.raises(APIConnectionError, match="synthetic failure"):
         run(handler, lambda sandboxes: sandboxes.list())
+
+
+def _moved(request: httpx.Request) -> httpx.Response:
+    if request.url.path.startswith("/new/"):
+        return httpx.Response(200, json={"sandboxes": [{"id": "sb-1"}]})
+    return httpx.Response(307, headers={"location": f"{URL}/new{request.url.path}"})
+
+
+def test_a_client_passed_in_follows_redirects_when_it_is_made_to() -> None:
+    options = {"platform_token": TOKEN, "platform_base_url": URL}
+    transport = httpx.MockTransport(_moved)
+
+    async def run():
+        async with httpx.AsyncClient(transport=transport, follow_redirects=True) as http:
+            return await AsyncFutureAGIClient(**options, http_client=http).sandboxes.list()
+
+    with httpx.Client(transport=transport, follow_redirects=True) as http:
+        assert "sb-1" in str(FutureAGIClient(**options, http_client=http).sandboxes.list())
+    assert "sb-1" in str(asyncio.run(run()))
+
+
+def test_a_token_that_cannot_be_a_header_is_not_in_the_error() -> None:
+    async def run(**options):
+        await AsyncFutureAGIClient(**options).sandboxes.list()
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        options = {
+            "platform_token": f"{TOKEN}\nx",
+            "platform_base_url": f"http://127.0.0.1:{listener.getsockname()[1]}",
+            "timeout": 5,
+        }
+        for call in (lambda: FutureAGIClient(**options).sandboxes.list(), lambda: asyncio.run(run(**options))):
+            with pytest.raises(APIConnectionError, match="not valid HTTP") as caught:
+                call()
+            assert TOKEN not in "".join(traceback.format_exception(type(caught.value), caught.value, None))
 
 
 ANSWERS = pytest.mark.parametrize(

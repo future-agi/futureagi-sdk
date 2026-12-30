@@ -42,6 +42,13 @@ def _resolve_sandbox_base_url(
     return None
 
 
+# Instead of the httpx error, which quotes the header value: it can be the token.
+_BAD_HEADER = (
+    "The request is not valid HTTP. Check the token and the headers for a line break or another character that a "
+    "header cannot hold."
+)
+
+
 def _bearer_answer(resp: httpx.Response) -> Any:
     """The JSON of a sandbox answer, or the platform client's typed error."""
     if resp.status_code >= 300:
@@ -112,9 +119,9 @@ class _BearerSandboxTransportClient:
 
         url = f"{self._base_url}/{path.lstrip('/')}"
         try:
-            resp = self._http.request(
-                method, url, params=query, json=body, headers=headers, follow_redirects=False
-            )
+            resp = self._http.request(method, url, params=query, json=body, headers=headers)
+        except httpx.LocalProtocolError:
+            raise APIConnectionError(_BAD_HEADER) from None
         except httpx.TransportError as exc:
             raise APIConnectionError(str(exc)) from exc
         return _bearer_answer(resp)
