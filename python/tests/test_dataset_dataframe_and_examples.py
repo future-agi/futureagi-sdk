@@ -209,6 +209,31 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
     assert selected["examples"][0]["values"] == {"answer": "A"}
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("order_by", ["order", "row_id"])
+def test_datasets_get_examples_orders_the_whole_dataset(order_by, is_async) -> None:
+    rows = [{"row_id": f"r-{i:04d}", "order": i, "col-q": {"cell_value": str(i)}} for i in range(500)]
+
+    def answer(method, path, query):
+        start, size = query["current_page_index"] * query["page_size"], query["page_size"]
+        return {"result": {
+            "column_config": [{"id": "col-q", "name": "question"}],
+            "table": rows[start : start + size],
+            "metadata": {"has_more": start + size < len(rows), "total_pages": -(-len(rows) // size)},
+        }}
+
+    def examples(offset):
+        call = {"order_by": order_by, "order": "desc", "limit": 20, "offset": offset}
+        if is_async:
+            return asyncio.run(AsyncDatasets(_StubAsyncTransport(answer)).get_examples("ds-1", **call))  # type: ignore[arg-type]
+        return Datasets(_StubSyncTransport(answer)).get_examples("ds-1", **call)  # type: ignore[arg-type]
+
+    assert [row["order"] for row in examples(0)["examples"]] == list(range(499, 479, -1))
+    last = examples(480)
+    assert [row["order"] for row in last["examples"]] == list(range(19, -1, -1))
+    assert (examples(0)["has_more"], last["has_more"]) == (True, False)
+
+
 def test_datasets_get_examples_json_encodes_search_query() -> None:
     transport = _StubSyncTransport(lambda m, p, q: _sample_table_response())
     datasets = Datasets(transport)  # type: ignore[arg-type]

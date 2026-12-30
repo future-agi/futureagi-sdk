@@ -958,10 +958,11 @@ def _build_examples_base_query(
     search: Optional[Union[str, Mapping[str, Any]]],
     filters: Optional[str],
     exact_snapshot: Optional[bool],
+    all_rows: bool,
 ) -> Dict[str, Any]:
     page_size = (
         min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
-        if row_ids is None
+        if row_ids is None and not all_rows
         else MAX_DATASET_EXAMPLES_LIMIT
     )
     query: Dict[str, Any] = {"page_size": page_size}
@@ -994,10 +995,12 @@ class _ExamplesPageAccumulator:
         limit: int,
         offset: int,
         row_ids: Optional[Sequence[str]],
+        all_rows: bool,
     ) -> None:
         self.dataset_id = dataset_id
         self.limit = limit
         self.offset = offset
+        self.all_rows = all_rows
         self.requested_row_set: Optional[set[str]] = (
             {str(r).strip() for r in row_ids if str(r).strip()}
             if row_ids is not None
@@ -1052,7 +1055,7 @@ class _ExamplesPageAccumulator:
             if self.requested_row_set.issubset(self.found_row_ids):
                 self.server_has_more = False
                 return None
-        elif self.in_scope_count >= self.offset + self.limit:
+        elif not self.all_rows and self.in_scope_count >= self.offset + self.limit:
             self.server_has_more = True
             return None
 
@@ -1340,7 +1343,8 @@ class Datasets(DatasetsResource):
 
         Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
         (``order_by``, ``order``), and per-field character caps (``max_field_chars``). ``order_by``
-        is the name or id of a column, or ``"order"`` or ``"row_id"``.
+        is the name or id of a column, or ``"order"`` or ``"row_id"``; these two read the whole
+        dataset. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
         """
         ds_id, norm_order = _validate_examples_params(
             dataset_id,
@@ -1353,6 +1357,7 @@ class Datasets(DatasetsResource):
         if order_by and order_by not in _ROW_ORDER_KEYS:
             resolved = self._resolve_column_uuid(ds_id, order_by, options=options)
             order_column_id = _known_order_column(order_by, resolved)
+        all_rows = order_by in _ROW_ORDER_KEYS  # The server does not sort by these, so the client needs every row.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
@@ -1362,8 +1367,9 @@ class Datasets(DatasetsResource):
             search=search,
             filters=filters,
             exact_snapshot=exact_snapshot,
+            all_rows=all_rows,
         )
-        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids, all_rows=all_rows)
         page_index: Optional[int] = 0
         for _ in range(MAX_DATASET_EXAMPLE_PAGES):
             if page_index is None:
@@ -2520,6 +2526,7 @@ class AsyncDatasets(AsyncDatasetsResource):
         if order_by and order_by not in _ROW_ORDER_KEYS:
             resolved = await self._resolve_column_uuid(ds_id, order_by, options=options)
             order_column_id = _known_order_column(order_by, resolved)
+        all_rows = order_by in _ROW_ORDER_KEYS  # The server does not sort by these, so the client needs every row.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
@@ -2529,8 +2536,9 @@ class AsyncDatasets(AsyncDatasetsResource):
             search=search,
             filters=filters,
             exact_snapshot=exact_snapshot,
+            all_rows=all_rows,
         )
-        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids, all_rows=all_rows)
         page_index: Optional[int] = 0
         for _ in range(MAX_DATASET_EXAMPLE_PAGES):
             if page_index is None:
