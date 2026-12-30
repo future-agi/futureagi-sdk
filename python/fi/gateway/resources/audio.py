@@ -18,6 +18,13 @@ from fi.gateway.types.audio import Transcription, Translation
 # ---------------------------------------------------------------------------
 
 
+def _granularities(value: Any) -> Any:
+    """The values of ``timestamp_granularities[]``, the form field the gateway reads."""
+    if value is None or value is NOT_GIVEN:
+        return NOT_GIVEN
+    return [value] if isinstance(value, str) else list(value)
+
+
 class Transcriptions:
     """Sync transcriptions resource."""
 
@@ -57,7 +64,7 @@ class Transcriptions:
             "prompt": prompt,
             "response_format": response_format,
             "temperature": temperature,
-            "timestamp_granularities": timestamp_granularities,
+            "timestamp_granularities[]": _granularities(timestamp_granularities),
         }.items():
             if val is not NOT_GIVEN:
                 body[key] = val
@@ -130,7 +137,7 @@ class AsyncTranscriptions:
             "prompt": prompt,
             "response_format": response_format,
             "temperature": temperature,
-            "timestamp_granularities": timestamp_granularities,
+            "timestamp_granularities[]": _granularities(timestamp_granularities),
         }.items():
             if val is not NOT_GIVEN:
                 body[key] = val

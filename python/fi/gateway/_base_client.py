@@ -175,11 +175,20 @@ def _payload(options: RequestOptions) -> dict[str, Any]:
     """JSON body, or multipart form fields plus files for uploads."""
     if not options.files:
         return {"json": options.body}
-    data = {
+    data: dict[str, Any] = {
         k: v if isinstance(v, str) else json.dumps(v) if isinstance(v, (list, dict)) else str(v)
         for k, v in (options.body or {}).items()
     }
+    for k, v in (options.body or {}).items():
+        if k.endswith("[]") and isinstance(v, (list, tuple)):
+            data[k] = [str(item) for item in v]  # one form field per value
     return {"data": data, "files": options.files}
+
+
+def _is_transcript_text(response: httpx.Response) -> bool:
+    """Whether the answer is a transcript as text, srt or vtt, and not JSON, an event stream or a web page."""
+    content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    return content_type in ("text/plain", "text/vtt", "text/srt", "application/x-subrip")
 
 
 def _file_marks(options: RequestOptions) -> list[tuple[Any, int]] | None:
@@ -550,8 +559,21 @@ class BaseClient(ABC):
             self._dispatch_callback("on_error", request, self._for_callback_error(exc))
             raise
 
+    def _transcript_from_text(self, response: httpx.Response, response_cls: Any) -> Any:
+        from fi.gateway.types.agentcc_metadata import AgentCCMetadata
+
+        result = response_cls(text=response.text)
+        metadata = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
+        object.__setattr__(result, "agentcc", metadata)
+        return result
+
     def _process_response_body(self, response: httpx.Response, response_cls: type[T]) -> T:
         """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
+        from fi.gateway.types.audio import Transcription, Translation
+
+        if response_cls in (Transcription, Translation) and _is_transcript_text(response):
+            return self._transcript_from_text(response, response_cls)
+
         from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
         body = response.json()
