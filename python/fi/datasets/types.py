@@ -322,20 +322,41 @@ _EMPTY_IS_MISSING = frozenset(
 )
 
 # Values whose str() is what they mean.
-_TEXT_VALUES = (uuid.UUID, _decimal.Decimal, _pathlib.PurePath, pd.Period, pd.Interval)
+_TEXT_VALUES = (uuid.UUID, _decimal.Decimal, _pathlib.PurePath, pd.Period)
 
 
-def _request_value(value: Any) -> Any:
+def _object_fields(value: Any) -> Dict[str, Any]:
+    """The fields of any object, as ``DataFrame.to_json`` finds them: ``toDict()``, else its public attributes."""
+    if callable(getattr(value, "toDict", None)):
+        return dict(value.toDict())
+    found = {}
+    for name in dir(value):
+        if not name.startswith("_"):
+            try:
+                field = getattr(value, name)
+            except Exception:  # noqa: BLE001 - a property of the caller's class; to_json skips it too
+                continue
+            if not callable(field):
+                found[name] = field
+    return found
+
+
+def _request_value(value: Any, objects: bool = False, inside: tuple = ()) -> Any:
     """``value`` as JSON holds it, for a cell that is sent to the server.
 
     numpy and pandas scalars become Python values, dates ISO 8601 text, missing markers and
     numbers that are not finite ``None``, and dataclasses and pydantic models objects with
-    their fields. A value of any other type is refused: its ``str()`` may not hold its data.
+    their fields. With ``objects`` a value of any other type is sent with its fields too;
+    without it such a value is refused, because its ``str()`` may not hold its data.
     """
-    if isinstance(value, Enum):
+
+    def convert(item: Any) -> Any:
+        return _request_value(item, objects, inside)
+
+    if isinstance(value, Enum) and (not objects or isinstance(value, (str, int))):
         value = value.value
     if isinstance(value, dict):
-        return {str(key): _request_value(item) for key, item in value.items()}
+        return {str(key): convert(item) for key, item in value.items()}
     if isinstance(value, np.ndarray) and value.ndim == 0:
         value = value[()]
     if isinstance(value, np.ndarray) and value.dtype.kind in "biu":
@@ -345,11 +366,11 @@ def _request_value(value: Any) -> Any:
             value = value.astype(str).astype(np.float64)  # as for a single float32 below
         return value.tolist()
     if isinstance(value, (list, tuple, set, frozenset, np.ndarray)):
-        return [_request_value(item) for item in value]
-    if _dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {item.name: _request_value(getattr(value, item.name)) for item in _dataclasses.fields(value)}
+        return [convert(item) for item in value]
+    if not objects and _dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {item.name: convert(getattr(value, item.name)) for item in _dataclasses.fields(value)}
     if isinstance(value, BaseModel):
-        return _request_value(value.model_dump())
+        return convert(value.model_dump())
     if isinstance(value, (np.float16, np.float32)):
         # The shortest text that gives the same number: 0.1, not 0.10000000149011612.
         value = float(str(value))
@@ -370,6 +391,9 @@ def _request_value(value: Any) -> Any:
         return value
     if isinstance(value, _TEXT_VALUES):
         return str(value)
+    if objects and id(value) not in inside:
+        inside = (*inside, id(value))
+        return {name: convert(field) for name, field in _object_fields(value).items()}
     raise DatasetValidationError(
         f"A cell cannot hold a value of type {type(value).__name__}. Convert it to text, a number, a dict or a list first."
     )
@@ -384,9 +408,11 @@ def _json_line(record: Dict[str, Any]) -> str:
     cells = {}
     for column, value in record.items():
         try:
-            cells[str(column)] = _request_value(value)
+            cells[str(column)] = _request_value(value, objects=True)
         except DatasetValidationError as error:
             raise DatasetValidationError(f"Column {column!r}: {error.custom_message}") from None
+        except RecursionError:
+            raise DatasetValidationError(f"Column {column!r}: A cell holds a value that contains itself.") from None
     line = json.dumps(cells, ensure_ascii=False)
     return _NOT_IN_JSON_LINES.sub(lambda match: f"\\u{ord(match[0]):04x}", line) + "\n"
 

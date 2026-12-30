@@ -334,13 +334,50 @@ def _uploaded_rows(monkeypatch, frame):
 def test_a_value_without_a_text_form_is_refused_with_its_column(monkeypatch):
     with pytest.raises(DatasetValidationError, match="Column 'c': A cell cannot hold a value of type object"):
         _sent(monkeypatch, lambda dataset: dataset.add_rows([Row(cells=[Cell(column_name="c", value=object())])]))
-    with pytest.raises(DatasetValidationError, match="Column 'msg': A cell cannot hold a value of type object"):
-        _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [object()]}))
+    loop = _Plain()
+    loop.nested = loop
+    with pytest.raises(DatasetValidationError, match="Column 'msg': A cell cannot hold a value of type _Plain"):
+        _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [loop]}))
+    items = []
+    items.append(items)
+    with pytest.raises(DatasetValidationError, match="Column 'msg': A cell holds a value that contains itself"):
+        _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [{"a": items}]}))
 
 
-def test_dataframe_upload_keeps_the_fields_of_an_object(monkeypatch):
-    frame = pd.DataFrame({"msg": [_Message("user", [_Speaker.BOT])]})
-    assert _uploaded_rows(monkeypatch, frame) == [{"msg": {"role": "user", "to": ["bot"]}}]
+class _Plain:
+    kind = "class attribute"
+
+    def __init__(self):
+        self.a = 1
+        self.nested = _Message("user", [_Speaker.BOT])
+        self._hidden = 2
+
+    @property
+    def double(self):
+        return self.a * 2
+
+    @property
+    def broken(self):
+        raise RuntimeError("not now")
+
+    def method(self):
+        return None
+
+
+class _WithToDict:
+    def toDict(self):
+        return {"n": np.int64(1)}
+
+
+@pytest.mark.parametrize("value", [_Plain(), _WithToDict(), _Message("user", ["a"]), _Speaker.BOT, 1 + 2j, object()], ids=repr)
+def test_dataframe_upload_sends_the_fields_that_pandas_finds_in_an_object(monkeypatch, value):
+    frame = pd.DataFrame({"c": pd.Series([value, value], dtype=object)})
+    expected = [json.loads(line) for line in frame.to_json(orient="records", lines=True).splitlines()]
+    assert _uploaded_rows(monkeypatch, frame) == expected
+
+
+def test_dataframe_upload_sends_the_fields_of_a_model(monkeypatch):
+    assert _uploaded_rows(monkeypatch, pd.DataFrame({"msg": [_Model(role="user", n=1)]})) == [{"msg": {"role": "user", "n": 1}}]
 
 
 def test_dataframe_upload_is_not_larger_than_its_text(monkeypatch):
