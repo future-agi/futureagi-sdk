@@ -182,7 +182,7 @@ def test_an_html_page_is_an_error(run, call) -> None:
         (lambda client: client.files.delete("a/../../models"), "/v1/files/a%2F..%2F..%2Fmodels"),
         (lambda client: client.files.retrieve("a b?c"), "/v1/files/a%20b%3Fc"),
         (lambda client: client.responses.retrieve("a/b"), "/v1/responses/a%2Fb"),
-        (lambda client: client.batches.cancel("../models"), "/-/batches/..%2Fmodels/cancel"),
+        (lambda client: client.batches.cancel("../models"), "/v1/batches/..%2Fmodels/cancel"),
         (lambda client: client.models.retrieve("openai/gpt-4o"), "/v1/models/openai/gpt-4o"),
     ],
 )

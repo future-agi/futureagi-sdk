@@ -372,7 +372,7 @@ def _assert_batch_redacted(route, seen, recorder, requests, rec_path) -> None:
 
 @respx.mock
 def test_redact_messages_covers_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/-/batches").mock(
+    route = respx.post(f"{BASE}/v1/batches").mock(
         return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
@@ -387,7 +387,7 @@ def test_redact_messages_covers_batch_requests(tmp_path):
 
 @respx.mock
 def test_redact_messages_covers_async_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/-/batches").mock(
+    route = respx.post(f"{BASE}/v1/batches").mock(
         return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
