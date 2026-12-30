@@ -82,7 +82,7 @@ def _build_create_payload(
     if name is not None:
         body["name"] = name
     if env is not None:
-        body["env"] = dict(env)
+        body["envs"] = dict(env)
     if metadata is not None:
         body["metadata"] = dict(metadata)
     limits: Dict[str, Any] = {}
@@ -200,7 +200,7 @@ def _client_secrets(client: Any) -> List[str]:
 
 
 def _extract_templates(settings_payload: Mapping[str, Any]) -> Dict[str, List[Any]]:
-    caps = settings_payload.get("capabilities")
+    caps = settings_payload.get("caps")
     source = caps if isinstance(caps, Mapping) else settings_payload
     return {
         "templates": list(source.get("templates") or []),
@@ -208,7 +208,7 @@ def _extract_templates(settings_payload: Mapping[str, Any]) -> Dict[str, List[An
     }
 
 
-def _normalize_activity_page(payload: Any) -> Dict[str, Any]:
+def _normalize_activity_page(payload: Any, limit: Optional[int] = None) -> Dict[str, Any]:
     if not isinstance(payload, Mapping):
         return {"activity": [], "cursor": None}
     raw_entries = payload.get("activity")
@@ -226,6 +226,8 @@ def _normalize_activity_page(payload: Any) -> Dict[str, Any]:
 
     if any(isinstance(e.get("timestamp") or e.get("at") or e.get("created_at"), str) for e in entries):
         entries = [e for _, e in sorted(enumerate(entries), key=_sort_key)]
+    if limit:
+        entries = entries[-limit:]  # the newest: a server may send more than it was asked for
 
     cursor = payload.get("cursor")
     if cursor is None:
@@ -295,7 +297,7 @@ class Sandboxes:
     def create(
         self,
         *,
-        template: Optional[str] = "python",
+        template: Optional[str] = None,
         image: Optional[str] = None,
         size: Optional[str] = None,
         cpu: Optional[int] = None,
@@ -307,9 +309,11 @@ class Sandboxes:
         body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        effective_template = template if body is None else body.get("template")
+        """Create a sandbox. Without a template or an image it gets the server's default template: `templates()` lists
+        what the server has. `cpu` with `memory_mb` or `memory_gb` is an alternative to `size`, and `env` holds
+        variables that every command gets."""
         payload = _build_create_payload(
-            template=effective_template,
+            template=template,
             image=image,
             size=size,
             cpu=cpu,
@@ -320,8 +324,7 @@ class Sandboxes:
             metadata=metadata,
             raw_body=body,
         )
-        body = payload
-        res = self._raw("POST", "/workspace/sandboxes", body=body, options=options)
+        res = self._raw("POST", "/workspace/sandboxes", body=payload, options=options)
         return _unwrap_sandbox_record(res)
 
     def exec(
@@ -351,7 +354,7 @@ class Sandboxes:
 
     def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "deleted": True}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "deleted": True}
 
     def activity(
         self,
@@ -372,7 +375,7 @@ class Sandboxes:
             query=query or None,
             options=options,
         )
-        return _normalize_activity_page(res)
+        return _normalize_activity_page(res, limit)
 
     def snapshots_create(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = self._raw(
@@ -415,7 +418,7 @@ class Sandboxes:
             body={},
             options=options,
         )
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "hibernated"}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "state": "hibernated"}
 
     def pause(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         """Alias for `hibernate`: stop a sandbox and keep its files."""
@@ -428,7 +431,7 @@ class Sandboxes:
             body={},
             options=options,
         )
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "state": "active"}
 
     def network_policy_get(
         self, sandbox_id: str, *, options: Optional[RequestOptions] = None
@@ -496,7 +499,7 @@ class Sandbox:
     def create(
         cls,
         *,
-        template: Optional[str] = "python",
+        template: Optional[str] = None,
         image: Optional[str] = None,
         size: Optional[str] = None,
         cpu: Optional[int] = None,
@@ -715,7 +718,7 @@ class AsyncSandboxes:
     async def create(
         self,
         *,
-        template: Optional[str] = "python",
+        template: Optional[str] = None,
         image: Optional[str] = None,
         size: Optional[str] = None,
         cpu: Optional[int] = None,
@@ -727,9 +730,9 @@ class AsyncSandboxes:
         body: Optional[Mapping[str, Any]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        effective_template = template if body is None else body.get("template")
+        """Create a sandbox, as `Sandboxes.create` does."""
         payload = _build_create_payload(
-            template=effective_template,
+            template=template,
             image=image,
             size=size,
             cpu=cpu,
@@ -740,8 +743,7 @@ class AsyncSandboxes:
             metadata=metadata,
             raw_body=body,
         )
-        body = payload
-        res = await self._raw("POST", "/workspace/sandboxes", body=body, options=options)
+        res = await self._raw("POST", "/workspace/sandboxes", body=payload, options=options)
         return _unwrap_sandbox_record(res)
 
     async def exec(
@@ -771,7 +773,7 @@ class AsyncSandboxes:
 
     async def delete(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw("DELETE", f"/workspace/sandboxes/{quote(sandbox_id, safe='')}", options=options)
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "deleted": True}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "deleted": True}
 
     async def activity(
         self,
@@ -792,7 +794,7 @@ class AsyncSandboxes:
             query=query or None,
             options=options,
         )
-        return _normalize_activity_page(res)
+        return _normalize_activity_page(res, limit)
 
     async def snapshots_create(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         res = await self._raw(
@@ -835,7 +837,7 @@ class AsyncSandboxes:
             body={},
             options=options,
         )
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "hibernated"}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "state": "hibernated"}
 
     async def pause(self, sandbox_id: str, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
         """Alias for `hibernate`: stop a sandbox and keep its files."""
@@ -848,7 +850,7 @@ class AsyncSandboxes:
             body={},
             options=options,
         )
-        return dict(res) if isinstance(res, Mapping) else {"id": sandbox_id, "status": "running"}
+        return _unwrap_sandbox_record(res) or {"id": sandbox_id, "state": "active"}
 
     async def network_policy_get(
         self, sandbox_id: str, *, options: Optional[RequestOptions] = None
@@ -966,7 +968,7 @@ class AsyncSandbox:
     def create(
         cls,
         *,
-        template: Optional[str] = "python",
+        template: Optional[str] = None,
         image: Optional[str] = None,
         size: Optional[str] = None,
         cpu: Optional[int] = None,
