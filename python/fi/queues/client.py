@@ -1,6 +1,7 @@
 import re
 import warnings
 from typing import Any, Dict, List, Optional, Union
+from urllib.parse import parse_qs, urlparse
 
 from requests import Response
 
@@ -50,6 +51,14 @@ def _validate_id(value: str, name: str = "id") -> None:
 # Response handlers
 # ---------------------------------------------------------------------------
 
+def _is_past_the_last_page(response: Response, data: Any) -> bool:
+    """Whether the server sent its last page in place of a later one that was asked for."""
+    if not isinstance(data, dict) or not isinstance(data.get("current_page"), int):
+        return False
+    requested = parse_qs(urlparse(response.url).query).get("page", ["1"])[0]
+    return requested.isdigit() and int(requested) > data["current_page"]
+
+
 class _QueueResponseHandler(ResponseHandler[Dict[str, Any], QueueDetail]):
     """Handles single-queue responses."""
 
@@ -73,6 +82,8 @@ class _QueueListResponseHandler(ResponseHandler[Dict[str, Any], List[QueueDetail
         data = response.json()
         if isinstance(data, dict) and "result" in data:
             data = data["result"]
+        if _is_past_the_last_page(response, data):
+            return []
         items = data if isinstance(data, list) else data.get("results", data.get("table", []))
         return [QueueDetail(**q) for q in items]
 
@@ -86,6 +97,8 @@ class _DictResponseHandler(ResponseHandler[Dict[str, Any], Dict[str, Any]]):
 
     @classmethod
     def _parse_success(cls, response: Response) -> Dict[str, Any]:
+        if response.status_code == 204:
+            return {}
         data = response.json()
         if isinstance(data, dict) and "result" in data:
             return data["result"]
@@ -103,6 +116,8 @@ class _ItemListResponseHandler(ResponseHandler[Dict[str, Any], List[QueueItem]])
         data = response.json()
         if isinstance(data, dict) and "result" in data:
             data = data["result"]
+        if _is_past_the_last_page(response, data):
+            return []
         items = data if isinstance(data, list) else data.get("results", [])
         return [QueueItem(**i) for i in items]
 
@@ -259,7 +274,7 @@ class AnnotationQueue(APIKeyAuth):
     # ------------------------------------------------------------------
 
     def _get_queue_id_from_name(self, queue_name: str) -> str:
-        queues = self.list_queues(search=queue_name)
+        queues = self.list_queues(search=queue_name, page_size=100)
         matches = [q for q in queues if q.name.lower() == queue_name.lower()]
         if not matches:
             raise SDKException(f"Queue with name '{queue_name}' not found.")
@@ -518,7 +533,8 @@ class AnnotationQueue(APIKeyAuth):
         Returns:
             List of AnnotationLabel instances.
         """
-        params: Dict[str, Any] = {}
+        # The largest page the server gives. Without a limit it returns 10 labels.
+        params: Dict[str, Any] = {"limit": 500}
         if project_id is not None:
             params["project_id"] = project_id
 
@@ -562,7 +578,8 @@ class AnnotationQueue(APIKeyAuth):
         _validate_id(resolved_id, "label_id")
         url = f"{self._base_url}/{Routes.annotations_labels_detail.value}".format(label_id=resolved_id)
         config = RequestConfig(method=HttpMethod.DELETE, url=url, timeout=timeout)
-        return self.request(config, _DictResponseHandler)
+        # The server answers 204 without a body.
+        return self.request(config, _DictResponseHandler) or {"deleted": True}
 
     # ------------------------------------------------------------------
     # Labels (queue attachment)
@@ -661,8 +678,7 @@ class AnnotationQueue(APIKeyAuth):
         """List items in a queue with optional filters.
 
         ``page_size`` is sent as the ``limit`` query parameter. A ``page`` past
-        the last one is rejected by the server (``"Invalid page."``) and raises
-        ``SDKException``; it does not return an empty list. The server filters
+        the last one returns an empty list. The server filters
         by ``assigned_to`` only for ``"me"``, so that is the only value
         accepted; any other value raises ``ValueError`` before a request is
         sent. Omit ``assigned_to`` to list items for all assignees.
