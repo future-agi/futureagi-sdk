@@ -941,7 +941,7 @@ def _build_examples_base_query(
     row_ids: Optional[Sequence[str]],
     order_by: Optional[str],
     norm_order: str,
-    search: Optional[str],
+    search: Optional[Union[str, Mapping[str, Any]]],
     filters: Optional[str],
     exact_snapshot: Optional[bool],
 ) -> Dict[str, Any]:
@@ -952,11 +952,14 @@ def _build_examples_base_query(
     )
     query: Dict[str, Any] = {"page_size": page_size}
     if search is not None:
-        # The table endpoint parses this query value as JSON.  Sending the
-        # literal text (for example ``France``) is rejected as invalid JSON;
-        # JSON encoding preserves the search string and produces a valid wire
-        # value (``"France"``).
-        query["search"] = json.dumps(search)
+        # The table endpoint parses `search` as a JSON object (`{"key": ..., "type": [...]}`).
+        # Wrap plain string queries cleanly and pass structured mappings through verbatim.
+        search_payload = (
+            dict(search)
+            if isinstance(search, Mapping)
+            else {"key": str(search), "type": ["text"]}
+        )
+        query["search"] = json.dumps(search_payload)
     if filters is not None:
         query["filters"] = filters
     if order_by is not None:
@@ -1323,7 +1326,7 @@ class Datasets(DatasetsResource):
         row_ids: Optional[Sequence[str]] = None,
         order_by: Optional[str] = None,
         order: str = "asc",
-        search: Optional[str] = None,
+        search: Optional[Union[str, Mapping[str, Any]]] = None,
         filters: Optional[str] = None,
         max_field_chars: Optional[int] = None,
         exact_snapshot: Optional[bool] = None,
@@ -2490,7 +2493,7 @@ class AsyncDatasets(AsyncDatasetsResource):
         row_ids: Optional[Sequence[str]] = None,
         order_by: Optional[str] = None,
         order: str = "asc",
-        search: Optional[str] = None,
+        search: Optional[Union[str, Mapping[str, Any]]] = None,
         filters: Optional[str] = None,
         max_field_chars: Optional[int] = None,
         exact_snapshot: Optional[bool] = None,

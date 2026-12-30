@@ -38,6 +38,8 @@ export interface RunExperimentParams<TOutput = unknown> {
   name?: string;
   /** Platform dataset ID (required when upload is true). */
   datasetId?: string;
+  /** Optional explicit dataset version ID; omit to let the backend auto-snapshot current live rows. */
+  datasetVersionId?: string;
   /** Optional platform client or experiments resource used when upload is true. */
   client?: {
     experiments?: Pick<Experiments, "uploadResults">;
@@ -256,6 +258,7 @@ export async function runExperiment<TOutput = unknown>(
       })),
       {
         datasetId: params.datasetId,
+        ...(params.datasetVersionId !== undefined ? { datasetVersionId: params.datasetVersionId } : {}),
         name: params.name ?? "sdk-local-experiment",
       },
     );

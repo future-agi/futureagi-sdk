@@ -92,12 +92,27 @@ def test_duplicate_template_preserves_specialized_error(name):
 
 
 def test_missing_label_preserves_specialized_error():
-    detail = {"result": "No version found for label 'staging'", "label": "staging"}
+    detail = {"result": "No version found for label 'staging'"}
+    response = response_with_body(json.dumps(detail).encode())
+    response.url = "https://example.invalid/model-hub/prompt-labels/get-by-name/?name=my-prompt&label=staging"
+    response.request = requests.Request("GET", response.url).prepare()
+
+    with pytest.raises(TemplateNotFound) as error:
+        PromptResponseHandler.parse(response)
+
+    assert error.value.template_name == "my-prompt"
+    assert str(error.value) == "Prompt template 'my-prompt' has no version with label 'staging'."
+    assert "Label 'None'" not in str(error.value)
+
+
+def test_missing_label_extracts_label_from_result_when_query_omits_it():
+    detail = {"result": "No version found for label 'canary'"}
 
     with pytest.raises(TemplateNotFound) as error:
         PromptResponseHandler.parse(response_with_body(json.dumps(detail).encode()))
 
-    assert error.value.template_name == "Label 'staging'"
+    assert error.value.template_name == "example"
+    assert str(error.value) == "Prompt template 'example' has no version with label 'canary'."
 
 
 @pytest.mark.parametrize(

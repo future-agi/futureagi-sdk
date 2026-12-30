@@ -51,7 +51,7 @@ describe("dataset-backed code-first experiments", () => {
     expect(calls[1].query).toMatchObject({ current_page_index: 1 });
   });
 
-  test("client.datasets.getExamples JSON-encodes search text for the table endpoint", async () => {
+  test("client.datasets.getExamples encodes search strings as {key, type} objects and passes objects through", async () => {
     const calls: Array<{ query?: Record<string, unknown> }> = [];
     const transport = {
       raw: async (_method: string, _path: string, args?: { query?: Record<string, unknown> }) => {
@@ -67,9 +67,11 @@ describe("dataset-backed code-first experiments", () => {
     };
     const datasets = new Datasets(transport as never);
 
-    await datasets.getExamples("dataset-1", { search: "France" });
+    await datasets.getExamples("dataset-1", { search: "beta6" });
+    expect(JSON.parse(String(calls[0]?.query?.search))).toEqual({ key: "beta6", type: ["text"] });
 
-    expect(calls[0]?.query?.search).toBe(JSON.stringify("France"));
+    await datasets.getExamples("dataset-1", { search: { key: "France", type: ["text", "json"] } });
+    expect(JSON.parse(String(calls[1]?.query?.search))).toEqual({ key: "France", type: ["text", "json"] });
   });
 
   test("runExperiment fetches platform rows and uploads their row_id as example_id", async () => {
@@ -106,6 +108,29 @@ describe("dataset-backed code-first experiments", () => {
     expect(uploads[0].items).toEqual([
       expect.objectContaining({ row_id: "source-row-7", output: "echo:hello" }),
       expect.objectContaining({ row_id: "source-row-8", output: "echo:world" }),
+    ]);
+  });
+
+  test("runExperiment forwards explicit datasetVersionId only when provided", async () => {
+    const uploads: Array<{ options: unknown }> = [];
+    await runExperiment({
+      name: "pinned-run",
+      datasetId: "dataset-1",
+      datasetVersionId: "ver-99",
+      dataset: [{ row_id: "r-1", prompt: "hi" }],
+      task: (row) => String(row.prompt),
+      upload: true,
+      client: {
+        experiments: {
+          uploadResults: async (_items, options) => {
+            uploads.push({ options });
+            return { run_id: "run-pinned" };
+          },
+        },
+      },
+    });
+    expect(uploads).toEqual([
+      { options: { datasetId: "dataset-1", datasetVersionId: "ver-99", name: "pinned-run" } },
     ]);
   });
 });

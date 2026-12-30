@@ -514,7 +514,7 @@ export interface GetExamplesOptions {
   readonly offset?: number;
   /** Page size sent to the dataset table endpoint. */
   readonly pageSize?: number;
-  readonly search?: string;
+  readonly search?: string | Record<string, unknown>;
   readonly filters?: string;
   readonly exactSnapshot?: boolean;
   readonly options?: RequestOptions;
@@ -623,7 +623,15 @@ export class Datasets extends DatasetsResource {
           query: {
             page_size: pageSize,
             current_page_index: pageIndex,
-            ...(params.search !== undefined ? { search: JSON.stringify(params.search) } : {}),
+            ...(params.search !== undefined
+              ? {
+                  search: JSON.stringify(
+                    isRecord(params.search)
+                      ? params.search
+                      : { key: String(params.search), type: ["text"] },
+                  ),
+                }
+              : {}),
             ...(params.filters !== undefined ? { filters: params.filters } : {}),
             ...(params.exactSnapshot !== undefined ? { exact_snapshot: params.exactSnapshot } : {}),
           },

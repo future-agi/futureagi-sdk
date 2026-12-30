@@ -205,10 +205,9 @@ def test_experiments_upload_results_batches_and_returns_run_id():
     polls = {"run": 0}
 
     def responder(method, path, query, body):
-        if method == "GET" and path == "/model-hub/datasets/ds-1/versions/":
-            return {"status": True, "result": {"versions": [{"id": "dv-55", "version_number": 1}]}}
         if method == "POST" and path == "/model-hub/experiment-runs/":
-            assert body["dataset_version_id"] == "dv-55"
+            assert body["dataset_id"] == "ds-1"
+            assert "dataset_version_id" not in body
             assert body["metadata"]["name"] == "code-run"
             assert len(body["expected_items"]) == 230
             assert body["expected_items"][0] == {"example_id": "r-0", "trial_number": 1}

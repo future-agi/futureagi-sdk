@@ -102,6 +102,15 @@ def test_open_missing_label_on_existing_template_raises_template_not_found(trans
         prompt.close()
 
 
+def test_get_template_by_name_missing_label_formats_name_and_label(transport):
+    transport.replies.append((400, {"status": False, "result": "No version found for label 'missing-lbl'"}))
+    with pytest.raises(TemplateNotFound) as exc_info:
+        Prompt.get_template_by_name(NAME, label="missing-lbl", **AUTH)
+    assert exc_info.value.template_name == NAME
+    assert str(exc_info.value) == f"Prompt template '{NAME}' has no version with label 'missing-lbl'."
+    assert "Label 'None'" not in str(exc_info.value)
+
+
 def test_unlabelled_lookup_with_default_fallback_uses_production_then_default(transport):
     transport.replies.extend([(404, {}), (200, {"result": TEMPLATE})])
     prompt = Prompt.get_template_by_name(NAME, allow_default_fallback=True, **AUTH)

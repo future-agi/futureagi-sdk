@@ -205,9 +205,19 @@ def test_datasets_get_examples_json_encodes_search_query() -> None:
     transport = _StubSyncTransport(lambda m, p, q: _sample_table_response())
     datasets = Datasets(transport)  # type: ignore[arg-type]
 
-    datasets.get_examples("ds-prompt-1", search="France")
+    datasets.get_examples("ds-prompt-1", search="beta6")
+    assert json.loads(transport.calls[0][2]["search"]) == {"key": "beta6", "type": ["text"]}
 
-    assert transport.calls[0][2]["search"] == json.dumps("France")
+    datasets.get_examples("ds-prompt-1", search={"key": "France", "type": ["text", "json"]})
+    assert json.loads(transport.calls[1][2]["search"]) == {"key": "France", "type": ["text", "json"]}
+
+    async def _run_async() -> None:
+        atransport = _StubAsyncTransport(lambda m, p, q: _sample_table_response())
+        adatasets = AsyncDatasets(atransport)  # type: ignore[arg-type]
+        await adatasets.get_examples("ds-prompt-1", search="beta6")
+        assert json.loads(atransport.calls[0][2]["search"]) == {"key": "beta6", "type": ["text"]}
+
+    asyncio.run(_run_async())
 
 
 def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> (

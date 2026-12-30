@@ -163,8 +163,26 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                     raise TemplateAlreadyExists(detail.get("name") or result.get("name") or "<unknown>")
 
             # Handle specific "No version found for label" error from get-by-name
-            if isinstance(detail, dict) and "result" in detail and "No version found for label" in detail["result"]:
-                 raise TemplateNotFound(f"Label '{detail.get('label')}'")
+            if (
+                isinstance(detail, dict)
+                and isinstance(detail.get("result"), str)
+                and "No version found for label" in detail["result"]
+            ):
+                template_name = _template_name_param(response)
+                label_name = _template_query_param(response, "label") or detail.get("label")
+                if not label_name:
+                    match = _MISSING_LABEL.search(detail["result"])
+                    if match:
+                        label_name = match.group(1)
+                if label_name:
+                    raise TemplateNotFound(
+                        template_name,
+                        message=f"Prompt template '{template_name}' has no version with label '{label_name}'.",
+                    )
+                raise TemplateNotFound(
+                    template_name,
+                    message=f"Prompt template '{template_name}': {detail['result']}",
+                )
 
             # The server reports a deleted template, or a version it does not
             # have, as HTTP 400 with these words rather than 404. They are
@@ -192,6 +210,9 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
 # "No version 'v2' found for this template" (and "... for template 'x'").
 _MISSING_VERSION = re.compile(r"No version '[^']*' found for (?:this template|template ')")
 
+# "No version found for label 'staging'" (or without quotes).
+_MISSING_LABEL = re.compile(r"No version found for label\s+'?([^']+?)'?\s*$")
+
 # The by-name route's answer when more than one template has the name ("... get() returned more than one
 # PromptTemplate -- it returned 2!").
 _DUPLICATE_NAMES = "returned more than one PromptTemplate"
@@ -200,12 +221,19 @@ _DUPLICATE_NAMES = "returned more than one PromptTemplate"
 _TEMPLATE_EXISTS_TEXT = "A template with this name already exists."
 
 
-def _template_name_param(response) -> str:
-    """The request's 'name' query parameter, for a not-found message."""
+def _template_query_param(response, key: str) -> Optional[str]:
+    """Read a query parameter from the request URL, or None if missing."""
     import urllib.parse as _up
 
-    qs = _up.parse_qs(_up.urlparse(response.request.url).query)
-    return qs.get("name", [None])[0] or "unknown"
+    request = getattr(response, "request", None)
+    url = getattr(request, "url", None) or getattr(response, "url", "") or ""
+    qs = _up.parse_qs(_up.urlparse(url).query)
+    return qs.get(key, [None])[0] or None
+
+
+def _template_name_param(response) -> str:
+    """The request's 'name' query parameter, for a not-found message."""
+    return _template_query_param(response, "name") or "unknown"
 
 
 def _status_of(exc: BaseException) -> Optional[int]:

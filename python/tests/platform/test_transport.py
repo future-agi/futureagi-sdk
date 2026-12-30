@@ -567,6 +567,95 @@ def test_file_knowledge_base_metadata_only_uses_json(operation):
     assert json.loads(seen["body"]) == expected
 
 
+def test_file_knowledge_bases_list_paginates_all_pages_sync_and_async():
+    all_kbs = [
+        {
+            "id": f"kb-{i}",
+            "name": f"KB {i}",
+            "files_uploaded": 1,
+            "status": "Completed",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }
+        for i in range(25)
+    ]
+    seen_queries: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        seen_queries.append(params)
+        page_number = int(params.get("page_number", 0))
+        # Simulate a server capping or returning 10 items per page.
+        page_size = min(int(params.get("page_size", 10)), 10)
+        start = page_number * page_size
+        return httpx.Response(
+            200,
+            json={
+                "status": True,
+                "result": {
+                    "table_data": all_kbs[start : start + page_size],
+                    "total_rows": len(all_kbs),
+                },
+            },
+        )
+
+    client = _client(handler)
+    res = client.file_knowledge_bases.list()
+    assert len(res.table_data or []) == 25
+    assert [row.id for row in (res.table_data or [])] == [f"kb-{i}" for i in range(25)]
+    assert res.total_rows == 25
+    assert [int(q["page_number"]) for q in seen_queries] == [0, 1, 2]
+
+    # Explicit page_number stays single-page.
+    seen_queries.clear()
+    single = client.file_knowledge_bases.list(extra_query={"page_number": 1, "page_size": 10})
+    assert len(single.table_data or []) == 10
+    assert [row.id for row in (single.table_data or [])] == [f"kb-{i}" for i in range(10, 20)]
+    assert len(seen_queries) == 1
+
+    async def _run_async() -> None:
+        async_seen: list[dict[str, str]] = []
+
+        def async_handler(request: httpx.Request) -> httpx.Response:
+            params = dict(request.url.params)
+            async_seen.append(params)
+            page_number = int(params.get("page_number", 0))
+            start = page_number * 10
+            return httpx.Response(
+                200,
+                json={
+                    "status": True,
+                    "result": {
+                        "table_data": all_kbs[start : start + 10],
+                        "total_rows": len(all_kbs),
+                    },
+                },
+            )
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(async_handler))
+        async with fp.AsyncClient(api_key="k", secret_key="s", base_url=BASE, http_client=http) as aclient:
+            ares = await aclient.file_knowledge_bases.list()
+            assert len(ares.table_data or []) == 25
+            assert [row.id for row in (ares.table_data or [])] == [f"kb-{i}" for i in range(25)]
+            assert ares.total_rows == 25
+            assert [int(q["page_number"]) for q in async_seen] == [0, 1, 2]
+
+    asyncio.run(_run_async())
+
+
+def test_file_knowledge_bases_list_handles_empty_org_in_one_call():
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"status": True, "result": {}})
+
+    client = _client(handler)
+    res = client.file_knowledge_bases.list()
+    assert res.table_data is None
+    assert calls == 1
+
+
 def test_a_list_of_plain_values_is_a_repeated_form_field():
     """DRF reads repeated form fields with getlist (harness-jobs/sources/ reads `paths` so);
     the TypeScript transport sends the same shape."""

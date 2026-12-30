@@ -301,6 +301,84 @@ describe('DatasetTableUtils', () => {
             expect(JSON.parse(DatasetTableUtils.toJson(table))).toEqual(table);
             expect(DatasetTableUtils.toJsonl(table)).toBe('{"payload":{"x":[1]}}\n');
         });
+
+        test('parses JSON and ARRAY string cells into real objects/arrays in toRecords and toJsonl', () => {
+            const table: DatasetTable = {
+                id: 'table-structured',
+                columns: [
+                    {
+                        id: 'col-json',
+                        name: 'meta',
+                        data_type: DataTypeChoices.JSON,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 0,
+                    },
+                    {
+                        id: 'col-arr',
+                        name: 'tags',
+                        data_type: DataTypeChoices.ARRAY,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 1,
+                    },
+                    {
+                        id: 'col-text',
+                        name: 'raw_text',
+                        data_type: DataTypeChoices.TEXT,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 2,
+                    },
+                ],
+                rows: [
+                    {
+                        id: 'row-1',
+                        order: 0,
+                        cells: [
+                            createCell({
+                                column_id: 'col-json',
+                                row_id: 'row-1',
+                                value: '{"note":"it\'s working","count":2}',
+                            }),
+                            createCell({
+                                column_id: 'col-arr',
+                                row_id: 'row-1',
+                                value: '["it\'s","ok"]',
+                            }),
+                            createCell({
+                                column_id: 'col-text',
+                                row_id: 'row-1',
+                                value: '{"stay":"string"}',
+                            }),
+                        ],
+                    },
+                ],
+                metadata: {},
+            };
+
+            expect(DatasetTableUtils.toRecords(table)).toEqual([
+                {
+                    meta: { note: "it's working", count: 2 },
+                    tags: ["it's", "ok"],
+                    raw_text: '{"stay":"string"}',
+                },
+            ]);
+            expect(JSON.parse(DatasetTableUtils.toJsonl(table).trim())).toEqual({
+                meta: { note: "it's working", count: 2 },
+                tags: ["it's", "ok"],
+                raw_text: '{"stay":"string"}',
+            });
+        });
     });
 
     describe('toCsv', () => {
@@ -397,6 +475,10 @@ describe('DatasetTableUtils', () => {
             const singleValue = 'test';
             const result2 = DatasetTableUtils.convertValue(singleValue, DataTypeChoices.ARRAY);
             expect(result2).toEqual(['test']);
+
+            const jsonArrayString = '["it\'s", "ok"]';
+            const result3 = DatasetTableUtils.convertValue(jsonArrayString, DataTypeChoices.ARRAY);
+            expect(result3).toEqual(["it's", "ok"]);
         });
 
         test('should convert datetime values', () => {

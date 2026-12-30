@@ -218,6 +218,39 @@ export function createRow(options: {
     };
 }
 
+function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
+    if (value === null || value === undefined) return null;
+    const normalizedType = String(dataType ?? '').toLowerCase();
+    if (normalizedType === DataTypeChoices.JSON) {
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed) return value;
+            try {
+                return JSON.parse(trimmed);
+            } catch {
+                return value;
+            }
+        }
+        return value;
+    }
+    if (normalizedType === DataTypeChoices.ARRAY) {
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (Array.isArray(parsed)) return parsed;
+                } catch {
+                    return value;
+                }
+            }
+        }
+        return value;
+    }
+    return value;
+}
+
 // Dataset table utilities
 export const DatasetTableUtils = {
     /** Convert rows to plain objects keyed by column name. */
@@ -226,7 +259,7 @@ export const DatasetTableUtils = {
             const record: Record<string, any> = {};
             for (const col of table.columns) {
                 const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = cell?.value ?? null;
+                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
             }
             return record;
         });
@@ -294,7 +327,15 @@ export const DatasetTableUtils = {
                 case DataTypeChoices.JSON:
                     return typeof value === 'string' ? JSON.parse(value) : value;
                 case DataTypeChoices.ARRAY:
-                    return Array.isArray(value) ? value : [value];
+                    if (Array.isArray(value)) return value;
+                    if (typeof value === 'string') {
+                        const trimmed = value.trim();
+                        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                            const parsed = JSON.parse(trimmed);
+                            if (Array.isArray(parsed)) return parsed;
+                        }
+                    }
+                    return [value];
                 case DataTypeChoices.DATETIME:
                     return new Date(String(value)).toISOString();
                 case DataTypeChoices.TEXT:

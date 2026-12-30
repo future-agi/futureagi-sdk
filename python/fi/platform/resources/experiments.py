@@ -1205,6 +1205,199 @@ def _extract_latest_dataset_version_id(payload: Any) -> Optional[str]:
     return None
 
 
+def _is_uuid_str(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+        return True
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def _error_status_and_text(exc: BaseException) -> tuple[Optional[int], str]:
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        status_code = getattr(exc, "status", None)
+    if status_code is None:
+        resp = getattr(exc, "response", None)
+        status_code = getattr(resp, "status_code", None)
+    parts: List[str] = [str(exc)]
+    body = getattr(exc, "body", None)
+    if body is not None:
+        try:
+            parts.append(body if isinstance(body, str) else json.dumps(body, default=str))
+        except Exception:
+            parts.append(str(body))
+    detail = getattr(exc, "detail", None)
+    if detail is not None:
+        parts.append(str(detail))
+    return (int(status_code) if isinstance(status_code, int) else None), " ".join(parts).lower()
+
+
+def _should_retry_with_live_snapshot(exc: BaseException) -> bool:
+    status_code, text = _error_status_and_text(exc)
+    if status_code == 400 and ("dataset_version_id" in text or "dataset_id" in text):
+        return True
+    if status_code == 409 and "outside the dataset version" in text:
+        return True
+    return False
+
+
+def _extract_created_version_id(payload: Any) -> Optional[str]:
+    result = _extract_result(payload)
+    if isinstance(result, Mapping):
+        for key in ("id", "version_id"):
+            raw = result.get(key)
+            if raw not in (None, ""):
+                val = str(raw).strip()
+                if val:
+                    return val
+        nested = result.get("version")
+        if isinstance(nested, Mapping) and nested.get("id") not in (None, ""):
+            val = str(nested["id"]).strip()
+            if val:
+                return val
+    return None
+
+
+def _extract_live_rows_from_table_page(
+    payload: Any,
+    page_index: int,
+    page_size: int,
+) -> tuple[List[tuple[str, Dict[str, Any]]], Optional[int]]:
+    data = _extract_result(payload)
+    if not isinstance(data, Mapping):
+        return [], None
+    col_entries = data.get("column_config") or data.get("columns") or []
+    id_to_name: Dict[str, str] = {}
+    if isinstance(col_entries, list):
+        for col in col_entries:
+            if not isinstance(col, Mapping):
+                continue
+            cid = str(col.get("id") or "").strip()
+            cname = str(col.get("name") or cid).strip()
+            if cid and cname:
+                id_to_name[cid] = cname
+    raw_rows: List[Any] = []
+    for key in ("table", "rows", "data", "items"):
+        val = data.get(key)
+        if isinstance(val, list):
+            raw_rows = val
+            break
+    extracted: List[tuple[str, Dict[str, Any]]] = []
+    for row in raw_rows:
+        if not isinstance(row, Mapping):
+            continue
+        rid = str(row.get("row_id") or row.get("rowId") or row.get("example_id") or row.get("id") or "").strip()
+        if not rid:
+            continue
+        values: Dict[str, Any] = {}
+        cells = row.get("cells")
+        if isinstance(cells, list):
+            for cell in cells:
+                if not isinstance(cell, Mapping):
+                    continue
+                cid = str(cell.get("column_id") or cell.get("columnId") or "").strip()
+                cname = str(
+                    cell.get("column_name") or cell.get("columnName") or id_to_name.get(cid) or cid
+                ).strip()
+                if not cname:
+                    continue
+                val = cell.get("value")
+                if val is None and "cell_value" in cell:
+                    val = cell.get("cell_value")
+                if val is None and "cellValue" in cell:
+                    val = cell.get("cellValue")
+                values[cname] = val
+        elif isinstance(cells, Mapping):
+            for key, cell in cells.items():
+                cname = id_to_name.get(str(key), str(key))
+                if isinstance(cell, Mapping):
+                    val = cell.get("value")
+                    if val is None and "cell_value" in cell:
+                        val = cell.get("cell_value")
+                    if val is None and "cellValue" in cell:
+                        val = cell.get("cellValue")
+                    values[cname] = val
+                else:
+                    values[cname] = cell
+        elif isinstance(row.get("values"), Mapping):
+            for key, val in row["values"].items():
+                values[id_to_name.get(str(key), str(key))] = val
+        else:
+            for key, raw_cell in row.items():
+                if key in ("row_id", "rowId", "id", "order", "dataset_id", "workspace_id", "row_meta", "rowMeta"):
+                    continue
+                cname = id_to_name.get(str(key), str(key))
+                if isinstance(raw_cell, Mapping):
+                    if "cell_value" in raw_cell:
+                        val = raw_cell.get("cell_value")
+                    elif "cellValue" in raw_cell:
+                        val = raw_cell.get("cellValue")
+                    elif "value" in raw_cell:
+                        val = raw_cell.get("value")
+                    else:
+                        val = dict(raw_cell)
+                else:
+                    val = raw_cell
+                values[cname] = val
+        extracted.append((rid, values))
+
+    if not raw_rows:
+        return extracted, None
+    raw_meta = data.get("metadata")
+    meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
+    has_more = meta.get("has_more", data.get("has_more"))
+    if isinstance(has_more, bool):
+        if not has_more:
+            return extracted, None
+        nxt = meta.get("next_page_index")
+        if isinstance(nxt, int) and nxt > page_index:
+            return extracted, nxt
+        return extracted, page_index + 1
+    total_pages = meta.get("total_pages", data.get("total_pages"))
+    if isinstance(total_pages, int):
+        return extracted, (page_index + 1 if page_index + 1 < total_pages else None)
+    if len(raw_rows) >= page_size:
+        return extracted, page_index + 1
+    return extracted, None
+
+
+def _build_live_snapshot_items(
+    live_rows: Sequence[tuple[str, Dict[str, Any]]],
+    expected_items: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for row_id, values in live_rows:
+        rid = str(row_id).strip()
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        entry: Dict[str, Any] = {"input": {"values": dict(values)}}
+        if _is_uuid_str(rid):
+            entry["legacy_row_id"] = rid
+        else:
+            entry["external_id"] = rid
+        items.append(entry)
+        if len(items) >= 10_000:
+            break
+    if not items:
+        for planned in expected_items:
+            ex_id = str(planned.get("example_id") or planned.get("row_id") or "").strip()
+            if not ex_id or ex_id in seen:
+                continue
+            seen.add(ex_id)
+            entry = {"input": {}}
+            if _is_uuid_str(ex_id):
+                entry["legacy_row_id"] = ex_id
+            else:
+                entry["external_id"] = ex_id
+            items.append(entry)
+            if len(items) >= 10_000:
+                break
+    return items
+
+
 def _normalize_rerun_cells_list(
     cells: Optional[Union[Sequence[Mapping[str, Any]], Mapping[str, Sequence[str]]]],
 ) -> Optional[List[Dict[str, Any]]]:
@@ -2400,6 +2593,51 @@ class Experiments(ExperimentsResource):
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
+    def _create_live_row_snapshot(
+        self,
+        dataset_id: str,
+        expected_items: Sequence[Mapping[str, Any]],
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Optional[str]:
+        page_size = 200
+        page_index: Optional[int] = 0
+        seen_pages: set[int] = set()
+        live_rows: List[tuple[str, Dict[str, Any]]] = []
+        for _ in range(500):
+            if page_index is None or page_index in seen_pages:
+                break
+            seen_pages.add(page_index)
+            page_raw = self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+                query={"page_size": page_size, "current_page_index": page_index},
+                unwrap=None,
+                options=options,
+            )
+            page_rows, next_page = _extract_live_rows_from_table_page(
+                page_raw, page_index, page_size
+            )
+            live_rows.extend(page_rows)
+            if len(live_rows) >= 10_000:
+                break
+            page_index = next_page
+        snapshot_items = _build_live_snapshot_items(live_rows, expected_items)
+        if not snapshot_items:
+            return None
+        created = self._t.raw(
+            "POST",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/versions/",
+            body={
+                "items": snapshot_items,
+                "description": "Auto-captured live rows for experiment run",
+                "metadata": {"capture": "sdk-auto-snapshot-v1"},
+            },
+            unwrap=None,
+            options=options,
+        )
+        return _extract_created_version_id(created)
+
     def upload_results(
         self,
         items: Sequence[Mapping[str, Any]],
@@ -2440,15 +2678,15 @@ class Experiments(ExperimentsResource):
                 raise ValueError(
                     "dataset_version_id or dataset_id is required when creating a new experiment run."
                 )
-            resolved_ver_id = dataset_version_id or self._resolve_latest_dataset_version_id(
-                dataset_id or "", options=options, allow_missing=True
-            )
+            planned_items = _build_external_expected_items(rows, expected_items)
             create_body: Dict[str, Any] = {
                 "run_id": target_run_id,
-                "expected_items": _build_external_expected_items(rows, expected_items),
+                "expected_items": planned_items,
             }
-            if resolved_ver_id:
-                create_body["dataset_version_id"] = resolved_ver_id
+            if dataset_version_id:
+                create_body["dataset_version_id"] = dataset_version_id
+            elif dataset_id:
+                create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
                 create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
             if experiment_id is not None:
@@ -2460,13 +2698,32 @@ class Experiments(ExperimentsResource):
                 meta_out["name"] = name
             if meta_out:
                 create_body["metadata"] = meta_out
-            created_raw = self._t.raw(
-                "POST",
-                "/model-hub/experiment-runs/",
-                body=create_body,
-                unwrap=None,
-                options=options,
-            )
+            try:
+                created_raw = self._t.raw(
+                    "POST",
+                    "/model-hub/experiment-runs/",
+                    body=create_body,
+                    unwrap=None,
+                    options=options,
+                )
+            except Exception as exc:
+                if dataset_version_id or not dataset_id or not _should_retry_with_live_snapshot(exc):
+                    raise
+                snapshot_ver_id = self._create_live_row_snapshot(
+                    dataset_id, planned_items, options=options
+                )
+                if not snapshot_ver_id:
+                    raise
+                retry_body = dict(create_body)
+                retry_body.pop("dataset_id", None)
+                retry_body["dataset_version_id"] = snapshot_ver_id
+                created_raw = self._t.raw(
+                    "POST",
+                    "/model-hub/experiment-runs/",
+                    body=retry_body,
+                    unwrap=None,
+                    options=options,
+                )
             created = _extract_result(created_raw)
             if isinstance(created, Mapping):
                 target_run_id = str(
@@ -3556,6 +3813,51 @@ class AsyncExperiments(AsyncExperimentsResource):
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
+    async def _create_live_row_snapshot(
+        self,
+        dataset_id: str,
+        expected_items: Sequence[Mapping[str, Any]],
+        *,
+        options: Optional[RequestOptions] = None,
+    ) -> Optional[str]:
+        page_size = 200
+        page_index: Optional[int] = 0
+        seen_pages: set[int] = set()
+        live_rows: List[tuple[str, Dict[str, Any]]] = []
+        for _ in range(500):
+            if page_index is None or page_index in seen_pages:
+                break
+            seen_pages.add(page_index)
+            page_raw = await self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(dataset_id, safe='')}/get-dataset-table/",
+                query={"page_size": page_size, "current_page_index": page_index},
+                unwrap=None,
+                options=options,
+            )
+            page_rows, next_page = _extract_live_rows_from_table_page(
+                page_raw, page_index, page_size
+            )
+            live_rows.extend(page_rows)
+            if len(live_rows) >= 10_000:
+                break
+            page_index = next_page
+        snapshot_items = _build_live_snapshot_items(live_rows, expected_items)
+        if not snapshot_items:
+            return None
+        created = await self._t.raw(
+            "POST",
+            f"/model-hub/datasets/{quote(dataset_id, safe='')}/versions/",
+            body={
+                "items": snapshot_items,
+                "description": "Auto-captured live rows for experiment run",
+                "metadata": {"capture": "sdk-auto-snapshot-v1"},
+            },
+            unwrap=None,
+            options=options,
+        )
+        return _extract_created_version_id(created)
+
     async def upload_results(
         self,
         items: Sequence[Mapping[str, Any]],
@@ -3595,15 +3897,15 @@ class AsyncExperiments(AsyncExperimentsResource):
                 raise ValueError(
                     "dataset_version_id or dataset_id is required when creating a new experiment run."
                 )
-            resolved_ver_id = dataset_version_id or await self._resolve_latest_dataset_version_id(
-                dataset_id or "", options=options, allow_missing=True
-            )
+            planned_items = _build_external_expected_items(rows, expected_items)
             create_body: Dict[str, Any] = {
                 "run_id": target_run_id,
-                "expected_items": _build_external_expected_items(rows, expected_items),
+                "expected_items": planned_items,
             }
-            if resolved_ver_id:
-                create_body["dataset_version_id"] = resolved_ver_id
+            if dataset_version_id:
+                create_body["dataset_version_id"] = dataset_version_id
+            elif dataset_id:
+                create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
                 create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
             if experiment_id is not None:
@@ -3615,13 +3917,32 @@ class AsyncExperiments(AsyncExperimentsResource):
                 meta_out["name"] = name
             if meta_out:
                 create_body["metadata"] = meta_out
-            created_raw = await self._t.raw(
-                "POST",
-                "/model-hub/experiment-runs/",
-                body=create_body,
-                unwrap=None,
-                options=options,
-            )
+            try:
+                created_raw = await self._t.raw(
+                    "POST",
+                    "/model-hub/experiment-runs/",
+                    body=create_body,
+                    unwrap=None,
+                    options=options,
+                )
+            except Exception as exc:
+                if dataset_version_id or not dataset_id or not _should_retry_with_live_snapshot(exc):
+                    raise
+                snapshot_ver_id = await self._create_live_row_snapshot(
+                    dataset_id, planned_items, options=options
+                )
+                if not snapshot_ver_id:
+                    raise
+                retry_body = dict(create_body)
+                retry_body.pop("dataset_id", None)
+                retry_body["dataset_version_id"] = snapshot_ver_id
+                created_raw = await self._t.raw(
+                    "POST",
+                    "/model-hub/experiment-runs/",
+                    body=retry_body,
+                    unwrap=None,
+                    options=options,
+                )
             created = _extract_result(created_raw)
             if isinstance(created, Mapping):
                 target_run_id = str(

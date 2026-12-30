@@ -345,3 +345,77 @@ def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
     report = json.loads(capsys.readouterr().out)
     assert report["runs"][0]["dataset_id"] == "ds-platform"
     assert report["runs"][0]["experiment_id"] == "exp-1"
+
+
+def test_experiments_cli_unknown_dataset_name_without_upload_exits_nonzero(
+    tmp_path: Path, capsys, monkeypatch
+):
+    target = tmp_path / "eval_u.py"
+    target.write_text(
+        "def score_fn(row):\n    raise AssertionError('target must not run on empty row')\n",
+        encoding="utf-8",
+    )
+
+    class _FakeDatasets:
+        def list(self, **kwargs):
+            return []
+
+    class _FakeClient:
+        datasets = _FakeDatasets()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    code = experiments_cli_main(
+        [
+            "run",
+            f"{target}:score_fn",
+            "--dataset-name",
+            "missing-without-upload",
+            "--json",
+        ]
+    )
+    assert code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"]["code"] == "DATASET_NOT_FOUND"
+    assert "missing-without-upload" in payload["error"]["message"]
+
+
+def test_experiments_cli_resolves_dataset_name_and_loads_rows_without_upload(
+    tmp_path: Path, capsys, monkeypatch
+):
+    target = tmp_path / "eval_local_ds_name.py"
+    target.write_text(
+        "def run(row):\n    return {'output': row['question'].upper(), 'score': 1.0}\n",
+        encoding="utf-8",
+    )
+
+    class _FakeDatasets:
+        def list(self, **kwargs):
+            return [{"id": "ds-named-42", "name": "named-dataset"}]
+
+        def get_examples(self, dataset_id, *, limit, offset):
+            assert dataset_id == "ds-named-42"
+            return {
+                "examples": [
+                    {"row_id": "r-1", "values": {"question": "alpha"}},
+                    {"row_id": "r-2", "values": {"question": "beta"}},
+                ],
+                "has_more": False,
+            }
+
+    class _FakeClient:
+        datasets = _FakeDatasets()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    code = experiments_cli_main(
+        [
+            "run",
+            str(target),
+            "--dataset-name",
+            "named-dataset",
+            "--json",
+        ]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(report["runs"][0]["rows"]) == 2
+    assert [r["output"] for r in report["runs"][0]["rows"]] == ["ALPHA", "BETA"]

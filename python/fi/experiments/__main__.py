@@ -487,6 +487,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return _emit_error("INVALID_ENV_FILE", str(exc), 2)
 
     platform_client: Any = None
+    resolved_dataset_id: Optional[str] = args.dataset_id
     try:
         if args.dataset:
             rows = _load_dataset(args.dataset)
@@ -495,12 +496,30 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
 
             platform_client = Client()
             rows = _load_platform_dataset(platform_client, args.dataset_id, limit=args.limit)
+        elif args.dataset_name:
+            from fi.platform import Client
+
+            platform_client = Client()
+            resolved_dataset_id = _resolve_dataset_name_for_upload(
+                platform_client, args.dataset_name
+            )
+            rows = _load_platform_dataset(platform_client, resolved_dataset_id, limit=args.limit)
         else:
             rows = _load_dataset(None)
     except FileNotFoundError as exc:
         return _emit_error("DATASET_NOT_FOUND", str(exc), 2)
-    except Exception as exc:
+    except ValueError as exc:
+        if args.dataset_name and not args.dataset and not args.dataset_id:
+            code = "DATASET_NOT_FOUND" if "not found" in str(exc).lower() else "INVALID_DATASET"
+            return _emit_error(code, str(exc), 2)
         code = "DATASET_FETCH_FAILED" if args.dataset_id and not args.dataset else "INVALID_DATASET"
+        return _emit_error(code, str(exc), 2)
+    except Exception as exc:
+        code = (
+            "DATASET_FETCH_FAILED"
+            if (args.dataset_id or args.dataset_name) and not args.dataset
+            else "INVALID_DATASET"
+        )
         return _emit_error(code, str(exc), 2)
 
     try:
@@ -605,7 +624,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         url_note: Optional[str] = "local run" if args.no_upload else None
         upload_failed = False
         if args.upload and not args.no_upload:
-            upload_dataset_id = args.dataset_id or args.dataset_name
+            upload_dataset_id = resolved_dataset_id or args.dataset_id or args.dataset_name
             if not upload_dataset_id:
                 upload_failed = True
                 url_note = "upload failed: --dataset-id or --dataset-name is required"
@@ -618,7 +637,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         from fi.platform import Client
 
                         platform_client = Client()
-                    if args.dataset_name and not args.dataset_id:
+                    if args.dataset_name and not resolved_dataset_id:
                         upload_dataset_id = _resolve_dataset_name_for_upload(
                             platform_client, args.dataset_name
                         )

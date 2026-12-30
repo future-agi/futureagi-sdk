@@ -268,6 +268,56 @@ def test_download_format_without_path_uses_requested_extension(monkeypatch, work
     assert (work / "reviews.json").exists()
 
 
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_download_parses_json_and_array_cells_with_apostrophes_cleanly(monkeypatch, workdir, fmt):
+    work, _ = workdir
+    target = work / f"apostrophes.{fmt}"
+    json_col = Column(name="meta", data_type=DataTypeChoices.JSON)
+    arr_col = Column(name="tags", data_type=DataTypeChoices.ARRAY)
+    legacy_col = Column(name="legacy", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[json_col, arr_col, legacy_col],
+        rows=[
+            Row(
+                cells=[
+                    Cell(
+                        column_id=json_col.id,
+                        column_name="meta",
+                        value='{"note": "it\'s working", "nested": {"ok": true}}',
+                    ),
+                    Cell(
+                        column_id=arr_col.id,
+                        column_name="tags",
+                        value='["it\'s", "don\'t break"]',
+                    ),
+                    Cell(
+                        column_id=legacy_col.id,
+                        column_name="legacy",
+                        value="{'single': \"it's still ok\"}",
+                    ),
+                ]
+            )
+        ],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(file_path=str(target), format=fmt)
+    expected = [
+        {
+            "meta": {"note": "it's working", "nested": {"ok": True}},
+            "tags": ["it's", "don't break"],
+            "legacy": {"single": "it's still ok"},
+        }
+    ]
+    if fmt == "json":
+        assert json.loads(target.read_text()) == expected
+    else:
+        assert [json.loads(line) for line in target.read_text().splitlines()] == expected
+
+
 # ----------------------------------------------------------------- staged writes
 
 

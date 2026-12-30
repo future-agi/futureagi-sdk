@@ -1,3 +1,4 @@
+import { BadRequestError, ConflictError } from "../platform/errors";
 import { Experiments } from "../platform/resources/experiments";
 
 class FakeTransport {
@@ -13,15 +14,16 @@ class FakeTransport {
 }
 
 describe("Experiments uploadResults, external runs, pairwiseJudge, and result reviews", () => {
-  it("uploads per-row results with automatic <=100 batching and strict external run schema", async () => {
+  it("uploads per-row results with automatic <=100 batching and dataset_id auto-snapshot", async () => {
     let pollRun = 0;
     const transport = new FakeTransport((method, path, opts) => {
       if (method === "GET" && path === "/model-hub/datasets/ds-1/versions/") {
-        return { status: true, result: { versions: [{ id: "dv-ts-1", version_number: 1 }] } };
+        throw new Error("GET /versions/ must not be called when datasetVersionId is omitted");
       }
       if (method === "POST" && path === "/model-hub/experiment-runs/") {
         const body = opts.body as Record<string, any>;
-        expect(body.dataset_version_id).toBe("dv-ts-1");
+        expect(body.dataset_id).toBe("ds-1");
+        expect(body.dataset_version_id).toBeUndefined();
         expect(body.metadata).toEqual({ name: "ts-upload" });
         expect(body.expected_items).toHaveLength(125);
         expect(body.expected_items[0]).toEqual({ example_id: "r-0", trial_number: 1 });
@@ -58,6 +60,125 @@ describe("Experiments uploadResults, external runs, pairwiseJudge, and result re
 
     expect((await exps.getExternalRun("run-ts-1")).run_id).toBe("run-ts-1");
     expect((await exps.evaluateExternalRun("run-ts-1", { evaluatorMetricId: "metric-1" })).status).toBe("started");
+  });
+
+  it.each([
+    [
+      "400 missing dataset_version_id",
+      () =>
+        new BadRequestError("400 HTTP 400", 400, {
+          status: false,
+          result: { dataset_version_id: ["This field is required."], dataset_id: ["Unknown field."] },
+        }),
+    ],
+    [
+      "409 outside dataset version",
+      () =>
+        new ConflictError("409 run plan contains an example outside the dataset version", 409, {
+          status: false,
+          message: "run plan contains an example outside the dataset version",
+        }),
+    ],
+  ])("falls back to live-row capture snapshot on older backend (%s)", async (_label, makeError) => {
+    const row1 = "11111111-1111-4111-8111-111111111111";
+    const row2 = "22222222-2222-4222-8222-222222222222";
+    let createAttempts = 0;
+    const transport = new FakeTransport((method, path, opts) => {
+      if (method === "POST" && path === "/model-hub/experiment-runs/") {
+        createAttempts += 1;
+        const body = opts.body as Record<string, any>;
+        if (createAttempts === 1) {
+          expect(body.dataset_id).toBe("ds-1");
+          expect(body.dataset_version_id).toBeUndefined();
+          throw makeError();
+        }
+        expect(body.dataset_version_id).toBe("ver-snap-1");
+        expect(body.dataset_id).toBeUndefined();
+        return { status: true, result: { run_id: "run-fallback-1" } };
+      }
+      if (method === "GET" && path === "/model-hub/develops/ds-1/get-dataset-table/") {
+        const page = Number((opts.query as Record<string, unknown> | undefined)?.current_page_index ?? 0);
+        if (page === 0) {
+          return {
+            result: {
+              column_config: [{ id: "c1", name: "question" }],
+              table: [{ row_id: row1, c1: { cell_value: "q1" } }],
+              metadata: { has_more: true },
+            },
+          };
+        }
+        return {
+          result: {
+            column_config: [{ id: "c1", name: "question" }],
+            table: [{ row_id: row2, c1: { cell_value: "q2" } }],
+            metadata: { has_more: false },
+          },
+        };
+      }
+      if (method === "POST" && path === "/model-hub/datasets/ds-1/versions/") {
+        const body = opts.body as { items: Array<Record<string, unknown>> };
+        expect(body.items).toEqual([
+          { input: { values: { question: "q1" } }, legacy_row_id: row1 },
+          { input: { values: { question: "q2" } }, legacy_row_id: row2 },
+        ]);
+        return { status: true, result: { id: "ver-snap-1" } };
+      }
+      if (method === "POST" && path === "/model-hub/experiment-runs/run-fallback-1/results/") {
+        return { status: true, result: { accepted: 2 } };
+      }
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+
+    const exps = new Experiments(transport as never);
+    const out = await exps.uploadResults(
+      [
+        { row_id: row1, output: "a1" },
+        { row_id: row2, output: "a2" },
+      ],
+      { datasetId: "ds-1", name: "ts-fallback" },
+    );
+    expect(out.run_id).toBe("run-fallback-1");
+    expect(createAttempts).toBe(2);
+    expect(transport.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /model-hub/experiment-runs/",
+      "GET /model-hub/develops/ds-1/get-dataset-table/",
+      "GET /model-hub/develops/ds-1/get-dataset-table/",
+      "POST /model-hub/datasets/ds-1/versions/",
+      "POST /model-hub/experiment-runs/",
+      "POST /model-hub/experiment-runs/run-fallback-1/results/",
+    ]);
+  });
+
+  it("does not fall back on unrelated 400 or explicit datasetVersionId", async () => {
+    const unrelatedTransport = new FakeTransport((method, path) => {
+      if (method === "POST" && path === "/model-hub/experiment-runs/") {
+        throw new BadRequestError("400 invalid expected_items", 400, { expected_items: ["bad"] });
+      }
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const exps = new Experiments(unrelatedTransport as never);
+    await expect(
+      exps.uploadResults([{ row_id: "r-1", output: "ok" }], { datasetId: "ds-1" }),
+    ).rejects.toBeInstanceOf(BadRequestError);
+
+    const explicitTransport = new FakeTransport((method, path, opts) => {
+      if (method === "POST" && path === "/model-hub/experiment-runs/") {
+        const body = opts.body as Record<string, unknown>;
+        expect(body.dataset_version_id).toBe("ver-pinned");
+        expect(body.dataset_id).toBeUndefined();
+        throw new ConflictError("409 outside the dataset version", 409, {
+          message: "run plan contains an example outside the dataset version",
+        });
+      }
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const expsExplicit = new Experiments(explicitTransport as never);
+    await expect(
+      expsExplicit.uploadResults([{ row_id: "r-1", output: "ok" }], {
+        datasetId: "ds-1",
+        datasetVersionId: "ver-pinned",
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
   });
 
   it("supports pairwiseJudge with wait polling, listPairwiseJudges, pairwisePreference, summary, cancel, and result reviews", async () => {
