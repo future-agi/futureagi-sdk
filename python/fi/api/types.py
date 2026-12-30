@@ -1,7 +1,8 @@
 from enum import Enum
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic_core import InitErrorDetails
 
 
 class HttpMethod(Enum):
@@ -12,7 +13,25 @@ class HttpMethod(Enum):
     PATCH = "PATCH"
 
 
-class RequestConfig(BaseModel):
+class _HoldsKeys(BaseModel):
+    """A model that can hold keys: its validation errors name the field and the rule, never the value."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _errors_without_values(cls, value: Any, handler: Any) -> Any:
+        # hide_input_in_errors covers the text of the error only; errors() and json() still have the value.
+        try:
+            return handler(value)
+        except ValidationError as error:
+            found = error.errors(include_url=False, include_input=False)
+        raise ValidationError.from_exception_data(cls.__name__, [
+            InitErrorDetails(type=item["type"], loc=item["loc"], ctx=item.get("ctx", {}), input=None) for item in found
+        ], hide_input=True)
+
+
+class RequestConfig(_HoldsKeys):
     """Configuration for an HTTP request"""
 
     method: HttpMethod
@@ -84,6 +103,6 @@ class ModelProvider(str, Enum):
     HUGGINGFACE = "huggingface"
 
 
-class ApiKey(BaseModel):
+class ApiKey(_HoldsKeys):
     provider: Optional[ModelProvider] = None
     key: Optional[str] = Field(default=None, repr=False)
