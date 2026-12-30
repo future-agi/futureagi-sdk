@@ -34,7 +34,7 @@ def test_a_directory_skips_hidden_files(client, tmp_path):
 
 
 def test_update_error_names_the_cause(client, tmp_path, monkeypatch):
-    monkeypatch.setattr(client, "_get_kb_from_name", lambda name: SimpleNamespace(id="kb-1", name=name))
+    monkeypatch.setattr(client, "_find_kb", lambda name: SimpleNamespace(id="kb-1", name=name))
     missing = str(tmp_path / "missing.md")
     with pytest.raises(SDKException) as raised:
         client.update_kb("docs", file_paths=missing)

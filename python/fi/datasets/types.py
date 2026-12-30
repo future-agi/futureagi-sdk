@@ -1,8 +1,9 @@
 import ast
+import importlib.util
 import os
 import uuid
 import json
-from datetime import datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -284,23 +285,124 @@ _EMPTY_IS_MISSING = frozenset(
 
 
 def _json_records(df: pd.DataFrame) -> List[Dict[str, Any]]:
-    """The rows of ``df`` for a JSON file, with each missing cell as ``None``.
+    """The rows of ``df`` for a JSON file: missing cells as ``None``, dates as ISO 8601 text.
 
-    pandas marks missing cells with ``pd.NA`` (which ``json`` cannot encode) or
-    NaN (which it writes as ``NaN``, not valid JSON).
+    pandas marks missing cells with ``pd.NA`` or ``pd.NaT`` (which ``json`` cannot
+    encode) or NaN (which it writes as ``NaN``, not valid JSON).
     """
 
-    def is_missing(value: Any) -> bool:
-        return (
+    def json_value(value: Any) -> Any:
+        if (
             value is pd.NA
             or value is pd.NaT
             or (isinstance(value, float) and value != value)
-        )
+        ):
+            return None
+        # A pd.Timestamp is a datetime, and a datetime is a date.
+        if isinstance(value, date):
+            return value.isoformat()
+        return value
 
     return [
-        {name: None if is_missing(value) else value for name, value in record.items()}
+        {name: json_value(value) for name, value in record.items()}
         for record in df.to_dict(orient="records")
     ]
+
+
+def _serialize_structured_value(value: Any) -> Any:
+    """Represent structured cells as JSON when writing CSV or Excel.
+
+    ``str(dict)`` and ``repr(list)`` use Python quoting, which produces files
+    that are not valid JSON and cannot be consumed consistently by other SDKs.
+    Scalar values are left alone so pandas retains its normal formatting.
+    """
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return value
+
+
+def _serialize_structured_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """``df`` with the arrays and objects in its cells encoded as JSON text.
+
+    Only object columns can hold them, and they stay object: ``Series.map``
+    would infer a dtype and write 42 as 42.0 next to a missing cell.
+    """
+    return df.assign(
+        **{
+            name: pd.Series(
+                [_serialize_structured_value(value) for value in df[name]],
+                index=df.index,
+                dtype=object,
+            )
+            for name in df.columns
+            if pd.api.types.is_object_dtype(df[name])
+        }
+    )
+
+
+def _strip_excel_timezone_value(value: Any) -> Any:
+    if isinstance(value, pd.Timestamp):
+        if pd.isna(value):
+            return pd.NaT
+        return value.tz_convert("UTC").tz_localize(None) if value.tzinfo is not None else value
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _strip_excel_timezones(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop timezones (after converting to UTC) because Excel forbids tz-aware datetimes."""
+    updates: Dict[str, Any] = {}
+    for name in df.columns:
+        series = df[name]
+        if isinstance(series.dtype, pd.DatetimeTZDtype):
+            updates[name] = series.dt.tz_convert("UTC").dt.tz_localize(None)
+        elif pd.api.types.is_object_dtype(series) and any(
+            isinstance(v, datetime) and v.tzinfo is not None for v in series
+        ):
+            updates[name] = pd.Series(
+                [_strip_excel_timezone_value(v) for v in series],
+                index=df.index,
+                dtype=object,
+            )
+    return df.assign(**updates) if updates else df
+
+
+def _write_excel(df: pd.DataFrame, file_path: str) -> None:
+    """Write ``df`` to a workbook, with every text cell stored as text.
+
+    The Excel engines store text that starts with ``=`` as a live formula, and
+    openpyxl stores text such as ``#N/A`` as an error value. Text that starts
+    with ``+``, ``-`` or ``@`` is already stored as text.
+    """
+    df = _strip_excel_timezones(_serialize_structured_columns(df))
+    texts = [
+        *df.columns,
+        *(
+            value
+            for name in df.columns
+            if not pd.api.types.is_numeric_dtype(df[name])
+            for value in df[name]
+        ),
+    ]
+    if not any(isinstance(text, str) and text.startswith(("=", "#")) for text in texts):
+        df.to_excel(file_path, index=False)
+        return
+    # The engine pandas picks by default: xlsxwriter when installed, else openpyxl.
+    if importlib.util.find_spec("xlsxwriter"):
+        options = {"options": {"strings_to_formulas": False}}
+        with pd.ExcelWriter(file_path, engine="xlsxwriter", engine_kwargs=options) as writer:
+            df.to_excel(writer, index=False)
+        return
+    with pd.ExcelWriter(file_path, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False)
+        for sheet in writer.sheets.values():
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.data_type in ("f", "e"):
+                        cell.data_type = "s"
+                        # Excel keeps the cell as text when a user edits it.
+                        cell.quotePrefix = True
 
 
 class DatasetTable(BaseModel):
@@ -394,7 +496,13 @@ class DatasetTable(BaseModel):
             elif data_type == DataTypeChoices.BOOLEAN:
                 df[col_name] = df[col_name].astype("boolean")
             elif data_type == DataTypeChoices.DATETIME:
-                df[col_name] = pd.to_datetime(df[col_name], errors="coerce")
+                has_tz = any(
+                    isinstance(v, datetime) and v.tzinfo is not None
+                    for v in df[col_name]
+                )
+                df[col_name] = pd.to_datetime(
+                    df[col_name], errors="coerce", utc=has_tz
+                )
         return df
 
     def to_json(self, file_path: str, append: bool = True) -> str:
@@ -472,7 +580,7 @@ class DatasetTable(BaseModel):
             return file_path
         if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0:
             df = pd.concat([pd.read_excel(file_path), df], ignore_index=True)
-        df.to_excel(file_path, index=False)
+        _write_excel(df, file_path)
         return file_path
 
     def to_file(self, file_path: str, append: bool = True) -> str:

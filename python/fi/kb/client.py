@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from typing import Dict, List, Optional, Union
 
@@ -7,7 +8,7 @@ import requests
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
-from fi.kb.types import KnowledgeBaseConfig
+from fi.kb.types import KnowledgeBaseConfig, StatusType
 from fi.utils.errors import FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
 from fi.utils.routes import Routes
 
@@ -164,7 +165,7 @@ class KnowledgeBase(APIKeyAuth):
         try:
             # Resolve the explicit name again; a cached name may now target another KB.
             try:
-                self.kb = self._get_kb_from_name(kb_name)
+                self.kb = self._find_kb(kb_name)
             except Exception as e:
                 if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
                     raise
@@ -227,6 +228,10 @@ class KnowledgeBase(APIKeyAuth):
                     self.kb.name = parsed_result_data.get("name", self.kb.name)
                     if "files" in parsed_result_data:
                         self.kb.files = parsed_result_data["files"]
+                    self.kb.status = parsed_result_data.get("status") or self.kb.status
+                if files:
+                    # The server processes the new files after it has replied.
+                    self.kb.status = StatusType.PROCESSING.value
 
                 return self
             
@@ -323,7 +328,7 @@ class KnowledgeBase(APIKeyAuth):
                     else kb_names  # assume list
                 )
                 for name in names_list:
-                    kb_conf = self._get_kb_from_name(name)
+                    kb_conf = self._find_kb(name)
                     resolved_ids.append(str(kb_conf.id))
 
                 if not resolved_ids:
@@ -535,7 +540,35 @@ class KnowledgeBase(APIKeyAuth):
         return content_types.get(file_ext, "application/octet-stream")
 
     def _get_kb_from_name(self, kb_name: str) -> KnowledgeBaseConfig:
-        """Resolve a Knowledge Base by exact name.
+        """Resolve a Knowledge Base by exact name, with its current status."""
+        kb = self._find_kb(kb_name)
+        kb.status = self._get_kb_status(kb.id)
+        return kb
+
+    def _get_kb_status(self, kb_id) -> str:
+        """The status the server reports now, or ``Unknown`` when it cannot be read.
+
+        The file listing has the status. A failure here does not fail the lookup.
+        """
+        try:
+            response = self.request(
+                config=RequestConfig(
+                    method=HttpMethod.POST,
+                    url=self._base_url + "/" + Routes.knowledge_base_files.value,
+                    json={"kb_id": str(kb_id), "page_number": 0, "page_size": 1},
+                ),
+                response_handler=KBResponseHandler,
+            )
+            status = response["result"].get("status")
+        except Exception as e:
+            if _refused(e):
+                raise
+            logging.warning("Could not read the status of Knowledge Base %s: %s", kb_id, e)
+            status = None
+        return status or StatusType.UNKNOWN.value
+
+    def _find_kb(self, kb_name: str) -> KnowledgeBaseConfig:
+        """Resolve a Knowledge Base by exact name. The list has no status, so it is ``Unknown``.
 
         Args:
             kb_name (str): Exact name of the Knowledge Base.
@@ -567,4 +600,6 @@ class KnowledgeBase(APIKeyAuth):
                 "Specify the Knowledge Base ID instead."
             )
         match = exact_matches[0]
-        return KnowledgeBaseConfig(id=match.get("id"), name=match.get("name"))
+        return KnowledgeBaseConfig(
+            id=match.get("id"), name=match.get("name"), status=StatusType.UNKNOWN.value
+        )

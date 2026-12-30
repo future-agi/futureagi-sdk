@@ -10,6 +10,8 @@ class StatusType(Enum):
     COMPLETED = "Completed"
     PARTIAL_COMPLETED = "PartialCompleted"
     FAILED = "Failed"
+    # Set by the SDK when the server did not report a status.
+    UNKNOWN = "Unknown"
 
 class KnowledgeBaseConfig(BaseModel):
     id: Optional[uuid.UUID] = None

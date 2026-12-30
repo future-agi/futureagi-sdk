@@ -81,7 +81,7 @@ describe("dataset-backed code-first experiments", () => {
     const uploads: Array<{ items: unknown; options: unknown }> = [];
     const result = await runExperiment({
       name: "fetched-run",
-      datasetId: "dataset-1",
+      datasetId: "00000000-0000-4000-8000-0000000000d1",
       task: async (row) => `echo:${String(row.prompt)}`,
       upload: true,
       client: {
@@ -107,7 +107,7 @@ describe("dataset-backed code-first experiments", () => {
     expect(result.rows.map((row) => row.rowId)).toEqual([ROW_1, ROW_2]);
     expect(result.uploadResult).toEqual({ run_id: "run-1", uploaded_count: 2 });
     expect(uploads).toHaveLength(1);
-    expect(uploads[0].options).toEqual({ datasetId: "dataset-1", name: "fetched-run" });
+    expect(uploads[0].options).toEqual({ datasetId: "00000000-0000-4000-8000-0000000000d1", name: "fetched-run" });
     expect(uploads[0].items).toEqual([
       expect.objectContaining({ row_id: ROW_1, output: "echo:hello" }),
       expect.objectContaining({ row_id: ROW_2, output: "echo:world" }),
@@ -118,8 +118,8 @@ describe("dataset-backed code-first experiments", () => {
     const uploads: Array<{ options: unknown }> = [];
     await runExperiment({
       name: "pinned-run",
-      datasetId: "dataset-1",
-      datasetVersionId: "ver-99",
+      datasetId: "00000000-0000-4000-8000-0000000000d1",
+      datasetVersionId: "00000000-0000-4000-8000-0000000000e1",
       dataset: [{ row_id: ROW_1, prompt: "hi" }],
       task: (row) => String(row.prompt),
       upload: true,
@@ -133,7 +133,7 @@ describe("dataset-backed code-first experiments", () => {
       },
     });
     expect(uploads).toEqual([
-      { options: { datasetId: "dataset-1", datasetVersionId: "ver-99", name: "pinned-run" } },
+      { options: { datasetId: "00000000-0000-4000-8000-0000000000d1", datasetVersionId: "00000000-0000-4000-8000-0000000000e1", name: "pinned-run" } },
     ]);
   });
 });

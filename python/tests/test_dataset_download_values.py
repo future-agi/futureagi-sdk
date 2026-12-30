@@ -1,0 +1,219 @@
+"""Datetimes, text and structured cells keep their value in every download format."""
+
+import json
+from datetime import date, datetime
+
+import pandas as pd
+import pytest
+
+from fi.datasets.types import Cell, Column, DatasetTable, DataTypeChoices, Row, _json_records, _write_excel
+
+from .test_dataset_download_files import ID_A, _dataset, _serve, workdir  # noqa: F401
+
+LITERALS = ["NaN", "None", "null", "", "NA", "007", "plain"]
+
+
+def _pages(types, *pages):
+    columns = [Column(name=name, data_type=data_type) for name, data_type in types.items()]
+    return [
+        DatasetTable(
+            id=ID_A,
+            columns=columns,
+            rows=[Row(cells=[Cell(column_id=c.id, value=v) for c, v in zip(columns, row)]) for row in rows],
+            metadata={"total_pages": len(pages)},
+        )
+        for rows in pages
+    ]
+
+
+def _served(monkeypatch, types, *pages):
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _pages(types, *pages))
+    return dataset
+
+
+# ----------------------------------------------------------------- datetimes in JSON
+
+DATETIMES = {"when": DataTypeChoices.DATETIME, "created_at": DataTypeChoices.DATETIME}
+DATETIME_PAGES = (
+    [("2026-03-02T10:00:05", "2026-03-02T10:00:05.250000"), ("", None)],
+    [("2026-03-03T10:00:05.5", "2026-03-03T00:00:00")],
+)
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+@pytest.mark.parametrize("by_path", [True, False], ids=["path", "format"])
+def test_json_download_writes_datetimes_as_iso_text(monkeypatch, workdir, fmt, by_path):  # noqa: F811
+    work, _ = workdir
+    dataset = _served(monkeypatch, DATETIMES, *DATETIME_PAGES)
+
+    if by_path:
+        dataset.download(str(work / f"reviews.{fmt}"))
+    else:
+        dataset.download(format=fmt)
+
+    text = (work / f"reviews.{fmt}").read_text()
+    records = json.loads(text) if fmt == "json" else [json.loads(line) for line in text.splitlines()]
+    assert records == [
+        {"when": "2026-03-02T10:00:05", "created_at": "2026-03-02T10:00:05.250000"},
+        {"when": None, "created_at": None},
+        {"when": "2026-03-03T10:00:05.500000", "created_at": "2026-03-03T00:00:00"},
+    ]
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_json_pandas_download_returns_datetimes_whatever_the_column_name(monkeypatch, workdir, fmt):  # noqa: F811
+    frame = _served(monkeypatch, DATETIMES, *DATETIME_PAGES).download(load_to_pandas=True, format=fmt)
+
+    for name in DATETIMES:
+        assert pd.api.types.is_datetime64_any_dtype(frame[name])
+        assert frame[name].isna().tolist() == [False, True, False]
+    assert frame["when"][2] == pd.Timestamp("2026-03-03T10:00:05.5")
+    assert frame["created_at"][0] == pd.Timestamp("2026-03-02T10:00:05.25")
+
+
+@pytest.mark.parametrize("extension", ["json", "jsonl"])
+def test_table_json_files_write_datetimes(tmp_path, extension):
+    target = tmp_path / f"table.{extension}"
+    _pages(DATETIMES, *DATETIME_PAGES)[0].to_file(str(target))
+
+    first = json.loads(target.read_text().splitlines()[0])
+    first = first[0] if extension == "json" else first
+    assert first["when"] == "2026-03-02T10:00:05"
+
+
+def test_json_records_encodes_every_date_type_and_missing_marker():
+    values = [pd.Timestamp("2026-01-02T03:04:05Z"), datetime(2026, 1, 2), date(2026, 1, 2), pd.NaT, pd.NA, float("nan"), None]
+    frame = pd.DataFrame({"v": pd.Series(values, dtype=object)})
+
+    assert [record["v"] for record in _json_records(frame)] == [
+        "2026-01-02T03:04:05+00:00", "2026-01-02T00:00:00", "2026-01-02", None, None, None, None,
+    ]
+
+
+# ----------------------------------------------------------------- text that looks missing
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"format": "csv"}, {"file_path": "out.csv"}, {"format": "json"}, {"format": "jsonl"}], ids=str
+)
+def test_pandas_download_keeps_text_that_looks_missing(monkeypatch, workdir, kwargs):  # noqa: F811
+    types = {"text": DataTypeChoices.TEXT, "count": DataTypeChoices.INTEGER}
+    dataset = _served(monkeypatch, types, [(text, "1") for text in LITERALS], [(None, "")])
+
+    frame = dataset.download(load_to_pandas=True, **kwargs)
+
+    assert frame["text"].tolist()[:-1] == LITERALS
+    assert frame["text"].isna().tolist() == [False] * len(LITERALS) + [True]
+    # A typed column still reads "" as missing.
+    assert frame["count"].isna().tolist() == [False] * len(LITERALS) + [True]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}], ids=str)
+def test_pandas_download_keeps_literals_next_to_numeric_text(monkeypatch, workdir, kwargs):  # noqa: F811
+    dataset = _served(monkeypatch, {"text": DataTypeChoices.TEXT}, [("1",), ("NaN",)])
+
+    assert dataset.download(load_to_pandas=True, **kwargs)["text"].tolist() == ["1", "NaN"]
+
+
+def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811
+    types = {"numbers": DataTypeChoices.TEXT, "gaps": DataTypeChoices.TEXT}
+    frame = _served(monkeypatch, types, [("1", "2"), ("3", None)]).download(load_to_pandas=True)
+
+    assert frame["numbers"].tolist() == [1, 3]
+    assert frame["gaps"][0] == 2 and pd.isna(frame["gaps"][1])
+
+
+# ----------------------------------------------------------------- Excel
+
+EXCEL_TYPES = {
+    "text": DataTypeChoices.TEXT,
+    "meta": DataTypeChoices.JSON,
+    "tags": DataTypeChoices.ARRAY,
+    "score": DataTypeChoices.FLOAT,
+}
+FORMULAS = ["=1+1", '=HYPERLINK("http://x.test","y")', "+1+1", "-1+1", "@SUM(A1)", "#REF!", "plain"]
+META = {"a": 1, "s": "it's \"é\" 🚀", "n": [None, True]}
+
+
+def _excel_page():
+    return [(text, json.dumps(META), '["it\'s", 1]', "0.5") for text in FORMULAS]
+
+
+@pytest.mark.parametrize("through", ["download", "table"])
+def test_excel_stores_formula_like_text_as_text_and_structures_as_json(monkeypatch, workdir, through):  # noqa: F811
+    openpyxl = pytest.importorskip("openpyxl")
+    work, _ = workdir
+    target = work / "out.xlsx"
+    if through == "download":
+        _served(monkeypatch, EXCEL_TYPES, _excel_page()[:3], _excel_page()[3:]).download(str(target))
+    else:
+        _pages(EXCEL_TYPES, _excel_page())[0].to_file(str(target))
+
+    for data_only in (True, False):
+        sheet = openpyxl.load_workbook(target, data_only=data_only).active
+        cells = [row[0] for row in sheet.iter_rows(min_row=2)]
+        assert [cell.value for cell in cells] == FORMULAS
+        assert {cell.data_type for cell in cells} == {"s"}
+    frame = pd.read_excel(target, keep_default_na=False)
+    assert frame["text"].tolist() == FORMULAS
+    assert [json.loads(cell) for cell in frame["meta"]] == [META] * len(FORMULAS)
+    assert [json.loads(cell) for cell in frame["tags"]] == [["it's", 1]] * len(FORMULAS)
+    assert "🚀" in frame["meta"][0]
+    assert frame["score"].tolist() == [0.5] * len(FORMULAS)
+
+
+def test_excel_stores_a_formula_like_column_name_as_text(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    target = tmp_path / "out.xlsx"
+    _write_excel(pd.DataFrame({"=1+1": ["x"]}), str(target))
+
+    header = openpyxl.load_workbook(target).active["A1"]
+    assert (header.value, header.data_type) == ("=1+1", "s")
+
+
+def test_excel_with_xlsxwriter_stores_formula_like_text_as_text(tmp_path):
+    pytest.importorskip("xlsxwriter")
+    openpyxl = pytest.importorskip("openpyxl")
+    target = tmp_path / "out.xlsx"
+    _write_excel(pd.DataFrame({"text": ["=1+1"]}), str(target))
+
+    cell = openpyxl.load_workbook(target).active["A2"]
+    assert (cell.value, cell.data_type) == ("=1+1", "s")
+
+
+def test_excel_of_a_dataset_without_columns(tmp_path):
+    pytest.importorskip("openpyxl")
+    target = tmp_path / "out.xlsx"
+    _write_excel(pd.DataFrame(), str(target))
+
+    assert pd.read_excel(target).empty
+
+
+@pytest.mark.parametrize("through", ["download", "table"])
+def test_excel_writes_tz_aware_datetimes_converted_to_utc_naive(monkeypatch, workdir, through):  # noqa: F811
+    pytest.importorskip("openpyxl")
+    work, _ = workdir
+    target = work / "tz.xlsx"
+    types = {
+        "when": DataTypeChoices.DATETIME,
+        "text": DataTypeChoices.TEXT,
+        "meta": DataTypeChoices.JSON,
+    }
+    rows = [
+        ("2026-03-01T10:11:12+00:00", "=1+1", '{"k": 1}'),
+        ("2026-03-01T15:41:12+05:30", "plain", '{"k": 2}'),
+        ("", "empty-dt", "{}"),
+    ]
+    if through == "download":
+        _served(monkeypatch, types, rows).download(str(target))
+    else:
+        _pages(types, rows)[0].to_file(str(target))
+
+    frame = pd.read_excel(target, keep_default_na=False)
+    assert len(frame) == 3
+    assert pd.Timestamp(frame["when"][0]) == pd.Timestamp("2026-03-01 10:11:12")
+    assert pd.Timestamp(frame["when"][1]) == pd.Timestamp("2026-03-01 10:11:12")
+    assert frame["when"][2] == "" or pd.isna(frame["when"][2])
+    assert frame["text"][0] == "=1+1"
+    assert json.loads(frame["meta"][0]) == {"k": 1}

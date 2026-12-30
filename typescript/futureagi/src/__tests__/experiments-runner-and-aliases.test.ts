@@ -32,7 +32,7 @@ describe("runExperiment local code-first runner and Experiments aliases", () => 
     const uploaded: unknown[] = [];
     const res = await runExperiment({
       name: "upload-eval",
-      datasetId: "ds-123",
+      datasetId: "00000000-0000-4000-8000-0000000000d1",
       dataset: [
         { id: "00000000-0000-4000-8000-000000000001", ok: true },
         { id: "00000000-0000-4000-8000-000000000002", ok: false },
