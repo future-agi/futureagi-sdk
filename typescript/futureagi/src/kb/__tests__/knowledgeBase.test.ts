@@ -85,7 +85,7 @@ describe('KnowledgeBase SDK – happy path', () => {
     });
 
     it('creates a knowledge base', async () => {
-        kb = new KnowledgeBase();
+        kb = new KnowledgeBase(undefined, { fiApiKey: 'test-api-key', fiSecretKey: 'test-secret-key' });
         await kb.createKb(TEST_KB_NAME, [TEST_FILE_1, TEST_FILE_3]);
 
         expect(kb).toBeDefined();
