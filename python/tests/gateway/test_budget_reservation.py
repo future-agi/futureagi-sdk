@@ -11,13 +11,13 @@ import httpx
 import pytest
 import respx
 
+from fi.gateway import ConnectionLostError
 from fi.gateway._budget import BudgetManager
 from fi.gateway._exceptions import (
     APIConnectionError,
     APITimeoutError,
     AgentCCError,
     AuthenticationError,
-    ConnectionLostError,
     GuardrailWarning,
     InternalServerError,
     RateLimitError,

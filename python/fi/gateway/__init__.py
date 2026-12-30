@@ -32,9 +32,6 @@ from fi.gateway._exceptions import (
     BadRequestError as BadRequestError,
 )
 from fi.gateway._exceptions import (
-    ConnectionLostError as ConnectionLostError,
-)
-from fi.gateway._exceptions import (
     GatewayTimeoutError as GatewayTimeoutError,
 )
 from fi.gateway._exceptions import (
@@ -199,6 +196,12 @@ def __getattr__(name: str) -> object:
 
         globals()["function_to_dict"] = function_to_dict
         return function_to_dict
+
+    if name == "ConnectionLostError":
+        from fi.gateway._connection_lost import ConnectionLostError
+
+        globals()["ConnectionLostError"] = ConnectionLostError
+        return ConnectionLostError
 
     if name == "RetryPolicy":
         from fi.gateway._retry_policy import RetryPolicy

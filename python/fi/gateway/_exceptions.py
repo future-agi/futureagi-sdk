@@ -5,8 +5,6 @@ from __future__ import annotations
 import copyreg
 from typing import Any
 
-import httpx
-
 
 class AgentCCError(Exception):
     """Base exception for all AgentCC SDK errors."""
@@ -60,12 +58,6 @@ class APITimeoutError(APIConnectionError):
         request_not_sent: bool = False,
     ) -> None:
         super().__init__(message, request=request, request_not_sent=request_not_sent)
-
-
-class ConnectionLostError(AgentCCError, httpx.TransportError):
-    """The connection failed after the request may have gone out, so the gateway may have run it, and charged for
-    it. It is not an ``APIConnectionError``: code that treats that one as "not sent" must not treat this one so.
-    Code that catches ``httpx.TransportError`` or ``httpx.HTTPError``, as raised by earlier releases, catches it."""
 
 
 # --- HTTP status errors ---

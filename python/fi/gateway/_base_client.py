@@ -32,12 +32,12 @@ from fi.gateway._constants import (
     RETRYABLE_STATUS_CODES,
     __version__,
 )
+from fi.gateway._connection_lost import ConnectionLostError
 from fi.gateway._exceptions import (
     AgentCCError,
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
-    ConnectionLostError,
 )
 from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
