@@ -527,7 +527,7 @@ class BaseClient(ABC):
             return
         cumulative = owner._track_cost(cost)
         if cumulative is not None and cost > 0:
-            self._dispatch_callback("on_cost_update", options, cost, cumulative)
+            self._dispatch_callback("on_cost_update", self._for_callbacks(options), cost, cumulative)
 
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions, then the methods of the more
@@ -785,6 +785,7 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content, response
 
     def _request_raw(
@@ -793,9 +794,7 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> bytes:
         """Execute a single HTTP request and return the raw response bytes."""
-        result, response = self._request_raw_with_response(options, agentcc_params)
-        self._record_raw_cost(self._for_callbacks(options), response)
-        return result
+        return self._request_raw_with_response(options, agentcc_params)[0]
 
     def _request_raw_with_retry(
         self,
@@ -826,7 +825,6 @@ class SyncBaseClient(BaseClient):
             for attempt in range(loop_max + 1):
                 try:
                     result, http_response = self._request_raw_with_response(options, agentcc_params)
-                    self._record_raw_cost(cb, http_response)
                     if self._callbacks:
                         self._dispatch_callback(
                             "on_request_end",
@@ -1174,6 +1172,7 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
+        self._record_raw_cost(options, response)
         return response.content, response
 
     async def _request_raw(
@@ -1182,8 +1181,7 @@ class AsyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> bytes:
         """Execute a single HTTP request and return the raw response bytes."""
-        result, response = await self._request_raw_with_response(options, agentcc_params)
-        self._record_raw_cost(self._for_callbacks(options), response)
+        result, _ = await self._request_raw_with_response(options, agentcc_params)
         return result
 
     async def _request_raw_with_retry(
@@ -1215,7 +1213,6 @@ class AsyncBaseClient(BaseClient):
             for attempt in range(loop_max + 1):
                 try:
                     result, http_response = await self._request_raw_with_response(options, agentcc_params)
-                    self._record_raw_cost(cb, http_response)
                     if self._callbacks:
                         self._dispatch_callback(
                             "on_request_end",
