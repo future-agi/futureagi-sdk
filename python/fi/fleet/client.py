@@ -1329,6 +1329,8 @@ class FleetClient:
             answer = self._request_json(method, path, **request)
         except FleetError as exc:
             raise (refused if _says_no_agent_server(exc) else exc) from None
+        if not isinstance(answer, dict) or "raw" in answer:  # a web page, such as that of a proxy
+            raise refused
         self._resolved_mode = "studio"
         return answer
 
@@ -2419,6 +2421,8 @@ class AsyncFleetClient:
             answer = await self._request_json(method, path, **request)
         except FleetError as exc:
             raise (refused if _says_no_agent_server(exc) else exc) from None
+        if not isinstance(answer, dict) or "raw" in answer:  # a web page, such as that of a proxy
+            raise refused
         self._resolved_mode = "studio"
         return answer
 

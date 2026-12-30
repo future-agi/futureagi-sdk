@@ -168,3 +168,10 @@ def test_a_web_page_is_not_an_agent_server() -> None:
 
     found, sent = on_both("approvals", answer, mode="auto")
     assert (found[0].id, sent[-1].url.path) == ("a1", "/workspace/approvals")
+
+    def nothing_else(request: httpx.Request) -> Any:
+        return (200, "<!doctype html>") if request.url.path.startswith("/studio/") else MISSING
+
+    for method, arguments in (("list", ()), ("get", ("greet",)), ("invoke", ("greet", "hi"))):
+        error, _ = on_both(method, nothing_else, *arguments, mode="auto")
+        assert (error.status_code, error.message) == (404, "No such route."), method
