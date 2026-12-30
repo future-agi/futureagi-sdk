@@ -120,6 +120,13 @@ def _cmd_create(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
 
 def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
+    # argparse takes everything after the id as the command, also `--timeout 5` in `exec ID --timeout 5 -- ls`.
+    if cmd_parts and cmd_parts[0].startswith("--") and cmd_parts[0] != "--":
+        options = argparse.ArgumentParser(prog="futureagi sandbox exec")
+        options.add_argument("--json", action="store_true", help="output JSON")
+        _add_exec_arguments(options)
+        args = options.parse_args(cmd_parts, args)
+        cmd_parts, out.json = list(args.command), args.json
     if cmd_parts and cmd_parts[0] == "--":
         cmd_parts = cmd_parts[1:]
     # The words form a shell line, so `ls '|' wc -l` is a pipeline. One of several that holds a space stays one word.
@@ -450,6 +457,12 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
     return _handler
 
 
+def _add_exec_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
+    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     sb_parser = subparsers.add_parser(
         "sandbox",
@@ -482,9 +495,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
     p = add("exec", "run a command inside a sandbox", _cmd_exec)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
-    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
-    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
-    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
+    _add_exec_arguments(p)
 
     p = add("delete", "delete a sandbox", _cmd_delete)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")

@@ -9,9 +9,10 @@ import pickle
 import httpx
 import pytest
 from fi import AsyncFutureAGIClient, FutureAGIClient
+from fi._cli import sandbox as commands
 from fi._cli.main import main
-from fi.platform import RequestOptions
-from fi.sandbox import CommandFailedError, CommandIncompleteError, SandboxError
+from fi.platform import Client, RequestOptions
+from fi.sandbox import CommandFailedError, CommandIncompleteError, Sandboxes, SandboxError
 
 URL = "http://127.0.0.1:4100/omega/api"
 KEYS = {"api_key": "synthetic-key", "secret_key": "synthetic-secret"}
@@ -158,14 +159,31 @@ def test_the_request_waits_for_the_time_limit_of_the_command(run, credentials, c
     assert service.requests[-1].extensions["timeout"]["read"] == seconds
 
 
-def _cli(monkeypatch, answer, *arguments) -> int:
-    from fi._cli import sandbox as commands
-    from fi.platform import Client
-    from fi.sandbox import Sandboxes
-
-    http = httpx.Client(transport=httpx.MockTransport(_Service(answer)))
+def _cli(monkeypatch, answer, *arguments, service=None) -> int:
+    http = httpx.Client(transport=httpx.MockTransport(service or _Service(answer)))
     monkeypatch.setattr(commands, "_build_api", lambda _: Sandboxes(Client(**KEYS, base_url=URL, http_client=http)))
     return main(["sandbox", *arguments])
+
+
+@pytest.mark.parametrize(
+    "arguments, sent",
+    [
+        (["--timeout", "5", "sb-1", "--", "ls", "-la"], {"command": "ls -la", "timeoutSeconds": 5}),
+        (["sb-1", "--timeout", "5", "--", "ls", "-la"], {"command": "ls -la", "timeoutSeconds": 5}),
+        (["sb-1", "--cwd", "app", "ls", "--", "-x"], {"command": "ls -- -x", "cwd": "app"}),
+        (["sb-1", "ls", "--timeout", "5"], {"command": "ls --timeout 5"}),
+    ],
+)
+def test_options_of_exec_before_and_after_the_id(monkeypatch, arguments, sent) -> None:
+    service = _Service(_stream(STARTED, ("exit", ENDED)))
+    assert _cli(monkeypatch, None, "exec", *arguments, service=service) == 0
+    assert json.loads(service.requests[-1].content) == sent
+
+
+def test_json_output_with_the_option_after_the_id(monkeypatch, capsys) -> None:
+    answer = _stream(STARTED, ("stdout", {"data": "hi\n"}), ("exit", ENDED))
+    assert _cli(monkeypatch, answer, "exec", "sb-1", "--json", "--", "echo", "hi") == 0
+    assert json.loads(capsys.readouterr().out) == {"stdout": "hi\n", "stderr": "", "exit_code": 0}
 
 
 @pytest.mark.parametrize(
