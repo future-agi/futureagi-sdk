@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from fi.platform import APIConnectionError, APIError, Client, RequestOptions
+from fi.platform import APIConnectionError, APIError, Client, NotFoundError, RequestOptions
 from fi.platform._errors import error_from_response
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
 from fi.utils import _http_guard as _guard
@@ -50,10 +50,15 @@ _BAD_HEADER = (
 )
 
 
-def _bearer_answer(resp: httpx.Response) -> Any:
-    """The JSON of a sandbox answer, or the platform client's typed error."""
+def _bearer_answer(resp: httpx.Response, route: str) -> Any:
+    """The JSON of a sandbox answer, or the platform client's typed error. A 404 without a JSON body, which is how
+    a server answers a route it does not have, names ``route`` (``GET /path``)."""
     if resp.status_code >= 300:
-        raise error_from_response(resp)
+        error = error_from_response(resp)
+        if resp.status_code == 404 and isinstance(error.body, str):
+            text = f"404 The server has no route for {route}. It may be an older release than this SDK expects, or an id in the path may be malformed."
+            raise NotFoundError(text, response=resp, body=error.body)
+        raise error
     if not resp.content:
         return {}
     try:
@@ -128,7 +133,7 @@ class _BearerSandboxTransportClient:
             raise APIConnectionError(_BAD_HEADER) from None
         except httpx.TransportError as exc:
             raise APIConnectionError(str(exc)) from exc
-        return _bearer_answer(resp)
+        return _bearer_answer(resp, f"{method} {path}")
 
 
 class _ClientSandboxes:

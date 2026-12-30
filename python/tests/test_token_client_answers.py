@@ -58,6 +58,16 @@ def test_a_sandbox_refusal_keeps_its_status_and_message(run, status, error) -> N
 
 
 @SANDBOXES
+def test_a_route_the_server_lacks_is_named(run) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, html="<!doctype html><title>Not Found</title>")
+
+    with pytest.raises(NotFoundError, match="no route for GET /workspace/sandboxes") as caught:
+        run(handler, lambda sandboxes: sandboxes.list())
+    assert (caught.value.status_code, caught.value.body) == (404, "<!doctype html><title>Not Found</title>")
+
+
+@SANDBOXES
 def test_a_sandbox_that_is_not_there(run) -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"message": "no such sandbox"})
