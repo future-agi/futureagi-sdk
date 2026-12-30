@@ -24,6 +24,7 @@ from fi.gateway import AgentCCError, APIStatusError, AsyncGateway, Gateway
 from fi.gateway._utils import check_valid_key, health_check
 from fi.platform import Client
 from fi.utils import _http_guard
+from fi.utils.errors import DatasetError, SDKException
 from tests.test_plain_http_key_guards import CODE, KEY, PLAIN, SECRET, _attempt, _marker_forms, net, refused  # noqa: F401
 
 KEYED = {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -475,6 +476,110 @@ def test_opted_in_redirect_to_https_on_the_same_host_is_followed(monkeypatch, ne
     assert net.target.connections >= 1, net.report()
     assert net.target.marker_bytes() == 0
     assert not isinstance(getattr(exc, "code", None), str)
+
+
+def _to_https(net, sites, status: int, call):
+    """What ``call`` raises when the opted-in site answers each request with ``status`` and an https address on the
+    same host, where a listener without TLS waits."""
+    site = sites(lambda method, path: (status, {"Location": f"https://{PLAIN}:{net.target.port}/x"}, b""))
+    base = f"http://{PLAIN}:{site.port}"
+    exc = _attempt(lambda: call(base))
+    assert site.requests
+    return site, exc
+
+
+def _call(method: HttpMethod, **extra):
+    return lambda base: send(
+        HttpClient(base_url=base, default_headers=KEYED, allow_insecure_http=True), base + "/v1/ping", method=method, **extra
+    )
+
+
+CHANGED_WRITES = {
+    "post": _call(HttpMethod.POST, json={"a": 1}),
+    "post-without-data": _call(HttpMethod.POST),
+    "post-file": _call(HttpMethod.POST, files={"file": ("a.txt", b"a")}),
+    "put": _call(HttpMethod.PUT, json={"a": 1}),
+    "patch": _call(HttpMethod.PATCH, json={"a": 1}),
+    "delete": _call(HttpMethod.DELETE, json={"a": 1}, retry_attempts=3),
+    "knowledge-base-create": lambda base: _kb(base, allow_insecure_http=True).create_kb(name="docs"),
+    "knowledge-base-delete": lambda base: _kb(base, allow_insecure_http=True).delete_kb(kb_ids=KB_ID),
+    "knowledge-base-files": lambda base: _kb_with_id(base).delete_files_from_kb(["a.txt"]),
+}
+
+
+def _kb_with_id(base: str):
+    from fi.kb.types import KnowledgeBaseConfig
+
+    kb = _kb(base, allow_insecure_http=True)
+    kb.kb = KnowledgeBaseConfig(id=KB_ID, name="docs")
+    return kb
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+@pytest.mark.parametrize("call", CHANGED_WRITES.values(), ids=CHANGED_WRITES)
+def test_a_write_that_the_redirect_to_https_would_change_is_refused(net, sites, call, status):
+    site, exc = _to_https(net, sites, status, call)
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, ValueError)
+    assert isinstance(exc, SDKException)  # what a program that catches the failed call has caught before
+    assert f"https://{PLAIN}:{net.target.port} with HTTP {status}" in str(exc)
+    assert "base URL" in str(exc)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda dataset: dataset.delete(), id="delete"),
+    pytest.param(lambda dataset: dataset.add_columns([{"name": "c", "data_type": "text"}]), id="add-columns"),
+])
+def test_a_dataset_write_that_the_redirect_to_https_would_change_is_a_dataset_error(net, sites, call, status):
+    from fi.datasets import Dataset, DatasetConfig
+
+    config = DatasetConfig(id=KB_ID, name="d", model_type="GenerativeLLM")
+    options = {"fi_api_key": KEY, "fi_secret_key": SECRET, "allow_insecure_http": True}
+    site, exc = _to_https(net, sites, status, lambda base: call(Dataset(config, fi_base_url=base, **options)))
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, DatasetError)
+    assert f"https://{PLAIN}:{net.target.port} with HTTP {status}" in str(exc)
+
+
+SAME_AFTER_REDIRECT = [
+    *(pytest.param(_call(HttpMethod.GET), status, id=f"get-{status}") for status in (301, 302, 303, 307, 308)),
+    *(pytest.param(CHANGED_WRITES[name], status, id=f"{name}-{status}") for name in ("post", "delete") for status in (307, 308)),
+    pytest.param(_call(HttpMethod.DELETE), 301, id="delete-without-data-301"),
+]
+
+
+@pytest.mark.parametrize("call, status", SAME_AFTER_REDIRECT)
+def test_a_request_that_the_redirect_to_https_does_not_change_is_followed(net, sites, call, status):
+    _, exc = _to_https(net, sites, status, call)
+    # The listener speaks no TLS, so the handshake fails: the client connected, and sent no key in plain text.
+    assert net.target.connections >= 1, net.report()
+    assert net.target.marker_bytes() == 0
+    assert getattr(exc, "code", None) != CODE
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_write_redirected_within_the_origin_is_sent_as_before(sites, status):
+    site = sites(lambda method, path: ok() if path == "/final" else (status, {"Location": "/final"}, b""))
+    client = HttpClient(base_url=site.base, default_headers=KEYED)
+    assert send(client, site.base + "/v1/ping", method=HttpMethod.POST, json={"a": 1}).status_code == 200
+    assert site.requests == [("POST", "/v1/ping"), ("GET", "/final")]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_knowledge_base_is_found_when_only_its_status_cannot_be_read(net, sites, status):
+    def route(method, path):
+        if path.startswith(KB_LIST_PATH):
+            return _kb_route(status)(method, path)
+        return status, {"Location": f"https://{PLAIN}:{net.target.port}{path}"}, b""
+
+    site = sites(route)
+    kb = _kb(f"http://{PLAIN}:{site.port}", kb_name="docs", allow_insecure_http=True)
+    assert str(kb.kb.id) == KB_ID
+    assert kb.kb.status == "Unknown"
+    net.nothing_sent()
 
 
 @pytest.mark.parametrize("location", [

@@ -336,6 +336,16 @@ def _is_upgrade_to_https(url: str, target: str) -> bool:
     return (scheme, target_scheme) == ("http", "https") and bool(host) and host == target_host
 
 
+def _changes_write(response: Any) -> bool:
+    """Whether ``requests`` would follow ``response`` with another request than the write that was sent: it keeps the
+    body only for 307 and 308, and sends a GET after 302 and 303, and after 301 for a POST."""
+    method = (response.request.method or "").upper()
+    if method in ("GET", "HEAD", "OPTIONS") or response.status_code in (307, 308):
+        return False
+    # The clients send ``{}`` for a write without data, so a DELETE after 301 stays the same without it.
+    return response.status_code != 301 or method == "POST" or response.request.body not in (None, "", b"", "{}", b"{}")
+
+
 def requests_redirect_check(
     keyed: bool,
     allow_insecure_http: Any,
@@ -345,7 +355,8 @@ def requests_redirect_check(
     may not be sent (see :func:`requires_direct`), through a proxy, through a custom adapter, or to a different origin
     (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party). With the opt-in, a
     redirect from ``http://`` to ``https://`` on the same host name is followed; the opt-in allows no other change of
-    origin. A redirect from one loopback address to another is followed."""
+    origin. A redirect from one loopback address to another is followed. A redirect from ``http://`` to ``https://``
+    that would change a write (see :func:`_changes_write`) is refused."""
 
     def check(response, *args, **kwargs):
         if not getattr(response, "is_redirect", False):
@@ -384,6 +395,15 @@ def requests_redirect_check(
                 ValueError,
                 f"The redirect to {address} was not followed: API keys are not sent across origins on redirect. If that "
                 "is your server, use this address as the base URL.",
+            )
+        if response.url and _is_upgrade_to_https(response.url, target) and _changes_write(response):
+            from fi.utils.errors import ChangedWriteError
+
+            address = redirect_origin_or_unreadable(target)
+            raise refuse(
+                ChangedWriteError,
+                f"The redirect of this {request.method} request to {address} with HTTP {response.status_code} was not "
+                "followed, because it does not pass on the request as it was sent. Use this address as the base URL.",
             )
         if requires_direct(target, True, allow_insecure_http, ValueError) is None:
             return response
