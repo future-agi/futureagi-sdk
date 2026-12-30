@@ -7,9 +7,9 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 
-def retry_after_seconds(value: str | None) -> float | None:
-    """Seconds to wait for a ``Retry-After`` of delta-seconds or an HTTP-date (a past date is 0),
-    or ``None`` when it is absent or unreadable."""
+def retry_after_seconds(value: str | None, *, past: float | None = None) -> float | None:
+    """Seconds to wait for a ``Retry-After`` of delta-seconds or an HTTP-date, or ``None`` when it is absent or
+    unreadable. A date in the past gives ``past``: it says nothing when the clock here is ahead of the server's."""
     raw = str(value or "").strip()
     if not raw:
         return None
@@ -23,6 +23,7 @@ def retry_after_seconds(value: str | None) -> float | None:
         target = parsedate_to_datetime(raw)
         if target.tzinfo is None:
             target = target.replace(tzinfo=timezone.utc)
-        return max((target - datetime.now(timezone.utc)).total_seconds(), 0.0)
+        seconds = (target - datetime.now(timezone.utc)).total_seconds()
+        return seconds if seconds > 0 else past
     except (TypeError, ValueError, OverflowError):
         return None

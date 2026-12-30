@@ -41,7 +41,7 @@ _MAX_RETRY_AFTER_SECONDS = 60.0
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
     """Parse an HTTP Retry-After header (seconds or HTTP-date) clamped to [0, 60]s."""
-    seconds = _retry_after_seconds(header_value)
+    seconds = _retry_after_seconds(header_value, past=0.0)
     return None if seconds is None else min(seconds, _MAX_RETRY_AFTER_SECONDS)
 
 
@@ -334,6 +334,10 @@ class APIKeyAuth(HttpClient):
         secret_key = fi_secret_key or os.environ.get(SECRET_KEY_ENVVAR_NAME)
         if api_key is None or secret_key is None:
             raise MissingAuthError(api_key, secret_key)
+        for name, value in (("fi_api_key", api_key), ("fi_secret_key", secret_key)):
+            # requests refuses such a header value with an error that quotes it.
+            if isinstance(value, str) and (value[:1].isspace() or "\n" in value or "\r" in value):
+                raise ValueError(f"{name} starts with a space or contains a line break, so it cannot be sent in a header")
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 

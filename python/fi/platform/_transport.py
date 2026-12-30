@@ -351,7 +351,7 @@ class Config:
         else:
             for name, value in (("api_key", self.api_key), ("secret_key", self.secret_key)):
                 # httpx refuses such a header value with an error that quotes it.
-                if not value.isascii() or not value.isprintable() or value != value.strip():
+                if isinstance(value, str) and (not value.isascii() or not value.isprintable() or value != value.strip()):
                     raise ValueError(
                         f"{name} starts or ends with a space, or contains a line break or another character that "
                         "cannot be sent in a header"

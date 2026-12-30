@@ -9,6 +9,8 @@ from email.utils import format_datetime
 
 import httpx
 import pytest
+from fi.api.auth import APIKeyAuth, _parse_retry_after_seconds
+from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway._base_client import SyncBaseClient
 from fi.platform import AsyncClient, Client, NotFoundError, ResponseValidationError
 from fi.platform._transport import _parse_retry_after, _retry_after_exceeds_budget
@@ -67,6 +69,36 @@ def test_a_key_that_cannot_be_a_header_is_refused_without_quoting_it(field: str,
     assert "synthetic" not in str(caught.value)
 
 
+def test_a_key_may_be_bytes() -> None:
+    keys = {**KEYS, "api_key": b"synthetic-key"}
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["x-api-key"])
+        return httpx.Response(200, json={})
+
+    Client(**keys, http_client=httpx.Client(transport=httpx.MockTransport(handler))).request("GET", "/x/")
+    assert seen == ["synthetic-key"]
+
+
+@pytest.mark.parametrize("position", [0, 1], ids=["fi_api_key", "fi_secret_key"])
+@pytest.mark.parametrize("bad", ["synthetic-value\n", " synthetic-value", "synthetic-\r\nvalue"])
+def test_the_older_clients_refuse_a_key_that_requests_would_quote(position: int, bad: str) -> None:
+    keys = ["synthetic-key", "synthetic-secret"]
+    keys[position] = bad
+    with pytest.raises(ValueError, match=["fi_api_key", "fi_secret_key"][position]) as caught:
+        APIKeyAuth(*keys, "https://api.futureagi.test").request(
+            RequestConfig(method=HttpMethod.GET, url="https://api.futureagi.test/x/", retry_attempts=1)
+        )
+    assert "synthetic" not in str(caught.value)
+
+
+@pytest.mark.parametrize("odd", ["synthetic-value ", "synthetic-välue"])
+def test_the_older_clients_keep_the_keys_that_requests_sends(odd: str) -> None:
+    client = APIKeyAuth(odd, "synthetic-secret", "https://api.futureagi.test")
+    assert client._default_headers["X-Api-Key"] == odd
+
+
 def test_api_errors_survive_pickling() -> None:
     error = pickle.loads(pickle.dumps(_sync_error(_no_skill)))
     assert (type(error), str(error), error.status_code, error.body) == (
@@ -93,8 +125,14 @@ def _retry_after(value: str) -> httpx.Response:
 
 def test_platform_reads_retry_after_dates() -> None:
     assert 50 <= (_parse_retry_after(_retry_after(_in(60))) or 0) <= 60
-    assert _parse_retry_after(_retry_after(_in(-3600))) == 0.0
     assert _retry_after_exceeds_budget(_retry_after(_in(3600)))
+
+
+def test_a_retry_after_date_in_the_past_leaves_the_normal_backoff() -> None:
+    assert _parse_retry_after(_retry_after(_in(-3600))) is None
+    client = SyncBaseClient(api_key="synthetic-key")
+    assert client._calculate_delay(0, {"retry-after": _in(-3600)}) > 0
+    assert _parse_retry_after_seconds(_in(-3600)) == 0.0  # the older clients go on sending at once
 
 
 @pytest.mark.parametrize("value", ["", "soon", "nan", "inf", "-1"])
