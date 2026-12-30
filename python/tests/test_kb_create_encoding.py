@@ -8,6 +8,8 @@ import pytest
 import requests
 
 from fi.kb import KnowledgeBase
+from fi.kb.client import KBResponseHandler
+from fi.utils.errors import SDKException
 
 
 @pytest.fixture
@@ -83,3 +85,25 @@ def test_create_with_files_encodes_multipart(kb_http, tmp_path):
         ("file", "one.txt", "text/plain", b"one"),
         ("file", "two.txt", "text/plain", b"two"),
     ]
+
+
+def test_create_accepts_markdown_files(kb_http, tmp_path):
+    client, sent = kb_http
+    path = tmp_path / "notes.md"
+    path.write_text("# Notes\n")
+    assert client.create_kb("Markdown KB", [str(path)]) is client
+    content_type = sent[0].headers["Content-Type"]
+    message = BytesParser(policy=default).parsebytes(f"Content-Type: {content_type}\r\n\r\n".encode() + sent[0].body)
+    file_part = next(part for part in message.iter_parts() if part.get_param("name", header="Content-Disposition") == "file")
+    assert file_part.get_filename() == "notes.md"
+    assert file_part.get_content_type() == "text/markdown"
+
+
+def test_structured_backend_error_is_stringifiable():
+    response = requests.Response()
+    response.status_code = 400
+    response.request = requests.Request("POST", "http://127.0.0.1").prepare()
+    response._content = json.dumps({"detail": {"file": ["is corrupt"]}}).encode()
+    with pytest.raises(SDKException) as exc:
+        KBResponseHandler._handle_error(response)
+    assert "is corrupt" in str(exc.value)

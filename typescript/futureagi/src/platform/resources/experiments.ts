@@ -626,6 +626,190 @@ function extractLatestDatasetVersionId(payload: unknown): string | null {
   return null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuidString(value: string): boolean {
+  return UUID_RE.test(value.trim());
+}
+
+function errorStatusAndText(err: unknown): { status: number | null; text: string } {
+  let status: number | null = null;
+  const parts: string[] = [];
+  if (err instanceof Error) {
+    parts.push(err.message);
+  } else if (err !== null && err !== undefined) {
+    parts.push(String(err));
+  }
+  if (isRecord(err) || (typeof err === "object" && err !== null)) {
+    const rec = err as Record<string, unknown>;
+    const rawStatus =
+      rec.status ??
+      rec.statusCode ??
+      rec.status_code ??
+      (isRecord(rec.response) ? rec.response.status : undefined);
+    if (typeof rawStatus === "number" && Number.isFinite(rawStatus)) {
+      status = rawStatus;
+    }
+    if (rec.body !== undefined) {
+      try {
+        parts.push(typeof rec.body === "string" ? rec.body : JSON.stringify(rec.body));
+      } catch {
+        parts.push(String(rec.body));
+      }
+    }
+    if (rec.detail !== undefined) {
+      parts.push(typeof rec.detail === "string" ? rec.detail : String(rec.detail));
+    }
+  }
+  return { status, text: parts.join(" ").toLowerCase() };
+}
+
+function shouldRetryWithLiveSnapshot(err: unknown): boolean {
+  const { status, text } = errorStatusAndText(err);
+  if (status === 400 && (text.includes("dataset_version_id") || text.includes("dataset_id"))) {
+    return true;
+  }
+  if (status === 409 && text.includes("outside the dataset version")) {
+    return true;
+  }
+  return false;
+}
+
+function extractCreatedVersionId(payload: unknown): string | null {
+  const result = extractResult(payload);
+  if (isRecord(result)) {
+    for (const key of ["id", "version_id"] as const) {
+      const raw = result[key];
+      if (raw !== undefined && raw !== null && String(raw).trim()) {
+        return String(raw).trim();
+      }
+    }
+    if (isRecord(result.version) && result.version.id !== undefined && result.version.id !== null) {
+      const vid = String(result.version.id).trim();
+      if (vid) return vid;
+    }
+  }
+  return null;
+}
+
+function extractLiveRowsFromTablePage(
+  payload: unknown,
+  pageIndex: number,
+  pageSize: number,
+): { rows: Array<{ rowId: string; values: Record<string, unknown> }>; nextPage: number | null } {
+  const data = extractResult(payload);
+  if (!isRecord(data)) return { rows: [], nextPage: null };
+  const rawCols = Array.isArray(data.column_config)
+    ? data.column_config
+    : Array.isArray(data.columns)
+      ? data.columns
+      : [];
+  const idToName = new Map<string, string>();
+  for (const col of rawCols) {
+    if (!isRecord(col)) continue;
+    const cid = String(col.id ?? "").trim();
+    const cname = String(col.name ?? cid).trim();
+    if (cid && cname) idToName.set(cid, cname);
+  }
+  let rawRows: unknown[] = [];
+  for (const key of ["table", "rows", "data", "items"] as const) {
+    const val = data[key];
+    if (Array.isArray(val)) {
+      rawRows = val;
+      break;
+    }
+  }
+  const rows: Array<{ rowId: string; values: Record<string, unknown> }> = [];
+  for (const raw of rawRows) {
+    if (!isRecord(raw)) continue;
+    const rowId = String(raw.row_id ?? raw.rowId ?? raw.example_id ?? raw.id ?? "").trim();
+    if (!rowId) continue;
+    const values: Record<string, unknown> = {};
+    const cells = raw.cells;
+    if (Array.isArray(cells)) {
+      for (const cell of cells) {
+        if (!isRecord(cell)) continue;
+        const cid = String(cell.column_id ?? cell.columnId ?? "").trim();
+        const cname = String(cell.column_name ?? cell.columnName ?? idToName.get(cid) ?? cid).trim();
+        if (!cname) continue;
+        values[cname] = cell.value ?? cell.cell_value ?? cell.cellValue ?? null;
+      }
+    } else if (isRecord(cells)) {
+      for (const [key, cell] of Object.entries(cells)) {
+        const cname = idToName.get(key) ?? key;
+        if (isRecord(cell)) {
+          values[cname] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell;
+        } else {
+          values[cname] = cell;
+        }
+      }
+    } else if (isRecord(raw.values)) {
+      for (const [key, value] of Object.entries(raw.values)) {
+        values[idToName.get(key) ?? key] = value;
+      }
+    } else {
+      for (const [key, value] of Object.entries(raw)) {
+        if (["id", "row_id", "rowId", "order", "dataset_id", "workspace_id", "row_meta", "rowMeta"].includes(key)) {
+          continue;
+        }
+        const cname = idToName.get(key) ?? key;
+        if (isRecord(value) && ("value" in value || "cell_value" in value || "cellValue" in value)) {
+          values[cname] = value.value ?? value.cell_value ?? value.cellValue;
+        } else {
+          values[cname] = value;
+        }
+      }
+    }
+    rows.push({ rowId, values });
+  }
+  if (rawRows.length === 0) return { rows, nextPage: null };
+  const meta = isRecord(data.metadata) ? data.metadata : {};
+  const hasMore = meta.has_more ?? data.has_more;
+  if (typeof hasMore === "boolean") {
+    if (!hasMore) return { rows, nextPage: null };
+    if (typeof meta.next_page_index === "number" && meta.next_page_index > pageIndex) {
+      return { rows, nextPage: meta.next_page_index };
+    }
+    return { rows, nextPage: pageIndex + 1 };
+  }
+  const totalPages = meta.total_pages ?? data.total_pages;
+  if (typeof totalPages === "number") {
+    return { rows, nextPage: pageIndex + 1 < totalPages ? pageIndex + 1 : null };
+  }
+  return { rows, nextPage: rawRows.length >= pageSize ? pageIndex + 1 : null };
+}
+
+function buildLiveSnapshotItems(
+  liveRows: ReadonlyArray<{ rowId: string; values: Record<string, unknown> }>,
+  expectedItems: ReadonlyArray<Record<string, unknown>>,
+): Record<string, unknown>[] {
+  const items: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const row of liveRows) {
+    const rid = row.rowId.trim();
+    if (!rid || seen.has(rid)) continue;
+    seen.add(rid);
+    const entry: Record<string, unknown> = { input: { values: { ...row.values } } };
+    if (isUuidString(rid)) entry.legacy_row_id = rid;
+    else entry.external_id = rid;
+    items.push(entry);
+    if (items.length >= 10_000) break;
+  }
+  if (items.length === 0) {
+    for (const planned of expectedItems) {
+      const exId = String(planned.example_id ?? planned.row_id ?? "").trim();
+      if (!exId || seen.has(exId)) continue;
+      seen.add(exId);
+      const entry: Record<string, unknown> = { input: {} };
+      if (isUuidString(exId)) entry.legacy_row_id = exId;
+      else entry.external_id = exId;
+      items.push(entry);
+      if (items.length >= 10_000) break;
+    }
+  }
+  return items;
+}
+
 function normalizeRerunCellsList(
   cells?: ReadonlyArray<Record<string, unknown>> | Record<string, ReadonlyArray<string>>,
 ): Record<string, unknown>[] | undefined {
@@ -701,7 +885,7 @@ function normalizeExternalRunResultItem(
   runId: string,
   item: Record<string, unknown>,
 ): Record<string, unknown> {
-  const exampleId = String(item.example_id ?? item.row_id ?? "").trim();
+  const exampleId = String(item.row_id ?? item.example_id ?? "").trim();
   if (!exampleId) {
     throw new Error("Each uploaded result item requires example_id (or row_id).");
   }
@@ -1289,7 +1473,12 @@ export class Experiments extends ExperimentsResource {
       : `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/rows/`;
     const query = params.rowId
       ? undefined
-      : { page: params.page ?? 1, page_size: params.pageSize ?? 50 };
+      : {
+          // Keep the public page option one based for compatibility; the
+          // experiment table endpoint expects a zero-based page index.
+          current_page_index: Math.max(0, Math.trunc(params.page ?? 1) - 1),
+          page_size: params.pageSize ?? 50,
+        };
     const res = await this._raw("GET", path, { query }, options);
     const data = extractResult(res);
     return isRecord(data) ? { ...data } : { result: data };
@@ -1937,6 +2126,46 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  private async _createLiveRowSnapshot(
+    datasetId: string,
+    expectedItems: ReadonlyArray<Record<string, unknown>>,
+    options?: RequestOptions,
+  ): Promise<string | null> {
+    const pageSize = 200;
+    let pageIndex: number | null = 0;
+    const seenPages = new Set<number>();
+    const liveRows: Array<{ rowId: string; values: Record<string, unknown> }> = [];
+    for (let i = 0; i < 500; i += 1) {
+      if (pageIndex === null || seenPages.has(pageIndex)) break;
+      seenPages.add(pageIndex);
+      const pageRaw = await this._raw(
+        "GET",
+        `/model-hub/develops/${encodeURIComponent(datasetId)}/get-dataset-table/`,
+        { query: { page_size: pageSize, current_page_index: pageIndex } },
+        options,
+      );
+      const { rows: pageRows, nextPage } = extractLiveRowsFromTablePage(pageRaw, pageIndex, pageSize);
+      liveRows.push(...pageRows);
+      if (liveRows.length >= 10_000) break;
+      pageIndex = nextPage;
+    }
+    const snapshotItems = buildLiveSnapshotItems(liveRows, expectedItems);
+    if (snapshotItems.length === 0) return null;
+    const created = await this._raw(
+      "POST",
+      `/model-hub/datasets/${encodeURIComponent(datasetId)}/versions/`,
+      {
+        body: {
+          items: snapshotItems,
+          description: "Auto-captured live rows for experiment run",
+          metadata: { capture: "sdk-auto-snapshot-v1" },
+        },
+      },
+      options,
+    );
+    return extractCreatedVersionId(created);
+  }
+
   async uploadResults(
     items: ReadonlyArray<Record<string, unknown>>,
     params: {
@@ -1978,13 +2207,16 @@ export class Experiments extends ExperimentsResource {
           "datasetVersionId or datasetId is required when creating a new experiment run.",
         );
       }
-      const resolvedVerId =
-        params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(params.datasetId ?? "", options));
+      const plannedItems = buildExternalExpectedItems(items, params.expectedItems);
       const createBody: Record<string, unknown> = {
         run_id: targetRunId,
-        dataset_version_id: resolvedVerId,
-        expected_items: buildExternalExpectedItems(items, params.expectedItems),
+        expected_items: plannedItems,
       };
+      if (params.datasetVersionId) {
+        createBody.dataset_version_id = params.datasetVersionId;
+      } else if (params.datasetId) {
+        createBody.dataset_id = params.datasetId;
+      }
       if (params.evaluatorMetricIds !== undefined) {
         createBody.evaluator_metric_ids = [...params.evaluatorMetricIds];
       }
@@ -1994,12 +2226,30 @@ export class Experiments extends ExperimentsResource {
       if (params.name && metaOut.name === undefined) metaOut.name = params.name;
       if (Object.keys(metaOut).length > 0) createBody.metadata = metaOut;
 
-      const createdRes = await this._raw(
-        "POST",
-        "/model-hub/experiment-runs/",
-        { body: createBody },
-        options,
-      );
+      let createdRes: unknown;
+      try {
+        createdRes = await this._raw(
+          "POST",
+          "/model-hub/experiment-runs/",
+          { body: createBody },
+          options,
+        );
+      } catch (err) {
+        if (params.datasetVersionId || !params.datasetId || !shouldRetryWithLiveSnapshot(err)) {
+          throw err;
+        }
+        const snapshotVerId = await this._createLiveRowSnapshot(params.datasetId, plannedItems, options);
+        if (!snapshotVerId) throw err;
+        const retryBody: Record<string, unknown> = { ...createBody };
+        delete retryBody.dataset_id;
+        retryBody.dataset_version_id = snapshotVerId;
+        createdRes = await this._raw(
+          "POST",
+          "/model-hub/experiment-runs/",
+          { body: retryBody },
+          options,
+        );
+      }
       const created = extractResult(createdRes);
       if (isRecord(created)) {
         targetRunId = String(created.run_id ?? created.id ?? targetRunId).trim() || targetRunId;

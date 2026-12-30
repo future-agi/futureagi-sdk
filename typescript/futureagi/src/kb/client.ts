@@ -25,6 +25,16 @@ import { insecureHttpCause } from '../utils/plain-http';
 
 class KnowledgeBaseNotFoundError extends SDKException {}
 
+export function formatKnowledgeBaseError(value: unknown, fallback = ''): string {
+    if (typeof value === 'string') return value;
+    if (value === undefined || value === null) return fallback;
+    try {
+        return JSON.stringify(value) ?? String(value);
+    } catch {
+        return String(value);
+    }
+}
+
 async function uploadBody(fields: Record<string, string>, paths: string[]) {
     if (!paths.length) return { data: fields };
 
@@ -74,7 +84,7 @@ class KBResponseHandler extends ResponseHandler<
 
         // Treat backend payloads with { status: false } as errors
         if (data?.status === false) {
-            const msg = data.result || data.detail || 'Knowledge Base operation failed';
+            const msg = formatKnowledgeBaseError(data.result || data.detail, 'Knowledge Base operation failed');
             throw new SDKException(msg);
         }
 
@@ -102,10 +112,11 @@ class KBResponseHandler extends ResponseHandler<
         }
 
         const extractMsg = () => {
-            return (
+            return formatKnowledgeBaseError(
                 response.data?.result ||
                 response.data?.detail ||
                 response.data?.message ||
+                response.statusText,
                 response.statusText
             );
         };
@@ -643,4 +654,4 @@ export class KnowledgeBase extends APIKeyAuth {
     }
 }
 
-export default KnowledgeBase; 
+export default KnowledgeBase;

@@ -87,4 +87,7 @@ export {
   type ConditionalSource,
   type ExtractJsonSource,
   type ExtractEntitiesSource,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
 } from './experiments';

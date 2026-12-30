@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import httpx
+import pytest
+
+from fi.platform._errors import BadRequestError, ConflictError
+from fi.platform.resources.experiments import AsyncExperiments, Experiments
+
+
+class _Transport:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]] = []
+
+    def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+        self.calls.append((method, path, query, body))
+        if path.endswith("/get-dataset-table/"):
+            page = int((query or {}).get("current_page_index", 0))
+            if page == 0:
+                return {"result": {"dataset_id": "ds-1", "column_config": [{"id": "c", "name": "question"}], "table": [{"row_id": "r-1", "cells": [{"column_id": "c", "value": "one"}]}], "metadata": {"has_more": True}}}
+            return {"result": {"dataset_id": "ds-1", "column_config": [{"id": "c", "name": "question"}], "table": [{"row_id": "r-2", "cells": [{"column_id": "c", "value": "two"}]}], "metadata": {"has_more": False}}}
+        if path.endswith("/versions/"):
+            raise AssertionError("GET /versions/ must not be called when dataset_version_id is omitted")
+        if path == "/model-hub/experiment-runs/":
+            return {"result": {"run_id": "run-1"}}
+        return {"result": {}}
+
+
+def test_run_local_fetches_pages_and_preserves_row_ids() -> None:
+    transport = _Transport()
+    exps = Experiments(transport)  # type: ignore[arg-type]
+    seen: list[dict[str, Any]] = []
+
+    def task(values: dict[str, Any]) -> Any:
+        seen.append(values)
+        if values["question"] == "two":
+            raise RuntimeError("bad row")
+        return {"output": values["question"].upper()}
+
+    result = exps.run_local("ds-1", task, name="local", wait=False)
+    assert [row["question"] for row in seen] == ["one", "two"]
+    posts = [entry for entry in transport.calls if entry[0] == "POST"]
+    assert posts[0][1] == "/model-hub/experiment-runs/"
+    assert (posts[0][3] or {}).get("dataset_id") == "ds-1"
+    assert "dataset_version_id" not in (posts[0][3] or {})
+    uploaded = posts[1][3]["items"]  # type: ignore[index]
+    assert [item["example_id"] for item in uploaded] == ["r-1", "r-2"]
+    assert uploaded[1]["status"] == "failed"
+    assert result["run_id"] == "run-1"
+
+
+def test_upload_results_allows_dataset_without_saved_version() -> None:
+    transport = _Transport()
+    exps = Experiments(transport)  # type: ignore[arg-type]
+    result = exps.upload_results([{"row_id": "r-1", "output": "ok"}], dataset_id="ds-1")
+    create = [entry for entry in transport.calls if entry[1] == "/model-hub/experiment-runs/"][0]
+    assert (create[3] or {}).get("dataset_id") == "ds-1"
+    assert "dataset_version_id" not in (create[3] or {})
+    assert result["uploaded_count"] == 1
+
+
+def test_upload_results_respects_explicit_dataset_version_id() -> None:
+    transport = _Transport()
+    exps = Experiments(transport)  # type: ignore[arg-type]
+    result = exps.upload_results(
+        [{"row_id": "r-1", "output": "ok"}],
+        dataset_id="ds-1",
+        dataset_version_id="ver-explicit",
+    )
+    create = [entry for entry in transport.calls if entry[1] == "/model-hub/experiment-runs/"][0]
+    assert (create[3] or {}).get("dataset_version_id") == "ver-explicit"
+    assert "dataset_id" not in (create[3] or {})
+    assert result["uploaded_count"] == 1
+
+
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: BadRequestError(
+            "400 HTTP 400",
+            response=httpx.Response(400),
+            body={"status": False, "result": {"dataset_version_id": ["This field is required."], "dataset_id": ["Unknown field."]}},
+        ),
+        lambda: ConflictError(
+            "409 run plan contains an example outside the dataset version",
+            response=httpx.Response(409),
+            body={"status": False, "message": "run plan contains an example outside the dataset version"},
+        ),
+    ],
+    ids=["400-missing-dataset-version-id", "409-outside-dataset-version"],
+)
+def test_upload_results_falls_back_to_live_snapshot_on_older_backend(error_factory) -> None:
+    row_uuid_1 = "11111111-1111-4111-8111-111111111111"
+    row_uuid_2 = "22222222-2222-4222-8222-222222222222"
+    calls: list[tuple[str, str, Any, Any]] = []
+    create_attempts = 0
+
+    class _FallbackTransport:
+        def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+            nonlocal create_attempts
+            calls.append((method, path, query, body))
+            if method == "POST" and path == "/model-hub/experiment-runs/":
+                create_attempts += 1
+                if create_attempts == 1:
+                    assert body["dataset_id"] == "ds-1"
+                    assert "dataset_version_id" not in body
+                    raise error_factory()
+                assert body["dataset_version_id"] == "ver-captured-1"
+                assert "dataset_id" not in body
+                return {"result": {"run_id": "run-retried-1"}}
+            if method == "GET" and path == "/model-hub/develops/ds-1/get-dataset-table/":
+                page = int((query or {}).get("current_page_index", 0))
+                if page == 0:
+                    return {
+                        "result": {
+                            "column_config": [{"id": "c-q", "name": "question"}],
+                            "table": [{"row_id": row_uuid_1, "c-q": {"cell_value": "q1"}}],
+                            "metadata": {"has_more": True},
+                        }
+                    }
+                return {
+                    "result": {
+                        "column_config": [{"id": "c-q", "name": "question"}],
+                        "table": [{"row_id": row_uuid_2, "c-q": {"cell_value": "q2"}}],
+                        "metadata": {"has_more": False},
+                    }
+                }
+            if method == "POST" and path == "/model-hub/datasets/ds-1/versions/":
+                assert [item["legacy_row_id"] for item in body["items"]] == [row_uuid_1, row_uuid_2]
+                assert body["items"][0]["input"] == {"values": {"question": "q1"}}
+                return {"result": {"id": "ver-captured-1"}}
+            if method == "POST" and path == "/model-hub/experiment-runs/run-retried-1/results/":
+                return {"result": {"accepted": len(body["items"])}}
+            raise AssertionError(f"Unexpected call: {method} {path}")
+
+    exps = Experiments(_FallbackTransport())  # type: ignore[arg-type]
+    out = exps.upload_results(
+        [{"row_id": row_uuid_1, "output": "a1"}, {"row_id": row_uuid_2, "output": "a2"}],
+        dataset_id="ds-1",
+        name="fallback-run",
+    )
+    assert out["run_id"] == "run-retried-1"
+    assert out["uploaded_count"] == 2
+    assert create_attempts == 2
+    assert [f"{m} {p}" for m, p, _, _ in calls] == [
+        "POST /model-hub/experiment-runs/",
+        "GET /model-hub/develops/ds-1/get-dataset-table/",
+        "GET /model-hub/develops/ds-1/get-dataset-table/",
+        "POST /model-hub/datasets/ds-1/versions/",
+        "POST /model-hub/experiment-runs/",
+        "POST /model-hub/experiment-runs/run-retried-1/results/",
+    ]
+
+
+def test_upload_results_does_not_fallback_on_unrelated_400_or_explicit_version() -> None:
+    class _Unrelated400Transport:
+        def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+            if path == "/model-hub/experiment-runs/":
+                raise BadRequestError(
+                    "400 invalid expected_items",
+                    response=httpx.Response(400),
+                    body={"status": False, "result": {"expected_items": ["Invalid item"]}},
+                )
+            raise AssertionError(f"Fallback must not run for unrelated 400: {method} {path}")
+
+    exps = Experiments(_Unrelated400Transport())  # type: ignore[arg-type]
+    with pytest.raises(BadRequestError):
+        exps.upload_results([{"row_id": "r-1", "output": "a"}], dataset_id="ds-1")
+
+    class _ExplicitVersion409Transport:
+        def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+            if path == "/model-hub/experiment-runs/":
+                raise ConflictError(
+                    "409 run plan contains an example outside the dataset version",
+                    response=httpx.Response(409),
+                    body={"message": "run plan contains an example outside the dataset version"},
+                )
+            raise AssertionError(f"Fallback must not override explicit dataset_version_id: {method} {path}")
+
+    exps_explicit = Experiments(_ExplicitVersion409Transport())  # type: ignore[arg-type]
+    with pytest.raises(ConflictError):
+        exps_explicit.upload_results(
+            [{"row_id": "r-1", "output": "a"}],
+            dataset_id="ds-1",
+            dataset_version_id="ver-pinned",
+        )
+
+
+def test_async_upload_results_auto_snapshot_and_fallback() -> None:
+    async def _run() -> None:
+        create_attempts = 0
+
+        class _AsyncTransport:
+            async def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+                nonlocal create_attempts
+                if method == "POST" and path == "/model-hub/experiment-runs/":
+                    create_attempts += 1
+                    if create_attempts == 1:
+                        assert body["dataset_id"] == "ds-async"
+                        assert "dataset_version_id" not in body
+                        raise ConflictError(
+                            "409 example outside the dataset version",
+                            response=httpx.Response(409),
+                            body={"message": "run plan contains an example outside the dataset version"},
+                        )
+                    assert body["dataset_version_id"] == "ver-async-1"
+                    assert "dataset_id" not in body
+                    return {"result": {"run_id": "run-async-1"}}
+                if method == "GET" and path == "/model-hub/develops/ds-async/get-dataset-table/":
+                    return {
+                        "result": {
+                            "column_config": [{"id": "c1", "name": "q"}],
+                            "table": [{"row_id": "ext-row-1", "c1": {"cell_value": "hi"}}],
+                            "metadata": {"has_more": False},
+                        }
+                    }
+                if method == "POST" and path == "/model-hub/datasets/ds-async/versions/":
+                    assert body["items"] == [{"input": {"values": {"q": "hi"}}, "external_id": "ext-row-1"}]
+                    return {"result": {"version": {"id": "ver-async-1"}}}
+                if method == "POST" and path == "/model-hub/experiment-runs/run-async-1/results/":
+                    return {"result": {"accepted": 1}}
+                raise AssertionError(f"Unexpected call: {method} {path}")
+
+        exps = AsyncExperiments(_AsyncTransport())  # type: ignore[arg-type]
+        out = await exps.upload_results(
+            [{"row_id": "ext-row-1", "output": "ok"}],
+            dataset_id="ds-async",
+        )
+        assert out["run_id"] == "run-async-1"
+        assert create_attempts == 2
+
+    asyncio.run(_run())

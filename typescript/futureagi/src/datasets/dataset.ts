@@ -75,7 +75,7 @@ class LRUCache<K, V> {
                 }
             }
         }
-        
+
         this.cache.set(key, value);
         this.accessOrder.push(key);
     }
@@ -105,7 +105,7 @@ export class DatasetResponseHandler extends ResponseHandler {
             if (datasets.length > 1) {
                 throw new DatasetError(`Multiple datasets found with the name '${name}'.`);
             }
-            
+
             return {
                 id: datasets[0].dataset_id,
                 name: datasets[0].name,
@@ -116,7 +116,7 @@ export class DatasetResponseHandler extends ResponseHandler {
         if (url.includes('/get-dataset-table/')) {
             const id = url.split('/').slice(-3, -2)[0];
             const result = data.result;
-            
+
             const columns: Column[] = result.column_config.map((col: any) => ({
                 id: col.id,
                 name: col.name,
@@ -160,8 +160,8 @@ export class DatasetResponseHandler extends ResponseHandler {
             };
         }
 
-        if (url.includes(Routes.dataset_empty) || 
-            url.includes(Routes.dataset_local) || 
+        if (url.includes(Routes.dataset_empty) ||
+            url.includes(Routes.dataset_local) ||
             url.includes(Routes.dataset_huggingface)) {
             return {
                 id: data.result.dataset_id,
@@ -185,7 +185,7 @@ export class DatasetResponseHandler extends ResponseHandler {
         };
 
         const ErrorClass = errorMap[response.status as keyof typeof errorMap] || DatasetError;
-        
+
         if (response.status > 500 && response.status < 600 && ErrorClass === DatasetError) {
             throw new ServerError(response.data?.message || response.statusText);
         }
@@ -193,7 +193,7 @@ export class DatasetResponseHandler extends ResponseHandler {
         let message: string;
         try {
             const errorData = response.data;
-            message = errorData?.detail || errorData?.message || errorData?.error || 
+            message = errorData?.detail || errorData?.message || errorData?.error ||
                      JSON.stringify(errorData) || response.statusText;
         } catch {
             message = response.statusText || `HTTP error ${response.status} with no descriptive message.`;
@@ -212,7 +212,7 @@ export class Dataset extends APIKeyAuth {
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
         super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
-        
+
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()
             this._datasetConfig = config.datasetConfig;
@@ -249,11 +249,15 @@ export class Dataset extends APIKeyAuth {
             name: responseConfig.name,
             model_type: responseConfig.model_type,
         };
-        
+
         return this;
     }
 
-    async download(filePath?: string, loadToMemory: boolean = false): Promise<Dataset | string | object> {
+    async download(
+        filePath?: string,
+        loadToMemory: boolean = false,
+        format?: 'csv' | 'json' | 'jsonl',
+    ): Promise<Dataset | string | object> {
         if (!this._datasetConfig?.name) {
             throw new DatasetError("Dataset name must be configured to download.");
         }
@@ -261,7 +265,7 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetError(`Dataset '${this._datasetConfig.name}' must have an ID to be downloaded. Fetch config first if ID is missing.`);
         }
 
-        const result = await this._downloadDataset(this._datasetConfig.name, filePath, loadToMemory);
+        const result = await this._downloadDataset(this._datasetConfig.name, filePath, loadToMemory, format);
         return loadToMemory ? result : this;
     }
 
@@ -269,7 +273,7 @@ export class Dataset extends APIKeyAuth {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset ID must be configured to delete.");
         }
-        
+
         await this._deleteDataset();
         this._datasetConfig = null;
     }
@@ -427,7 +431,7 @@ export class Dataset extends APIKeyAuth {
 
         for (const msg of messages) {
             const processedMsg: any = { ...msg };
-            
+
             // Set default role if not provided
             if (!processedMsg.role) {
                 processedMsg.role = "user";
@@ -435,7 +439,7 @@ export class Dataset extends APIKeyAuth {
 
             if (processedMsg.content) {
                 let content = processedMsg.content;
-                
+
                 // Convert string content to the expected list format
                 if (typeof content === "string") {
                     // Handle column references in string content
@@ -451,10 +455,10 @@ export class Dataset extends APIKeyAuth {
                         referencedColumns.add(colName);
                         content = content.replace(ref, `{{${colId}}}`);
                     }
-                    
+
                     // Convert to expected format: list of dictionaries
                     processedMsg.content = [{ type: "text", text: content }];
-                    
+
                 } else if (Array.isArray(content)) {
                     // Handle list content (already in expected format)
                     const processedContent = [];
@@ -890,7 +894,7 @@ export class Dataset extends APIKeyAuth {
 
     private async _createFromFile(config: DatasetConfig, filePath: string): Promise<DatasetConfig> {
         const url = `${this._baseUrl}/${Routes.dataset_local}`;
-        
+
         if (!fs.existsSync(filePath)) {
             throw new DatasetError(`File not found at path: ${filePath}`);
         }
@@ -942,7 +946,8 @@ export class Dataset extends APIKeyAuth {
     private async _downloadDataset(
         name: string,
         filePath?: string,
-        loadToMemory: boolean = false
+        loadToMemory: boolean = false,
+        format?: 'csv' | 'json' | 'jsonl',
     ): Promise<string | object> {
         if (!this._datasetConfig?.id) {
             throw new DatasetError("Dataset ID is required for download.");
@@ -1005,12 +1010,21 @@ export class Dataset extends APIKeyAuth {
             if (!safeBase || safeBase === '.' || safeBase === '..' || safeBase !== String(name ?? '').trim()) {
                 throw new DatasetError(`Unsafe dataset name for default output filename: ${JSON.stringify(name)}`);
             }
-            outputPath = `${safeBase}.csv`;
+            outputPath = `${safeBase}.${format ?? 'csv'}`;
         }
-        const csvContent = DatasetTableUtils.toCsv(datasetTable);
-        
+        const pathFormat = path.extname(outputPath).slice(1).toLowerCase();
+        const inferredFormat = format ?? (['csv', 'json', 'jsonl'].includes(pathFormat) ? pathFormat : 'csv');
+        if (!['csv', 'json', 'jsonl'].includes(inferredFormat)) {
+            throw new DatasetError(`Unsupported dataset download format: ${inferredFormat}`);
+        }
+        const content = inferredFormat === 'json'
+            ? JSON.stringify(DatasetTableUtils.toRecords(datasetTable), null, 2)
+            : inferredFormat === 'jsonl'
+                ? DatasetTableUtils.toJsonl(datasetTable)
+                : DatasetTableUtils.toCsv(datasetTable);
+
         try {
-            fs.writeFileSync(outputPath, csvContent);
+            fs.writeFileSync(outputPath, content);
         } catch (error) {
             throw new DatasetError(`Failed to write dataset to file: ${error}`);
         }
@@ -1181,4 +1195,4 @@ export class Dataset extends APIKeyAuth {
             throw err;
         }
     }
-} 
+}

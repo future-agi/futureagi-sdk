@@ -218,13 +218,64 @@ export function createRow(options: {
     };
 }
 
+function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
+    if (value === null || value === undefined) return null;
+    const normalizedType = String(dataType ?? '').toLowerCase();
+    if (normalizedType === DataTypeChoices.JSON) {
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed) return value;
+            try {
+                return JSON.parse(trimmed);
+            } catch {
+                return value;
+            }
+        }
+        return value;
+    }
+    if (normalizedType === DataTypeChoices.ARRAY) {
+        if (Array.isArray(value)) return value;
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                try {
+                    const parsed = JSON.parse(trimmed);
+                    if (Array.isArray(parsed)) return parsed;
+                } catch {
+                    return value;
+                }
+            }
+        }
+        return value;
+    }
+    return value;
+}
+
 // Dataset table utilities
 export const DatasetTableUtils = {
+    /** Convert rows to plain objects keyed by column name. */
+    toRecords(table: DatasetTable): Array<Record<string, any>> {
+        return table.rows.map(row => {
+            const record: Record<string, any> = {};
+            for (const col of table.columns) {
+                const cell = row.cells.find(c => c.column_id === col.id);
+                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
+            }
+            return record;
+        });
+    },
+
     /**
      * Convert dataset table to JSON format
      */
     toJson(table: DatasetTable): string {
         return JSON.stringify(table, null, 2);
+    },
+
+    /** Convert dataset rows to newline-delimited JSON records. */
+    toJsonl(table: DatasetTable): string {
+        const lines = this.toRecords(table).map(record => JSON.stringify(record));
+        return lines.length ? `${lines.join('\n')}\n` : '';
     },
 
     /**
@@ -243,9 +294,11 @@ export const DatasetTableUtils = {
         for (const row of table.rows) {
             const rowData = table.columns.map(col => {
                 const cell = row.cells.find(c => c.column_id === col.id);
-                const value = cell?.value || '';
+                const value = cell?.value ?? '';
                 // Escape CSV values
-                const stringValue = String(value);
+                const stringValue = value !== null && typeof value === 'object'
+                    ? JSON.stringify(value)
+                    : String(value);
                 return stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')
                     ? `"${stringValue.replace(/"/g, '""')}"`
                     : stringValue;
@@ -274,7 +327,15 @@ export const DatasetTableUtils = {
                 case DataTypeChoices.JSON:
                     return typeof value === 'string' ? JSON.parse(value) : value;
                 case DataTypeChoices.ARRAY:
-                    return Array.isArray(value) ? value : [value];
+                    if (Array.isArray(value)) return value;
+                    if (typeof value === 'string') {
+                        const trimmed = value.trim();
+                        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                            const parsed = JSON.parse(trimmed);
+                            if (Array.isArray(parsed)) return parsed;
+                        }
+                    }
+                    return [value];
                 case DataTypeChoices.DATETIME:
                     return new Date(String(value)).toISOString();
                 case DataTypeChoices.TEXT:
@@ -298,4 +359,4 @@ export type {
     DatasetConfig as DatasetConfigType,
     HuggingfaceDatasetConfig as HuggingfaceDatasetConfigType,
     DatasetTable as DatasetTableType,
-}; 
+};

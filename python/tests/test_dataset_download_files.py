@@ -3,6 +3,7 @@ rows left in the working directory by an earlier download.
 """
 
 import os
+import json
 import tempfile
 import uuid
 
@@ -209,6 +210,190 @@ def test_json_download_of_two_pages_loads_one_row_per_record(monkeypatch, workdi
 
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
     assert frame.shape == (3, 1)
+
+
+def test_download_serializes_structured_cells_as_json_in_csv(monkeypatch, workdir):
+    work, _ = workdir
+    target = work / "structured.csv"
+    column = Column(name="payload", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value={"x": [1]})])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+    dataset.download(file_path=str(target))
+
+    assert json.loads(pd.read_csv(target).iloc[0, 0]) == {"x": [1]}
+    assert "{'x': [1]}" not in target.read_text()
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_download_format_writes_requested_json_encoding(monkeypatch, workdir, fmt):
+    work, _ = workdir
+    target = work / f"structured.{fmt}"
+    column = Column(name="payload", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value={"x": [1]})])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(file_path=str(target), format=fmt)
+    if fmt == "json":
+        payload = json.loads(target.read_text())
+        assert payload == [{"payload": {"x": [1]}}]
+    else:
+        assert [json.loads(line) for line in target.read_text().splitlines()] == [{"payload": {"x": [1]}}]
+
+
+def test_download_format_without_path_uses_requested_extension(monkeypatch, workdir):
+    work, _ = workdir
+    column = Column(name="payload", data_type=DataTypeChoices.TEXT)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[column],
+        rows=[Row(cells=[Cell(column_id=column.id, column_name=column.name, value="ok")])],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(format="json")
+    assert (work / "reviews.json").exists()
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+def test_download_parses_json_and_array_cells_with_apostrophes_cleanly(monkeypatch, workdir, fmt):
+    work, _ = workdir
+    target = work / f"apostrophes.{fmt}"
+    json_col = Column(name="meta", data_type=DataTypeChoices.JSON)
+    arr_col = Column(name="tags", data_type=DataTypeChoices.ARRAY)
+    legacy_col = Column(name="legacy", data_type=DataTypeChoices.JSON)
+    page = DatasetTable(
+        id=ID_A,
+        columns=[json_col, arr_col, legacy_col],
+        rows=[
+            Row(
+                cells=[
+                    Cell(
+                        column_id=json_col.id,
+                        column_name="meta",
+                        value='{"note": "it\'s working", "nested": {"ok": true}}',
+                    ),
+                    Cell(
+                        column_id=arr_col.id,
+                        column_name="tags",
+                        value='["it\'s", "don\'t break"]',
+                    ),
+                    Cell(
+                        column_id=legacy_col.id,
+                        column_name="legacy",
+                        value="{'single': \"it's still ok\"}",
+                    ),
+                ]
+            )
+        ],
+        metadata={"total_pages": 1},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    dataset.download(file_path=str(target), format=fmt)
+    expected = [
+        {
+            "meta": {"note": "it's working", "nested": {"ok": True}},
+            "tags": ["it's", "don't break"],
+            "legacy": {"single": "it's still ok"},
+        }
+    ]
+    if fmt == "json":
+        assert json.loads(target.read_text()) == expected
+    else:
+        assert [json.loads(line) for line in target.read_text().splitlines()] == expected
+
+
+def _structured_pages():
+    """Two pages with JSON, array, text and datetime columns, as the server sends them (JSON text)."""
+    columns = [
+        Column(name="meta", data_type=DataTypeChoices.JSON),
+        Column(name="tags", data_type=DataTypeChoices.ARRAY),
+        Column(name="text", data_type=DataTypeChoices.TEXT),
+        Column(name="created_at", data_type=DataTypeChoices.DATETIME),
+    ]
+    pages = [
+        [('{"note": "it\'s ok", "nested": {"n": [1]}}', '["it\'s", "fine"]', '{"a": 1}', "2026-01-02T03:04:05")],
+        [(None, "[]", "it's", None), ('"5"', None, "plain", None)],
+    ]
+    return [
+        DatasetTable(
+            id=ID_A,
+            columns=order,
+            rows=[
+                Row(cells=[Cell(column_id=c.id, column_name=c.name, value=v) for c, v in zip(columns, row)])
+                for row in rows
+            ],
+            metadata={"total_pages": len(pages)},
+        )
+        # The second page lists its columns in another order.
+        for rows, order in zip(pages, [columns, columns[::-1]])
+    ]
+
+
+def test_default_pandas_download_returns_json_and_array_cells_as_objects(monkeypatch, workdir):
+    work, scratch = workdir
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _structured_pages())
+
+    frame = dataset.download(load_to_pandas=True)
+
+    assert list(frame.columns) == ["meta", "tags", "text", "created_at"]
+    assert frame["meta"].tolist() == [{"note": "it's ok", "nested": {"n": [1]}}, None, "5"]
+    assert frame["tags"].tolist() == [["it's", "fine"], [], None]
+    # Other columns load as before: JSON-looking text stays text, and datetimes do not fail.
+    assert frame["text"].tolist() == ['{"a": 1}', "it's", "plain"]
+    assert frame["created_at"][0] == "2026-01-02 03:04:05"
+    assert list(work.iterdir()) == []
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("kwargs", [{"format": "csv"}, {"file_path": "out.csv"}], ids=["format", "path"])
+def test_explicit_csv_pandas_download_keeps_json_text(monkeypatch, workdir, kwargs):
+    work, _ = workdir
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, _structured_pages())
+
+    frames = [dataset.download(load_to_pandas=True, **kwargs)]
+    if "file_path" in kwargs:
+        frames.append(pd.read_csv(work / "out.csv"))
+
+    for frame in frames:
+        assert isinstance(frame["meta"][0], str) and isinstance(frame["tags"][0], str)
+        assert json.loads(frame["meta"][0]) == {"note": "it's ok", "nested": {"n": [1]}}
+        assert json.loads(frame["tags"][0]) == ["it's", "fine"]
+
+
+@pytest.mark.parametrize("names", [["meta", "tags"], []], ids=["columns", "no-columns"])
+def test_default_pandas_download_of_an_empty_dataset(monkeypatch, workdir, names):
+    types = {"meta": DataTypeChoices.JSON, "tags": DataTypeChoices.ARRAY}
+    page = DatasetTable(
+        id=ID_A,
+        columns=[Column(name=name, data_type=types[name]) for name in names],
+        rows=[],
+        metadata={"total_pages": 0},
+    )
+    dataset = _dataset(ID_A, "a")
+    _serve(monkeypatch, dataset, [page])
+
+    frame = dataset.download(load_to_pandas=True)
+
+    assert len(frame) == 0
+    assert list(frame.columns) == names
 
 
 # ----------------------------------------------------------------- staged writes

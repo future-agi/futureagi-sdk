@@ -1,3 +1,4 @@
+import ast
 import os
 import uuid
 import json
@@ -224,6 +225,51 @@ class HuggingfaceDatasetConfig(BaseModel):
     num_rows: Optional[int] = None
 
 
+def _parse_json_cell(value: Any, *, array_only: bool = False) -> Any:
+    """Parse JSON or array cell values without corrupting valid JSON containing apostrophes."""
+    if array_only:
+        if isinstance(value, list):
+            return value
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not (stripped.startswith("[") and stripped.endswith("]")):
+            return value
+    else:
+        if isinstance(value, (dict, list)):
+            return value
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not stripped:
+            return value
+
+    try:
+        parsed = json.loads(stripped)
+        if not array_only or isinstance(parsed, list):
+            return parsed
+        return value
+    except json.JSONDecodeError:
+        pass
+
+    try:
+        parsed = ast.literal_eval(stripped)
+        if array_only:
+            if isinstance(parsed, list):
+                return parsed
+        elif isinstance(parsed, (dict, list)):
+            return parsed
+    except (ValueError, SyntaxError):
+        try:
+            parsed = json.loads(stripped.replace("'", '"'))
+            if not array_only or isinstance(parsed, list):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+
+    return value
+
+
 class DatasetTable(BaseModel):
     """Dataset table response model"""
 
@@ -274,24 +320,9 @@ class DatasetTable(BaseModel):
             elif data_type == DataTypeChoices.DATETIME:
                 return pd.to_datetime(value)
             elif data_type == DataTypeChoices.JSON:
-                try:
-                    # Replace single quotes with double quotes for JSON parsing
-                    value_normalized = value.replace("'", "\"")
-                    return json.loads(value_normalized)
-                except json.JSONDecodeError:
-                    return value
+                return _parse_json_cell(value)
             elif data_type == DataTypeChoices.ARRAY:
-                if isinstance(value, list):
-                    return value
-                
-                if isinstance(value, str):
-                    if value.startswith('[') and value.endswith(']'):
-                        try:
-                            # Replace single quotes with double quotes for JSON parsing
-                            value_normalized = value.replace("'", "\"")
-                            return json.loads(value_normalized)
-                        except json.JSONDecodeError:
-                            return value
+                return _parse_json_cell(value, array_only=True)
                 
             return value
         except (ValueError, TypeError):
@@ -335,6 +366,15 @@ class DatasetTable(BaseModel):
             with open(file_path, 'w') as f:
                 json.dump(records, f)
         
+        return file_path
+
+    def to_jsonl(self, file_path: str, append: bool = True) -> str:
+        """Write one JSON object per row to a JSON Lines file."""
+        records = self.to_df().to_dict(orient="records")
+        mode = "a" if append and os.path.exists(file_path) and os.path.getsize(file_path) > 0 else "w"
+        with open(file_path, mode) as f:
+            for record in records:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
         return file_path
 
     def to_csv(self, file_path: str, append: bool = True) -> str:
@@ -388,6 +428,8 @@ class DatasetTable(BaseModel):
         """
         if file_path.endswith(".json"):
             return self.to_json(file_path, append=append)
+        elif file_path.endswith(".jsonl"):
+            return self.to_jsonl(file_path, append=append)
         elif file_path.endswith(".csv"):
             return self.to_csv(file_path, append=append)
         elif file_path.endswith(".xlsx") or file_path.endswith(".xls"):

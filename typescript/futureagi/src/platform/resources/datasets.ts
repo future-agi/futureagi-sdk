@@ -501,8 +501,176 @@ type ColumnWaitOptions = {
   readonly sleep?: (ms: number) => Promise<void>;
 };
 
+/** A dataset row normalized for code-first experiment runners. */
+export interface DatasetExample {
+  readonly row_id: string;
+  readonly values: Record<string, unknown>;
+}
+
+export interface GetExamplesOptions {
+  /** Maximum rows to return. Omit to fetch all available rows. */
+  readonly limit?: number;
+  /** Zero-based row offset applied after fetching pages. */
+  readonly offset?: number;
+  /** Page size sent to the dataset table endpoint. */
+  readonly pageSize?: number;
+  readonly search?: string | Record<string, unknown>;
+  readonly filters?: string;
+  readonly exactSnapshot?: boolean;
+  readonly options?: RequestOptions;
+}
+
+export interface DatasetExamplesResult {
+  readonly examples: DatasetExample[];
+  readonly total: number;
+  readonly has_more: boolean;
+  readonly columns?: string[];
+}
+
 /** `client.datasets`: generated `datasets.*` methods plus native dataset-run options. */
 export class Datasets extends DatasetsResource {
+  /**
+   * Fetch dataset rows as `{ row_id, values }` records for local SDK runners.
+   * The table endpoint is paginated; callers can pass `limit` or omit it to
+   * consume every available page.
+   */
+  async getExamples(
+    datasetId: string,
+    params: GetExamplesOptions = {},
+  ): Promise<DatasetExamplesResult> {
+    const id = String(datasetId ?? "").trim();
+    if (!id) throw new Error("datasetId must be a non-empty string");
+    const limit = params.limit === undefined ? undefined : Math.max(0, Math.trunc(params.limit));
+    if (limit !== undefined && !Number.isFinite(limit)) throw new Error("limit must be finite");
+    const offset = Math.max(0, Math.trunc(params.offset ?? 0));
+    const pageSize = Math.max(1, Math.min(1000, Math.trunc(params.pageSize ?? 100)));
+    const examples: DatasetExample[] = [];
+    const columns: string[] = [];
+    let pageIndex = 0;
+    let hasMore = true;
+    let total: number | undefined;
+
+    const appendColumns = (data: Record<string, unknown>): void => {
+      const raw = data.column_config ?? data.columns;
+      if (!Array.isArray(raw)) return;
+      for (const col of raw) {
+        if (!isRecord(col)) continue;
+        const name = String(col.name ?? col.id ?? "").trim();
+        if (name && !columns.includes(name)) columns.push(name);
+      }
+    };
+    const appendRows = (data: Record<string, unknown>): number => {
+      appendColumns(data);
+      const rawRows = extractTableRows(data);
+      const config = Array.isArray(data.column_config)
+        ? data.column_config.filter(isRecord)
+        : Array.isArray(data.columns)
+          ? data.columns.filter(isRecord)
+          : [];
+      const idToName = new Map<string, string>();
+      for (const col of config) {
+        const cid = String(col.id ?? "").trim();
+        const name = String(col.name ?? cid).trim();
+        if (cid && name) idToName.set(cid, name);
+      }
+      for (const raw of rawRows) {
+        if (!isRecord(raw)) continue;
+        const rowId = String(raw.row_id ?? raw.rowId ?? raw.example_id ?? raw.id ?? "").trim();
+        if (!rowId) continue;
+        const values: Record<string, unknown> = {};
+        const cells = raw.cells;
+        if (Array.isArray(cells)) {
+          for (const cell of cells) {
+            if (!isRecord(cell)) continue;
+            const cid = String(cell.column_id ?? cell.columnId ?? "").trim();
+            const name = String(cell.column_name ?? cell.columnName ?? idToName.get(cid) ?? cid).trim();
+            if (!name) continue;
+            values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? null;
+          }
+        } else if (isRecord(cells)) {
+          for (const [key, cell] of Object.entries(cells)) {
+            const name = idToName.get(key) ?? key;
+            if (isRecord(cell)) {
+              values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? cell;
+            } else {
+              values[name] = cell;
+            }
+          }
+        } else if (isRecord(raw.values)) {
+          for (const [key, value] of Object.entries(raw.values)) values[idToName.get(key) ?? key] = value;
+        } else {
+          for (const [key, value] of Object.entries(raw)) {
+            if (["id", "row_id", "rowId", "order", "dataset_id", "workspace_id", "cells"].includes(key)) continue;
+            const name = idToName.get(key) ?? key;
+            if (isRecord(value) && ("value" in value || "cell_value" in value || "cellValue" in value)) {
+              values[name] = value.value ?? value.cell_value ?? value.cellValue;
+            } else {
+              values[name] = value;
+            }
+          }
+        }
+        examples.push({ row_id: rowId, values });
+      }
+      return rawRows.length;
+    };
+
+    // A hard cap prevents malformed metadata from causing an unbounded loop.
+    for (let page = 0; page < 10000 && hasMore; page += 1) {
+      const raw = await this._t.raw(
+        "GET",
+        `/model-hub/develops/${encodeURIComponent(id)}/get-dataset-table/`,
+        {
+          query: {
+            page_size: pageSize,
+            current_page_index: pageIndex,
+            ...(params.search !== undefined
+              ? {
+                  search: JSON.stringify(
+                    isRecord(params.search)
+                      ? params.search
+                      : { key: String(params.search), type: ["text"] },
+                  ),
+                }
+              : {}),
+            ...(params.filters !== undefined ? { filters: params.filters } : {}),
+            ...(params.exactSnapshot !== undefined ? { exact_snapshot: params.exactSnapshot } : {}),
+          },
+          unwrap: null,
+        },
+        params.options,
+      );
+      const data = unwrapResult(raw);
+      const count = appendRows(data);
+      const metadata = isRecord(data.metadata) ? data.metadata : {};
+      const rawTotal = data.total ?? metadata.total;
+      if (typeof rawTotal === "number" && Number.isFinite(rawTotal)) total = rawTotal;
+      if (limit !== undefined && examples.length >= offset + limit) {
+        hasMore = total !== undefined ? offset + limit < total : count >= pageSize;
+        break;
+      }
+      if (metadata.has_more === false || data.has_more === false) {
+        hasMore = false;
+      } else if (metadata.has_more === true || data.has_more === true) {
+        hasMore = true;
+      } else if (typeof metadata.total_pages === "number" || typeof data.total_pages === "number") {
+        const totalPages = Number(metadata.total_pages ?? data.total_pages);
+        hasMore = pageIndex + 1 < totalPages;
+      } else {
+        hasMore = count >= pageSize && count > 0;
+      }
+      if (hasMore) pageIndex += 1;
+      if (count === 0) hasMore = false;
+    }
+    const sliced = examples.slice(offset, limit === undefined ? undefined : offset + limit);
+    const resolvedTotal = total ?? examples.length;
+    return {
+      examples: sliced,
+      total: resolvedTotal,
+      has_more: hasMore || offset + sliced.length < resolvedTotal,
+      columns,
+    };
+  }
+
   private async _resolveColumnUuid(
     datasetId: string,
     colRef: string,

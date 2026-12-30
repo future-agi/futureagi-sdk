@@ -1,3 +1,4 @@
+import json
 import os
 from typing import Dict, List, Optional, Union
 
@@ -16,6 +17,18 @@ def _refused(error: BaseException) -> bool:
     return getattr(error, "code", None) == "insecure_http_origin"
 
 
+def _error_message(value, fallback: str = "") -> str:
+    """Turn backend error payloads (including DRF field-error dicts) into text."""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return fallback
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return str(value)
+
+
 class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
 
     @classmethod
@@ -24,7 +37,7 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
         data = response.json()
 
         if data is not None and data.get("status") is False:
-            err_msg = data.get("result") or data.get("detail") or "Knowledge Base operation failed."
+            err_msg = _error_message(data.get("result") or data.get("detail"), "Knowledge Base operation failed.")
             raise SDKException(err_msg)
         
         if response.request.method == HttpMethod.POST.value and response.url.endswith(
@@ -50,11 +63,12 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
             # Too many requests / quota exceeded – backend typically returns JSON with the reason.
             try:
                 data = response.json()
-                err_msg = (
+                err_msg = _error_message(
                     data.get("result")
                     or data.get("detail")
                     or data.get("message")
-                    or "Rate limit exceeded. Please try again later."
+                    or "Rate limit exceeded. Please try again later.",
+                    "Rate limit exceeded. Please try again later.",
                 )
             except Exception:
                 err_msg = "Rate limit exceeded. Please try again later."
@@ -63,11 +77,12 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
             # Other client-side errors (validation, not found, etc.)
             try:
                 data = response.json()
-                err_msg = (
+                err_msg = _error_message(
                     data.get("result")
                     or data.get("detail")
                     or data.get("message")
-                    or f"Client error {response.status_code}."
+                    or f"Client error {response.status_code}.",
+                    f"Client error {response.status_code}.",
                 )
             except Exception:
                 err_msg = f"Client error {response.status_code}."
@@ -76,11 +91,12 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
             # Server-side error
             try:
                 data = response.json()
-                err_msg = (
+                err_msg = _error_message(
                     data.get("result")
                     or data.get("detail")
                     or data.get("message")
-                    or "Server encountered an error. Please try again later."
+                    or "Server encountered an error. Please try again later.",
+                    "Server encountered an error. Please try again later.",
                 )
             except Exception:
                 err_msg = "Server encountered an error. Please try again later."
@@ -178,7 +194,7 @@ class KnowledgeBase(APIKeyAuth):
                     file_name = os.path.basename(file_path)
                     file_ext = file_path.split('.')[-1].lower()
 
-                    if file_ext not in ['pdf', 'docx', 'txt', 'rtf']:
+                    if file_ext not in ['pdf', 'docx', 'txt', 'rtf', 'md']:
                         raise UnsupportedFileType(file_ext=file_ext, file_name=file_name)
                     file_handle = None
                     try:
@@ -385,7 +401,7 @@ class KnowledgeBase(APIKeyAuth):
                         file_name = os.path.basename(file_path)
                         file_ext = file_path.split('.')[-1].lower()
                         
-                        if file_ext not in ['pdf', 'docx', 'txt', 'rtf']:
+                        if file_ext not in ['pdf', 'docx', 'txt', 'rtf', 'md']:
                             raise UnsupportedFileType(file_ext=file_ext, file_name=file_name)
                         file_handle = None
                         try:
@@ -510,6 +526,7 @@ class KnowledgeBase(APIKeyAuth):
             "rtf": "application/rtf",
             "txt": "text/plain",
             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ,"md": "text/markdown"
         }
         return content_types.get(file_ext, "application/octet-stream")
 

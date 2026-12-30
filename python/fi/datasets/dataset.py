@@ -19,6 +19,7 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.datasets.types import (
     Cell,
     Column,
+    DataTypeChoices,
     DatasetConfig,
     DatasetTable,
     HuggingfaceDatasetConfig,
@@ -45,6 +46,18 @@ from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
 DEFAULT_API_TIMEOUT = 30  # seconds
+
+
+def _serialize_csv_value(value: Any) -> Any:
+    """Represent structured cells as JSON when writing CSV.
+
+    ``str(dict)`` and ``repr(list)`` use Python quoting, which produces files
+    that are not valid JSON and cannot be consumed consistently by other SDKs.
+    Scalar values are left alone so pandas retains its normal CSV formatting.
+    """
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return value
 
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
@@ -334,7 +347,10 @@ class Dataset(APIKeyAuth):
         return self
 
     def download(
-        self, file_path: Optional[str] = None, load_to_pandas: bool = False
+        self,
+        file_path: Optional[str] = None,
+        load_to_pandas: bool = False,
+        format: Optional[str] = None,
     ) -> Union[str, pd.DataFrame, "Dataset"]:
         
         if not self.dataset_config or not self.dataset_config.name:
@@ -343,7 +359,7 @@ class Dataset(APIKeyAuth):
             raise DatasetError(f"Dataset '{self.dataset_config.name}' must have an ID to be downloaded. Fetch config first if ID is missing.")
 
         download_result = self._download_dataset(
-            self.dataset_config.name, file_path, load_to_pandas
+            self.dataset_config.name, file_path, load_to_pandas, format=format
         )
         if load_to_pandas:
             return download_result  
@@ -971,14 +987,32 @@ class Dataset(APIKeyAuth):
         )
 
     def _download_dataset(
-        self, name: str, file_path: Optional[str] = None, load_to_pandas: bool = False
+        self,
+        name: str,
+        file_path: Optional[str] = None,
+        load_to_pandas: bool = False,
+        format: Optional[str] = None,
     ) -> Union[str, pd.DataFrame]:
         """Internal method for dataset download"""
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset ID must be available in configuration to download.")
 
+        extension = None
+        if format is not None:
+            normalized_format = str(format).strip().lower().lstrip(".")
+            if normalized_format not in {"csv", "json", "jsonl"}:
+                raise DatasetValidationError(
+                    "Unsupported dataset download format. Must be one of: csv, json, jsonl"
+                )
+            extension = f".{normalized_format}"
+
         temp_path = None
+        structured_cells: Optional[Dict[str, List[Any]]] = None
         if not file_path and load_to_pandas:
+            if format is None:
+                # The caller asked for a DataFrame, not for CSV: keep JSON and
+                # array cells as objects instead of the text CSV holds.
+                structured_cells = {}
             # A private file for this call only, removed once it has been read.
             temp_path = get_tempfile_path(
                 DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
@@ -988,19 +1022,31 @@ class Dataset(APIKeyAuth):
             safe_name = os.path.basename(str(name or "").strip())
             if not safe_name or safe_name in (".", "..") or safe_name != str(name or "").strip():
                 raise DatasetError(f"Unsafe dataset name for default output filename: {name!r}")
-            file_path = f"{safe_name}.csv"
+            file_path = f"{safe_name}{extension or '.csv'}"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
-            self._write_dataset_pages(file_path)
+            self._write_dataset_pages(
+                file_path, format=format, structured_cells=structured_cells
+            )
             if load_to_pandas:
-                return self._read_downloaded_file(file_path)
+                frame = self._read_downloaded_file(file_path, format=format)
+                for column_name, values in (structured_cells or {}).items():
+                    frame[column_name] = pd.Series(
+                        values, index=frame.index, dtype=object
+                    )
+                return frame
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
         return file_path
 
-    def _write_dataset_pages(self, file_path: str) -> None:
+    def _write_dataset_pages(
+        self,
+        file_path: str,
+        format: Optional[str] = None,
+        structured_cells: Optional[Dict[str, List[Any]]] = None,
+    ) -> None:
         """Write every page of the dataset to ``file_path``.
 
         The pages are staged in a private temporary file (mode 0600, removed on
@@ -1015,12 +1061,28 @@ class Dataset(APIKeyAuth):
         CSV pages are written in the first page's column order; a page with a
         different set of columns raises ``DatasetError``. JSON and Excel pages
         are collected and written once.
+
+        For CSV pages, a ``structured_cells`` dict is filled with the parsed
+        values of every JSON and array column, in row order, by column name.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
-        extension = next(
-            (suffix for suffix in (".json", ".csv", ".xlsx", ".xls") if file_path.endswith(suffix)),
-            None,
-        )
+        extension = None
+        if format is not None:
+            normalized_format = str(format).strip().lower().lstrip(".")
+            if normalized_format not in {"csv", "json", "jsonl"}:
+                raise DatasetValidationError(
+                    "Unsupported dataset download format. Must be one of: csv, json, jsonl"
+                )
+            extension = f".{normalized_format}"
+        if extension is None:
+            extension = next(
+                (
+                    suffix
+                    for suffix in (".jsonl", ".json", ".csv", ".xlsx", ".xls")
+                    if file_path.lower().endswith(suffix)
+                ),
+                None,
+            )
         if extension is None:
             raise ValueError(f"Unsupported file format: {file_path}")
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
@@ -1053,9 +1115,25 @@ class Dataset(APIKeyAuth):
                             )
                         else:
                             page = page[columns]
+                        if structured_cells is not None:
+                            if params["current_page_index"] == 0:
+                                structured_cells.update(
+                                    (column.name, [])
+                                    for column in dataset_table.columns
+                                    if column.data_type
+                                    in (DataTypeChoices.JSON, DataTypeChoices.ARRAY)
+                                )
+                            for column_name, values in structured_cells.items():
+                                cells = page[column_name].astype(object)
+                                # pandas may hold a missing cell as NaN.
+                                values.extend(cells.where(cells.notna(), None).tolist())
+                        # CSV has no native representation for arrays and objects.
+                        # Encode those cells as JSON so a round trip never emits
+                        # Python's single-quoted repr (for example ``{'x': [1]}``).
+                        page = page.apply(lambda column: column.map(_serialize_csv_value))
                         first = params["current_page_index"] == 0
                         page.to_csv(staged, mode="w" if first else "a", header=first, index=False)
-                    elif extension == ".json":
+                    elif extension in (".json", ".jsonl"):
                         records.extend(page.to_dict(orient="records"))
                     else:
                         frames.append(page)
@@ -1075,6 +1153,10 @@ class Dataset(APIKeyAuth):
             if extension == ".json":
                 with open(staged, "w") as f:
                     json.dump(records, f)
+            elif extension == ".jsonl":
+                with open(staged, "w") as f:
+                    for record in records:
+                        f.write(json.dumps(record) + "\n")
             elif extension in (".xlsx", ".xls"):
                 pd.concat(frames, ignore_index=True).to_excel(staged, index=False)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
@@ -1083,12 +1165,17 @@ class Dataset(APIKeyAuth):
             if os.path.exists(staged):
                 os.remove(staged)
 
-    def _read_downloaded_file(self, file_path: str) -> pd.DataFrame:
+    def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
         """Load a downloaded dataset file into a DataFrame."""
         if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
             return pd.DataFrame()
 
-        if file_path.endswith(".csv"):
+        extension = (
+            f".{str(format).strip().lower().lstrip('.')}"
+            if format
+            else os.path.splitext(file_path)[1].lower()
+        )
+        if extension == ".csv":
             try:
                 return pd.read_csv(file_path)
             except pd.errors.EmptyDataError:
@@ -1097,7 +1184,7 @@ class Dataset(APIKeyAuth):
                 raise DatasetError(
                     f"Error reading CSV file '{file_path}' with pandas: {e}"
                 )
-        elif file_path.endswith(".json"):
+        elif extension == ".json":
             try:
                 # to_json writes one JSON array of row objects, not JSON Lines.
                 return pd.read_json(file_path)
@@ -1106,6 +1193,15 @@ class Dataset(APIKeyAuth):
             except Exception as e:
                 raise DatasetError(
                     f"Error reading JSON file '{file_path}' with pandas: {e}"
+                )
+        elif extension == ".jsonl":
+            try:
+                return pd.read_json(file_path, lines=True)
+            except pd.errors.EmptyDataError:
+                return pd.DataFrame()
+            except Exception as e:
+                raise DatasetError(
+                    f"Error reading JSONL file '{file_path}' with pandas: {e}"
                 )
         raise DatasetValidationError(
             f"Unsupported file format for pandas loading: {file_path}"
@@ -1249,13 +1345,14 @@ class Dataset(APIKeyAuth):
         dataset_name: str,
         file_path: Optional[str] = None,
         load_to_pandas: bool = False,
+        format: Optional[str] = None,
         **kwargs,
     ) -> Union[str, pd.DataFrame]:
         """Class method for simple dataset download"""
         if not dataset_name:
             raise DatasetValidationError("Dataset name must be provided for download.")
         instance = cls.get_dataset_config(dataset_name, **kwargs)
-        return instance.download(file_path, load_to_pandas)
+        return instance.download(file_path, load_to_pandas, format=format)
 
     @classmethod
     def delete_dataset(cls, dataset_name: str, **kwargs) -> None:

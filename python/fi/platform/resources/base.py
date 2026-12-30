@@ -409,14 +409,14 @@ class SimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, topic: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'topic': topic, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -1001,14 +1001,14 @@ class SimulationRlEvaluationsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+    def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
         """Start a blind evaluation of a checkpoint on the environment's whole test split.
 
         POST /simulate/api/rl/v1/evaluations/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, **(extra_body or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, 'training_run': training_run, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return self._t.call(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
 
@@ -4575,14 +4575,14 @@ class AsyncSimulationEnvironmentsEvidenceImportsResource(Resource):
         body = {'case_ids': case_ids, 'expected_drafts': expected_drafts, 'idempotency_key': idempotency_key, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_ADD_CASES, path=path, query=query, body=body, model=models.EvidenceImportAddResponse, options=options)
 
-    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
+    async def create(self, id: str, *, source_kind: Literal['session', 'call', 'trace', 'transcript', 'dataset', 'error_feed', 'failing_case'], project_id: str | None | NotGiven = NOT_GIVEN, ids: List[str] | None | NotGiven = NOT_GIVEN, selection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, topic: Dict[str, Any] | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, columns: Dict[str, Any] | None | NotGiven = NOT_GIVEN, transcripts: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, production: bool | None | NotGiven = NOT_GIVEN, picks: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: List[str] | None | NotGiven = NOT_GIVEN, variations_per_case: int | None | NotGiven = NOT_GIVEN, reproduce: bool | None | NotGiven = NOT_GIVEN, goal: Literal['reproduce', 'preserve', 'variants'] | None | NotGiven = NOT_GIVEN, starting_data: Literal['synthetic', 'conversation', 'blocked'] | None | NotGiven = NOT_GIVEN, suite: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvidenceImport:
         """Import evidence for an environment's tests from Observe sessions or calls, dataset rows, or transcripts. Returns what each case holds and lacks. Draft its cases with draft_evidence_import.
 
         POST /simulate/api/harness-environments/{id}/evidence-imports/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
+        body = {'source_kind': source_kind, 'project_id': project_id, 'ids': ids, 'selection': selection, 'topic': topic, 'dataset_id': dataset_id, 'selected_all_rows': selected_all_rows, 'columns': columns, 'transcripts': transcripts, 'production': production, 'picks': picks, 'run_id': run_id, 'scenario_keys': scenario_keys, 'variations_per_case': variations_per_case, 'reproduce': reproduce, 'goal': goal, 'starting_data': starting_data, 'suite': suite, 'tags': tags, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_EVIDENCE_IMPORTS_CREATE, path=path, query=query, body=body, model=models.EvidenceImport, options=options)
 
     async def discard(self, id: str, import_id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
@@ -5167,14 +5167,14 @@ class AsyncSimulationRlEvaluationsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
+    async def create(self, *, checkpoint_id: str, mode: Literal['policy_only', 'hosted_agent'], policy: Dict[str, Any], env_name: str | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN, training_run: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.RlEvaluation:
         """Start a blind evaluation of a checkpoint on the environment's whole test split.
 
         POST /simulate/api/rl/v1/evaluations/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, **(extra_body or {})}
+        body = {'checkpoint_id': checkpoint_id, 'mode': mode, 'policy': policy, 'env_name': env_name, 'trials': trials, 'agent_prompt': agent_prompt, 'harness': harness, 'training_run': training_run, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
         return await self._t.acall(_ops.OP_SIMULATION_RL_EVALUATIONS_CREATE, path=path, query=query, body=body, model=models.RlEvaluation, options=options)
 
