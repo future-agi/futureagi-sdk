@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosRequestConfig, AxiosError, AxiosAdapter, AxiosHeaders, CanceledError, InternalAxiosRequestConfig } from 'axios';
 import FormDataNode from 'form-data';
-import { PassThrough, pipeline } from 'node:stream';
+import { PassThrough, pipeline, Readable } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -147,6 +147,36 @@ function bodyConsumed(data: unknown): boolean {
         return false;
     }
     return !!(data.readableEnded || data.readableDidRead || data.destroyed || data.errored || data._released === true || partialBodies.has(data as object) || readSources.has(data as object));
+}
+
+/**
+ * The multipart body of an upload, with its headers. The platform's own FormData takes Files, Blobs and plain values, and
+ * can be sent again on a retry. It cannot hold a Node stream or a Buffer: a form with one of those is built with
+ * `form-data`, which sends their bytes.
+ */
+function multipartBody(parts: Array<[string, any]>): { body: unknown; headers: Record<string, string> } {
+    if (!parts.some(([, value]) => isStream(value) || ArrayBuffer.isView(value))) {
+        const form = new FormData();
+        parts.forEach(([key, value]) => form.append(key, value));
+        return { body: form, headers: { 'Content-Type': 'multipart/form-data' } };
+    }
+    const form = new FormDataNode();
+    parts.forEach(([key, value]) => {
+        if (isStream(value)) {
+            form.append(key, value);
+        } else if (ArrayBuffer.isView(value)) {
+            form.append(key, Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        } else if (value instanceof Blob) {
+            form.append(key, Readable.fromWeb(value.stream() as any), {
+                filename: (value as { name?: string }).name ?? 'blob',
+                contentType: value.type || 'application/octet-stream',
+                knownLength: value.size,
+            });
+        } else {
+            form.append(key, String(value));
+        }
+    });
+    return { body: form, headers: form.getHeaders() };
 }
 
 /** The error axios gives for a canceled request (its CanceledError takes the message and then the config). */
@@ -860,21 +890,13 @@ export class HttpClient {
             ...(config.responseType ? { responseType: config.responseType } : {}),
         };
 
-        // Handle file uploads using `form-data` so Node ReadStreams stream actual bytes with boundary headers
+        // Handle file uploads
         if (config.files && Object.keys(config.files).length > 0) {
-            const formData = new FormDataNode();
-            Object.entries(config.files).forEach(([key, file]) => {
-                formData.append(key, file);
-            });
-            if (config.data) {
-                Object.entries(config.data).forEach(([key, value]) => {
-                    formData.append(key, value);
-                });
-            }
-            requestConfig.data = formData;
+            const multipart = multipartBody([...Object.entries(config.files), ...Object.entries(config.data || {})]);
+            requestConfig.data = multipart.body;
             requestConfig.headers = {
                 ...requestConfig.headers,
-                ...formData.getHeaders(),
+                ...multipart.headers,
             };
         }
 
