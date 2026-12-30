@@ -89,8 +89,27 @@ test("a downloaded row has the id the server gave it, long cells included", asyn
   const long = "x".repeat(70_000);
   answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: long } }]) });
   const downloaded = (await dataset().download(undefined, true)) as DatasetTable;
-  expect(downloaded.rows.map((row) => row.id)).toEqual([ROW_ID]);
+  expect(downloaded.rows.map((row) => row.row_id)).toEqual([ROW_ID]);
   expect(downloaded.rows[0].cells[0]).toMatchObject({ column_id: COLUMN.prompt, row_id: ROW_ID, value: long });
+});
+
+test("downloaded rows are added as new rows, however they are copied", async () => {
+  answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: "p" } }]) });
+  const { rows } = (await dataset().download(undefined, true)) as DatasetTable;
+  const copies = [rows, rows.map((row) => ({ ...row })), rows.map(({ id, cells }) => ({ id, cells })), JSON.parse(JSON.stringify(rows))];
+  for (const copy of copies) {
+    await dataset().addRows(copy);
+    const [row] = sent[sent.length - 1].body.rows;
+    expect(row.cells).toEqual([{ column_name: "prompt", value: "p" }]);
+    // The server takes a row with an id it knows for a repeated request, and does not store it.
+    expect(row.id).not.toBe(ROW_ID);
+  }
+});
+
+test("structured cells of any size are sent", async () => {
+  const value = { messages: ["x".repeat(100_000)] };
+  await dataset().addRows([{ cells: [{ column_name: "prompt", value }, { column_name: "answer", value: value.messages }] }]);
+  expect(sent[0].body.rows[0].cells.map((cell: any) => cell.value)).toEqual([value, value.messages]);
 });
 
 test("a download waits until the server has imported the file", async () => {
@@ -102,7 +121,73 @@ test("a download waits until the server has imported the file", async () => {
   expect(DatasetTableUtils.toRecords(downloaded)).toEqual([{ prompt: "p", answer: "a" }]);
 });
 
-test("an evaluation sends every mapped key, also those its template does not require", async () => {
+test("an import that does not finish is waited for once, then its rows are returned with a warning", async () => {
+  const importing = table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: "p" } }]);
+  Object.assign(importing.result, { is_processing_data: true });
+  answer = () => ({ body: importing });
+  const stuck = dataset();
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  let now = Date.now();
+  const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    // A column that is there needs no wait.
+    expect(await stuck.getColumnId("prompt")).toBe(COLUMN.prompt);
+    expect(sent).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+
+    answer = () => {
+      now += 61_000;
+      return { body: importing };
+    };
+    const downloaded = (await stuck.download(undefined, true)) as DatasetTable;
+    expect(downloaded.rows).toHaveLength(1);
+    expect(sent).toHaveLength(3);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("still importing"));
+
+    expect(await stuck.getColumnId("missing")).toBeNull();
+    expect(sent).toHaveLength(4);
+  } finally {
+    clock.mockRestore();
+    warn.mockRestore();
+  }
+});
+
+test("a column name is looked up as written before it is trimmed", async () => {
+  const spaced = table([]);
+  spaced.result.column_config.push({ id: ROW_ID, name: " prompt", data_type: "text", origin_type: "OTHERS" });
+  answer = () => ({ body: spaced });
+  await dataset().addRunPrompt({ name: "n", model: "m", messages: [{ role: "user", content: "{{ prompt}} {{ prompt }}" }] });
+  expect(sent[sent.length - 1].body.config.messages[0].content[0].text).toBe(`{{${ROW_ID}}} {{${COLUMN.prompt}}}`);
+});
+
+test("keys a template does not require are sent only where they can be inputs", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  const mapping = async (config: object, requiredKeysToColumnNames: Record<string, string>) => {
+    answer = ({ url }) => ({
+      body: url.includes("get-evals") ? { result: [{ id: ROW_ID, eval_id: 0, name: "t", config }] } : table([]),
+    });
+    await dataset().addEvaluation({ name: "e", evalTemplate: "t", model: "m", requiredKeysToColumnNames });
+    return sent[sent.length - 1].body.config.mapping;
+  };
+  try {
+    const declared = { eval_type_id: "CustomPromptEvaluator", required_keys: ["output"] };
+    const both = { output: "answer", input: "prompt" };
+    const all = { output: COLUMN.answer, input: COLUMN.prompt };
+    expect(await mapping(declared, both)).toEqual({ output: COLUMN.answer });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("'input'"));
+    expect(await mapping({ ...declared, optional_keys: ["input"] }, both)).toEqual(all);
+    expect(await mapping({ ...declared, eval_type_id: "CustomCodeEval" }, both)).toEqual(all);
+    // A mapping shared by several templates or datasets may name more than this one has.
+    for (const input of ["", "missing"]) {
+      expect(await mapping({ ...declared, optional_keys: ["input"] }, { ...both, input })).toEqual({ output: COLUMN.answer });
+    }
+    await expect(mapping(declared, { output: "missing" })).rejects.toThrow("Column 'missing'");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("an evaluation of a template that declares no keys sends every mapped key", async () => {
   answer = ({ url }) =>
     url.includes("get-evals")
       ? { body: { result: [{ id: ROW_ID, eval_id: 0, name: "My Code Eval", config: {} }] } }
@@ -124,13 +209,29 @@ test("records hold each value in its column's type", () => {
     [DataTypeChoices.BOOLEAN, "false", false],
     [DataTypeChoices.BOOLEAN, "1", true],
     [DataTypeChoices.BOOLEAN, "0", false],
+    [DataTypeChoices.BOOLEAN, "Passed", true],
+    [DataTypeChoices.BOOLEAN, "Failed", false],
+    [DataTypeChoices.BOOLEAN, "1.0", true],
+    [DataTypeChoices.BOOLEAN, "0.0", false],
     [DataTypeChoices.BOOLEAN, "error", "error"],
     [DataTypeChoices.INTEGER, "0", 0],
     [DataTypeChoices.INTEGER, "-7", -7],
-    [DataTypeChoices.INTEGER, "9007199254740993", "9007199254740993"],
-    [DataTypeChoices.INTEGER, "abc", "abc"],
+    [DataTypeChoices.INTEGER, " 7 ", 7],
+    // A number only when it loses nothing of the text.
+    ...["02134", "+14155550100", "-0", "9007199254740993", "1e3", "abc"].map(
+      (text): [DataTypeChoices, unknown, unknown] => [DataTypeChoices.INTEGER, text, text],
+    ),
+    [DataTypeChoices.FLOAT, "0", 0],
     [DataTypeChoices.FLOAT, "1.5", 1.5],
+    [DataTypeChoices.FLOAT, "-0.10", -0.1],
+    [DataTypeChoices.FLOAT, ".5", 0.5],
+    [DataTypeChoices.FLOAT, "0.30000000000000004", 0.30000000000000004],
     [DataTypeChoices.FLOAT, "1e300", 1e300],
+    [DataTypeChoices.FLOAT, "1.5E-7", 1.5e-7],
+    [DataTypeChoices.FLOAT, "123456789000000000000000", 1.23456789e23],
+    ...["02134.5", "+1.5", "1e400", "1e-400", "0.12345678901234567890", "9007199254740993", "nan", "."].map(
+      (text): [DataTypeChoices, unknown, unknown] => [DataTypeChoices.FLOAT, text, text],
+    ),
     [DataTypeChoices.JSON, '{"a":[1]}', { a: [1] }],
     [DataTypeChoices.ARRAY, "[1]", [1]],
     [DataTypeChoices.TEXT, "007", "007"],
@@ -204,10 +305,10 @@ test("a source is sent with a model type also when the config has none", async (
   expect(sent[0].body.model_type).toBe("GenerativeLLM");
 });
 
-test("rows in memory as a source, and values that cannot be stored, are refused with a DatasetValidationError", async () => {
+test("rows in memory as a source, and names and texts over the limits, are refused with a DatasetValidationError", async () => {
   const config = { name: "d" };
   await expect(Dataset.createDataset(config, [{ a: 1 }] as any, options())).rejects.toBeInstanceOf(DatasetValidationError);
   expect(sent).toHaveLength(0);
   expect(() => createColumn({ name: " ", data_type: DataTypeChoices.TEXT })).toThrow(DatasetValidationError);
-  expect(() => createCell({ value: { a: "x".repeat(70_000) } })).toThrow(DatasetValidationError);
+  expect(() => createCell({ value: "x".repeat(70_000) })).toThrow(DatasetValidationError);
 });

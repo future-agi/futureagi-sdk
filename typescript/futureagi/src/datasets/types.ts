@@ -108,7 +108,10 @@ export interface Cell {
 
 // Row interface for dataset tables
 export interface Row {
+    /** Id a new row is sent with. A downloaded row has a new one here, so it can be added again as another row. */
     id: string;
+    /** The server's id of a downloaded row. */
+    row_id?: string;
     order?: number;
     cells: Cell[];
 }
@@ -184,8 +187,8 @@ export function createCell(options: {
     status?: string;
     failure_reason?: string;
 }): Cell {
-    const text = typeof options.value === 'object' ? JSON.stringify(options.value) : String(options.value);
-    if (options.value != null && text.length > 65535) {
+    // The server stores objects and arrays of any size.
+    if (options.value != null && typeof options.value !== 'object' && String(options.value).length > 65535) {
         throw new DatasetValidationError("Cell value too long (max 65535 characters)");
     }
 
@@ -228,10 +231,33 @@ export function createRow(options: {
     };
 }
 
-const NUMBER_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const BOOLEAN_TEXT = new Map([
+    ['true', true], ['1', true], ['1.0', true], ['passed', true],
+    ['false', false], ['0', false], ['0.0', false], ['failed', false],
+]);
+
+/** The digits of a decimal number and its power of ten, without the zeros around them: '1.50' and '15e-1' are '15e-1'. */
+function decimalDigits(text: string): string {
+    const [, whole, fraction = '', exponent = '0'] = /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+    const digits = `${whole}${fraction}`.replace(/^0+/, '');
+    let end = digits.length;
+    while (digits[end - 1] === '0') end -= 1;
+    return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
+}
+
+/** The number a text stands for, or undefined when the number would lose a part of the text, as in '02134', '+1415' or
+ * more digits than a number holds. */
+function exactNumber(text: string, integer: boolean): number | undefined {
+    const number = Number(text);
+    if (integer) {
+        return Number.isSafeInteger(number) && String(number) === text ? number : undefined;
+    }
+    if (!/^-?(0|[1-9]\d*)?(\.\d*)?(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(number)) return undefined;
+    return decimalDigits(String(number)) === decimalDigits(text) ? number : undefined;
+}
 
 /** The value of a stored cell in its column's type. The server sends every value as text: text that is not a value of
- * the type stays as it is, and an empty cell of a typed column is null. */
+ * the type, or that would lose a part, stays as it is, and an empty cell of a typed column is null. */
 function parseCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
     if (value === null || value === undefined) return null;
     if (typeof value !== 'string') return value;
@@ -239,14 +265,13 @@ function parseCellValue(value: any, dataType: DataTypeChoices | string | undefin
     switch (String(dataType ?? '').toLowerCase() as DataTypeChoices) {
         case DataTypeChoices.BOOLEAN:
             if (!text) return null;
-            return /^(true|1)$/i.test(text) ? true : /^(false|0)$/i.test(text) ? false : value;
+            return BOOLEAN_TEXT.get(text.toLowerCase()) ?? value;
         case DataTypeChoices.INTEGER:
             if (!text) return null;
-            // An integer past the safe range would lose digits as a number.
-            return NUMBER_TEXT.test(text) && Math.abs(Number(text)) <= Number.MAX_SAFE_INTEGER ? Number(text) : value;
+            return exactNumber(text, true) ?? value;
         case DataTypeChoices.FLOAT:
             if (!text) return null;
-            return NUMBER_TEXT.test(text) ? Number(text) : value;
+            return exactNumber(text, false) ?? value;
         case DataTypeChoices.DATETIME:
             return text ? value : null;
         case DataTypeChoices.JSON:

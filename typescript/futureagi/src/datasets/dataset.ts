@@ -144,7 +144,8 @@ export class DatasetResponseHandler extends ResponseHandler {
 
             // Stored rows are taken as they are: the limits of createRow and createCell are for new ones.
             const rows: Row[] = result.table.map((row: any) => ({
-                id: row.row_id,
+                id: uuidv4(),
+                row_id: row.row_id,
                 order: row.order ?? 0,
                 cells: Object.entries(row)
                     .filter(([key]) => !ROW_FIELDS.has(key))
@@ -217,6 +218,8 @@ export class Dataset extends APIKeyAuth {
     private static _datasetInstanceCache = new LRUCache<string, Dataset>(100);
     private _datasetConfig: DatasetConfig | null = null;
     private readonly _apiTimeout: number;
+    /** Id of a dataset whose import was waited for in vain. */
+    private _importNotAwaited?: string;
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
         super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
@@ -339,9 +342,12 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Rows list cannot be empty.");
         }
 
-        const byColumnId = rows.some(row => row.cells?.some(cell => !cell.column_name && cell.column_id));
-        const columnNames = byColumnId
-            ? new Map((await this._getColumns()).map(column => [column.id, column.name]))
+        const unnamed = rows.flatMap(row => row.cells ?? []).filter(cell => !cell.column_name && cell.column_id);
+        const columnNames = unnamed.length
+            ? new Map((await this._getColumns(columns => {
+                  const ids = new Set(columns.map(column => column.id));
+                  return unnamed.every(cell => ids.has(cell.column_id!));
+              })).map(column => [column.id, column.name]))
             : undefined;
 
         const processedRows: Row[] = rows.map(given => {
@@ -390,36 +396,55 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetValidationError("Column name cannot be empty.");
         }
 
-        const column = (await this._getColumns()).find(col => col.name === columnName);
-        return column?.id || null;
+        return this._findColumnId([columnName]);
     }
 
-    private async _getColumns(): Promise<Column[]> {
-        return (await this._getPage(0, 1)).columns;
+    /** The id of the column with the first of these names that the dataset has. */
+    private async _findColumnId(names: string[]): Promise<string | null> {
+        const find = (columns: Column[]) => names.map(name => columns.find(col => col.name === name)).find(Boolean);
+        return find(await this._getColumns(columns => Boolean(find(columns))))?.id || null;
+    }
+
+    /** The columns of the dataset. A running import is waited for only while `complete` misses a column. */
+    private async _getColumns(complete: (columns: Column[]) => boolean): Promise<Column[]> {
+        return (await this._getImportedPage(1, page => complete(page.columns))).columns;
+    }
+
+    private async _getPage(pageIndex: number, pageSize: number): Promise<DatasetTable> {
+        return this.request<DatasetTable>(
+            {
+                method: HttpMethod.GET,
+                url: `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig?.id ?? '')}`,
+                params: { page_size: pageSize, current_page_index: pageIndex },
+                timeout: this._apiTimeout,
+            },
+            DatasetResponseHandler
+        ) as Promise<DatasetTable>;
     }
 
     /**
-     * A page of the dataset, once the server has finished importing the file it was created from: it answers the
-     * creation before it has written the columns and cells of the file.
+     * The first page of the dataset, once the server has finished importing the file it was created from or `complete`
+     * accepts the page: the server answers the creation before it has written the columns and cells of the file.
+     * After IMPORT_TIMEOUT the page is returned as it is, with a warning.
      */
-    private async _getPage(pageIndex: number, pageSize: number): Promise<DatasetTable> {
-        const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig?.id ?? '')}`;
+    private async _getImportedPage(
+        pageSize: number,
+        complete: (page: DatasetTable) => boolean = () => false,
+    ): Promise<DatasetTable> {
+        const id = this._datasetConfig?.id;
         const deadline = Date.now() + IMPORT_TIMEOUT;
         for (;;) {
-            const page = await this.request<DatasetTable>(
-                {
-                    method: HttpMethod.GET,
-                    url,
-                    params: { page_size: pageSize, current_page_index: pageIndex },
-                    timeout: this._apiTimeout,
-                },
-                DatasetResponseHandler
-            ) as DatasetTable;
-            if (!page.metadata?.is_processing_data) {
+            const page = await this._getPage(0, pageSize);
+            if (!page.metadata?.is_processing_data || complete(page)) {
                 return page;
             }
-            if (Date.now() >= deadline) {
-                throw new DatasetError(`The server is still importing dataset '${this._datasetConfig?.name}'. Try again later.`);
+            if (this._importNotAwaited === id || Date.now() >= deadline) {
+                // Some imports never finish: later calls do not wait again.
+                this._importNotAwaited = id;
+                console.warn(
+                    `The server is still importing dataset '${this._datasetConfig?.name}'. Some columns or cells may be missing.`
+                );
+                return page;
             }
             await new Promise(resolve => setTimeout(resolve, IMPORT_POLL_INTERVAL));
         }
@@ -429,7 +454,8 @@ export class Dataset extends APIKeyAuth {
     private async _withColumnIds(text: string): Promise<string> {
         const refs = new Set<string>(text.match(/\{\{(.*?)\}\}/g) ?? []);
         for (const ref of refs) {
-            const columnId = await this.getColumnId(ref.slice(2, -2).trim());
+            const name = ref.slice(2, -2);
+            const columnId = await this._findColumnId([name, name.trim()]);
             if (!columnId) {
                 throw new DatasetError(
                     `Referenced column '${ref}' not found in dataset '${this._datasetConfig?.name}'`
@@ -655,14 +681,13 @@ export class Dataset extends APIKeyAuth {
 
         const isCustomEval = candidateId === 0;
         let templateId: string;
-        let requiredKeys: string[];
+        let templateConfig: Record<string, any>;
 
         if (isCustomEval && matchedListItem.id) {
             // Custom evals have eval_id=0. Use UUID and config from get-evals directly
             // instead of hitting /eval/0/ which won't resolve.
             templateId = matchedListItem.id;
-            const cfg = matchedListItem.config || {};
-            requiredKeys = cfg.required_keys || [];
+            templateConfig = matchedListItem.config || {};
         } else {
             // Built-in evals: fetch detailed info from /eval/{eval_id}/
             const templateDetail = await this.request<any>(
@@ -675,7 +700,7 @@ export class Dataset extends APIKeyAuth {
             ) as Record<string, any>;
 
             templateId = templateDetail.id;
-            requiredKeys = templateDetail.config?.required_keys || [];
+            templateConfig = templateDetail.config || {};
         }
 
         if (!templateId) {
@@ -683,23 +708,33 @@ export class Dataset extends APIKeyAuth {
         }
 
         // --- Build column mapping -------------------------------------------------------------
+        const requiredKeys: string[] = templateConfig.required_keys || [];
+        const optionalKeys: string[] = templateConfig.optional_keys || [];
         for (const key of requiredKeys) {
             if (!(key in requiredKeysToColumnNames)) {
                 throw new DatasetValidationError(`Required key '${key}' not found in requiredKeysToColumnNames for template '${evalTemplate}'.`);
             }
         }
-        // Every key is sent: a code evaluator does not declare its inputs as required keys, and it scores a row
-        // without them instead of failing.
+        // A code evaluator need not declare its inputs, and it scores a row without them instead of failing. Other
+        // evaluators may take an undeclared key as one of their settings.
+        const takesAnyKey = requiredKeys.length === 0 || templateConfig.eval_type_id === 'CustomCodeEval';
         const mapping: Record<string, string> = {};
         for (const [key, columnName] of Object.entries(requiredKeysToColumnNames)) {
-            if (!columnName) {
-                throw new DatasetValidationError(`Column name mapping for key '${key}' cannot be empty.`);
+            const isRequired = requiredKeys.length === 0 || requiredKeys.includes(key);
+            if (!isRequired && !takesAnyKey && !optionalKeys.includes(key)) {
+                console.warn(`Key '${key}' is left out: template '${evalTemplate}' does not declare it.`);
+                continue;
             }
-            const columnId = await this.getColumnId(columnName);
-            if (!columnId) {
+            const columnId = columnName ? await this.getColumnId(columnName) : null;
+            if (columnId) {
+                mapping[key] = columnId;
+            } else if (!isRequired) {
+                console.warn(`Key '${key}' is left out: the dataset has no column '${columnName}'.`);
+            } else if (!columnName) {
+                throw new DatasetValidationError(`Column name mapping for key '${key}' cannot be empty.`);
+            } else {
                 throw new DatasetError(`Column '${columnName}' (mapped from key '${key}') not found in dataset '${this._datasetConfig.name}'.`);
             }
-            mapping[key] = columnId;
         }
 
         // --- Prepare payload ------------------------------------------------------------------
@@ -997,12 +1032,11 @@ export class Dataset extends APIKeyAuth {
         }
 
         const pageSize = 500;
-        const fetchPage = (pageIndex: number) => this._getPage(pageIndex, pageSize);
 
         const maxPages = 10_000;
         let pageIndex = 0;
         let pagesFetched = 1;
-        let page = await fetchPage(pageIndex);
+        let page = await this._getImportedPage(pageSize);
         const datasetTable = { ...page, rows: [...page.rows] };
         while (true) {
             const { has_more, next_page_index, total_pages } = page.metadata ?? {};
@@ -1023,7 +1057,7 @@ export class Dataset extends APIKeyAuth {
                 throw new DatasetError(`Incomplete dataset download: invalid next page after page ${pageIndex}.`);
             }
             pageIndex = next;
-            page = await fetchPage(pageIndex);
+            page = await this._getPage(pageIndex, pageSize);
             pagesFetched += 1;
             datasetTable.rows.push(...page.rows);
             datasetTable.metadata = page.metadata;
