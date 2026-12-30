@@ -38,6 +38,15 @@ RERANK_RESPONSE_WITH_USAGE = {
 
 class TestRerankCreate:
     @respx.mock
+    def test_documents_the_gateway_answers_as_objects(self) -> None:
+        results = [{"index": 1, "relevance_score": 0.9, "document": {"text": "b"}}, {"index": 0, "relevance_score": 0.1}]
+        respx.post(f"{GATEWAY}/v1/rerank").respond(200, json={"id": "r1", "results": results})
+        client = AgentCC(api_key="sk-test-key-12345", base_url=GATEWAY)
+        result = client.rerank.create(model="r", query="q", documents=["a", "b"], return_documents=True)
+        assert [(r.index, r.document) for r in result.results] == [(1, "b"), (0, None)]
+        client.close()
+
+    @respx.mock
     def test_rerank_create(self) -> None:
         respx.post(f"{GATEWAY}/v1/rerank").respond(
             200,
