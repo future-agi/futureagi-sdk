@@ -97,7 +97,8 @@ Changes from upstream:
     reads them. Headers the caller writes (`default_headers`, `extra_headers`) are sent as given;
   - `GatewayConfig.to_headers()` (dataclass and Pydantic) sends `x-agentcc-config` with the
     sections gateway v1.68.0 reads (fallback, gateway retries, mirroring), in the gateway's
-    names and within its limits. Load balancing, routing, guardrails and the cache and timeout
+    names and within its limits. A client sends them with chat completions only, the only
+    endpoint the gateway applies them to, and warns once on another one. Load balancing, routing, guardrails and the cache and timeout
     fields without a header are key or organisation configuration; setting one logs a warning
     once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;

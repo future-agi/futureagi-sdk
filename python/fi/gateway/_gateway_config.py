@@ -7,10 +7,12 @@ Only part of it can be set per request. ``GatewayConfig.to_headers()`` sends the
 parts the AgentCC gateway reads from request headers: cache TTL, namespace and
 force-refresh, ``cache.enabled=False`` (as ``Cache-Control: no-store``),
 ``timeout.total`` (as ``x-agentcc-request-timeout``), and fallback, gateway retries
-and mirroring (in ``x-agentcc-config``, which gateways read from v1.68.0 on). Load
-balancing, routing, guardrail policies and the other cache and timeout fields are
-key or organisation configuration on the gateway; they are not sent, and the
-``agentcc`` logger warns once when one is set.
+and mirroring (in ``x-agentcc-config``, which gateways read from v1.68.0 on). The
+gateway applies these three to chat completions only, so a client sends them with
+those and logs one warning on another endpoint. Load balancing, routing, guardrail
+policies and the other cache and timeout fields are key or organisation
+configuration on the gateway; they are not sent, and the ``agentcc`` logger warns
+once when one is set.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from fi.gateway._header_contract import (
     HEADER_CACHE_NAMESPACE,
     HEADER_CACHE_TTL,
     HEADER_REQUEST_TIMEOUT,
+    as_list,
     cache_ttl_value,
     config_headers,
     fallback_section,
@@ -35,6 +38,7 @@ from fi.gateway._header_contract import (
     retry_section,
     tracking_headers,
     warn_ignored_config,
+    warn_once,
 )
 
 # ---------------------------------------------------------------------------
@@ -53,9 +57,9 @@ class FallbackTarget:
 
 @dataclass
 class FallbackConfig:
-    """Configuration for automatic model fallback on errors.
+    """Configuration for automatic model fallback on errors of a chat completion.
 
-    The targets are tried in order, up to 15. Without ``on_status_codes`` the
+    The targets are tried in order, up to 15; a text is a model name. Without ``on_status_codes`` the
     organisation's or the gateway's own list applies, which can hold more codes
     than the ones shown here. ``override_params`` of a target are not sent.
     """
@@ -199,8 +203,8 @@ class ConditionalRoutingConfig:
 @dataclass
 class TrafficMirrorConfig:
     """Configuration for traffic mirroring (shadow traffic): the gateway sends a copy of
-    ``sample_rate`` of the requests to the target too, and each copy costs a model call.
-    ``enabled=False`` turns the organisation's mirroring off for the request."""
+    ``sample_rate`` of the chat completions to the target too, and each copy costs a model
+    call. A call with ``stream=True`` is not mirrored. ``enabled=False`` turns the organisation's mirroring off for the request."""
 
     enabled: bool = True
     target_model: str | None = None
@@ -217,9 +221,12 @@ class TrafficMirrorConfig:
 class RetryConfig:
     """Per-request retry configuration.
 
-    Controls how many times the gateway retries failed requests and under
+    Controls how many times the gateway retries a failed chat completion and under
     what conditions. The gateway retries up to 4 times, and not more often than
-    the organisation allows. ``on_status_codes`` and the backoff are sent when you
+    the organisation allows. The client's own ``max_retries`` repeats the whole
+    call: with 2 here and the client's default of 2, a provider that is down gets
+    up to 9 calls, and each can cost. ``Gateway(max_retries=0)`` leaves the
+    retries to the gateway. ``on_status_codes`` and the backoff are sent when you
     change them; otherwise the organisation's or the gateway's own apply. The first
     retry waits ``backoff_factor`` seconds, each next one twice as long, up to
     ``backoff_max`` (at most 60). ``backoff_jitter``, ``respect_retry_after`` and
@@ -283,6 +290,26 @@ def _chosen_codes(config: Any) -> list[int] | None:
     return None if config.on_status_codes == getattr(config, "_shown_codes", None) else config.on_status_codes
 
 
+def _of_type(name: str, section: Any, expected: type[Any]) -> Any:
+    """The section, or None with a warning when it is something else, such as a dict."""
+    if section is None or isinstance(section, expected):
+        return section
+    given = f"{type(section).__module__}.{type(section).__qualname__}"
+    warn_once(
+        f"GatewayConfig.{name} type",
+        f"fi.gateway: GatewayConfig.{name} is not sent: it takes a fi.gateway.{expected.__name__}, not a {given}.",
+    )
+    return None
+
+
+def _as_target(given: Any) -> FallbackTarget:
+    """A target as given, or the one that a model name, a dict or another object with its fields means."""
+    if isinstance(given, str):
+        return FallbackTarget(given)
+    get = given.get if isinstance(given, dict) else lambda name: getattr(given, name, None)
+    return FallbackTarget(get("model"), get("provider"), get("override_params"))
+
+
 def _changed(config: Any, *names: str) -> list[str]:
     """Those of the fields that differ from their default."""
     return [name for name in names if getattr(config, name) != getattr(type(config), name)]
@@ -328,8 +355,9 @@ class GatewayConfig:
         - ``cache.force_refresh=True`` -> ``x-agentcc-cache-force-refresh: true``;
         - ``cache.enabled=False`` -> ``Cache-Control: no-store`` (no cache lookup, no store);
         - ``timeout.total`` (seconds) -> ``x-agentcc-request-timeout`` in milliseconds;
-        - ``fallback``, ``retry`` and ``mirror`` -> ``x-agentcc-config`` (a JSON object). A value the
-          gateway would refuse is brought to its limit or left out, with a warning.
+        - ``fallback``, ``retry`` and ``mirror`` -> ``x-agentcc-config`` (a JSON object), which the gateway
+          applies to chat completions only. A value the gateway would refuse is brought to its limit or
+          left out, with a warning.
 
         Nothing else is sent: ``load_balance``, ``routing``, ``cache.strategy`` / ``semantic_threshold`` /
         ``cache_by_model`` / ``ignore_keys`` and ``timeout.connect`` / ``read`` / ``write`` / ``pool``
@@ -341,14 +369,17 @@ class GatewayConfig:
         ignored: list[str] = [name for name in ("load_balance", "routing") if getattr(self, name) is not None]
 
         sections: dict[str, dict[str, Any]] = {}
-        fallback, retry, mirror = self.fallback, self.retry, self.mirror
+        fallback = _of_type("fallback", self.fallback, FallbackConfig)
+        retry = _of_type("retry", self.retry, RetryConfig)
+        mirror = _of_type("mirror", self.mirror, TrafficMirrorConfig)
         if fallback is not None:
+            targets = [_as_target(target) for target in as_list(fallback.targets)]
             sections["fallback"] = fallback_section(
-                "GatewayConfig", [(t.model, t.provider) for t in fallback.targets], _chosen_codes(fallback)
+                "GatewayConfig", [(t.model, t.provider) for t in targets], _chosen_codes(fallback)
             )
-            if not fallback.targets:
+            if not targets:
                 ignored.append("fallback (without targets)")
-            if any(t.override_params for t in fallback.targets):
+            if any(t.override_params for t in targets):
                 ignored.append("fallback.targets.override_params")
         if retry is not None:
             delays = (retry.backoff_factor, retry.backoff_max) if _changed(retry, "backoff_factor", "backoff_max") else None
@@ -437,7 +468,8 @@ def create_headers(
     allows policy overrides, and answers 403 otherwise); any other value, such as a policy id,
     raises ``ValueError``. ``session_name``, ``session_path``, ``request_id`` and ``properties`` are
     recorded in the request's metadata by the gateway (v1.68.0 or later). ``user_id`` is accepted but
-    not sent: pass ``user`` in the request instead.
+    not sent: pass ``user`` in the request instead. The gateway applies the ``fallback``, ``retry`` and
+    ``mirror`` of ``config`` to chat completions only.
     """
     headers: dict[str, str] = {}
 

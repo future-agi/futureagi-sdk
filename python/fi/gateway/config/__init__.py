@@ -74,15 +74,16 @@ class LoadBalanceStrategy(BaseModel):
 
 
 class FallbackStrategy(BaseModel):
-    """Ordered list of fallback targets."""
+    """Ordered list of fallback targets, for chat completions."""
 
     targets: list[Target] = Field(min_length=1)
     on_status_codes: list[int] = Field(default=[429, 500, 502, 503, 504])
 
 
 class RetryConfig(BaseModel):
-    """How the gateway retries failed requests; see ``RetryConfig`` in ``_gateway_config.py``. The gateway
-    retries up to 4 times: a higher ``max_retries`` is sent as 4, with a warning."""
+    """How the gateway retries a failed chat completion; see ``RetryConfig`` in ``_gateway_config.py``. The
+    gateway retries up to 4 times: a higher ``max_retries`` is sent as 4, with a warning. The client's own
+    ``max_retries`` repeats the whole call."""
 
     max_retries: int = Field(default=2, ge=0, le=10)
     retry_on_status: list[int] = Field(default=[429, 500, 502, 503])

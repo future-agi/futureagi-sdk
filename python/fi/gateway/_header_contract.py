@@ -14,12 +14,14 @@ milliseconds), ``x-agentcc-cache-ttl`` (a duration such as ``300s`` or ``10m``),
 (``log-only``, ``disabled`` or ``strict``). From v1.68.0 it also reads
 ``x-agentcc-request-id``, ``x-agentcc-session-name``, ``x-agentcc-session-path``
 and ``x-agentcc-property-<name>``, which it records in the request's metadata, and
-the ``fallback``, ``retry`` and ``mirror`` sections of ``x-agentcc-config`` (JSON).
-An older gateway ignores these. Load balancing, conditional routing and guardrail
-policies are key or organisation configuration; no header sets them.
+the ``fallback``, ``retry`` and ``mirror`` sections of ``x-agentcc-config`` (JSON),
+which it applies to chat completions only. An older gateway ignores these. Load
+balancing, conditional routing and guardrail policies are key or organisation
+configuration; no header sets them.
 
 The gateway answers 400 to a value outside its limits, so such a value is brought to
-the limit or left out here, with one warning.
+the limit or left out here, with one warning. A value of the wrong type is left out
+the same way: it does not fail the request.
 """
 
 from __future__ import annotations
@@ -29,7 +31,9 @@ import logging
 import math
 import re
 import threading
-from typing import Any, Dict, Iterable, Optional, Tuple
+from collections.abc import Iterable as IterableABC
+from collections.abc import Mapping
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 logger = logging.getLogger("agentcc")
 
@@ -79,28 +83,33 @@ def tracking_headers(
     properties: Optional[Dict[str, str]] = None,
     user_id: Optional[str] = None,
 ) -> Dict[str, str]:
-    """The headers of the parameters the gateway records in the request's metadata. ``user_id`` is
-    accepted and not sent; it logs a warning."""
+    """The headers of the parameters the gateway records in the request's metadata, without the spaces
+    around a value, which a header cannot hold. None and ``""`` are not sent. ``user_id`` is accepted and
+    not sent; it logs a warning."""
     headers: Dict[str, str] = {}
 
     def add(param: str, header: str, value: Any, limit: int) -> None:
-        text = str(value)
+        if value is None or not str(value):
+            return
+        text = str(value).strip()
         if text and text.isascii() and text.isprintable() and len(text) <= limit:
             headers[header] = text
-        elif text:
+        else:
             warn_once(
                 param,
-                f"fi.gateway: {param} is not sent: the gateway takes up to {limit} printable ASCII "
+                f"fi.gateway: {param} is not sent: the gateway takes 1 to {limit} printable ASCII "
                 "characters. request_metadata takes any text.",
             )
 
-    if request_id is not None:
-        add("request_id", "x-agentcc-request-id", request_id, 255)
-    if session_name is not None:
-        add("session name", "x-agentcc-session-name", session_name, 255)
-    if session_path is not None:
-        add("session path", "x-agentcc-session-path", session_path, 1024)
-    for name, value in (properties or {}).items():
+    add("request_id", "x-agentcc-request-id", request_id, 255)
+    add("session name", "x-agentcc-session-name", session_name, 255)
+    add("session path", "x-agentcc-session-path", session_path, 1024)
+    try:
+        labels = {str(name): value for name, value in dict(properties or {}).items()}
+    except (TypeError, ValueError):
+        labels = {}
+        warn_once("properties", "fi.gateway: properties is not sent: it takes a dict of names and values.")
+    for name, value in labels.items():
         if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
             add(f"properties[{name!r}]", f"x-agentcc-property-{name.lower()}", value, 1024)
         else:
@@ -143,10 +152,17 @@ def _target(model: Any, provider: Any) -> Optional[Dict[str, str]]:
     return {key: text for key, text in (("model", model), ("provider", provider)) if text}
 
 
-def _status_codes(owner: str, field: str, codes: Optional[Iterable[int]]) -> Dict[str, Any]:
+def as_list(value: Any) -> List[Any]:
+    """``value`` as a list: nothing for None, and a single model name, dict or number as the only entry."""
+    if value is None:
+        return []
+    return [value] if isinstance(value, (str, Mapping)) or not isinstance(value, IterableABC) else list(value)
+
+
+def _status_codes(owner: str, field: str, codes: Any) -> Dict[str, Any]:
     if codes is None:
         return {}
-    listed = list(codes)
+    listed = as_list(codes)
     if len(listed) <= 32 and all(isinstance(code, int) and 400 <= code <= 599 for code in listed):
         return {"on_status_codes": listed}
     warn_once(
@@ -183,12 +199,20 @@ def retry_section(
     """``retry`` of ``x-agentcc-config``. ``delays`` is (backoff_factor, backoff_max) in seconds with the
     meaning they have in this client: the first delay, doubled on each retry, up to the second. None
     leaves the delays to the gateway."""
+    if not _is_number(max_retries, 0, math.inf):
+        warn_once(
+            f"{owner}.retry.max_retries",
+            f"fi.gateway: {owner}.retry is not sent: max_retries={max_retries!r} is not a number from 0.",
+        )
+        return {}
     section = _status_codes(owner, "retry.on_status_codes", status_codes)
-    if _is_number(max_retries, 0, math.inf):
-        section["max_retries"] = int(_at_most(owner, "retry.max_retries", max_retries, MAX_RETRIES))
-    else:
-        warn_once(f"{owner}.retry.max_retries", f"fi.gateway: {owner}.retry.max_retries={max_retries!r} is not sent.")
-    if delays is not None and all(_is_number(delay, 0, math.inf) for delay in delays):
+    section["max_retries"] = int(_at_most(owner, "retry.max_retries", max_retries, MAX_RETRIES))
+    if delays is not None and not all(_is_number(delay, 0, math.inf) for delay in delays):
+        warn_once(
+            f"{owner}.retry.backoff",
+            f"fi.gateway: {owner}.retry.backoff_factor and backoff_max are not sent: {delays!r} are not both numbers from 0.",
+        )
+    elif delays is not None:
         first, longest = (
             _at_most(owner, f"retry.{name}", delay, MAX_RETRY_DELAY_SECONDS)
             for name, delay in zip(("backoff_factor", "backoff_max"), delays)
@@ -216,6 +240,30 @@ def config_headers(**sections: Dict[str, Any]) -> Dict[str, str]:
     """``x-agentcc-config`` with the sections that hold something; no header when none does."""
     held = {name: section for name, section in sections.items() if section}
     return {HEADER_CONFIG: json.dumps(held, separators=(",", ":"))} if held else {}
+
+
+def headers_for_request(headers: Dict[str, str], method: str, path: str, stream: bool) -> Dict[str, str]:
+    """The headers of a client's config for one request: without the sections of ``x-agentcc-config`` the
+    gateway does not apply to it, each with one warning. It applies them to chat completions only, and it
+    mirrors no streamed answer."""
+    is_chat = path.endswith("/chat/completions")
+    idle = ("mirror",) if is_chat and stream else () if is_chat else ("fallback", "retry", "mirror")
+    try:
+        sections = dict(json.loads(headers.get(HEADER_CONFIG, "{}")))
+    except (TypeError, ValueError):  # a config class of the caller's own: sent as given
+        return headers
+    dropped = {name: sections.pop(name) for name in idle if name in sections}
+    if not dropped:
+        return headers
+    reason = "with stream=True: the gateway does not mirror a streamed answer"
+    if not is_chat:
+        reason = f"with {path}: the gateway applies it to chat completions only"
+    for name, section in dropped.items():
+        # A GET calls no model, and nothing is lost of a mirror that is switched off.
+        if method == "POST" and section != {"enabled": False}:
+            warn_once(f"config.{name} {is_chat}", f"fi.gateway: {name} of the client's config is not sent {reason}.")
+    others = {name: value for name, value in headers.items() if name != HEADER_CONFIG}
+    return {**others, **config_headers(**sections)}
 
 
 def warn_ignored_config(owner: str, fields: Iterable[str]) -> None:

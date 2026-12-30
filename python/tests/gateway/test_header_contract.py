@@ -17,6 +17,7 @@ Pins, on the wire (respx), each header decision and the base-URL handling:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Iterator
@@ -26,7 +27,7 @@ import httpx
 import pytest
 import respx
 
-from fi.gateway import AgentCC, AsyncAgentCC, AsyncGateway, Gateway
+from fi.gateway import AgentCC, APIStatusError, AsyncAgentCC, AsyncGateway, Gateway
 from fi.gateway._env import clean_base_url, openai_base_url
 from fi.gateway._gateway_config import (
     CacheConfig,
@@ -391,6 +392,49 @@ def test_a_label_the_gateway_would_refuse_is_left_out(caplog: pytest.LogCaptureF
     assert create_headers(session_name="n" * 256, session_path="/" + "p" * 1024) == {}
 
 
+def test_spaces_around_a_label_are_not_sent(caplog: pytest.LogCaptureFixture) -> None:
+    """A header cannot start or end with a space: the HTTP library refuses the request."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    request = _send(request_id=" a ", properties={"team": "ml \n", "two words": "x", "note": " a  b"})
+    assert request.headers["x-agentcc-request-id"] == "a"
+    assert request.headers["x-agentcc-property-team"] == "ml"
+    assert request.headers["x-agentcc-property-note"] == "a  b"
+    assert len(_warnings(caplog)) == 1  # the name with a space
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AgentCC(api_key=KEY, base_url=BASE)
+        with client.session(name="checkout ") as session:
+            session.step("search ")
+            client.chat.completions.create(model="m", messages=MSG)
+        sent = route.calls.last.request.headers
+    assert (sent["x-agentcc-session-name"], sent["x-agentcc-session-path"]) == ("checkout", "/search")
+    assert (session.name, session.path) == ("checkout ", "/search ")
+
+    caplog.clear()
+    assert _agentcc_names(_send(request_id=" ")) == []
+    (message,) = _warnings(caplog)
+    assert "request_id is not sent" in message
+
+
+@pytest.mark.parametrize(
+    ("properties", "sent", "warnings"),
+    [
+        ({1: "a"}, ["x-agentcc-property-1"], 0),
+        ([("team", "a")], ["x-agentcc-property-team"], 0),
+        ({"team": None, "n": 3}, ["x-agentcc-property-n"], 0),
+        ("team=a", [], 1),
+        (["a"], [], 1),
+        (5, [], 1),
+    ],
+)
+def test_properties_of_another_type_do_not_fail_the_request(
+    properties: Any, sent: list[str], warnings: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    assert _agentcc_names(_send(properties=properties)) == sent
+    assert len(_warnings(caplog)) == warnings
+
+
 # ----------------------------------------------------------------------------- x-agentcc-config
 
 
@@ -440,7 +484,8 @@ def test_defaults_leave_status_codes_and_backoff_to_the_gateway() -> None:
     ("sections", "sent", "named"),
     [
         ({"retry": RetryConfig(max_retries=9)}, {"retry": {"max_retries": 4}}, "retry.max_retries=9 is sent as 4"),
-        ({"retry": RetryConfig(max_retries=-1)}, None, "retry.max_retries=-1 is not sent"),
+        ({"retry": RetryConfig(max_retries=-1, on_status_codes=[503])}, None, "retry is not sent: max_retries=-1"),
+        ({"retry": RetryConfig(backoff_factor=float("nan"))}, {"retry": {"max_retries": 2}}, "backoff_factor and backoff_max"),
         ({"retry": RetryConfig(on_status_codes=[200])}, {"retry": {"max_retries": 2}}, "codes from 400 to 599"),
         ({"fallback": FallbackConfig()}, None, "fallback (without targets)"),
         ({"fallback": FallbackConfig([FallbackTarget("")])}, None, "a target of GatewayConfig.fallback is not sent"),
@@ -471,6 +516,125 @@ def test_config_outside_the_gateways_limits(
         assert _config(**sections) == sent
     (message,) = _warnings(caplog)
     assert named in message
+
+
+@pytest.mark.parametrize(
+    "fallback",
+    [
+        FallbackConfig(targets=["m2"]),  # type: ignore[list-item]
+        FallbackConfig(targets="m2"),  # type: ignore[arg-type]
+        FallbackConfig(targets=[{"model": "m2"}]),  # type: ignore[list-item]
+        FallbackConfig(targets=FallbackTarget("m2")),  # type: ignore[arg-type]
+    ],
+)
+def test_a_target_may_be_a_model_name_or_a_dict(fallback: FallbackConfig, caplog: pytest.LogCaptureFixture) -> None:
+    assert _config(fallback=fallback) == {"fallback": {"targets": [{"model": "m2"}]}}
+    assert _config(fallback=FallbackConfig([FallbackTarget("m2")], on_status_codes=503)) == {  # type: ignore[arg-type]
+        "fallback": {"targets": [{"model": "m2"}], "on_status_codes": [503]}
+    }
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("sections", "named"),
+    [
+        ({"fallback": {"targets": [{"model": "m2"}]}}, "fi.gateway.FallbackConfig, not a builtins.dict"),
+        ({"fallback": FallbackConfig(targets=[None, 5])}, "a target of GatewayConfig.fallback is not sent"),
+        ({"retry": {"max_retries": 2}}, "fi.gateway.RetryConfig, not a builtins.dict"),
+        ({"retry": 3}, "fi.gateway.RetryConfig, not a builtins.int"),
+        ({"retry": RetryConfig(max_retries=None)}, "retry is not sent: max_retries=None"),
+        ({"mirror": {"target_model": "m4"}}, "fi.gateway.TrafficMirrorConfig, not a builtins.dict"),
+    ],
+)
+def test_a_section_of_the_wrong_type_does_not_fail_the_request(
+    sections: dict[str, Any], named: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    assert "x-agentcc-config" not in _send({"config": GatewayConfig(**sections)}).headers
+    (message,) = _warnings(caplog)
+    assert named in message
+
+
+def _config_sent_with(ask: Any, use_async: bool, config: Any) -> Any:
+    """The sections in the header of the one request `ask` makes."""
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(503, json={"error": {"message": "down"}})
+
+    transport = httpx.MockTransport(answer)
+    options: dict[str, Any] = {"api_key": KEY, "base_url": BASE, "max_retries": 0, "config": config}
+
+    async def ask_async() -> None:
+        async with httpx.AsyncClient(transport=transport) as http:
+            await ask(AsyncAgentCC(**options, http_client=http))
+
+    with pytest.raises(APIStatusError):
+        if use_async:
+            asyncio.run(ask_async())
+        else:
+            ask(AgentCC(**options, http_client=httpx.Client(transport=transport)))
+    (request,) = seen
+    return json.loads(request.headers.get("x-agentcc-config", "null"))
+
+
+SECTIONS = {
+    "fallback": FallbackConfig([FallbackTarget("m2")]),
+    "retry": RetryConfig(),
+    "mirror": TrafficMirrorConfig(target_model="m4"),
+}
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+def test_config_goes_out_where_the_gateway_applies_it(use_async: bool, caplog: pytest.LogCaptureFixture) -> None:
+    """The gateway applies the three sections to chat completions, and mirrors no streamed answer."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    config = GatewayConfig(**SECTIONS)
+    chat = {"model": "m", "messages": MSG}
+    sent = _config_sent_with(lambda c: c.chat.completions.create(**chat), use_async, config)
+    assert list(sent) == ["fallback", "retry", "mirror"] and _warnings(caplog) == []
+
+    sent = _config_sent_with(lambda c: c.chat.completions.create(**chat, stream=True), use_async, config)
+    assert list(sent) == ["fallback", "retry"]
+    (message,) = _warnings(caplog)
+    assert "mirror" in message and "stream=True" in message
+
+    others = [
+        lambda c: c.embeddings.create(model="m", input="x"),
+        lambda c: c.responses.create(model="m", input="x"),
+        lambda c: c.responses.create(model="m", input="x", stream=True),
+        lambda c: c.completions.create(model="m", prompt="x"),
+        lambda c: c.audio.speech.create(model="m", input="x", voice="alloy"),
+        lambda c: c.audio.transcriptions.create(model="m", file=("a.wav", b"RIFF")),
+        lambda c: c.images.generate(model="m", prompt="x"),
+    ]
+    caplog.clear()
+    assert _config_sent_with(lambda c: c.models.list(), use_async, config) is None
+    assert _warnings(caplog) == []  # a list of models calls none
+    for ask in others:
+        assert _config_sent_with(ask, use_async, config) is None
+    messages = _warnings(caplog)
+    assert len(messages) == 3  # once per section, not once per call
+    for name, message in zip(SECTIONS, messages):
+        assert name in message and "/v1/embeddings" in message and "chat completions only" in message
+
+
+def test_other_parts_of_the_config_go_out_with_every_endpoint(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+
+    class Own:
+        def to_headers(self) -> dict[str, str]:
+            return {"x-agentcc-config": '{"cache-ttl":300,"retry":{"max_retries":1}}'}
+
+    def ask(client: Any) -> Any:
+        return client.embeddings.create(model="m", input="x")
+
+    assert _config_sent_with(ask, False, Own()) == {"cache-ttl": 300}
+    assert len(_warnings(caplog)) == 1
+    caplog.clear()
+    off = GatewayConfig(mirror=TrafficMirrorConfig(enabled=False), timeout=TimeoutConfig(total=1))
+    assert _config_sent_with(ask, False, off) is None and _warnings(caplog) == []
 
 
 def test_long_delays_go_out_as_the_gateways_longest() -> None:
