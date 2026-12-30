@@ -36,10 +36,12 @@ def _model(context: int, output: int | None, usd_in: float, usd_out: float, feat
 
 
 # Limits, prices and features as in the model catalogue the AgentCC gateway ships, of 30 Dec 2026
-# (agentcc-gateway/internal/modeldb, the entry of the model's own vendor). Not from there:
+# (agentcc-gateway/internal/modeldb): the entry of the model's own vendor ("mistral/..."), else the one
+# without a vendor. Not from there:
 # - Llama, which the catalogue lists per hosting provider only, and the retired Gemini 1.5;
 # - the window of claude-sonnet-4, whose 1,000,000 tokens need a beta header;
-# - json for models with JSON mode but without response schemas, which the catalogue does not say.
+# - json for models with JSON mode but without response schemas (gpt-4-turbo, gpt-3.5-turbo from 1106 on,
+#   the first gpt-4o and its audio previews), which the catalogue does not say.
 MODEL_INFO: dict[str, ModelInfo] = {
     # OpenAI
     "gpt-4.1": _model(1047576, 32768, 2, 8, "vision tools json"),
@@ -59,6 +61,8 @@ MODEL_INFO: dict[str, ModelInfo] = {
     "gpt-4-turbo-preview": _model(128000, 4096, 10, 30, "tools json"),
     "gpt-4-1106-preview": _model(128000, 4096, 10, 30, "tools json"),
     "gpt-4-0125-preview": _model(128000, 4096, 10, 30, "tools json"),
+    "gpt-4-vision-preview": _model(128000, 4096, 10, 30, "vision"),
+    "gpt-4-1106-vision-preview": _model(128000, 4096, 10, 30, "vision"),
     "gpt-4": _model(8192, 4096, 30, 60, "tools"),
     "gpt-4-0314": _model(8192, 4096, 30, 60),
     "gpt-4-32k": _model(32768, 4096, 60, 120),
@@ -87,6 +91,9 @@ MODEL_INFO: dict[str, ModelInfo] = {
     # Google
     "gemini-2.0-flash": _model(1048576, 8192, 0.1, 0.4, "vision tools json"),
     "gemini-2.0-flash-lite": _model(1048576, 8192, 0.075, 0.3, "vision tools json"),
+    "gemini-2.0-flash-exp": _model(1048576, 8192, 0.15, 0.6, "vision tools json"),
+    "gemini-2.0-flash-live-preview-04-09": _model(1048576, 65535, 0.5, 2, "vision tools json"),
+    "gemini-2.0-flash-preview-image-generation": _model(1048576, 8192, 0.1, 0.4, "vision tools json"),
     "gemini-1.5-pro": _model(2097152, 8192, 1.25, 5, "vision tools json"),
     "gemini-1.5-flash": _model(1048576, 8192, 0.075, 0.3, "vision tools json"),
     # Meta

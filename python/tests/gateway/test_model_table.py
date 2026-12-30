@@ -52,7 +52,7 @@ def test_a_version_has_the_entry_of_its_model(name: str, entry: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["gpt-4.2", "gpt-4.1-micro", "gpt-4o-mini-tts", "gpt-4o-transcribe", "gpt-4omega", "o1-ultra", "o11", "gemini-2.0-flash-exp"]
+    "name", ["gpt-4.2", "gpt-4.1-micro", "gpt-4o-mini-tts", "gpt-4o-transcribe", "gpt-4omega", "o1-ultra", "o11", "gemini-2.0-flash-ultra"]
 )
 def test_another_model_with_a_similar_name_is_unknown(name: str) -> None:
     assert gateway.get_model_info(name) is None
