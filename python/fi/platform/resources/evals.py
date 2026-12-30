@@ -1199,6 +1199,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             requested_mapping = config.get("mapping")
         current = metric.get("config") if metric and isinstance(metric.get("config"), Mapping) else {}
         attached_mapping = current.get("mapping") if isinstance(current.get("mapping"), Mapping) else {}
+        if new_code and isinstance(current.get("params"), Mapping):
+            # A None is there because earlier code did not take the setting. This code may take it.
+            current = {**current, "params": {key: value for key, value in current["params"].items() if value is not None}}
         # The server replaces the whole config of an attached evaluation: start from the one it has.
         settings = dict(current)
         for key, value in (config or {}).items():

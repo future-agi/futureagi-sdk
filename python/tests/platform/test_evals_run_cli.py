@@ -534,6 +534,9 @@ def test_own_code_without_a_value_for_everything_it_takes_is_refused(columns, te
     ("output", None, SETTINGS, _own("def evaluate(output):\n    return 1.0\n"), {}, {"output": "output-id"}, {"limit": None}),
     ("output", {"mapping": {"output": "output-id"}, "params": {"limit": 3}}, SETTINGS,
      _own("def evaluate(output):\n    return 1.0\n"), {}, {"output": "output-id"}, {"limit": None}),
+    # The None of earlier code does not count for code that takes the setting: the server fills in its default again.
+    ("output", {"mapping": {"output": "output-id"}, "params": {"limit": None}}, SETTINGS,
+     _own("def evaluate(output, limit=5):\n    return 1.0\n"), {}, {"output": "output-id"}, {}),
     # A value counts next to a mapping that leaves the input out.
     ("output expected", None, {}, _own(POSITIONAL, {"expected": "1"}), {"mapping": {"output": "output"}}, {"output": "output-id"}, {"expected": "1"}),
     # JavaScript takes the default of its code, and other names do no harm.
