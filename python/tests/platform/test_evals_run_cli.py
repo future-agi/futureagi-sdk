@@ -444,6 +444,22 @@ def test_code_in_the_config_of_the_call_is_sent(is_async) -> None:
         "mapping": {"output": "output-id", "gold": "answer-id"}, "config": {"code": code, "output": "score"}}
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+def test_code_in_the_config_counts_from_the_first_call(is_async) -> None:
+    """The server only stores the code of a new evaluation. An edit makes the run use it."""
+    code = "def evaluate(output, gold):\n    return output == gold\n"
+    server = _CodeEvalServer(POSITIONAL)
+    sent = {"config": {"code": code}, "mapping": {"output": "output-id", "gold": "answer-id"}}
+    assert server.run(is_async, config={"config": {"code": code}}, mapping={"output": "output", "gold": "answer"}) == sent
+    assert [step for step, _ in server.changes] == ["add_user_eval", "edit_and_run_user_eval", "start_evals_process"]
+    edit = server.changes[1][1]
+    assert edit["config"] == sent and edit["pinned_version_id"] is None and edit["run"] is False
+    # Without code in the call, attaching is enough.
+    server = _CodeEvalServer(BOTH)
+    server.run(is_async, config={"config": {"output": "score"}}, mapping={"output": "output"})
+    assert [step for step, _ in server.changes] == ["add_user_eval", "start_evals_process"]
+
+
 def test_a_judge_keeps_the_prompt_that_is_stored_with_an_evaluation() -> None:
     prompt = {"rule_prompt": "Is {{output}} right?", "output": "score"}
     server = _CodeEvalServer(None, attached={"mapping": {"output": "answer-id"}, "config": prompt},
