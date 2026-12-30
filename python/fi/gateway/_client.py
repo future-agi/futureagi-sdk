@@ -124,7 +124,8 @@ class AgentCC:
 
     @property
     def redact_messages(self) -> bool:
-        """Whether message content should be redacted before sending."""
+        """Whether callbacks, and what records through them, get requests and answers without their
+        texts and files, on every endpoint. The request that is sent and your answer do not change."""
         return self._redact_messages
 
     @redact_messages.setter
@@ -484,7 +485,8 @@ class AsyncAgentCC:
 
     @property
     def redact_messages(self) -> bool:
-        """Whether message content should be redacted before sending."""
+        """Whether callbacks, and what records through them, get requests and answers without their
+        texts and files, on every endpoint. The request that is sent and your answer do not change."""
         return self._redact_messages
 
     @redact_messages.setter

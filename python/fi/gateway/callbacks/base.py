@@ -85,46 +85,66 @@ class CallbackHandler:
 
 REDACTED = "[REDACTED]"
 
-# Body keys other than `messages` that carry user or model text.
-_TEXT_KEYS = ("prompt", "input", "instructions")
+# Redaction keeps what is listed here and hides the rest, so a field no list knows (a new endpoint,
+# a provider's extension, `extra_body`) is hidden and not passed on.
+
+# Kept whole: the caller's settings and labels, and measurements.
+_SETTINGS = frozenset(
+    "agentcc agentcc_metadata billed_units cache_control categories category_scores embedding functions include "
+    "logit_bias metadata modalities properties request_metadata response_format schema stop stream_options "
+    "timeout timestamp_granularities tool_choice tools usage user".split()
+)
+# A string is kept: identifiers, types and options.
+_NAMES = frozenset(
+    "background batch_id cache_namespace cache_ttl call_id code completed_at completion_window container_id "
+    "created_at custom_id effort encoding_format endpoint file_id finish_reason format guardrail_policy id "
+    "input_file_id item_id language model name object output_format owned_by phase previous_response_id "
+    "prompt_cache_key provider purpose quality reason reasoning_effort request_id role safety_identifier "
+    "service_tier session_id size status style system_fingerprint task tool_call_id trace_id truncation type "
+    "user_id verbosity voice".split()
+)
+# Looked into: the objects and lists the endpoints answer with.
+_PARTS = frozenset(
+    "audio body choices content custom data delta error format function function_call incomplete_details item "
+    "message messages meta output part reasoning requests response results segments summary text thinking "
+    "tool_calls words".split()
+)
 
 
-def _redact_message(message: Any) -> Any:
-    """One chat message with its text removed: the content, and the arguments of any tool
-    call (the model writes user data into those too)."""
-    if not isinstance(message, dict):
-        return message
-    out = dict(message)
-    if out.get("content") is not None:
-        out["content"] = REDACTED
-    if isinstance(out.get("tool_calls"), list):
-        out["tool_calls"] = [
-            {**call, "function": {**call["function"], "arguments": REDACTED}}
-            if isinstance(call, dict) and isinstance(call.get("function"), dict) and call["function"].get("arguments") is not None
-            else call
-            for call in out["tool_calls"]
+def _redact(value: Any, key: str, parent: str) -> Any:
+    """The value of the field `key` (or one entry of the list in it), without user or model text."""
+    if value is None or isinstance(value, (bool, int, float)) or key in _SETTINGS:
+        return value
+    if isinstance(value, str):
+        # `code` is an error's code, but also the program a code interpreter call runs.
+        kept = key in _NAMES and (key != "code" or parent in ("", "error"))
+        return value if kept else REDACTED
+    if isinstance(value, (dict, list, tuple)) and not value:
+        return value
+    if key in _PARTS and isinstance(value, dict):
+        return _redact_fields(value, key)
+    if key in _PARTS and isinstance(value, (list, tuple)):
+        return [
+            _redact_fields(entry, key) if isinstance(entry, dict) else _redact(entry, "", key) for entry in value
         ]
-    if isinstance(out.get("function_call"), dict) and out["function_call"].get("arguments") is not None:
-        out["function_call"] = {**out["function_call"], "arguments": REDACTED}
-    return out
+    return REDACTED
+
+
+def _redact_fields(fields: dict[str, Any], key: str = "") -> dict[str, Any]:
+    """An object in the field `key`. The content of a chat message is hidden whole, also when it is a list of parts."""
+    whole = ("content",) if key in ("messages", "message", "delta") else ()
+    return {
+        name: REDACTED if name in whole and value is not None else _redact(value, name, key)
+        for name, value in fields.items()
+    }
 
 
 def redact_body(body: Any) -> Any:
-    """A copy of a request body with every message text replaced by ``[REDACTED]``: chat
-    message content and tool-call arguments, and the `prompt` / `input` / `instructions`
-    of the other endpoints. Each entry of a batch `requests` list is redacted the same
-    way. Anything else (model, parameters, tool schemas) is kept."""
-    if not isinstance(body, dict):
-        return body
-    out = dict(body)
-    if isinstance(out.get("messages"), list):
-        out["messages"] = [_redact_message(m) for m in out["messages"]]
-    if isinstance(out.get("requests"), list):
-        out["requests"] = [redact_body(r) for r in out["requests"]]
-    for key in _TEXT_KEYS:
-        if out.get(key) is not None:
-            out[key] = REDACTED
-    return out
+    """A copy of a request body with every user and model text replaced by ``[REDACTED]``: messages
+    and tool-call arguments, prompts, inputs, instructions, queries and documents, and any field
+    this client does not know. The model, the parameters, the tool schemas, `metadata` and `user`
+    are kept. Each entry of a batch `requests` list is redacted the same way."""
+    return _redact_fields(body) if isinstance(body, dict) else body
 
 
 def redact_callback_request(request: CallbackRequest) -> CallbackRequest:
@@ -138,38 +158,10 @@ def redact_callback_request(request: CallbackRequest) -> CallbackRequest:
     return CallbackRequest(method=request.method, url=request.url, headers=request.headers, body=body)
 
 
-def _redact_response_message(message: Any) -> Any:
-    """Redact assistant content, refusal text, and tool/function arguments in a message or delta dict."""
-    if not isinstance(message, dict):
-        return message
-    out = _redact_message(message)
-    if out.get("refusal") is not None:
-        out["refusal"] = REDACTED
-    return out
-
-
 def redact_response_body(body: Any) -> Any:
-    """Return a copy of a gateway response dict with assistant text and tool-call arguments
-    replaced by ``[REDACTED]``, while preserving status, model, usage, and structural metadata."""
-    if not isinstance(body, dict):
-        return body
-    out = dict(body)
-    if isinstance(out.get("choices"), list):
-        redacted_choices = []
-        for choice in out["choices"]:
-            if not isinstance(choice, dict):
-                redacted_choices.append(choice)
-                continue
-            c = dict(choice)
-            if isinstance(c.get("message"), dict):
-                c["message"] = _redact_response_message(c["message"])
-            if isinstance(c.get("delta"), dict):
-                c["delta"] = _redact_response_message(c["delta"])
-            if c.get("text") is not None:
-                c["text"] = REDACTED
-            redacted_choices.append(c)
-        out["choices"] = redacted_choices
-    return out
+    """Return a copy of a gateway response dict, of any endpoint, with every text replaced by
+    ``[REDACTED]``, while preserving identifiers, status, model, usage, scores and embeddings."""
+    return _redact_fields(body) if isinstance(body, dict) else body
 
 
 def redact_agentcc_metadata(meta: Any) -> Any:
@@ -203,7 +195,10 @@ def redact_stream_payload(payload: Any) -> Any:
         return redact_response_body(payload)
     if hasattr(payload, "model_dump") and hasattr(type(payload), "model_validate"):
         redacted = redact_response_body(payload.model_dump())
-        copy = type(payload).model_validate(redacted)
+        try:
+            copy = type(payload).model_validate(redacted)
+        except ValueError:  # a field that must hold more than a string: the stream must not fail for it
+            copy = type(payload).model_construct(**redacted)
         if hasattr(copy, "agentcc") and getattr(copy, "agentcc", None) is not None:
             copy.agentcc = redact_agentcc_metadata(copy.agentcc)
         return copy

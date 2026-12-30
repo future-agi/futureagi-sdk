@@ -139,11 +139,12 @@ _REDACTED = "[REDACTED]"
 
 
 def redact_callback_request(options: RequestOptions) -> RequestOptions:
-    """A copy of the request for callbacks only, with the message content removed. The body the
-    provider receives is untouched."""
+    """A copy of the request for callbacks only, with its texts and uploaded files removed. The
+    body the provider receives is untouched."""
     from fi.gateway.callbacks.base import redact_body
 
-    return replace(options, body=redact_body(options.body))
+    files = dict.fromkeys(options.files, _REDACTED) if options.files else options.files
+    return replace(options, body=redact_body(options.body), files=files)
 
 
 def _stream_result(stream: Any) -> Any:
@@ -779,7 +780,6 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        self._record_raw_cost(options, response)
         return response.content, response
 
     def _request_raw(
@@ -788,7 +788,9 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> bytes:
         """Execute a single HTTP request and return the raw response bytes."""
-        return self._request_raw_with_response(options, agentcc_params)[0]
+        result, response = self._request_raw_with_response(options, agentcc_params)
+        self._record_raw_cost(self._for_callbacks(options), response)
+        return result
 
     def _request_raw_with_retry(
         self,
@@ -819,6 +821,7 @@ class SyncBaseClient(BaseClient):
             for attempt in range(loop_max + 1):
                 try:
                     result, http_response = self._request_raw_with_response(options, agentcc_params)
+                    self._record_raw_cost(cb, http_response)
                     if self._callbacks:
                         self._dispatch_callback(
                             "on_request_end",
@@ -1166,7 +1169,6 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        self._record_raw_cost(options, response)
         return response.content, response
 
     async def _request_raw(
@@ -1175,7 +1177,8 @@ class AsyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> bytes:
         """Execute a single HTTP request and return the raw response bytes."""
-        result, _ = await self._request_raw_with_response(options, agentcc_params)
+        result, response = await self._request_raw_with_response(options, agentcc_params)
+        self._record_raw_cost(self._for_callbacks(options), response)
         return result
 
     async def _request_raw_with_retry(
@@ -1207,6 +1210,7 @@ class AsyncBaseClient(BaseClient):
             for attempt in range(loop_max + 1):
                 try:
                     result, http_response = await self._request_raw_with_response(options, agentcc_params)
+                    self._record_raw_cost(cb, http_response)
                     if self._callbacks:
                         self._dispatch_callback(
                             "on_request_end",
