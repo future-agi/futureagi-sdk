@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
 
 import httpx
 import pytest
 
-from fi.fleet import FleetValidationError
+from fi.fleet import FleetNotFoundError, FleetValidationError
 from tests import _fleet_calls
 from tests._fleet_calls import body
 
@@ -121,22 +122,92 @@ def test_auto_goes_to_the_other_routes_when_the_first_are_missing() -> None:
     assert [r.url.path for r in sent] == ["/os/agents", "/workspace/workforce/agents"]
 
 
-@pytest.mark.parametrize("method", ["delete", "pause", "resume", "undeploy"])
-def test_an_agent_name_is_never_used_as_a_run_id(method: str) -> None:
-    error, sent = on_both(method, made, "greet", mode="studio")
-    assert error.code == "unsupported_in_studio_mode"
-    assert sent == []
+@pytest.mark.parametrize(
+    "front_matter",
+    [
+        "name: triage",
+        'name: "triage"',
+        "name: 'triage'  # c",
+        "name:   triage  # the first one",
+        "name : triage",
+        "description: d\nname: triage   ",
+        "  # c\n\n  name: triage",
+        "model:\n  name: other\nname: triage",
+    ],
+)
+def test_the_name_of_the_definition_may_be_given_too(front_matter: str) -> None:
+    markdown = f"---\n{front_matter}\n---\nname: other"
+    assert definition(name="triage", markdown=markdown) == markdown
+    error, sent = on_both("create", made, name="other", markdown=markdown)
+    assert ("does not take `name`" in error.message, sent) == (True, [])
 
 
-def test_runs_of_an_agent_server_pause_and_resume() -> None:
+@pytest.mark.parametrize("front_matter", ["description: d", '"name": triage', "name: >-\n  triage", 'name: "tri\\u0061ge"'])
+def test_a_name_that_only_the_server_can_read_is_left_to_it(front_matter: str) -> None:
+    markdown = f"---\n{front_matter}\n---\nname: other"
+    assert definition(name="triage", markdown=markdown) == markdown
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_a_definition_from_a_file(tmp_path: Path, encoding: str, line_end: str) -> None:
+    lines = ["---", "name: triage", "description: Prüft", "approvals:", "  unattended: false", "---", "Help.", ""]
+    file = tmp_path / "triage.md"
+    file.write_bytes(line_end.join(lines).encode(encoding))
+    markdown = file.read_bytes().decode("utf-8")
+    assert markdown.startswith("\ufeff") == (encoding == "utf-8-sig")
+    for mode in ("console", "auto"):
+        for name in (None, "triage"):
+            assert definition(name=name, markdown=markdown, mode=mode) == line_end.join(lines)
+        error, sent = on_both("create", made, name="other", markdown=markdown, mode=mode)
+        assert ("does not take `name`" in error.message, sent) == (True, [])
+
+
+def test_instructions_from_a_file_with_a_byte_order_mark() -> None:
+    assert definition(name="a", markdown="\ufeffHelp.") == definition(name="a", markdown="Help.")
+
+
+def test_auto_goes_to_the_console_when_the_workforce_is_closed_to_the_key() -> None:
+    def operator(request: httpx.Request) -> Any:
+        if "workforce" not in request.url.path:
+            return made(request)
+        return 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required."}}
+
+    agent, sent = on_both("create", operator, name="triage", role="Support", unattended=True, mode="auto")
+    assert (agent.name, [r.url.path for r in sent]) == ("triage", ["/workspace/workforce/agents", "/os/agents"])
+    assert "Role: Support" in body(sent[1])["markdown"]
+    error, sent = on_both("create", operator, name="triage", work_mode="always_on", mode="auto")
+    assert (error.status_code, len(sent)) == (403, 1)
+
+
+def test_an_agent_server_undeploys_no_agents() -> None:
+    error, sent = on_both("undeploy", made, "greet", mode="studio")
+    assert (error.code, sent) == ("unsupported_in_studio_mode", [])
+
+
+@pytest.mark.parametrize("method", ["delete", "pause", "resume"])
+def test_the_name_of_an_agent_is_no_run(method: str) -> None:
+    refusal = {"error": {"code": "not_found", "message": "run greet was not found"}}
+    error, sent = on_both(method, lambda request: (404, refusal), "greet", mode="studio")
+    assert isinstance(error, FleetNotFoundError)
+    assert (error.status_code, error.code, len(sent)) == (404, "not_found", 1)
+    assert error.message == (
+        "run greet was not found. An agent server pauses, resumes and deletes runs, not agents: pass the id of a run."
+    )
+
+
+@pytest.mark.parametrize("options", [{}, {"target_kind": "run"}])
+def test_runs_of_an_agent_server_are_paused_resumed_and_deleted(options: Dict[str, Any]) -> None:
     def answer(request: httpx.Request) -> Any:
-        return 202, {"id": "run_1", "status": "running"}
+        return (200, {"deleted": "run_1"}) if request.method == "DELETE" else (202, {"id": "run_1", "status": "running"})
 
-    _, sent = on_both("pause", answer, "run_1", target_kind="run", reason="lunch", mode="studio")
+    _, sent = on_both("pause", answer, "run_1", reason="lunch", mode="studio", **options)
     assert (sent[0].url.path, body(sent[0])) == ("/studio/v1/runs/run_1/pause", {"reason": "lunch"})
-    _, sent = on_both("resume", answer, "run_1", target_kind="run", mode="studio")
+    _, sent = on_both("resume", answer, "run_1", mode="studio", **options)
     # The answer comes when the run goes on, not when it has ended.
     assert sent[0].headers["prefer"] == "respond-async"
+    result, sent = on_both("delete", answer, "run_1", mode="studio")
+    assert (result, sent[0].method, sent[0].url.path) == ({"deleted": "run_1"}, "DELETE", "/studio/v1/runs/run_1")
 
 
 def test_workforce_takes_no_reason_for_a_pause() -> None:
