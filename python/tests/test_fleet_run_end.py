@@ -63,8 +63,9 @@ def test_empty_and_unexpected_fields_are_read() -> None:
     assert (event.step, event.tokens) == ("draft", None)
 
 
-def read_stream(chunks: List[bytes], mode: str, runs: Any = None, **options: Any) -> List[FleetEvent]:
-    """The events of ``stream_run`` when the server sends ``chunks`` and then closes; the same on both clients."""
+def read_stream(chunks: List[Any], mode: str, runs: Any = None, **options: Any) -> List[FleetEvent]:
+    """The events of ``stream_run`` when the server sends ``chunks`` and then closes, or the connection fails with an
+    error among them; the same on both clients."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         if request.url.path.rpartition("/")[2] in ("events", "stream"):
@@ -90,14 +91,17 @@ def read_stream(chunks: List[bytes], mode: str, runs: Any = None, **options: Any
 
 
 class Chunks(httpx.SyncByteStream, httpx.AsyncByteStream):
-    def __init__(self, chunks: List[bytes]) -> None:
+    def __init__(self, chunks: List[Any]) -> None:
         self.chunks = chunks
 
     def __iter__(self) -> Any:
-        return iter(self.chunks)
+        for chunk in self.chunks:
+            if isinstance(chunk, Exception):
+                raise chunk
+            yield chunk
 
     async def __aiter__(self) -> Any:
-        for chunk in self.chunks:
+        for chunk in self:
             yield chunk
 
 
@@ -122,13 +126,36 @@ def test_an_agent_server_stream_ends_with_its_own_event() -> None:
 
 
 @pytest.mark.parametrize("mode", ["workspace", "studio"])
-def test_a_cut_stream_is_an_error_that_says_how_to_go_on(mode: str) -> None:
+@pytest.mark.parametrize(
+    "cut",
+    [
+        [],
+        [httpx.RemoteProtocolError("peer closed connection without sending complete message body")],
+        [httpx.ReadError("connection reset")],
+        [httpx.ReadTimeout("timed out")],
+    ],
+    ids=["closed", "chunks that end early", "reset", "silent"],
+)
+def test_a_cut_stream_is_an_error_that_says_how_to_go_on(mode: str, cut: List[Any]) -> None:
     first = frame(1, type="status", status="active").encode()
     with pytest.raises(FleetError) as caught:
-        read_stream([first, b'id: 2\ndata: {"type":"del'], mode, runs={"id": "run_1", "status": "done"})
+        read_stream([first, b'id: 2\ndata: {"type":"del', *cut], mode, runs={"id": "run_1", "status": "done"})
     assert caught.value.code == "stream_interrupted"
     assert "stream_run('run_1', last_event_id='1')" in caught.value.message
     assert caught.value.details == {"runId": "run_1", "lastEventId": "1"}
+
+
+def test_a_stream_that_cannot_be_opened_names_its_run() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(202, json={"id": "run_1", "status": "running"})
+
+    client = FleetClient("http://127.0.0.1:4100", mode="studio", transport=httpx.MockTransport(answer))
+    with pytest.raises(FleetError) as caught:
+        list(client.stream("greet", "hi"))
+    assert (caught.value.code, caught.value.message) == ("stream_error", "connection refused")
+    assert caught.value.details == {"runId": "run_1", "lastEventId": None}
 
 
 def test_a_stream_resumed_at_the_end_of_a_run_is_empty() -> None:

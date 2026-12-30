@@ -626,6 +626,23 @@ def _cut_stream(run_id: str, last_event_id: Optional[str | int]) -> FleetError:
     )
 
 
+def _stream_failure(
+    exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
+) -> FleetError:
+    """A connection that broke while events were read, or, as ``stream_error``, one that was never made."""
+    last_event_id = decoder.last_id or resumed_from
+    if isinstance(exc, httpx.TransportError) and not isinstance(
+        exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
+    ):
+        return _cut_stream(decoder.run_id, last_event_id)
+    return FleetError(
+        code="stream_error",
+        message=mask_secrets(str(exc) or "SSE stream failed", secrets),
+        details={"runId": decoder.run_id, "lastEventId": last_event_id},
+        secrets=secrets,
+    )
+
+
 def _require_started(run: FleetRun) -> None:
     """Refuse an answer that names no run, as when a server reports a failed start in the body of a 200."""
     if run.id:
@@ -1813,12 +1830,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     def stream(
         self,
@@ -1870,12 +1882,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     def runs(
         self,
@@ -2871,12 +2878,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     async def stream(
         self,
@@ -2928,12 +2930,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     async def runs(
         self,
