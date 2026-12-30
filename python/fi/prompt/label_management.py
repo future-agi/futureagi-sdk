@@ -4,10 +4,10 @@ from typing import Dict, List, Optional
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
-from fi.prompt.types import PromptTemplate
 from fi.utils.errors import PromptLabelNotFound, SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+from fi.prompt.types import PromptTemplate
 
 # Upper bound on pages read in one lookup, so a server that never ends its ``next`` chain cannot loop forever.
 _MAX_PAGES = 1000
