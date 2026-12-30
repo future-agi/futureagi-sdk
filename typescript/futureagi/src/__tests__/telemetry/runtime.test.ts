@@ -84,6 +84,37 @@ it("publishes a live mode-only reader; explicit mode wins until reset", () => {
   expect(reader.mode()).toBe("off");
 });
 
+it.each(["OFF", "Off", " off ", "off\n", "false", "False", "0", "no", "NO"])("FI_SKILLS_TRACING=%j records nothing", async (value) => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  configure();
+  process.env.FI_SKILLS_TRACING = value;
+  await request(async () => { await fixture().snapshot.readFile("SKILL.md"); });
+  expect(exporter.getFinishedSpans().map(span => span.name)).toEqual(["request"]);
+  expect(status().mode).toBe("off");
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});
+
+it("an unknown tracing value records nothing and warns once", async () => {
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  configure();
+  process.env.FI_SKILLS_TRACING = "disabled";
+  await request(async () => { await fixture().snapshot.readFile("SKILL.md"); });
+  configure({ skillsTracing: "never" as "off" });
+  await request(async () => { await fixture().snapshot.readFile("SKILL.md"); });
+  expect(loads()).toHaveLength(0);
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0][0]).toContain("on, load_only or off");
+  warn.mockRestore();
+});
+
+it.each([["on", "on"], ["ON", "on"], ["true", "on"], ["1", "on"], ["yes", "on"], ["", "on"], ["  ", "on"], [" LOAD_ONLY ", "load_only"]])(
+  "FI_SKILLS_TRACING=%j is %s", (value, expected) => {
+    configure();
+    process.env.FI_SKILLS_TRACING = value;
+    expect(status().mode).toBe(expected);
+  });
+
 it("V2 reads the real OTel 1.x provider and context manager from their registered global", async () => {
   expect(api()?.trace).toBeDefined();
   expect(api()?.context).toBeDefined();
