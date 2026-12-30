@@ -325,7 +325,7 @@ class Stream:
 
                 if isinstance(data, dict) and "error" in data:
 
-                    raise StreamError(f"Stream error: {data['error']}")
+                    raise StreamError.from_event(data["error"], self._response)
 
                 chunk = self._note(self._chunk_cls.model_validate(data))
                 if _is_terminal(chunk):
@@ -500,7 +500,7 @@ class AsyncStream:
                     raise StreamError(f"Invalid JSON in SSE event: {e}") from e
 
                 if isinstance(data, dict) and "error" in data:
-                    raise StreamError(f"Stream error: {data['error']}")
+                    raise StreamError.from_event(data["error"], self._response)
 
                 chunk = self._note(self._chunk_cls.model_validate(data))
                 if _is_terminal(chunk):

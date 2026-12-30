@@ -61,10 +61,14 @@ class CallbackHandler:
     def on_guardrail_warning(self, request: CallbackRequest, warning: Any) -> None:
         """Called when a guardrail warned and let the request through, after ``on_request_end``. ``warning``
         is a ``GuardrailWarning`` (``guardrail_name``, ``completion``). It is raised, and comes after
-        ``on_error``, only for the status 246 of older gateways."""
+        ``on_error``, only for the status 246 of older gateways. Not called for a check on the answer of
+        a call with ``stream=True``: the gateway does not report its warning."""
 
     def on_guardrail_block(self, request: CallbackRequest, error: Any) -> None:
-        """Called after ``on_error`` when a guardrail blocked the request."""
+        """Called after ``on_error`` when a guardrail blocked the request or its answer. ``error`` is the
+        gateway's refusal (``status_code``, ``type``, ``code``, ``message``). When the answer of a call with
+        ``stream=True`` is blocked, reading the stream raises a ``StreamError``, which ``on_error`` gets;
+        ``error`` is here too the 403 of the same call without ``stream=True``."""
 
     def on_cache_hit(self, request: CallbackRequest, response: CallbackResponse, cache_type: str) -> None:
         """Called after ``on_request_end`` when the gateway answered from its cache. ``cache_type`` is the
@@ -90,7 +94,7 @@ class CallbackHandler:
 def events_after(method_name: str, args: tuple[Any, ...]) -> list[tuple[Any, ...]]:
     """The more specific events that follow the event ``method_name``, each as (name, *arguments)."""
     from fi.gateway._constants import HEADER_RESPONSE_GUARDRAIL_ACTION, HEADER_RESPONSE_GUARDRAILS_TRIGGERED
-    from fi.gateway._exceptions import APIStatusError, GuardrailWarning
+    from fi.gateway._exceptions import APIStatusError, GuardrailWarning, StreamError
 
     if method_name == "on_error":
         request, error = args
@@ -100,6 +104,8 @@ def events_after(method_name: str, args: tuple[Any, ...]) -> list[tuple[Any, ...
             error.status_code == 446 or (error.status_code == 403 and error.type == "guardrail_error")
         ):
             return [("on_guardrail_block", request, error)]
+        if isinstance(error, StreamError) and error._blocked is not None:
+            return [("on_guardrail_block", request, error._blocked)]
         return []
     if method_name != "on_request_end":
         return []
@@ -252,7 +258,7 @@ def redact_callback_error(error: Exception) -> Exception:
     Retains HTTP status code and exception class while omitting unrestricted provider error
     text and raw HTTP response bodies. The original exception is still raised to callers.
     """
-    from fi.gateway._exceptions import APIStatusError
+    from fi.gateway._exceptions import APIStatusError, StreamError
 
     err_cls = type(error)
     redacted_msg = f"{err_cls.__name__} ({REDACTED})"
@@ -284,6 +290,9 @@ def redact_callback_error(error: Exception) -> Exception:
                 request_id=error.request_id,
             )
     try:
-        return err_cls(redacted_msg)
+        redacted = err_cls(redacted_msg)
     except Exception:
         return Exception(redacted_msg)
+    if isinstance(error, StreamError) and error._blocked is not None:
+        redacted._blocked = redact_callback_error(error._blocked)
+    return redacted

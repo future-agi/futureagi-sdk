@@ -12,7 +12,7 @@ import pytest
 import respx
 
 from fi.gateway import AsyncGateway, Gateway
-from fi.gateway._exceptions import APIStatusError, GuardrailWarning
+from fi.gateway._exceptions import APIStatusError, GuardrailWarning, StreamError
 from fi.gateway._header_contract import reset_warnings
 from fi.gateway.callbacks import JSONLoggingCallbackHandler, LoggingCallback
 from fi.gateway.callbacks.base import CallbackHandler
@@ -54,6 +54,10 @@ class _Events(CallbackHandler):
 def _ask(gw: Any, how: str) -> Any:
     if how == "speech":  # an answer that is not JSON takes another path through the client
         return gw.audio.speech.create(model="gpt-4o-mini", input="hi", voice="alloy")
+    if how == "completions":
+        return gw.completions.create(model="gpt-4o-mini", prompt="hi", stream=True)
+    if how == "responses":
+        return gw.responses.create(model="gpt-4o-mini", input="hi", stream=True)
     return gw.chat.completions.create(
         model="gpt-4o-mini", messages=[{"role": "user", "content": "hi"}], stream=how == "stream"
     )
@@ -66,7 +70,7 @@ def _run(how: str, use_async: bool, response: httpx.Response, *callbacks: Any, *
     async def ask() -> None:
         async with AsyncGateway(**options) as gw:
             result = await _ask(gw, how)
-            if how == "stream":
+            if how in ("stream", "completions", "responses"):
                 [chunk async for chunk in result]
 
     with respx.mock:
@@ -77,7 +81,7 @@ def _run(how: str, use_async: bool, response: httpx.Response, *callbacks: Any, *
             else:
                 with Gateway(**options) as gw:
                     list(_ask(gw, how))
-        except APIStatusError:
+        except (APIStatusError, StreamError):
             pass
     return seen
 
@@ -137,6 +141,34 @@ def test_guardrail_results(how: str, use_async: bool, redact: bool) -> None:
     raised = httpx.Response(246, json=CHAT, headers={"x-agentcc-guardrail-name": "pii"})
     ((_, warning),) = _run(how, use_async, raised, redact_messages=redact).of("on_guardrail_warning")
     assert warning.guardrail_name == "pii"
+
+
+@pytest.mark.parametrize("how", ["stream", "completions", "responses"])
+@both_clients
+@pytest.mark.parametrize("redact", [False, True])
+def test_block_of_a_streamed_answer(how: str, use_async: bool, redact: bool) -> None:
+    def stream_of(event: dict[str, Any]) -> httpx.Response:
+        headers = {"content-type": "text/event-stream", "x-agentcc-request-id": "r1"}
+        return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n", headers=headers)
+
+    # The Responses API's event has a type of its own beside the error.
+    event = {**BLOCKED, "type": "error"} if how == "responses" else BLOCKED
+    blocked = _run(how, use_async, stream_of(event), redact_messages=redact)
+    ((_, streamed),) = blocked.of("on_error")
+    assert isinstance(streamed, StreamError)
+    ((_, error),) = blocked.of("on_guardrail_block")
+    ((_, plain),) = _run("plain", use_async, httpx.Response(403, json=BLOCKED), redact_messages=redact).of(
+        "on_guardrail_block"
+    )
+    assert type(error) is type(plain) and str(error) == str(plain)
+    assert (error.status_code, error.type, error.code) == (403, "guardrail_error", "content_blocked")
+    assert (error.request_id, error.response) == ("r1", None)
+    assert ("Request blocked" in str(streamed)) is ("Request blocked" in str(error)) is not redact
+    assert [name for name, _ in blocked.calls][-2:] == ["on_error", "on_guardrail_block"]
+
+    failed = _run(how, use_async, stream_of({"error": {"message": "overloaded", "type": "server_error"}}))
+    assert failed.of("on_guardrail_block") == [] and len(failed.of("on_error")) == 1
+    assert _run(how, use_async, stream_of({"error": "text"})).of("on_guardrail_block") == []
 
 
 @both_clients
