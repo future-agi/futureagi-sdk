@@ -205,6 +205,17 @@ function withSettings(config: Record<string, unknown>, extra: Record<string, unk
   return { ...config, ...Object.fromEntries(merged) };
 }
 
+/**
+ * `config` without the code that the app stores in an evaluation when it is attached. The platform runs the code of the
+ * evaluator, and takes stored code that differs from it for an edit. Code that this call gives stays.
+ */
+function withoutStoredCode(config: Record<string, unknown>, given: Record<string, unknown> | undefined): Record<string, unknown> {
+  const definition = config.config;
+  const isGiven = isRecord(given?.config) && Object.hasOwn(given.config, "code");
+  if (isGiven || !isRecord(definition) || !Object.hasOwn(definition, "code")) return config;
+  return { ...config, config: Object.fromEntries(Object.entries(definition).filter(([key]) => key !== "code")) };
+}
+
 function sameMapping(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key]);
@@ -340,7 +351,8 @@ export async function runDatasetEvals(
   for (const { name, id, config, metric, chosenVersion } of checks.filter(c => c.edited)) {
     const path = `/model-hub/develops/${datasetId}/edit_and_run_user_eval/${encodeURIComponent(metric.id)}/`;
     // Without the version, the server makes a new one of the current code and binds the evaluation to it.
-    const body = { name, template_id: id, config, model: params.model, pinned_version_id: chosenVersion, run: false };
+    const sent = withoutStoredCode(config, requested == null ? undefined : params.config);
+    const body = { name, template_id: id, config: sent, model: params.model, pinned_version_id: chosenVersion, run: false };
     await transport.raw("POST", path, { body }, options);
   }
   const additions = checks.filter(c => !c.metric);

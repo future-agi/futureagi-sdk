@@ -166,6 +166,28 @@ describe("evals.run", () => {
     }
   });
 
+  test("a new mapping leaves out the code that the app stored when the evaluation was attached", async () => {
+    const run_config = { pass_threshold: 0.4 };
+    const definition = { output: "score", rule_prompt: "the prompt from when it was attached" };
+    const stored = { ...definition, code: "def evaluate(output, expected):\n    return 0.5\n" };
+    const sentMapping = { output: "output-id", expected: "answer-id" };
+    const mapping = { output: "output", expected: "answer" };
+    const old = { mapping: { output: "output-id", expected: "old-id" }, run_config, config: stored };
+    expect(await server(POSITIONAL, { attached: old }).run({ mapping })).toEqual({ mapping: sentMapping, run_config, config: definition });
+    // Also when the call gives no mapping, and with settings of the call.
+    const columns = ["output", "expected"];
+    const byName = { output: "output-id", expected: "expected-id" };
+    expect(await server(POSITIONAL, { columns, attached: { ...old, mapping: {} } }).run()).toEqual({ mapping: byName, run_config, config: definition });
+    const config = { run_config: { pass_threshold: 0.6 } };
+    expect(await server(POSITIONAL, { attached: old }).run({ mapping, config })).toEqual({ mapping: sentMapping, ...config, config: definition });
+    // Code that the call gives is an edit on purpose. Without a change, nothing is written.
+    const own = { config: { code: POSITIONAL } };
+    expect(await server(POSITIONAL, { attached: old }).run({ mapping, config: own })).toEqual({
+      mapping: sentMapping, run_config, config: { ...definition, code: POSITIONAL },
+    });
+    expect(await server(POSITIONAL, { attached: { ...old, mapping: sentMapping } }).run({ mapping })).toBeUndefined();
+  });
+
   describe("a parameter with a text, number or boolean default", () => {
     const KEYWORD = 'def evaluate(output, keyword: str = "", limit=3, strict=False):\n    return keyword in output\n';
     const COLUMNS = ["output", "keyword", "limit"];
