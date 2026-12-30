@@ -308,6 +308,9 @@ def test_a_page_instead_of_a_stream_is_reported_as_an_error() -> None:
     [
         (lambda client: client.files.delete("a/../../models"), "/v1/files/a%2F..%2F..%2Fmodels"),
         (lambda client: client.files.retrieve("a b?c"), "/v1/files/a%20b%3Fc"),
+        (lambda client: client.files.retrieve("a%2Fb"), "/v1/files/a%2Fb"),
+        (lambda client: client.files.retrieve("100% a"), "/v1/files/100%25%20a"),
+        (lambda client: client.files.retrieve(" a "), "/v1/files/%20a%20"),
         (lambda client: client.responses.retrieve("a/b"), "/v1/responses/a%2Fb"),
         (lambda client: client.batches.cancel("../models"), "/-/batches/..%2Fmodels/cancel"),
         (lambda client: client.models.retrieve("openai/gpt-4o"), "/v1/models/openai/gpt-4o"),
@@ -326,7 +329,7 @@ def test_ids_stay_in_their_path_segment(run, call, path) -> None:
 
 
 @BOTH
-@pytest.mark.parametrize("bad", ["", " ", ".", ".."])
+@pytest.mark.parametrize("bad", ["", " ", ".", "..", "%2e%2e"])
 def test_an_id_that_would_change_the_route_is_refused(run, bad: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise AssertionError(f"sent {request.url}")

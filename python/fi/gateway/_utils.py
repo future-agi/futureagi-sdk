@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Mapping
 from contextlib import suppress
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -37,11 +38,12 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
 
 def path_segment(value: Any, name: str, *, safe: str = "") -> str:
     """``value`` quoted for use inside a URL path, so that it cannot reach another route.
-    ``safe`` holds the characters kept as they are (model ids contain ``/``)."""
+    ``safe`` holds the characters kept as they are (model ids contain ``/``). An id that is already quoted
+    (``a%2Fb``) is kept as well."""
     text = str(value if value is not None else "")
-    if any(part.strip() in ("", ".", "..") for part in (text.split("/") if "/" in safe else [text])):
+    if any(unquote(part).strip() in ("", ".", "..") for part in (text.split("/") if "/" in safe else [text])):
         raise ValueError(f"{name} is empty or not an id: {text!r}")
-    return quote(text, safe=safe)
+    return re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", quote(text, safe=safe + "%"))
 
 
 def request_for_error(request: httpx.Request) -> httpx.Request:
