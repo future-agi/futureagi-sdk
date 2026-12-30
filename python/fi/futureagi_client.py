@@ -25,7 +25,7 @@ from fi.platform._transport import (
 )
 from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
 from fi.utils import _http_guard as _guard
-from fi.utils._timeouts import limit_connect
+from fi.utils._timeouts import for_call
 
 
 def _is_loopback_origin(url: str) -> bool:
@@ -100,7 +100,7 @@ class _BearerConfig:
         return headers
 
     def timeout_for(self, options: Optional[RequestOptions]) -> Any:
-        return limit_connect(options.timeout if options and options.timeout is not None else self.timeout)
+        return for_call(options.timeout if options and options.timeout is not None else self.timeout, self.timeout)
 
     def sends_again(
         self, op: Operation, resp: Optional[httpx.Response], attempt: int, options: Optional[RequestOptions]

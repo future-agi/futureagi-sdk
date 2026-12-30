@@ -14,7 +14,21 @@ def limit_connect(timeout: Any, limit: float | None = MAX_CONNECT_TIMEOUT) -> An
     Any other value, such as a caller's own ``httpx.Timeout``, is kept."""
     if not isinstance(timeout, (int, float)):
         return timeout
-    return httpx.Timeout(timeout, connect=timeout if limit is None else min(timeout, limit))
+    limited = httpx.Timeout(timeout, connect=timeout if limit is None else min(timeout, limit))
+    # Read by ``for_call``: what the caller gave, before the limit.
+    limited.seconds, limited.connect_limit = timeout, limit  # type: ignore[attr-defined]
+    return limited
+
+
+def for_call(timeout: Any, client_timeout: Any) -> Any:
+    """The ``timeout`` of one call of a client made with ``client_timeout``. When the call brings a number, the
+    client's own connect limit, such as the one of ``httpx.Timeout(60, connect=30)``, goes on holding."""
+    seconds = getattr(timeout, "seconds", timeout)
+    if not isinstance(seconds, (int, float)):
+        return timeout
+    if isinstance(client_timeout, (int, float)):
+        return limit_connect(seconds)
+    return limit_connect(seconds, getattr(client_timeout, "connect_limit", getattr(client_timeout, "connect", None)))
 
 
 def seconds_and_connect_limit(timeout: Any) -> tuple[float, float | None]:

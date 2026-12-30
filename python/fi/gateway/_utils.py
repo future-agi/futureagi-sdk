@@ -24,6 +24,8 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
         return limit_connect(DEFAULT_TIMEOUT)
     if isinstance(timeout, (int, float)):
         return limit_connect(timeout)
+    if isinstance(timeout, httpx.Timeout):
+        return timeout
     # Timeout dataclass from _base_client
     if hasattr(timeout, "connect"):
         return httpx.Timeout(
