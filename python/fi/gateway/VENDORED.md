@@ -33,7 +33,7 @@ Changes from upstream:
     and dropped;
   - `FI_GATEWAY_API_KEY` / `FI_GATEWAY_URL` (and the `/v1` fix) apply to `AgentCC`, `Gateway` and
     `patch_openai`, through `_env.py` (`health_check` and the other helpers: see the header and
-    base-URL fix below; `validate_environment` still checks only the `AGENTCC_*` names).
+    base-URL fix below), and `validate_environment` accepts either name.
 - bugs found in the security / correctness review of futureagi-sdk#35 (regression tests in
   `tests/gateway/test_security_review_fixes.py`):
   - `redact_messages=True` was stored and never applied: callbacks (and so `RequestRecorder`)

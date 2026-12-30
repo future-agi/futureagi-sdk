@@ -209,7 +209,8 @@ model_alias_map: dict[str, str] = {}
 
 # --- Required environment variables ---
 
-_REQUIRED_ENV_VARS: list[str] = ["AGENTCC_API_KEY", "AGENTCC_BASE_URL"]
+# Each setting has two names; the clients read either (see `_env.py`).
+_REQUIRED_ENV_VARS = [("FI_GATEWAY_API_KEY", "AGENTCC_API_KEY"), ("FI_GATEWAY_URL", "AGENTCC_BASE_URL")]
 
 
 def get_model_info(model: str) -> ModelInfo | None:
@@ -276,22 +277,23 @@ def supports_response_schema(model: str) -> bool:
 
 
 def validate_environment() -> dict[str, Any]:
-    """Check if required environment variables are set.
+    """Check that the gateway key and address are set: ``FI_GATEWAY_API_KEY`` or ``AGENTCC_API_KEY``, and
+    ``FI_GATEWAY_URL`` or ``AGENTCC_BASE_URL``. (``Gateway()`` needs no address for the hosted gateway.)
 
     Returns:
         A dict with:
-            - ``keys_set``: list of env var names that are set.
-            - ``keys_missing``: list of env var names that are missing.
-            - ``ready``: ``True`` if all required vars are set.
+            - ``keys_set``: list of these names that are set.
+            - ``keys_missing``: the ``AGENTCC_*`` name of each setting that has neither.
+            - ``ready``: ``True`` if both settings are there.
     """
     keys_set: list[str] = []
     keys_missing: list[str] = []
 
-    for var in _REQUIRED_ENV_VARS:
-        if os.environ.get(var):
-            keys_set.append(var)
-        else:
-            keys_missing.append(var)
+    for names in _REQUIRED_ENV_VARS:
+        found = [name for name in names if os.environ.get(name)]
+        keys_set.extend(found)
+        if not found:
+            keys_missing.append(names[1])
 
     return {
         "keys_set": keys_set,
