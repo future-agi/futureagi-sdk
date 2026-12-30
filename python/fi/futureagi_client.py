@@ -132,7 +132,7 @@ class _BearerSandboxTransportClient:
         self._owns_client = http_client is None
         self._transport = self
         self.config = _BearerConfig(token, timeout, max_retries, workspace_id, organization_id, dict(extra_headers or {}))
-        self._http = http_client or httpx.Client()
+        self._http = http_client or httpx.Client(timeout=self.config.timeout_for(None))
 
     def close(self) -> None:
         if self._owns_client:
