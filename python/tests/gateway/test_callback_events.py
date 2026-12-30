@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
+import pickle
 from typing import Any
 
 import httpx
@@ -169,6 +171,27 @@ def test_block_of_a_streamed_answer(how: str, use_async: bool, redact: bool) -> 
     failed = _run(how, use_async, stream_of({"error": {"message": "overloaded", "type": "server_error"}}))
     assert failed.of("on_guardrail_block") == [] and len(failed.of("on_error")) == 1
     assert _run(how, use_async, stream_of({"error": "text"})).of("on_guardrail_block") == []
+
+
+@pytest.mark.parametrize("redact", [False, True])
+def test_the_error_of_a_blocked_stream_can_leave_the_process(redact: bool) -> None:
+    """A process pool pickles the exception of a job; one that cannot be read back stops the whole pool."""
+    seen = _Events()
+    options: dict[str, Any] = {"api_key": "k", "base_url": BASE, "callbacks": [seen], "redact_messages": redact}
+    with respx.mock, Gateway(**options) as gw:
+        text = f"data: {json.dumps(BLOCKED)}\n\n"
+        answer = httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
+        respx.route(host="gw.test").mock(return_value=answer)
+        with pytest.raises(StreamError, match="Request blocked") as caught:
+            list(_ask(gw, "stream"))
+    caught.value.job = 7  # type: ignore[attr-defined]
+    ((_, reported),) = seen.of("on_error")
+    for error in (caught.value, reported):
+        for copied in (pickle.loads(pickle.dumps(error)), copy.deepcopy(error)):
+            assert type(copied) is StreamError
+            assert (str(copied), copied.message, copied.args) == (str(error), error.message, error.args)
+            assert getattr(copied, "job", None) == getattr(error, "job", None)
+    assert len(seen.of("on_guardrail_block")) == 1
 
 
 @both_clients

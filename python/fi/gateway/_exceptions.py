@@ -355,6 +355,12 @@ class StreamError(AgentCCError):
             raised._blocked.response = None
         return raised
 
+    def __reduce__(self) -> Any:
+        # `_blocked` is for the callbacks of this client. A copy, such as the one a worker process sends back, goes
+        # without it: an `APIStatusError` cannot be rebuilt from its arguments.
+        rebuild, args = super().__reduce__()[:2]
+        return rebuild, args, {name: value for name, value in self.__dict__.items() if name != "_blocked"}
+
 
 # --- Status code → exception class mapping ---
 
