@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 from fi.gateway import AgentCC, AsyncAgentCC, InternalServerError
+from fi.gateway._base_client import RequestOptions
 from fi.gateway.callbacks.base import CallbackRequest
 from fi.gateway.callbacks.custom_logger import AgentCCLogger
 from fi.gateway.callbacks.json_logger import JSONLoggingCallbackHandler
@@ -146,3 +147,127 @@ def test_a_custom_logger_is_called_for_every_request(send) -> None:
         ("failure", "broken", MESSAGES, InternalServerError, True),
     ]
     assert logger._open_requests == {}
+
+
+def _mask(value) -> None:
+    """Replace every text in ``value`` in place."""
+    for key, item in list(value.items() if isinstance(value, dict) else enumerate(value)):
+        if isinstance(item, str):
+            value[key] = "***"
+        elif isinstance(item, (dict, list)):
+            _mask(item)
+
+
+class _MaskingLogger(AgentCCLogger):
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def log_pre_call(self, model, messages, kwargs) -> None:
+        self.calls.append("pre")
+        _mask(messages)
+        _mask(kwargs)
+
+    def log_success(self, model, messages, response, start_time, end_time) -> None:
+        self.calls.append("success")
+        _mask(messages)
+        _mask(response)
+
+    def log_failure(self, model, messages, error, start_time, end_time) -> None:
+        self.calls.append("failure")
+        _mask(messages)
+
+
+class _Uncopyable(dict):
+    """A message that is JSON for the request, and that refuses to be copied."""
+
+    def __deepcopy__(self, memo):
+        raise RuntimeError("no copy")
+
+
+class _Handle:
+    """An object that refuses to be copied and is neither a dict nor a list."""
+
+    def __deepcopy__(self, memo):
+        raise RuntimeError("no copy")
+
+
+TEXT = [{"type": "text", "text": "Hello"}]
+TOOLS = [{"type": "function", "function": {"name": "look_up", "parameters": {"type": "object"}}}]
+
+
+@pytest.mark.parametrize("message", [dict, _Uncopyable], ids=["dict", "uncopyable"])
+@pytest.mark.parametrize("model, stream", [("m", False), ("m", True), ("broken", False), ("broken", True)])
+@pytest.mark.parametrize("is_async", [False, True], ids=["sync", "async"])
+def test_a_logger_that_masks_in_place_changes_nothing_but_its_copies(is_async, model, stream, message) -> None:
+    received = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        received.append((body["model"], body["messages"], body["tools"]))
+        if body["model"] == "broken" or stream:
+            return _answer(request)
+        said = {"index": 0, "message": {"role": "assistant", "content": "Hi"}, "finish_reason": "stop"}
+        return httpx.Response(200, json={**CHAT, "choices": [said], "usage": USAGE})
+
+    masking, after = _MaskingLogger(), _Logger()
+    make = {"api_key": "synthetic", "base_url": BASE, "callbacks": [masking, after], "max_retries": 0}
+    history = [message(role="system", content="Be short"), message(role="user", content=json.loads(json.dumps(TEXT)))]
+    call = {"model": model, "messages": history, "tools": json.loads(json.dumps(TOOLS)), "stream": stream}
+    text = []
+
+    def read(chunk) -> None:
+        text.extend(choice.delta.content for choice in chunk.choices)
+
+    def sync() -> None:
+        client = AgentCC(**make, http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+        result = client.chat.completions.create(**call)
+        if not stream:
+            text.append(result.choices[0].message.content)
+            return
+        for chunk in result:
+            read(chunk)
+
+    async def asynchronous() -> None:
+        client = AsyncAgentCC(**make, http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+        result = await client.chat.completions.create(**call)
+        if not stream:
+            text.append(result.choices[0].message.content)
+            return
+        async for chunk in result:
+            read(chunk)
+
+    def run() -> None:
+        asyncio.run(asynchronous()) if is_async else sync()
+
+    if model == "broken":
+        with pytest.raises(InternalServerError):
+            run()
+    else:
+        run()
+        assert text == ["Hi"]
+
+    original = [{"role": "system", "content": "Be short"}, {"role": "user", "content": TEXT}]
+    assert received == [(model, original, TOOLS)]
+    assert (history, call["tools"]) == (original, TOOLS)
+    assert masking.calls == ["pre", "failure" if model == "broken" else "success"]
+    # The logger that is called next sees the texts too.
+    assert [entry[2] for entry in after.calls] == [original, original]
+    if model != "broken":
+        assert after.calls[1][3] == "Hi"
+
+
+def test_a_logger_gets_an_object_that_cannot_be_copied_as_it_is() -> None:
+    handle = _Handle()
+    logger = _Logger()
+    logger.on_request_start(CallbackRequest("POST", BASE, {}, {"model": "m", "messages": [{"content": handle}, (1, handle)]}))
+    (_, _, messages, _), = logger.calls
+    assert messages == [{"content": handle}, (1, handle)]
+
+
+def test_a_logger_may_change_a_plain_answer_that_the_caller_gets() -> None:
+    masking = _MaskingLogger()
+    http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"data": [{"id": "a"}]})))
+    client = AgentCC(api_key="synthetic", base_url=BASE, http_client=http, callbacks=[masking], max_retries=0)
+    options = RequestOptions(method="GET", url="/v1/things")
+    assert client._get_base_client()._request_with_retry(options, dict) == {"data": [{"id": "a"}]}
+    assert masking.calls == ["pre", "success"]
