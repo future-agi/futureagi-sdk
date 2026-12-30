@@ -50,6 +50,47 @@ def test_each_context_links_every_published_skill_with_its_own_exception():
     assert not any(path.endswith(("/dependencies/apply/", "/draft/publish/")) for _, path, _, _ in fake.calls)
 
 
+class Library(Fake):
+    """A workspace with more published skills than one context can link; every skill has the label production."""
+
+    def request(self, method, path, body=None, query=None, options=None):
+        if path == "/model-hub/skills/":
+            rows = [{"id": f"s{n}", "name": f"leaf-{n}", "latest_version": 1,
+                     "labels": [{"name": "production", "version": 1}] + ([{"name": "live", "version": 1}] if n else [])}
+                    for n in range(21)]
+            return {"page": 1, "count": 21, "total_pages": 1, "results": rows}
+        return super().request(method, path, body=body, query=query, options=options)
+
+
+def test_named_skills_are_linked_in_a_workspace_with_more_than_a_context_can_hold():
+    document = plan(Library(), skills=["leaf-3", "leaf-0"])
+    first, second = document["contexts"]
+    assert first["links"] == [{"skill_id": "s0", "selector": {"label": "production"}},
+                              {"skill_id": "s3", "selector": {"label": "production"}}]
+    assert second["links"] == [{"skill_id": "s0", "selector": {"version": 7}},
+                               {"skill_id": "s3", "selector": {"label": "production"}}]
+    assert [row["links"] for row in plan(Library(), skills=[], pins={})["contexts"]] == [[], []]
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({}, "at most 20 linked skills, and 21 would be linked; name the ones to link"),
+    ({"skills": ["leaf-0", "leaf-99"]}, "Not a published skill: leaf-99"),
+    ({"skills": ["leaf-1"]}, "A pin names a skill that is unpublished or not linked"),
+    ({"skills": ["leaf-0", "leaf-1"], "label": "live", "pins": {}}, "No version of these skills has the label 'live': leaf-0"),
+])
+def test_a_set_that_cannot_be_linked_creates_no_draft(change, message):
+    fake = Library()
+    with pytest.raises(ValueError, match=message):
+        plan(fake, **change)
+    assert not [method for method, _, _, _ in fake.calls if method != "GET"]
+
+
+def test_a_pinned_skill_needs_no_label_and_latest_is_always_there():
+    pins = {name: {"leaf-0": 1} for name in NAMES}
+    assert len(plan(Library(), skills=["leaf-0", "leaf-1"], label="live", pins=pins)["contexts"]) == 2
+    assert len(plan(Library(), skills=["leaf-0"], label="latest", pins={})["contexts"]) == 2
+
+
 def test_apply_uses_each_contexts_own_fingerprint_and_replays_with_stable_keys():
     fake = Fake()
     document = plan(fake)

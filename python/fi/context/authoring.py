@@ -5,10 +5,11 @@ dependency update; the plan digest binds what the operator saw. Creating the dra
 publication and promotion stay separate reviewed steps (see fi.context.release).
 
 CLI: python -m fi.context.authoring plan-create NAME [NAME ...] --description TEXT
-         (--root TEXT | --root-file PATH) [--label production] [--pin NAME:SKILL=VERSION ...] --out plan.json
+         (--root TEXT | --root-file PATH) [--label production] [--skill SKILL ...] [--pin NAME:SKILL=VERSION ...]
+         --out plan.json
          Creates one draft per name holding the shared standing instructions, previews linking every published
-         skill by label (each --pin is the one exception for that context), and prints each context's resolved
-         versions, checks, exceptions and one plan digest.
+         skill, or only each --skill, by label (each --pin is the one exception for that context), and prints
+         each context's resolved versions, checks, exceptions and one plan digest.
      python -m fi.context.authoring apply-create --plan plan.json --reviewed-plan DIGEST --accept-resolved-versions
          Applies each context's own previewed update, bound to its own fingerprint.
 Credentials use FI_API_KEY/FI_SECRET_KEY plus FI_ORGANIZATION_ID/FI_WORKSPACE_ID.
@@ -62,9 +63,32 @@ def published_skills(client: Client) -> list[dict]:
     return [s for s in skills.values() if s.get("latest_version") is not None and s.get("kind", "skill") == "skill"]
 
 
+def _linked_skills(client: Client, skills: list[str] | None) -> list[dict]:
+    """The published skills to link: those named, or all of them."""
+    library = published_skills(client)
+    if skills is None:
+        linked = library
+    else:
+        unknown = sorted(set(skills) - {skill["name"] for skill in library})
+        if unknown:
+            raise ValueError(f"Not a published skill: {', '.join(unknown)}")
+        linked = [skill for skill in library if skill["name"] in skills]
+    if len(linked) > MAX_LINKS:
+        raise ValueError(f"A context holds at most {MAX_LINKS} linked skills, and {len(linked)} would be linked; "
+                         "name the ones to link with skills=[...] or --skill NAME")
+    return linked
+
+
+def _has_label(skill: dict, label: str) -> bool:
+    return label == "latest" or "labels" not in skill or label in {row["name"] for row in skill["labels"]}
+
+
 def plan_create(client: Client, names: list[str], *, description: str, root: str, label: str = "production",
-                pins: dict[str, dict[str, int]] | None = None) -> dict:
-    """Create one draft per name and preview its links. Nothing is applied, published or promoted."""
+                pins: dict[str, dict[str, int]] | None = None, skills: list[str] | None = None) -> dict:
+    """Create one draft per name and preview its links. Nothing is applied, published or promoted.
+
+    ``skills`` names the published skills every context links; without it all of them are linked.
+    """
     pins = pins or {}
     if not names or len(set(names)) != len(names):
         raise ValueError("Name each context once")
@@ -74,17 +98,21 @@ def plan_create(client: Client, names: list[str], *, description: str, root: str
         raise ValueError("Use a valid selector label")
     if set(pins) - set(names):
         raise ValueError("A pin names a context that is not being created")
-    skills = published_skills(client)
-    by_name = {skill["name"]: skill for skill in skills}
-    if len(skills) > MAX_LINKS:
-        raise ValueError(f"A context holds at most {MAX_LINKS} linked skills; link fewer")
-    contexts = []
+    linked = _linked_skills(client, skills)
+    by_name = {skill["name"]: skill for skill in linked}
+    # Check every context first: a draft that was created keeps its name.
     for name in names:
         chosen = pins.get(name, {})
         if set(chosen) - set(by_name):
-            raise ValueError("A pin names an unpublished skill")
+            raise ValueError("A pin names a skill that is unpublished or not linked")
+        without = [skill["name"] for skill in linked if skill["name"] not in chosen and not _has_label(skill, label)]
+        if without:
+            raise ValueError(f"No version of these skills has the label {label!r}: {', '.join(without)}")
+    contexts = []
+    for name in names:
+        chosen = pins.get(name, {})
         links = [{"skill_id": by_name[skill]["id"], "selector": {"version": version}} for skill, version in sorted(chosen.items())]
-        links += [{"skill_id": skill["id"], "selector": {"label": label}} for skill in skills if skill["name"] not in chosen]
+        links += [{"skill_id": skill["id"], "selector": {"label": label}} for skill in linked if skill["name"] not in chosen]
         created = client.request("POST", "/model-hub/skills/contexts/", body={
             "name": name, "description": description, "tags": [], "files": [{"path": "AGENTS.md", "content": root}]},
             options=RequestOptions(idempotency_key=str(uuid5(NAMESPACE_URL, f"create:{_digest([name, description, root])}")), max_retries=0))
@@ -146,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--root")
     source.add_argument("--root-file", type=Path)
     plan.add_argument("--label", default="production")
+    plan.add_argument("--skill", action="append", metavar="NAME", dest="skills",
+                      help="a published skill to link; repeat it for more (default: every published skill)")
     plan.add_argument("--pin", action="append", default=[])
     plan.add_argument("--out", required=True, type=Path)
     apply = commands.add_parser("apply-create")
@@ -159,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         with Client(workspace_id=workspace, default_headers={"X-Organization-Id": organization}) as client:
             if args.command == "plan-create":
                 root = args.root if args.root is not None else args.root_file.read_text()
-                document = plan_create(client, args.names, description=args.description, root=root, label=args.label,
+                document = plan_create(client, args.names, description=args.description, root=root, label=args.label, skills=args.skills,
                                        pins=_parse_pins(args.pin))
                 args.out.write_text(json.dumps(document))
                 args.out.chmod(0o600)
