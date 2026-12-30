@@ -143,6 +143,11 @@ class FleetRun(_FleetModel):
     )
     tokens: Optional[int] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    pending_approval: Optional["FleetApproval"] = Field(
+        default=None,
+        description="What a run of the console waits for, with the id that `approve` and `reject` take.",
+        validation_alias=AliasChoices("pendingApproval", "pending_approval"),
+    )
     error: Optional[Any] = None
     created_at: Optional[str] = Field(
         default=None,
@@ -216,9 +221,57 @@ class FleetEvent(_FleetModel):
     )
     raw: Optional[str] = None
 
+    @model_validator(mode="after")
+    def _name_approval(self) -> "FleetEvent":
+        """An event that asks for an approval names it inside the request."""
+        if self.approval_id is None and isinstance(self.approval, dict):
+            found = self.approval.get("id")
+            self.approval_id = found if isinstance(found, str) else None
+        return self
+
+
+def _dict(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
 
 class FleetApproval(_FleetModel):
-    """A pending or decided human-in-the-loop approval record."""
+    """A pending or decided human-in-the-loop approval record.
+
+    ``id`` is what ``approve`` and ``reject`` take. ``tool``, ``arguments`` and ``summary`` describe the call that
+    waits, and ``decision`` how it was decided. The server's own fields, such as ``approval``, stay readable too.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_nested(cls, data: Any) -> Any:
+        """The console nests the request under ``approval``; an agent server describes the call under ``subject``."""
+        if not isinstance(data, dict):
+            return data
+        request = _dict(data.get("approval"))
+        call = _dict(request.get("review") or data.get("review") or data.get("subject"))
+        times = _dict(data.get("times"))
+        resolution = _dict(data.get("resolution"))
+        nested = {
+            "id": request.get("id"),
+            "conversation_id": request.get("conversationId"),
+            "tool": call.get("tool"),
+            "arguments": call.get("arguments"),
+            "summary": request.get("title") or data.get("title"),
+            "decision": resolution.get("decision"),
+            "reason": resolution.get("reason"),
+            "created_at": request.get("requestedAt") or data.get("requestedAt") or times.get("requestedAt"),
+            "decided_at": times.get("decidedAt"),
+            "expires_at": times.get("expiresAt"),
+        }
+        filled = dict(data)
+        for name, value in nested.items():
+            alias = cls.model_fields[name].validation_alias
+            names = alias.choices if isinstance(alias, AliasChoices) else [name]
+            if value is not None and all(data.get(str(key)) is None for key in names):
+                filled[str(names[0])] = value
+        if request:  # the console gives its task here, and names a run by its conversation everywhere else
+            filled["runId"] = filled.get("conversationId")
+        return filled
 
     id: str = Field(
         default="",
@@ -248,7 +301,7 @@ class FleetApproval(_FleetModel):
         default=None,
         validation_alias=AliasChoices("tool", "toolName", "tool_name", "action"),
     )
-    arguments: Optional[Dict[str, Any]] = None
+    arguments: Optional[Any] = None
     summary: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("summary", "description", "prompt"),
