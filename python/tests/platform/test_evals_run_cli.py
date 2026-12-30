@@ -466,6 +466,34 @@ def test_inputs_of_earlier_code_are_left_out(own, is_async) -> None:
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": {"output": "output-id", "expected": "answer-id"}}])
+@pytest.mark.parametrize("value", [5, -0.1, "high", True, float("nan")])
+def test_a_wrong_threshold_in_the_config_is_refused_before_any_change(value, attached, is_async) -> None:
+    for config in ({"pass_threshold": value}, {"run_config": {"pass_threshold": value}}):
+        server = _CodeEvalServer(POSITIONAL, attached=attached)
+        with pytest.raises(EvalRunError, match="threshold"):
+            server.run(is_async, config=config, mapping={"output": "output", "expected": "answer"})
+        assert server.changes == []
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_the_threshold_of_the_call_replaces_an_older_one(is_async) -> None:
+    mapping = {"output": "output-id", "expected": "answer-id"}
+    attached = {"mapping": mapping, "run_config": {"pass_threshold": 0.2, "model": "m"}}
+
+    def sent(attached, **config):
+        config = _CodeEvalServer(POSITIONAL, attached=attached).run(is_async, config=config)
+        return config.get("run_config"), config.get("pass_threshold")
+
+    # The one in run_config counts first, wherever it comes from.
+    assert sent(attached, pass_threshold=0.9) == ({"pass_threshold": 0.9, "model": "m"}, 0.9)
+    assert sent(attached, pass_threshold=0) == ({"pass_threshold": 0, "model": "m"}, 0)
+    assert sent(attached, pass_threshold=0.9, run_config={"pass_threshold": 0.3}) == ({"pass_threshold": 0.3, "model": "m"}, 0.9)
+    assert sent({"mapping": mapping, "pass_threshold": 0.9}, run_config={"pass_threshold": 0.3}) == ({"pass_threshold": 0.3}, 0.9)
+    assert sent({"mapping": mapping}, pass_threshold=0.9) == (None, 0.9)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 def test_code_in_the_config_counts_from_the_first_call(is_async) -> None:
     """The server only stores the code of a new evaluation. An edit makes the run use it."""
     code = "def evaluate(output, gold):\n    return output == gold\n"
