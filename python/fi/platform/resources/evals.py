@@ -1018,6 +1018,21 @@ def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
     return rows_out, summary
 
 
+def _edit_evaluation(evals, dataset_id, metric, settings, model, options):
+    """Send ``settings`` as the config of an attached evaluation, which stays at its version of the evaluator."""
+    # Without the version, the server takes a run_config for an edit of the evaluator: it saves the
+    # present code as a new version and binds the evaluation to it. None follows the default version.
+    body = {"config": settings, "run": False, "pinned_version_id": metric.get("pinned_version_id") or None}
+    if metric.get("name") is not None:
+        body["name"] = metric["name"]
+    if metric.get("template_id") is not None:
+        body["template_id"] = metric["template_id"]
+    if model is not None:
+        body["model"] = model
+    return evals._t.raw(
+        "POST", f"/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{metric['id']}/", body=body, options=options)
+
+
 def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config, mapping, model,
                  wait, timeout_s, poll_interval_s, pass_threshold, options):
     """Share all attachment, polling and paging decisions between sync and async clients."""
@@ -1027,7 +1042,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     existing = (yield attached()).evals
     if existing is None:
         raise EvalRunError("Missing attached evaluations")
-    selected, additions, edits, details = {}, {}, {}, {}
+    selected, additions, edits, details = {}, {}, [], {}
     columns = None
     for name in names:
         matches = [m for m in existing if m and m.get("name") == name]
@@ -1051,7 +1066,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
             settings[key] = {**settings[key], **value} if nested else value
         given = given_params(settings)
-        edited = (config or {}).get("config") if metric else None
+        edited = (config or {}).get("config")
         new_code = edited.get("code") if isinstance(edited, Mapping) else None
         inputs = yield from _template_inputs(evals, metric, details[name], options, edited if new_code else None)
         # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
@@ -1101,44 +1116,32 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # place and produces zero scored rows.
             before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
             if settings != before or new_code:
-                # Without the version, the server takes a run_config for an edit of the evaluator: it saves the
-                # present code as a new version and binds the evaluation to it. None follows the default version.
-                # The code that the app stores with an evaluation is such an edit too, once the evaluator has newer
-                # code. Only the code of this call is meant as one. A run uses the code of the version, not this copy.
+                # The server takes the code that the app stores with an evaluation for an edit of the evaluator, once
+                # that has newer code. Only the code of this call is meant as one. A run does not use the stored copy.
                 stored = settings.get("config")
                 if isinstance(stored, Mapping) and not new_code:
                     settings["config"] = {key: value for key, value in stored.items() if key != "code"}
-                body = {"config": settings, "run": False, "pinned_version_id": metric.get("pinned_version_id") or None}
-                if metric.get("name") is not None:
-                    body["name"] = metric["name"]
-                if metric.get("template_id") is not None:
-                    body["template_id"] = metric["template_id"]
-                if model is not None:
-                    body["model"] = model
-                edits[metric["id"]] = body
+                edits.append((metric, settings))
         else:
-            additions[name] = tid, settings
+            additions[name] = tid, settings, new_code
 
     # Every template has passed its checks: only now change anything.
-    for eval_id, body in edits.items():
-        yield evals._t.raw(
-            "POST",
-            f"/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/",
-            body=body,
-            options=options,
-        )
+    for metric, settings in edits:
+        yield _edit_evaluation(evals, dataset_id, metric, settings, model, options)
 
     # add_user_eval returns a message, not the ID accepted by start_evals_process.
-    for name, (tid, settings) in additions.items():
+    for name, (tid, settings, _) in additions.items():
         yield datasets.evals.add(dataset_id, name=name, template_id=tid, config=settings,
                                  model=model if model is not None else NOT_GIVEN, run=False, options=options)
     if additions:
         metrics = (yield attached()).evals or []
-        for name, (tid, _) in additions.items():
-            ids = [m["id"] for m in metrics if m and m.get("name") == name and m.get("template_id") == tid]
-            if len(ids) != 1:
+        for name, (tid, settings, new_code) in additions.items():
+            added = [m for m in metrics if m and m.get("name") == name and m.get("template_id") == tid]
+            if len(added) != 1:
                 raise EvalRunError(f"Cannot identify newly attached evaluation: {name}")
-            selected[name] = ids[0]
+            selected[name] = added[0]["id"]
+            if new_code:  # add_user_eval only stores it, and the run would use the code of the evaluator
+                yield _edit_evaluation(evals, dataset_id, added[0], settings, model, options)
 
     ids = [selected[name] for name in names]
     yield datasets.evals.run(dataset_id, user_eval_ids=ids, options=options)
