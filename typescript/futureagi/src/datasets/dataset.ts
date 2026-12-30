@@ -34,6 +34,23 @@ import {
 } from './types';
 
 const DEFAULT_API_TIMEOUT = 30000; // 30 seconds in milliseconds
+const MIN_API_TIMEOUT = 1000;
+let shortTimeoutWarned = false;
+
+/** The time limit of dataset calls. They took no notice of the client's timeout before, so a value that was meant as
+ * seconds, such as 30, did no harm: it is still left out. */
+function apiTimeout(timeout: number | undefined): number {
+    if (!timeout) return DEFAULT_API_TIMEOUT;
+    if (timeout >= MIN_API_TIMEOUT) return timeout;
+    if (!shortTimeoutWarned) {
+        shortTimeoutWarned = true;
+        console.warn(
+            `timeout is in milliseconds: dataset calls ignore ${timeout} and use ${DEFAULT_API_TIMEOUT}. ` +
+                `Values from ${MIN_API_TIMEOUT} on apply.`
+        );
+    }
+    return DEFAULT_API_TIMEOUT;
+}
 
 /** Milliseconds to wait for the server to import an uploaded file, and between two looks. */
 const IMPORT_TIMEOUT = 120_000;
@@ -223,7 +240,7 @@ export class Dataset extends APIKeyAuth {
 
     constructor(config: APIKeyAuthConfig & { datasetConfig?: DatasetConfig } = {}) {
         super({ ...config, userAgent: config.userAgent ?? handwrittenUserAgent() });
-        this._apiTimeout = config.timeout || DEFAULT_API_TIMEOUT;
+        this._apiTimeout = apiTimeout(config.timeout);
 
         if (config.datasetConfig) {
             // Directly assign; caller will decide whether to call create()

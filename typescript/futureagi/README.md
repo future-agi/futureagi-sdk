@@ -167,6 +167,9 @@ async function main() {
 await main();
 ```
 
+The `timeout` option of a client is in milliseconds. `Dataset` calls use it from
+`1000` on; they ignore a smaller value, with a warning, and use 30 seconds.
+
 ### 2. Create, compile & run a prompt template
 
 ```ts

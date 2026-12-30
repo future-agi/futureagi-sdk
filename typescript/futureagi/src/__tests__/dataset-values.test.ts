@@ -228,10 +228,20 @@ test("a redirect that drops the name is an error, not a missing dataset", async 
   expect(sent.some((request) => request.method === "POST")).toBe(false);
 });
 
-test("the client's timeout applies to dataset calls", async () => {
-  answer = () => ({ body: table([]), delayMs: 1_000 });
-  const slow = new Dataset({ ...options(), timeout: 100, datasetConfig: { id: DATASET_ID, name: "d" } });
-  await expect(slow.getColumnId("prompt")).rejects.toMatchObject({ code: "ECONNABORTED" });
+test("the client's timeout applies to dataset calls from 1000 ms on, and a shorter one is ignored with one warning", async () => {
+  answer = () => ({ body: table([]), delayMs: 1_300 });
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const lookup = (timeout: number) =>
+      new Dataset({ ...options(), timeout, datasetConfig: { id: DATASET_ID, name: "d" } }).getColumnId("prompt");
+    const applied = expect(lookup(1_000)).rejects.toMatchObject({ code: "ECONNABORTED" });
+    expect(warn).not.toHaveBeenCalled();
+    expect(await Promise.all([lookup(30), lookup(999)])).toEqual([COLUMN.prompt, COLUMN.prompt]);
+    await applied;
+    expect(warn.mock.calls).toEqual([[expect.stringContaining("timeout is in milliseconds")]]);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("an optimization names the dataset's evaluations when the server lists none for the column", async () => {
