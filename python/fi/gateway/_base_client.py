@@ -186,9 +186,15 @@ def _payload(options: RequestOptions) -> dict[str, Any]:
 
 
 def _is_transcript_text(response: httpx.Response) -> bool:
-    """Whether the answer is a transcript as text, srt or vtt, and not JSON, an event stream or a web page."""
-    content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
-    return content_type in ("text/plain", "text/vtt", "text/srt", "application/x-subrip")
+    """Whether the answer is a transcript as text, srt or vtt. The gateway passes the provider's content type on,
+    and providers name these formats differently, so it is what JSON, a web page and an event stream are not."""
+    content_type = response.headers.get("content-type", "").lower()
+    if any(other in content_type for other in ("json", "html", "event-stream")):
+        return False
+    try:
+        return not isinstance(response.json(), dict)
+    except ValueError:
+        return True
 
 
 def _file_marks(options: RequestOptions) -> list[tuple[Any, int]] | None:
