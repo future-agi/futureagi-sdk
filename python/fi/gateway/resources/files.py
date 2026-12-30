@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 from fi.gateway._agentcc_params import (
     build_extra_headers,
@@ -12,6 +13,7 @@ from fi.gateway._agentcc_params import (
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
 from fi.gateway.types.files import FileDeleted, FileList, FileObject
+from fi.gateway._uploads import open_upload
 
 
 class Files:
@@ -35,6 +37,8 @@ class Files:
         extra_headers: dict[str, str] | None = None,
         timeout: Any = NOT_GIVEN,
     ) -> FileObject:
+        """Upload a file. ``file`` is a ``pathlib.Path``, an open binary file, the content as bytes or text, or
+        ``(name, content)``. A path given as text is refused: text is the content."""
         agentcc_params = collect_agentcc_params(
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata,
@@ -59,7 +63,8 @@ class Files:
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
-        return self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
 
     def list(
         self,
@@ -72,7 +77,7 @@ class Files:
 
         url = "/v1/files"
         if purpose is not None:
-            url = f"/v1/files?purpose={purpose}"
+            url = f"/v1/files?{urlencode({'purpose': purpose})}"
 
         opts = RequestOptions(
             method="GET",
@@ -155,6 +160,8 @@ class AsyncFiles:
         extra_headers: dict[str, str] | None = None,
         timeout: Any = NOT_GIVEN,
     ) -> FileObject:
+        """Upload a file. ``file`` is a ``pathlib.Path``, an open binary file, the content as bytes or text, or
+        ``(name, content)``. A path given as text is refused: text is the content."""
         agentcc_params = collect_agentcc_params(
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata,
@@ -178,7 +185,8 @@ class AsyncFiles:
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
-        return await self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
 
     async def list(
         self,
@@ -191,7 +199,7 @@ class AsyncFiles:
 
         url = "/v1/files"
         if purpose is not None:
-            url = f"/v1/files?purpose={purpose}"
+            url = f"/v1/files?{urlencode({'purpose': purpose})}"
 
         opts = RequestOptions(
             method="GET",
