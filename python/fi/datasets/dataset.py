@@ -19,6 +19,7 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.datasets.types import (
     Cell,
     Column,
+    DataTypeChoices,
     DatasetConfig,
     DatasetTable,
     HuggingfaceDatasetConfig,
@@ -1006,7 +1007,12 @@ class Dataset(APIKeyAuth):
             extension = f".{normalized_format}"
 
         temp_path = None
+        structured_cells: Optional[Dict[str, List[Any]]] = None
         if not file_path and load_to_pandas:
+            if format is None:
+                # The caller asked for a DataFrame, not for CSV: keep JSON and
+                # array cells as objects instead of the text CSV holds.
+                structured_cells = {}
             # A private file for this call only, removed once it has been read.
             temp_path = get_tempfile_path(
                 DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
@@ -1020,15 +1026,27 @@ class Dataset(APIKeyAuth):
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
-            self._write_dataset_pages(file_path, format=format)
+            self._write_dataset_pages(
+                file_path, format=format, structured_cells=structured_cells
+            )
             if load_to_pandas:
-                return self._read_downloaded_file(file_path, format=format)
+                frame = self._read_downloaded_file(file_path, format=format)
+                for column_name, values in (structured_cells or {}).items():
+                    frame[column_name] = pd.Series(
+                        values, index=frame.index, dtype=object
+                    )
+                return frame
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
         return file_path
 
-    def _write_dataset_pages(self, file_path: str, format: Optional[str] = None) -> None:
+    def _write_dataset_pages(
+        self,
+        file_path: str,
+        format: Optional[str] = None,
+        structured_cells: Optional[Dict[str, List[Any]]] = None,
+    ) -> None:
         """Write every page of the dataset to ``file_path``.
 
         The pages are staged in a private temporary file (mode 0600, removed on
@@ -1043,6 +1061,9 @@ class Dataset(APIKeyAuth):
         CSV pages are written in the first page's column order; a page with a
         different set of columns raises ``DatasetError``. JSON and Excel pages
         are collected and written once.
+
+        For CSV pages, a ``structured_cells`` dict is filled with the parsed
+        values of every JSON and array column, in row order, by column name.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1094,6 +1115,18 @@ class Dataset(APIKeyAuth):
                             )
                         else:
                             page = page[columns]
+                        if structured_cells is not None:
+                            if params["current_page_index"] == 0:
+                                structured_cells.update(
+                                    (column.name, [])
+                                    for column in dataset_table.columns
+                                    if column.data_type
+                                    in (DataTypeChoices.JSON, DataTypeChoices.ARRAY)
+                                )
+                            for column_name, values in structured_cells.items():
+                                cells = page[column_name].astype(object)
+                                # pandas may hold a missing cell as NaN.
+                                values.extend(cells.where(cells.notna(), None).tolist())
                         # CSV has no native representation for arrays and objects.
                         # Encode those cells as JSON so a round trip never emits
                         # Python's single-quoted repr (for example ``{'x': [1]}``).
