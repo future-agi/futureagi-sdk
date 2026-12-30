@@ -10,9 +10,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from fi.experiments.__main__ import main as experiments_cli_main
+from fi.platform._errors import NotFoundError
 from fi.platform.resources.experiments import (
     AsyncExperimentRun,
     AsyncExperiments,
@@ -413,3 +415,77 @@ def test_async_experiment_run_traces_and_open(monkeypatch):
     opened = []
     url = asyncio.run(run.open(opener=opened.append))
     assert opened == [url]
+
+
+def _submitted_experiment(is_async: bool, recorded: list[str]):
+    """A handle as experiments.run() returns it: its run_id is the workflow, not a recorded run."""
+    calls: list[str] = []
+
+    def reply(path):
+        calls.append(path)
+        if path == "/model-hub/experiments/v2/exp-1/":
+            runs = [{"run_id": run_id} for run_id in recorded]
+            return {"result": {"id": "exp-1", "dataset_id": "ds-1", "status": "Completed", "runs": runs}}
+        run_id = path.split("/")[3]
+        if run_id not in recorded:
+            response = httpx.Response(404, request=httpx.Request("GET", f"https://api.example.com{path}"))
+            raise NotFoundError("404 Experiment run not found", response=response, body=None)
+        return {"result": {"run_id": run_id, "traces": [{"trace_id": f"trace-of-{run_id}"}]}}
+
+    class _Transport:
+        _config = SimpleNamespace(base_url="https://app.futureagi.com")
+
+        def raw(self, method, path, **kwargs):
+            return reply(path)
+
+    class _AsyncTransport(_Transport):
+        async def raw(self, method, path, **kwargs):
+            return reply(path)
+
+    fields = {
+        "id": "exp-1",
+        "run_id": "workflow-1",
+        "workflow_id": "workflow-1",
+        "dataset_id": "ds-1",
+        "status": "Queued",
+        "raw": {"run_id": "workflow-1"},
+    }
+    if is_async:
+        return AsyncExperimentRun(AsyncExperiments(_AsyncTransport()), fields), calls  # type: ignore[arg-type]
+    return ExperimentRun(Experiments(_Transport()), fields), calls  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_traces_of_a_submitted_experiment_use_its_recorded_run(monkeypatch, is_async):
+    monkeypatch.delenv("FI_APP_URL", raising=False)
+    run, _ = _submitted_experiment(is_async, ["run-a"])
+
+    res = asyncio.run(run.traces()) if is_async else run.traces()
+
+    assert res["traces"] == [{"trace_id": "trace-of-run-a"}]
+    assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1&run=run-a")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_traces_of_an_experiment_with_several_runs_ask_for_one(monkeypatch, is_async):
+    monkeypatch.delenv("FI_APP_URL", raising=False)
+    run, _ = _submitted_experiment(is_async, ["run-a", "run-b"])
+
+    with pytest.raises(ValueError, match="run-a, run-b"):
+        asyncio.run(run.traces()) if is_async else run.traces()
+
+    res = asyncio.run(run.traces(run_id="run-b")) if is_async else run.traces(run_id="run-b")
+    assert res["traces"] == [{"trace_id": "trace-of-run-b"}]
+    assert run.trace_url().endswith("/experiment/exp-1/traces?datasetId=ds-1")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_traces_of_an_unknown_run_stay_not_found(is_async):
+    run, calls = _submitted_experiment(is_async, [])
+    with pytest.raises(NotFoundError):
+        asyncio.run(run.traces()) if is_async else run.traces()
+
+    calls.clear()
+    with pytest.raises(NotFoundError):
+        asyncio.run(run.traces(run_id="nope")) if is_async else run.traces(run_id="nope")
+    assert calls == ["/model-hub/experiment-runs/nope/traces/"]
