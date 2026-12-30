@@ -8,10 +8,36 @@ for async variants.  No gateway changes are required.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from typing import Any
 
 from fi.gateway.types.chat.chat_completion import ChatCompletion
+
+
+def _check_limit(max_concurrency: int) -> None:
+    if max_concurrency < 1:
+        raise ValueError(f"max_concurrency must be 1 or more, got {max_concurrency}")
+
+
+@contextmanager
+def _threads(max_concurrency: int) -> Iterator[Callable[..., Future[Any]]]:
+    """A `submit` that runs calls in threads, each in a copy of the caller's context, which holds the
+    active session. Leaving the block drops the calls that have not started and does not wait for the
+    running ones."""
+    _check_limit(max_concurrency)
+    executor = ThreadPoolExecutor(max_workers=max_concurrency)
+
+    def submit(call: Callable[..., Any], *args: Any) -> Future[Any]:
+        return executor.submit(contextvars.copy_context().run, call, *args)
+
+    try:
+        yield submit
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
 
 # ---------------------------------------------------------------------------
 # Sync: batch_completion
@@ -61,10 +87,10 @@ def batch_completion(
         resp = client.chat.completions.create(model=model, messages=messages, **kwargs)
         return index, resp
 
-    with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
+    with _threads(max_concurrency) as submit:
         futures: dict[Future[tuple[int, ChatCompletion]], int] = {}
         for idx, msgs in enumerate(messages_list):
-            fut = executor.submit(_call, idx, msgs)
+            fut = submit(_call, idx, msgs)
             futures[fut] = idx
 
         for fut in as_completed(futures):
@@ -76,9 +102,6 @@ def batch_completion(
                 if return_exceptions:
                     results[idx] = exc
                 else:
-                    # Cancel remaining futures best-effort, then raise
-                    for other in futures:
-                        other.cancel()
                     raise
 
     return results  # type: ignore[return-value]
@@ -105,6 +128,7 @@ async def abatch_completion(
     if not messages_list:
         return []
 
+    _check_limit(max_concurrency)
     sem = asyncio.Semaphore(max_concurrency)
 
     async def _call(messages: list[dict[str, Any]]) -> ChatCompletion:
@@ -130,8 +154,9 @@ def batch_completion_models(
     """Send one prompt to multiple models and return the **first** success.
 
     This is a latency optimisation — all models are queried in parallel and
-    the first successful response is returned.  Remaining futures are
-    cancelled best-effort.
+    the first successful response is returned.  Requests that have not
+    started are dropped; those already sent finish in the background, and
+    their cost is added when they do.
 
     Raises the last exception if **all** models fail.
     """
@@ -143,20 +168,10 @@ def batch_completion_models(
 
     last_exc: Exception | None = None
 
-    with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
-        futures: dict[Future[ChatCompletion], str] = {}
-        for model in models:
-            fut = executor.submit(_call, model)
-            futures[fut] = model
-
-        for fut in as_completed(futures):
+    with _threads(max_concurrency) as submit:
+        for fut in as_completed([submit(_call, model) for model in models]):
             try:
-                result = fut.result()
-                # Cancel remaining futures best-effort
-                for other in futures:
-                    if other is not fut:
-                        other.cancel()
-                return result
+                return fut.result()
             except Exception as exc:
                 last_exc = exc
 
@@ -185,6 +200,7 @@ async def abatch_completion_models(
     if not models:
         raise ValueError("models list must not be empty")
 
+    _check_limit(max_concurrency)
     sem = asyncio.Semaphore(max_concurrency)
 
     async def _call(model: str) -> ChatCompletion:
@@ -200,8 +216,9 @@ async def abatch_completion_models(
 
     while pending:
         done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            exc = task.exception()
+        # Read the outcome of every finished task: asyncio logs a failure that nobody read.
+        outcomes = [(task, task.exception()) for task in done]
+        for task, exc in outcomes:
             if exc is None:
                 # Success — cancel remaining tasks
                 for p in pending:
@@ -243,10 +260,10 @@ def batch_completion_models_all(
         resp = client.chat.completions.create(model=model, messages=messages, **kwargs)
         return index, resp
 
-    with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
+    with _threads(max_concurrency) as submit:
         futures: dict[Future[tuple[int, ChatCompletion]], int] = {}
         for idx, model in enumerate(models):
-            fut = executor.submit(_call, idx, model)
+            fut = submit(_call, idx, model)
             futures[fut] = idx
 
         for fut in as_completed(futures):
@@ -258,8 +275,6 @@ def batch_completion_models_all(
                 if return_exceptions:
                     results[idx] = exc
                 else:
-                    for other in futures:
-                        other.cancel()
                     raise
 
     return results  # type: ignore[return-value]
@@ -282,6 +297,7 @@ async def abatch_completion_models_all(
     if not models:
         return []
 
+    _check_limit(max_concurrency)
     sem = asyncio.Semaphore(max_concurrency)
 
     async def _call(model: str) -> ChatCompletion:

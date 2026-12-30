@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import random
+import threading
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
@@ -588,20 +589,22 @@ class SyncBaseClient(BaseClient):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._client = None
+        self._client_lock = threading.Lock()  # threads that share the client share one connection pool
         self._owns_client = True
         if self._custom_http_client is not None:
             self._client = self._custom_http_client
             self._owns_client = False
 
     def _ensure_client(self) -> httpx.Client:
-        if self._client is None:
-            self._client = httpx.Client(
-                mounts=_guard.direct_mounts(self._limits()),
-                timeout=self._timeout,
-                limits=self._limits(),
-            )
-            self._owns_client = True
-        return self._client
+        with self._client_lock:
+            if self._client is None:
+                self._client = httpx.Client(
+                    mounts=_guard.direct_mounts(self._limits()),
+                    timeout=self._timeout,
+                    limits=self._limits(),
+                )
+                self._owns_client = True
+            return self._client
 
     def _request_with_response(
         self,

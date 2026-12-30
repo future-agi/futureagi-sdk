@@ -1,0 +1,194 @@
+"""How the batch helpers wait, limit themselves, and stay in the caller's session."""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import json
+import logging
+import threading
+
+import httpx
+import pytest
+
+from fi.gateway import AsyncGateway, Gateway, InternalServerError
+from fi.gateway._batch import (
+    abatch_completion,
+    abatch_completion_models,
+    abatch_completion_models_all,
+    batch_completion,
+    batch_completion_models,
+    batch_completion_models_all,
+)
+
+MSG = [{"role": "user", "content": "q"}]
+WAIT = 5  # seconds; only a helper that waits for the slow request needs them
+
+
+def _answer(request, status=200):
+    body = {
+        "id": "c1",
+        "object": "chat.completion",
+        "created": 1,
+        "model": json.loads(request.content)["model"],
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+    }
+    return httpx.Response(status, json=body, headers={"x-agentcc-cost": "0.5"})
+
+
+class _Gateway:
+    """Answers at once, except for the word "slow", which waits until `release` is set."""
+
+    def __init__(self):
+        self.release = threading.Event()
+        self.waited = False
+        self.sessions = []
+
+    def __call__(self, request):
+        self.sessions.append(request.headers.get("x-agentcc-session-id"))
+        if b"slow" in request.content:
+            self.waited = self.release.wait(WAIT) is False or self.waited
+        return _answer(request, 500 if b"fail" in request.content else 200)
+
+
+@pytest.fixture
+def server():
+    server = _Gateway()
+    yield server
+    server.release.set()
+
+
+@pytest.fixture
+def client(server):
+    http_client = httpx.Client(transport=httpx.MockTransport(server))
+    return Gateway(api_key="test", base_url="https://gateway.test", http_client=http_client, max_retries=0)
+
+
+def _prompt(word):
+    return [{"role": "user", "content": word}]
+
+
+def test_the_first_model_to_answer_is_returned_while_another_still_runs(server, client):
+    assert batch_completion_models(client, ["slow", "fast"], MSG).model == "fast"
+    assert not server.waited
+
+
+@pytest.mark.parametrize("helper", ["prompts", "models"])
+def test_the_first_failure_is_raised_while_another_request_still_runs(server, client, helper):
+    with pytest.raises(InternalServerError):
+        if helper == "prompts":
+            batch_completion(client, "m", [_prompt("slow"), _prompt("fail")])
+        else:
+            batch_completion_models_all(client, ["slow", "fail"], MSG)
+    assert not server.waited
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda client: batch_completion(client, "m", [_prompt("a"), _prompt("b")]),
+        lambda client: batch_completion_models(client, ["a"], MSG),
+        lambda client: batch_completion_models_all(client, ["a", "b"], MSG),
+    ],
+)
+def test_requests_of_a_helper_belong_to_the_session_of_the_caller(server, client, call):
+    with client.session("block") as session:
+        answers = call(client)
+    count = len(answers) if isinstance(answers, list) else 1
+    assert server.sessions == ["block"] * count
+    assert (session.request_count, session.total_tokens, session.total_cost) == (count, 3 * count, 0.5 * count)
+
+
+def test_requests_of_a_helper_see_the_context_variables_of_the_caller(client):
+    variable = contextvars.ContextVar("variable", default=None)
+    seen = []
+    client._pre_call_rules = [lambda model, messages, kwargs: seen.append(variable.get()) or True]
+    variable.set("caller")
+    batch_completion(client, "m", [MSG, MSG])
+    assert seen == ["caller", "caller"]
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+@pytest.mark.parametrize(
+    ("helper", "args"),
+    [
+        (batch_completion, ("m", [MSG])),
+        (batch_completion_models, (["m"], MSG)),
+        (batch_completion_models_all, (["m"], MSG)),
+        (abatch_completion, ("m", [MSG])),
+        (abatch_completion_models, (["m"], MSG)),
+        (abatch_completion_models_all, (["m"], MSG)),
+    ],
+)
+def test_a_limit_below_one_is_refused(client, helper, args, limit):
+    async def scenario():
+        await asyncio.wait_for(helper(client, *args, max_concurrency=limit), timeout=5)
+
+    with pytest.raises(ValueError, match="max_concurrency must be 1 or more"):
+        if asyncio.iscoroutinefunction(helper):
+            asyncio.run(scenario())
+        helper(client, *args, max_concurrency=limit)
+
+
+def test_an_empty_list_is_answered_before_the_limit_is_checked(client):
+    assert batch_completion(client, "m", [], max_concurrency=0) == []
+    assert batch_completion_models_all(client, [], MSG, max_concurrency=0) == []
+    assert asyncio.run(abatch_completion(client, "m", [], max_concurrency=0)) == []
+
+
+def test_a_model_that_fails_together_with_the_winner_leaves_no_message(caplog):
+    class Client:
+        """Both answers are ready before the helper looks at them."""
+
+        def __init__(self):
+            self.chat = self.completions = self
+
+        async def create(self, model, messages):
+            if model == "fail":
+                raise RuntimeError("no")
+            return model
+
+    async def scenario():
+        assert await abatch_completion_models(Client(), ["fail", "good", "fail", "fail"], MSG) == "good"
+
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        asyncio.run(scenario())
+    assert caplog.messages == []
+
+
+def test_threads_that_make_the_first_requests_share_one_connection_pool(monkeypatch):
+    made = []
+    barrier = threading.Barrier(8)
+
+    class Client(httpx.Client):
+        def __init__(self, **kwargs):
+            made.append(self)
+            super().__init__(**{**kwargs, "mounts": None}, transport=httpx.MockTransport(_answer))
+
+    monkeypatch.setattr("fi.gateway._base_client.httpx.Client", Client)
+
+    def together(model, messages, kwargs):
+        barrier.wait(10)
+        return True
+
+    with Gateway(api_key="test", base_url="https://gateway.test", pre_call_rules=[together]) as client:
+        batch_completion(client, "m", [MSG] * 8, max_concurrency=8)
+    assert [http_client.is_closed for http_client in made] == [True]
+
+
+def test_async_helpers_stay_in_the_session():
+    async def scenario():
+        server = _Gateway()
+
+        async def answer(request):
+            return server(request)
+
+        http_client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        client = AsyncGateway(api_key="test", base_url="https://gateway.test", http_client=http_client)
+        async with client.session("block") as session:
+            await abatch_completion(client, "m", [MSG, MSG])
+        assert (server.sessions, session.request_count) == (["block", "block"], 2)
+        await http_client.aclose()
+
+    asyncio.run(scenario())

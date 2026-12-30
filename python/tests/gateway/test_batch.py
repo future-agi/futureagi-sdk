@@ -161,9 +161,8 @@ class TestBatchCompletion:
             500, json={"error": {"message": "server error"}}
         )
         client = _make_sync_client()
-        messages_list = [
-            [{"role": "user", "content": f"Prompt-{i}"}] for i in range(3)
-        ]
+        # One prompt: others would still run, and answer into the next test's mock.
+        messages_list = [[{"role": "user", "content": "Prompt"}]]
         with pytest.raises(InternalServerError):
             batch_completion(client, "gpt-4o", messages_list)
 
