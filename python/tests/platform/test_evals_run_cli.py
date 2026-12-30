@@ -445,6 +445,27 @@ def test_code_in_the_config_of_the_call_is_sent(is_async) -> None:
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("own", [True, False])
+def test_inputs_of_earlier_code_are_left_out(own, is_async) -> None:
+    """The runner passes every key of the mapping and of ``params`` to the function, which fails on one it does not take."""
+    code = "def evaluate(output, gold, limit=1):\n    return output == gold\n"
+    attached = {"mapping": {"output": "output-id", "expected": "answer-id"}, "params": {"limit": 3, "strict": True}}
+
+    def run(code, **config):
+        server = _CodeEvalServer(POSITIONAL if own else code, columns=("output", "answer", "gold"), attached=attached)
+        sent = server.run(is_async, config={**({"config": {"code": code}} if own else {}), **config})
+        return sent and {key: sent[key] for key in ("mapping", "params")}
+
+    assert run(code) == {"mapping": {"output": "output-id", "gold": "gold-id"}, "params": {"limit": 3}}
+    # A value of this call is sent as it is.
+    assert run(code, params={"strict": False}) == {
+        "mapping": {"output": "output-id", "gold": "gold-id"}, "params": {"limit": 3, "strict": False}}
+    # These take every name, or may do so: nothing is left out.
+    for other in (BOTH, "def evaluate(*args, **kwargs):\n    return 1.0\n", "evaluate = lambda output, expected: 1.0\n"):
+        assert run(other) in (attached, None)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 def test_code_in_the_config_counts_from_the_first_call(is_async) -> None:
     """The server only stores the code of a new evaluation. An edit makes the run use it."""
     code = "def evaluate(output, gold):\n    return output == gold\n"
