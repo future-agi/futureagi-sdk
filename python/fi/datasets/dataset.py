@@ -27,6 +27,7 @@ from fi.datasets.types import (
     Row,
     SourceChoices,
     _EMPTY_IS_MISSING,
+    _INT64,
     _date_note,
     _has_several_zones,
     _in_utc,
@@ -1234,7 +1235,7 @@ class Dataset(APIKeyAuth):
             for column_name in as_text:
                 stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
                 if text_cells is not None:
-                    text_cells[column_name] = stored_texts[column_name]
+                    text_cells[column_name] = [text if text and text.strip() else None for text in stored_texts[column_name]]
                 if structured_cells is not None:
                     structured_cells.pop(column_name, None)
                 if column_types is not None:
@@ -1290,15 +1291,20 @@ class Dataset(APIKeyAuth):
                 return False  # an integer with more digits than Excel keeps is in the file as text
             if isinstance(read, bool):
                 return str(read).lower() == str(text).strip().lower()
-            if isinstance(read, (int, float)):
-                return _is_number(str(text), read)
+            if isinstance(read, int):
+                return read in _INT64 and (str(read) == str(text).strip() or _is_number(str(text)))
+            if isinstance(read, float):
+                return _is_number(str(text))
             return str(read) == str(text)
 
         for column_name, values in text_cells.items():
             if column_name not in frame.columns or len(values) != len(frame):
                 continue
             missing = frame[column_name].isna() | pd.isna(pd.Series(values, index=frame.index, dtype=object))
-            if not all(gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)):
+            # read_csv has '' for a missing cell below an integer of more than 64 bits.
+            if (missing & frame[column_name].notna()).any() or not all(
+                gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)
+            ):
                 kept = [value for value, gone in zip(values, missing) if not gone]
                 if kept and all(isinstance(value, int) for value in kept):
                     # As floats next to missing cells, or in Excel, large integers lose digits.

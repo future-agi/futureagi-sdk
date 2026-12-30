@@ -12,6 +12,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as _time  # "import *" of this module must not replace a caller's time module
 from enum import Enum
+from functools import lru_cache as _lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -322,7 +323,7 @@ _EMPTY_IS_MISSING = frozenset(
 )
 
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
-_CODE = re.compile(r"\+|-?0\d")  # +1415 and 02134 are codes: a number drops their start
+_CODE = re.compile(r"\+\d+$|[+-]?0\d")  # +1415 and 02134 are codes: a number drops their start
 _DATE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|(\d{1,2})[-/](\d{1,2})[-/]\d{4}")
 _DATE_WORDS = frozenset({"t", "z", "utc", "gmt", "am", "pm"})
 
@@ -331,27 +332,29 @@ class _NotExact(ValueError):
     """A stored text whose value would change in the type of its column."""
 
 
-def _is_number(text: str, number: Any) -> bool:
-    """Whether ``number`` has the value of ``text``: 12.5 for ``12.50``, but not 2134 for ``02134``."""
+def _is_number(text: str) -> bool:
+    """Whether a float has the value of ``text``: ``12.50``, ``+0.05`` and an average with twenty digits.
+
+    A code is text: an integer with a plus sign, or any number with a leading zero. So is a number that loses
+    digits before its point, such as an id that went through a float, and ``1e400``, which would be infinite.
+    """
     text = text.strip()
     if _CODE.match(text):
         return False
     try:
-        stored = _decimal.Decimal(text)
-    except _decimal.InvalidOperation:
+        number, stored = float(text), _decimal.Decimal(text)
+    except (ValueError, _decimal.InvalidOperation):
         return False
-    if stored == _decimal.Decimal(repr(number)):
-        return True
-    # Other languages write a double with 17 digits: 0.10000000000000001 is 0.1.
-    is_double = stored != stored.to_integral_value() and len(stored.as_tuple().digits) <= 17
-    return is_double and float(text) == number
+    if not math.isfinite(number):
+        return stored.is_infinite()
+    return abs(stored) < 2**53 or stored in (_decimal.Decimal(repr(number)), _decimal.Decimal(number))
 
 
 def _exact_float(text: str) -> float:
     if text.lower() == "nan":
         return float("nan")  # a missing number
     number = float(text)
-    if not math.isfinite(number) or not _is_number(text, number):
+    if not math.isfinite(number) or not _is_number(text):
         raise _NotExact(text)
     return number
 
@@ -401,6 +404,7 @@ def _date_note(name: str, texts: List[Optional[str]]) -> Optional[str]:
     return f"Column {name!r}: the dates have different time zones. All are given in UTC."
 
 
+@_lru_cache(maxsize=100_000)  # a download asks for each date up to three times
 def _exact_datetime(text: str) -> Any:
     if not _DATE.match(text) or re.search(r"\.\d{10}", text):
         raise _NotExact(text)
@@ -410,14 +414,14 @@ def _exact_datetime(text: str) -> Any:
 
 
 def _exact_json(text: str, *, array_only: bool) -> Any:
-    """The object or array in ``text``, unless a number in it would lose digits or a repeated key its value.
+    """The object or array in ``text``, unless a number in it is not one for a float or a repeated key loses its value.
 
     A text that holds neither stays as it is, next to the objects of the other cells.
     """
 
     def number(token: str) -> float:
         value = float(token)
-        if not math.isfinite(value) or not _is_number(token, value):
+        if not math.isfinite(value) or not _is_number(token):
             raise _NotExact(token)
         return value
 
@@ -774,9 +778,9 @@ class DatasetTable(BaseModel):
         Every row gives one value to every column. A row may have no cell for a
         column (one that is still being filled, for example): it reads as missing.
 
-        A column gets its type only when every cell in it keeps its value: 12.50 is the
-        number 12.5. With one cell that would change, such as 02134 in a column of
-        integers or 1e400 in a column of numbers, the whole column stays text.
+        A column of numbers holds floats: 12.50 is 12.5, and an average with twenty digits
+        is the nearest float. With one cell that is a code, such as 02134 or +1415, or that
+        a float cannot hold, such as 1e400 or 1234567890123456789.0, the whole column stays text.
         """
         return self._to_typed_df()[0]
 

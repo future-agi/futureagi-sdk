@@ -127,17 +127,21 @@ NOT_EXACT = [
     ("integer", ["1234567890123456789", "99999999999999999999"]),
     ("float", ["1.5", "007.5"]),
     ("float", ["2.5", "1e400"]),
+    ("float", ["+0.5", "+14155550100"]),
+    ("float", ["1.5", "+02.5"]),
     ("float", ["1.5", "12345678901234567"]),
-    ("float", ["0.5", "0.1234567890123456789"]),
+    ("float", ["1.5", "99999999999999999999"]),
+    ("float", ["1.5", "1234567890123456789.0"]),
     ("boolean", ["true", "maybe"]),
     ("datetime", ["2024-01-02", "10:30"]),
     ("datetime", ["2024-01-02", "2024-13-45"]),
     ("datetime", ["2024-01-02", "2024-01-02 10:00 EST"]),
-    ("json", ['{"id": 1}', '{"x": 0.1234567890123456789}']),
+    ("json", ['{"id": 1}', '{"x": 99999999999999999999}']),
+    ("json", ['{"id": 1}', '{"x": 1234567890123456789.0}']),
     ("json", ['{"id": 1}', '{"x": 1e400}']),
     ("json", ['{"id": 1}', '{"x": NaN}']),
     ("json", ['{"id": 1}', '{"x": 1, "x": 2}']),
-    ("json", ['{"id": 1}', "{'x': 0.1234567890123456789}"]),
+    ("json", ['{"id": 1}', "{'x': 1e400}"]),
     ("array", ["[1]", "[99999999999999999999]"]),
 ]
 
@@ -166,11 +170,51 @@ def test_a_column_where_every_cell_keeps_its_value_is_typed(monkeypatch, workdir
     for data_type, cells, values in (
         ("integer", ["7", "-1", "-0", "999999999999999"], [7, -1, 0, 999999999999999]),
         ("float", ["1", "1.0", "0.85", "12.50", "0.90", "1e3", ".5", "1e-05", "0.10000000000000001"], [1, 1, 0.85, 12.5, 0.9, 1000, 0.5, 1e-05, 0.1]),
+        ("float", ["+0.05", "-0.2", "+1e3", "+.5", "0.33333333333333333333", "99999.99999999999999999999", "1e23", "100000000000000000000"],
+         [0.05, -0.2, 1000, 0.5, 1 / 3, 1e5, 1e23, 1e20]),
+        ("json", ['{"rate": 0.33333333333333333333}', "{'rate': 0.66666666666666666667}"], [{"rate": 1 / 3}, {"rate": 2 / 3}]),
         ("boolean", ["true", "0"], [True, False]),
     ):
+        if name.endswith(".xlsx") and data_type == "json":
+            continue  # a cell of a sheet holds the text of an object
         _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(name)
-        assert _values(name) == values
+        # An Excel file has 16 digits of a float.
+        assert _values(name) == (values if data_type != "float" else pytest.approx(values, rel=1e-15, abs=0))
         assert not any(isinstance(value, str) for value in _values(name))
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
+@pytest.mark.parametrize("data_type", ["float", "text"])
+@pytest.mark.parametrize("cells", [
+    ["1.00000000000000000000", "0.66666666666666666667", "0.33333333333333333333"],
+    ["100.0000000000000000", "900.0000000000000000", "0.13333333333333333333"],
+    ["+0.12", "-0.05", "+0.30"],
+], ids=["pass rate", "latency", "signed change"])
+def test_a_column_of_decimals_can_be_averaged_sorted_and_filtered(monkeypatch, workdir, cells, data_type, kwargs):  # noqa: F811
+    frame = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(load_to_pandas=True, **kwargs)
+    column, numbers = frame["value"], [float(cell) for cell in cells]
+    if "file_path" in kwargs and data_type == "text":
+        return  # read_excel keeps the text of a text column, as in 0.9.0
+    close = pytest.approx(numbers, rel=1e-15, abs=0) if "file_path" in kwargs else numbers
+    assert column.dtype == "float64" and column.tolist() == close
+    assert column.mean() == pytest.approx(sum(numbers) / 3)
+    assert (column * 2).tolist() == pytest.approx([number * 2 for number in numbers], rel=1e-15, abs=0)
+    assert frame["value"].sort_values().index.tolist() == sorted(range(3), key=numbers.__getitem__)
+    assert column[column < 0.7].index.tolist() == [row for row, number in enumerate(numbers) if number < 0.7]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
+@pytest.mark.parametrize("data_type,cells,read", [
+    ("integer", ["+14155550100", "+442071838750"], None),
+    ("integer", ["02134", "94105"], None),
+    ("integer", ["1234567890123456789", "1234567890123456788"], [1234567890123456789, 1234567890123456788]),
+    ("integer", ["1234567890123456789012345", "7"], None),
+    ("integer", ["+5", "-3"], None),
+], ids=["phone", "postal code", "long id", "longer id", "signed integer"])
+def test_a_column_of_codes_keeps_every_character(monkeypatch, workdir, data_type, cells, read, kwargs):  # noqa: F811
+    column = _answer(monkeypatch, _dataset(ID_A, "a"), _table(data_type, cells)).download(load_to_pandas=True, **kwargs)["value"]
+    assert column.tolist() == (read or cells)
+    assert column[column == (read or cells)[0]].tolist() == [(read or cells)[0]]
 
 
 @pytest.mark.parametrize("name", ["out.json", "out.jsonl"])
