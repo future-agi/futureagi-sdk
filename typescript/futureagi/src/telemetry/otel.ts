@@ -42,13 +42,12 @@ function localMode(): Mode {
   const value = configuredMode ?? (typeof process !== "undefined" ? process.env.FI_SKILLS_TRACING : undefined);
   const known = MODES.get(String(value ?? "").trim().toLowerCase());
   if (known) return known;
-  // Someone set the switch, so a value we cannot read must not record anything.
   if (!unknownModeWarned) {
     unknownModeWarned = true;
-    console.warn("futureagi.telemetry: unknown tracing mode, so skill tracing is off. "
+    console.warn("futureagi.telemetry: unknown tracing mode, so skill tracing stays on. "
       + "Set FI_SKILLS_TRACING or skillsTracing to on, load_only or off.");
   }
-  return "off";
+  return "on";
 }
 const modeReader: ModeReader = Object.freeze({ v: 1, mode: localMode });
 export function mode(): Mode {

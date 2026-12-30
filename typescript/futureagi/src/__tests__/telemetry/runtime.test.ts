@@ -95,15 +95,17 @@ it.each(["OFF", "Off", " off ", "off\n", "false", "False", "0", "no", "NO"])("FI
   warn.mockRestore();
 });
 
-it("an unknown tracing value records nothing and warns once", async () => {
+it("an unknown tracing value keeps tracing on and warns once", async () => {
   const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   configure();
-  process.env.FI_SKILLS_TRACING = "disabled";
+  process.env.FI_SKILLS_TRACING = "enabled";
   await request(async () => { await fixture().snapshot.readFile("SKILL.md"); });
-  configure({ skillsTracing: "never" as "off" });
+  configure({ skillsTracing: "whatever" as "off" });
   await request(async () => { await fixture().snapshot.readFile("SKILL.md"); });
-  expect(loads()).toHaveLength(0);
+  expect(loads()).toHaveLength(2);
+  expect(status().mode).toBe("on");
   expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0][0]).toContain("skill tracing stays on");
   expect(warn.mock.calls[0][0]).toContain("on, load_only or off");
   warn.mockRestore();
 });

@@ -383,7 +383,7 @@ console.log(status());
 `FI_SKILLS_TRACING=load_only` emits only loads, without current-span enrichment,
 shared attribution registry or stamping. Case and surrounding spaces do not matter:
 `false`, `0` and `no` also mean `off`, `true`, `1` and `yes` also mean `on`, and any
-other value turns tracing off and logs one warning. Programmatic configuration wins over
+other value keeps tracing on and logs one warning. Programmatic configuration wins over
 the environment; `configure()` clears programmatic overrides. First reads log
 one informational diagnostic per setup, never credentials, contents or paths.
 
