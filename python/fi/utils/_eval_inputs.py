@@ -46,6 +46,8 @@ class EvalInputs:
     reads_row: bool = False
     # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
     accepted: Optional[FrozenSet[str]] = None
+    # The code compares these with None, so it expects that they can be missing. They are in ``unsure`` too.
+    may_be_none: FrozenSet[str] = frozenset()
     readable: bool = True
 
     def takes(self, key: str, whole_row: bool = False) -> bool:
@@ -77,21 +79,52 @@ def _uses(tree: ast.AST, name: str, context: type) -> bool:
     return any(isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, context) for node in ast.walk(tree))
 
 
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _bound_otherwise(tree: ast.Module, name: str) -> bool:
+    """Whether the module binds ``name`` other than by a function at its top level."""
+    if _uses(tree, name, ast.Store):
+        return True
+    nodes: List[ast.AST] = [node for node in tree.body if not isinstance(node, _FUNCTIONS)]
+    while nodes:
+        node = nodes.pop()
+        bound = (node.asname or node.name) if isinstance(node, ast.alias) else getattr(node, "name", None)
+        if bound == name:
+            return True
+        if not isinstance(node, (*_FUNCTIONS, ast.ClassDef, ast.Lambda)):  # these have names of their own
+            nodes.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _compares_with_none(function: ast.AST, name: str) -> bool:
+    """Whether ``function`` has ``name is None``, ``name == None`` or one of their opposites."""
+    for node in ast.walk(function):
+        if isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Is, ast.IsNot, ast.Eq, ast.NotEq)):
+            sides = [node.left, node.comparators[0]]
+            if (any(isinstance(side, ast.Name) and side.id == name for side in sides)
+                    and any(isinstance(side, ast.Constant) and side.value is None for side in sides)):
+                return True
+    return False
+
+
 def _python_inputs(code: str) -> EvalInputs:
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, MemoryError, RecursionError):
         return _UNREADABLE
-    functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    entry = next((functions[name] for name in _ENTRY_FUNCTIONS if name in functions), None)
-    # A decorator or a second binding of the name may change what is called.
-    if entry is None or entry.decorator_list or _uses(tree, entry.name, ast.Store):
+    functions = {node.name: node for node in tree.body if isinstance(node, _FUNCTIONS)}
+    # The runner calls evaluate, and main only when nothing is bound to that name.
+    called = next((name for name in _ENTRY_FUNCTIONS if name in functions or _bound_otherwise(tree, name)), None)
+    entry = functions.get(called)
+    # A decorator or another binding of the name may change what is called.
+    if entry is None or entry.decorator_list or _bound_otherwise(tree, called):
         return _UNREADABLE
     args = entry.args
     positional = [*args.posonlyargs, *args.args]
     defaults: List[Optional[ast.expr]] = [None] * (len(positional) - len(args.defaults))
     parameters = [*zip(positional, [*defaults, *args.defaults]), *zip(args.kwonlyargs, args.kw_defaults)]
-    names, required, settings, unused = [], set(), {}, set()
+    names, required, settings, unused, may_be_none = [], set(), {}, set(), set()
     for arg, default in parameters:
         if arg.arg in _NOT_INPUTS:
             continue
@@ -102,12 +135,15 @@ def _python_inputs(code: str) -> EvalInputs:
         # The runner passes None for a missing standard input, and an error for any other one.
         if arg.arg in _STANDARD_INPUTS and not _uses(entry, arg.arg, ast.Load):
             unused.add(arg.arg)
+        elif arg.arg in _STANDARD_INPUTS and _compares_with_none(entry, arg.arg):
+            may_be_none.add(arg.arg)
         elif default is None:
             required.add(arg.arg)
     any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
     accepted = None if args.kwarg else frozenset(arg.arg for arg, _ in parameters)
     return EvalInputs(
-        tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings, accepted=accepted
+        tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), any_name, settings,
+        accepted=accepted, may_be_none=frozenset(may_be_none),
     )
 
 
@@ -119,6 +155,7 @@ def _javascript_inputs(code: str) -> EvalInputs:
     names: List[str] = []
     unsure = set()
     unused = set()
+    may_be_none = set()
     settings = {}
     any_name = False
     for part in (entry[1] or "").split(","):
@@ -140,12 +177,17 @@ def _javascript_inputs(code: str) -> EvalInputs:
                     settings[name] = value
                 continue
             names.append(name)
-            if name in _STANDARD_INPUTS and len(re.findall(rf"\b{name}\b", _JS_COMMENT.sub("", code))) == 1:
+            body = _JS_COMMENT.sub("", code)
+            if name in _STANDARD_INPUTS and len(re.findall(rf"\b{name}\b", body)) == 1:
                 unused.add(name)
-            elif default is None:
-                unsure.add(name)
+            else:
+                if name in _STANDARD_INPUTS and re.search(rf"(?<![.\w$]){name}\s*[!=]==?\s*(?:null|undefined)\b", body):
+                    may_be_none.add(name)
+                if default is None or name in may_be_none:
+                    unsure.add(name)
     return EvalInputs(
-        tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), any_name=any_name, settings=settings
+        tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), any_name=any_name, settings=settings,
+        may_be_none=frozenset(may_be_none),
     )
 
 

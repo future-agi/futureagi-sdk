@@ -103,6 +103,17 @@ def test_an_input_without_a_default_may_not_be_left_out(monkeypatch, mapping):
     assert not [config for config in sent if config.url.endswith("/add_user_eval/")]
 
 
+@pytest.mark.parametrize("mapping", [{"output": "answer"}, {"output": "answer", "expected": None}], ids=["absent", "none"])
+def test_an_input_that_the_code_compares_with_none_may_be_left_out(monkeypatch, caplog, mapping):
+    sent, add = _add_evaluation(monkeypatch, STARTER, mapping)
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
+    assert "runs without a value for 'expected'" in caplog.text
+    # A column that is asked for must still exist.
+    with pytest.raises(DatasetError, match="Column 'trth'"):
+        _add_evaluation(monkeypatch, STARTER, {"output": "answer", "expected": "trth"})[1]()
+
+
 @pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
 @pytest.mark.parametrize("code", [ROW, POSITIONAL])
 def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(monkeypatch, code, flag):

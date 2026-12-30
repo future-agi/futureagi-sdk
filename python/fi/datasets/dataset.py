@@ -700,7 +700,7 @@ class Dataset(APIKeyAuth):
             column_id = self.get_column_id(column_name) if column_name else None
             if column_id:
                 mapping[key] = column_id
-            elif key in needed:
+            elif key in needed or (column_name and key in inputs.may_be_none and not whole_row):
                 raise DatasetError(f"Column '{column_name}' (mapped from key '{key}') not found in dataset '{self.dataset_config.name}'.")
             else:
                 logging.warning(
@@ -713,6 +713,12 @@ class Dataset(APIKeyAuth):
             raise DatasetValidationError(
                 f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
                 "Add it to required_keys_to_column_names."
+            )
+        empty = [key for key in inputs.names if key in inputs.may_be_none and key not in mapping]
+        if empty and not whole_row:
+            logging.warning(
+                "Evaluation '%s': template '%s' runs without a value for %s. Add it to required_keys_to_column_names if "
+                "the score needs it.", name, eval_template, quoted(empty)
             )
         eval_config = {
             "template_id": template_id,

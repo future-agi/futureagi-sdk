@@ -132,6 +132,8 @@ class EvalRunResult:
     status: TraceScoreStatus
     rows: List[EvalRowScore]
     summary: EvalRunSummary
+    # Why there are no rows: the run failed, or it had not ended when the time was over.
+    error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -142,6 +144,7 @@ class EvalRunResult:
             "status": self.status,
             "rows": [r.to_dict() for r in self.rows],
             "summary": self.summary.to_dict(),
+            "error": self.error,
         }
 
 
@@ -254,13 +257,17 @@ def _trace_mapping(evals, name, template_id, mapping, config, options):
     if mapping is None and declared_inputs(template) is not None:
         return _default_mapping(name, inputs.names), None
     given = given_params(config)
+    notes: List[str] = []
     if mapping is None:
         known = [key for key in inputs.names if key not in given and (key in _OUTPUT_KEYS or key in _INPUT_KEYS)]
         complete = _default_mapping(name, known)
     else:
-        complete = dict(mapping)
+        left_out = _not_taken(inputs, mapping)
+        complete = {key: value for key, value in mapping.items() if key not in left_out}
+        if left_out:
+            notes.append(_not_sent(name, left_out))
     if gets_whole_row(template.config, config):
-        return complete, None
+        return complete, " ".join(notes) or None
 
     missing = [key for key in inputs.names if key not in {*complete, *given, *inputs.optional}]
     certain = [key for key in missing if key in inputs.required]
@@ -273,7 +280,8 @@ def _trace_mapping(evals, name, template_id, mapping, config, options):
         return complete, _unknown_inputs(name)
     # With a mapping, an input that has a default was left out on purpose.
     doubtful = [key for key in missing if mapping is None or key in inputs.unsure]
-    notes = [_doubtful_inputs(name, doubtful)] if doubtful else []
+    if doubtful:
+        notes.append(_doubtful_inputs(name, doubtful))
     if mapping is None:
         by_name = [key for key in _open_settings(inputs, complete, config) if key in _OUTPUT_KEYS or key in _INPUT_KEYS]
         if by_name:
@@ -789,14 +797,45 @@ def _running_version(evals, tid, pin, template, options):
     return version
 
 
+def _language(edited, template) -> str:
+    """The language of the code that a call gives in ``config``."""
+    return str(edited.get("language") or edited.get("code_language") or template.code_language or "python").lower()
+
+
+def _evaluator_settings(template) -> Dict[str, Any]:
+    """The settings that the server fills in for an evaluator, with their defaults."""
+    schema = (template.config or {}).get("function_params_schema")
+    return {key: _as_dict(setting).get("default") for key, setting in schema.items()} if isinstance(schema, Mapping) else {}
+
+
+def _without_unused_settings(config, inputs: Optional[EvalInputs], evaluator_settings) -> Dict[str, Any]:
+    """The ``params`` to send when the code does not take a setting of the evaluator.
+
+    The server fills in the default of a setting that is not sent, and the function fails on it. None leaves it out.
+    """
+    unused = {key: None for key in evaluator_settings if inputs and inputs.accepted is not None and key not in inputs.accepted}
+    return {"params": {**unused, **(config.get("params") or {})}} if unused else {}
+
+
+def _not_taken(inputs: Optional[EvalInputs], mapping: Mapping[str, Any]) -> List[str]:
+    """The keys of ``mapping`` that make the run fail, because the function does not take them."""
+    if inputs is None or inputs.accepted is None:
+        return []
+    return [key for key in mapping if isinstance(key, str) and key.strip() and key not in inputs.accepted]
+
+
+def _not_sent(name: str, keys: Iterable[str]) -> str:
+    return f"The code of eval template {name!r} has no input {quoted(keys)}: left out of the mapping."
+
+
 def _template_inputs(evals, metric, template, options, edited=None):
     """The inputs of the version that will run, or None when nothing tells them. ``edited`` holds new code for it."""
+    if edited:  # the server saves it as a version
+        return code_inputs(edited["code"], _language(edited, template))
     inputs = declared_inputs(template)
     code = template.code or (template.config or {}).get("code")
     if inputs is not None or not code:
         return inputs
-    if edited and template.owner != "system":  # the server saves it as a version, but not for a system evaluator
-        return code_inputs(edited["code"], edited.get("language") or edited.get("code_language") or template.code_language)
     version = yield from _running_version(
         evals, template.id, (metric or {}).get("pinned_version_id"), template, options)
     inputs = version_inputs(version, code, template.code_language)
@@ -908,6 +947,85 @@ def _complete_mapping(name, columns, inputs, mapping, given, needed) -> Dict[str
             f"column of that name. {_mapping_hint(columns, missing[0])}{' ' + _NO_ROW if inputs.reads_row else ''}"
         )
     return complete
+
+
+def _own_code_mapping(name, columns, inputs, language, whole_row, mapping, stored, params, asked, evaluator_settings):
+    """The mapping for code that the call gives, and the inputs that take the column of their name without being asked.
+
+    A wrong guess would be a wrong score here, so everything that the code takes needs a value from the call or a
+    column of its name. ``mapping`` is the one of the call (or None), ``stored`` the one on the platform, ``params``
+    the values that would be sent and ``asked`` those of the call. ``evaluator_settings`` has the defaults that the
+    server fills in for the settings of the evaluator.
+    """
+    if mapping is None and (not inputs.readable or (inputs.any_name and not whole_row)):
+        raise EvalRunError(
+            f"The inputs of the code in config for {name!r} cannot be read from it. "
+            "Pass mapping with all its inputs, or mapping={} if it needs none."
+        )
+    used, taken, without, wanted, differs = dict(mapping or {}), [], [], {}, []
+
+    def take_column(key):
+        ids = _column_ids(columns, key)
+        if len(ids) != 1 or stored.get(key) not in (None, "", ids[0]):
+            return False
+        used[key] = ids[0]
+        if not stored.get(key):
+            taken.append(key)
+        return True
+
+    # With settings of its own, an evaluator takes only their names in params. The server refuses any other one.
+    asked, params = ({key: value for key, value in values.items() if not evaluator_settings or key in evaluator_settings}
+                     for values in (asked, params))
+    for key in inputs.names:
+        chosen = key in asked and (asked[key] is not None or key not in inputs.required)
+        if key in used or chosen or (key in inputs.optional and mapping is not None):
+            continue
+        if not (params.get(key) is None and take_column(key)) and key not in inputs.optional:
+            without.append(key)
+    for key, default in inputs.settings.items():
+        if key in used or key in asked or (mapping is None and take_column(key)):
+            continue
+        # The server fills in the defaults of the evaluator, and passes None for a setting that only this code has.
+        sent = params.get(key, evaluator_settings.get(key))
+        if sent is None and language == "javascript":
+            continue  # the function takes its own default then
+        if sent != default or isinstance(sent, bool) != isinstance(default, bool):
+            wanted[key] = default
+            differs.append(f"{key!r} ({default!r} in the code, but {sent!r} would be sent)")
+    extra = [key for key, value in asked.items() if value is not None and inputs.accepted is not None and key not in inputs.accepted]
+    if not without and not wanted and not extra:
+        return used, taken
+
+    by_id = {str(_column_value(c, "id")): _column_value(c, "name") for c in columns if c}
+    lines, only_here = [], [key for key in wanted if evaluator_settings and key not in evaluator_settings]
+    in_params = {key: value for key, value in {**asked, **wanted}.items() if key not in (*only_here, *extra)}
+    if without:
+        known = {**{key: stored[key] for key in without if stored.get(key)}, **used}
+        full = {key: by_id.get(known.get(key), "<column>") for key in [*used, *without]}
+        lines.append(f"mapping={full!r}")
+    if len(wanted) > len(only_here) or extra:
+        lines.append(f'config={{"config": {{"code": ...}}, "params": {in_params!r}}}')
+    parts = []
+    if without:
+        parts.append(f"needs a column{'' if evaluator_settings else ', or a value in params,'} for {quoted(without)}")
+    if differs:
+        parts.append(f"needs a value for {', '.join(differs)}")
+    if extra:
+        parts.append(f"does not take {quoted(extra)} from params")
+    message = f"The code in config for {name!r} {'; it '.join(parts)}. Nothing was changed."
+    if lines:
+        message += f" Pass {' and '.join(lines)}."
+    empty = [key for key in without if key not in inputs.required]
+    if empty and not evaluator_settings:
+        message += f" If there is no value for {quoted(empty)}, give None for it in params."
+    if only_here:
+        message += (
+            f" The platform does not take {quoted(only_here)} in params, because the evaluator has other settings: "
+            "make a new version of the evaluator with this code, or write the value into the code."
+        )
+    if without:
+        message += f" Columns: {', '.join(repr(column) for column in by_id.values() if column) or 'none'}."
+    raise EvalRunError(message)
 
 
 _NO_ROW = (
@@ -1023,6 +1141,13 @@ def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
     return rows_out, summary
 
 
+_RUNNING = ("NotStarted", "Queued", "Running", "Processing")
+
+
+def _states(states: Mapping[str, Any], names: Iterable[str]) -> str:
+    return ", ".join(f"{name!r} is {states[name] or 'no longer attached'}" for name in names)
+
+
 def _edit_evaluation(evals, dataset_id, metric, settings, model, options):
     """Send ``settings`` as the config of an attached evaluation, which stays at its version of the evaluator."""
     # Without the version, the server takes a run_config for an edit of the evaluator: it saves the
@@ -1048,6 +1173,10 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     for value in (threshold, own_threshold):
         if value is not None:
             _pass_threshold(value)  # a wrong one would stay on the platform and stop later runs too
+    edited = (config or {}).get("config")
+    new_code = edited.get("code") if isinstance(edited, Mapping) else None
+    if new_code is not None and not isinstance(new_code, str):
+        raise EvalRunError(f'config["config"]["code"] must be the code as text, not {type(new_code).__name__}')
 
     existing = (yield attached()).evals
     if existing is None:
@@ -1078,9 +1207,11 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         if threshold is not None and own_threshold is None and _run_config_threshold(settings) is not None:
             # The one in run_config counts first, and here it is the older one.
             settings["run_config"] = {**settings["run_config"], "pass_threshold": threshold}
-        edited =(config or {}).get("config")
-        new_code = edited.get("code") if isinstance(edited, Mapping) else None
+        template = details[name]
+        if new_code and (template.owner == "system" or template.template_type == "composite" or template.eval_type not in (None, "code")):
+            raise EvalRunError(f"Eval template {name!r} does not run code from config: only your own code evaluators do")
         inputs = yield from _template_inputs(evals, metric, details[name], options, edited if new_code else None)
+        evaluator_settings = _evaluator_settings(details[name])
         # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
         replaced = given_params(config)
         used_mapping = {key: value for key, value in attached_mapping.items() if value and key not in replaced}
@@ -1089,25 +1220,45 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             used_mapping = {key: value for key, value in used_mapping.items() if key in inputs.accepted}
             if metric and isinstance(settings.get("params"), Mapping):
                 asked = (config or {}).get("params") or {}
+                # The server fills in the default of a setting of the evaluator again, unless None is sent for it.
                 settings["params"] = {
-                    key: value for key, value in settings["params"].items() if key in inputs.accepted or key in asked}
+                    key: value if key in inputs.accepted or key in asked else None
+                    for key, value in settings["params"].items()
+                    if key in inputs.accepted or key in asked or key in evaluator_settings}
         given = given_params(settings)
         if requested_mapping is not None:
             if not isinstance(requested_mapping, Mapping):
                 raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")
+            left_out = _not_taken(inputs, requested_mapping)
+            if left_out:
+                warnings.warn(_not_sent(name, left_out), UserWarning, stacklevel=4)
+                requested_mapping = {key: value for key, value in requested_mapping.items() if key not in left_out}
             if columns is None:
                 columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
             used_mapping = _resolve_mapping_columns(columns, requested_mapping)
-        if inputs is not None:
-            needs_values = not gets_whole_row(details[name].config, settings)
+        needs_values = not gets_whole_row(details[name].config, settings)
+        if new_code:
+            if columns is None:
+                columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+            used_mapping, taken = _own_code_mapping(
+                name, columns, inputs, _language(edited, details[name]), not needs_values,
+                None if requested_mapping is None else used_mapping, attached_mapping,
+                {**(current.get("params") or {}), **((config or {}).get("params") or {})},
+                (config or {}).get("params") or {}, evaluator_settings)
+            if taken:
+                warnings.warn(f"The code in config for {name!r} takes {quoted(taken)}, and the columns with these names are "
+                              "used. Pass mapping to choose the columns.", UserWarning, stacklevel=4)
+            if needs_values and inputs.reads_row and "row_context" not in {*used_mapping, *given}:
+                warnings.warn(f"Eval template {name!r} runs without the row. {_NO_ROW}", UserWarning, stacklevel=4)
+        elif inputs is not None:
             if _open_inputs(inputs, used_mapping, given):
                 if columns is None:
                     columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
-                needed = frozenset(inputs.names) - inputs.optional if needs_values else frozenset()
+                needed = frozenset(inputs.names) - inputs.optional - inputs.may_be_none if needs_values else frozenset()
                 if metric and declared_inputs(details[name]) is not None:
                     needed &= inputs.required  # it ran without the others before
                 used_mapping = _complete_mapping(name, columns, inputs, used_mapping, given, needed)
-            if needs_values and (requested_mapping is not None or (metric and not attached_mapping)) and inputs.names:
+            if needs_values and (requested_mapping is not None or not attached_mapping) and inputs.names:
                 doubtful = [key for key in inputs.names if key in inputs.unsure and key not in used_mapping and key not in given]
                 if doubtful:
                     warnings.warn(_doubtful_inputs(name, doubtful), UserWarning, stacklevel=4)
@@ -1136,6 +1287,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # place and produces zero scored rows.
             before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
             if settings != before or new_code:
+                settings.update(_without_unused_settings(settings, inputs, evaluator_settings))
                 # The server takes the code that the app stores with an evaluation for an edit of the evaluator, once
                 # that has newer code. Only the code of this call is meant as one. A run does not use the stored copy.
                 stored = settings.get("config")
@@ -1143,6 +1295,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                     settings["config"] = {key: value for key, value in stored.items() if key != "code"}
                 edits.append((metric, settings))
         else:
+            settings.update(_without_unused_settings(settings, inputs, evaluator_settings))
             additions[name] = tid, settings, new_code
 
     # Every template has passed its checks: only now change anything.
@@ -1166,21 +1319,34 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     ids = [selected[name] for name in names]
     yield datasets.evals.run(dataset_id, user_eval_ids=ids, options=options)
     deadline = time.monotonic() + timeout_s
-    status = "pending"
+    status, error = "pending", None
     rows = []
     thresholds = {}
     score_columns = {}
     while wait:
         metrics = {m["id"]: m for m in (yield attached()).evals or [] if m}
-        states = [metrics.get(eid, {}).get("status") for eid in ids]
-        if any(state not in ("NotStarted", "Queued", "Running", "Processing", "Completed") for state in states):
-            status = "failed"
+        states = {name: metrics.get(selected[name], {}).get("status") for name in names}
+        stopped = [name for name, state in states.items() if state not in (*_RUNNING, "Completed")]
+        if stopped:
+            # After a failed run the list says "Failed" until the next run has ended. The table has the state of that run.
+            table = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
+            current = {str(_column_value(c, "id")): _column_value(c, "status") for c in table if c}
+            for name in stopped:
+                state = current.get(str(metrics.get(selected[name], {}).get("column_id")))
+                if state in (*_RUNNING, "Completed"):  # the list follows at the next look
+                    states[name] = state if state in _RUNNING else "Running"
+            stopped = [name for name in stopped if states[name] not in _RUNNING]
+        if stopped:
+            status, error = "failed", f"The run failed: {_states(states, stopped)}"
             break
-        if all(state == "Completed" for state in states):
+        waiting = [name for name in names if states[name] != "Completed"]
+        if not waiting:
             status = "completed"
             break
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            error = (f"No result after {timeout_s:g} seconds: {_states(states, waiting)}. The platform may still finish the "
+                     "run; its scores are then in the dataset. Pass a longer timeout_s to wait for them.")
             break
         yield sleep(min(remaining, poll_interval_s))
 
@@ -1215,7 +1381,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             cursor, index = meta.next_cursor, index + 1
 
     scored, summary = _parse_dataset_eval_rows(rows, names, score_columns, thresholds)
-    return EvalRunResult(dataset_id, dataset_name, names, ids, status, scored, summary)
+    return EvalRunResult(dataset_id, dataset_name, names, ids, status, scored, summary, error)
 
 
 class Evals(EvalsResource):

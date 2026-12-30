@@ -162,6 +162,13 @@ WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
     ("def evaluate(text='', limit=3): ...", {}, {"text": "output.value"}, "default for 'text', and there is a value in the span"),
     ("def evaluate(text='', limit=3): ...", {"config": {"params": {"text": "x"}}}, {}, None),
     ("def evaluate(text='', limit=3): ...", {"mapping": {}}, {}, None),
+    # The code expects that this one can be missing.
+    ("def evaluate(output, expected, **kwargs): return expected is None or output == expected", {}, OUTPUT, "without a value for 'expected'"),
+    ("def evaluate(output, expected, **kwargs): return expected is None or output == expected", {"mapping": OUTPUT}, OUTPUT,
+     "without a value for 'expected'"),
+    # The function would fail on a key that it does not take.
+    ("def evaluate(output): return bool(output)", {"mapping": BOTH}, OUTPUT, "has no input 'input'"),
+    ("def evaluate(output): return bool(output)", {"mapping": BOTH, "config": WHOLE_SPAN}, OUTPUT, "has no input 'input'"),
 ])
 def test_score_traces_never_leaves_out_a_required_input(code, call, expected, warning, is_async) -> None:
     handler, calls = _make_mock_api(required_keys=[])

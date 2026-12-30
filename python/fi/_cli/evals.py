@@ -80,6 +80,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 for name in result.eval_names
             )
             sys.stdout.write(f"  row[{row.row_index}] ({row.row_id}): {cols}\n")
+    if result.error:
+        sys.stderr.write(f"error: {result.error}\n")
 
     if args.no_wait:
         return 0

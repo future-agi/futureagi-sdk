@@ -363,6 +363,10 @@ def test_a_standard_input_that_the_code_does_not_use_may_be_missing(recwarn, cod
     for call in ({}, {"mapping": {"output": "output", "expected": "expected"}}):
         assert _CodeEvalServer(code, columns=("output", "expected"), language=language).run(is_async, **call) == sent
     assert not recwarn.list
+    if language == "python":  # it compares ``expected`` with None
+        assert _CodeEvalServer(code).run(is_async) == {"mapping": {"output": "output-id"}}
+        assert "without a value for 'expected'" in str(recwarn.pop(UserWarning).message)
+        code = code.replace("if expected is None", "if not expected")
     with pytest.raises(EvalRunError, match="needs a value for 'expected', and"):
         _CodeEvalServer(code, language=language).run(is_async)
 
@@ -433,13 +437,10 @@ def test_an_edit_leaves_out_the_code_that_is_stored_with_an_evaluation(pin, is_a
 def test_code_in_the_config_of_the_call_is_sent(is_async) -> None:
     attached = {"mapping": {"output": "output-id", "expected": "answer-id"}, "config": {"code": BOTH, "output": "score"}}
     # The stored copy counts for nothing, so the same code is sent as well: the evaluator may have newer code.
-    assert _CodeEvalServer(POSITIONAL, attached=attached).run(is_async, config={"config": {"code": BOTH}}) == attached
-    # Its inputs are the ones that need a value.
+    mapping = {"output": "output", "expected": "answer"}
+    assert _CodeEvalServer(POSITIONAL, attached=attached).run(is_async, config={"config": {"code": BOTH}}, mapping=mapping) == attached
     code = "def evaluate(output, gold):\n    return output == gold\n"
     server = _CodeEvalServer(POSITIONAL, attached=attached)
-    with pytest.raises(EvalRunError, match="'gold'"):
-        server.run(is_async, config={"config": {"code": code}})
-    assert server.changes == []
     assert server.run(is_async, config={"config": {"code": code}}, mapping={"output": "output", "gold": "answer"}) == {
         "mapping": {"output": "output-id", "gold": "answer-id"}, "config": {"code": code, "output": "score"}}
 
@@ -456,13 +457,220 @@ def test_inputs_of_earlier_code_are_left_out(own, is_async) -> None:
         sent = server.run(is_async, config={**({"config": {"code": code}} if own else {}), **config})
         return sent and {key: sent[key] for key in ("mapping", "params")}
 
-    assert run(code) == {"mapping": {"output": "output-id", "gold": "gold-id"}, "params": {"limit": 3}}
-    # A value of this call is sent as it is.
-    assert run(code, params={"strict": False}) == {
+    given = {"params": {"limit": 3}} if own else {}
+    assert run(code, **given) == {"mapping": {"output": "output-id", "gold": "gold-id"}, "params": {"limit": 3}}
+    # A value of this call is sent as it is. With own code it is refused.
+    assert own or run(code, params={"limit": 3, "strict": False}) == {
         "mapping": {"output": "output-id", "gold": "gold-id"}, "params": {"limit": 3, "strict": False}}
     # These take every name, or may do so: nothing is left out.
     for other in (BOTH, "def evaluate(*args, **kwargs):\n    return 1.0\n", "evaluate = lambda output, expected: 1.0\n"):
-        assert run(other) in (attached, None)
+        assert own or run(other) in (attached, None)
+
+
+STRICT = "def evaluate(output, expected, strict: bool = True):\n    return output == expected\n"
+GOLD = "def evaluate(output, gold=None):\n    return output == gold\n"
+JS_GOLD = "function evaluate({ output, gold }) { return output === gold ? 1 : 0; }"
+JS_STRICT = "function evaluate({ output, expected, strict = true }) { return output === expected; }"
+SETTINGS = {"config": {"required_keys": [], "function_params_schema": {"limit": {"type": "integer", "default": 5}}}}
+IDS = {"output": "output-id", "expected": "expected-id"}
+
+
+def _own(code, params=None, language="python"):
+    return {"config": {"code": code, "language": language}, **({"params": params} if params is not None else {})}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": IDS}])
+@pytest.mark.parametrize("columns,template,config,call,lines", [
+    # An input that no column has, also when it has a default or the code is JavaScript.
+    ("output expected", {}, _own(GOLD), {}, ["'gold'", "mapping={'output': 'output', 'gold': '<column>'}"]),
+    ("output expected", {}, _own(JS_GOLD, language="javascript"), {}, ["'gold'"]),
+    ("output expected", {}, _own(GOLD), {"mapping": {"output": "output"}}, ["'gold'"]),
+    ("output expected", {}, _own(POSITIONAL.replace("expected", "gold"), {"gold": None}), {}, ["'gold'"]),
+    # A setting that only this code has, or with another default than the one of the evaluator, which the server sends.
+    ("output expected", {}, _own(STRICT), {}, ["'strict'", '"params": {\'strict\': True}']),
+    ("output expected", {}, _own(STRICT), {"mapping": {"output": "output", "expected": "expected"}}, ["'strict'"]),
+    ("output expected", SETTINGS, _own("def evaluate(output, limit=7):\n    return 1.0\n"), {}, ["'limit'", "{'limit': 7}"]),
+    # The server refuses other names in params when the evaluator has settings, so params is no advice then.
+    ("output expected", SETTINGS, _own(STRICT.replace("strict", "limit=5, strict")), {}, ["'strict'", "new version of the evaluator"]),
+    ("output expected", SETTINGS, _own(STRICT, {"strict": True}), {}, ["None would be sent", "new version of the evaluator"]),
+    ("output", SETTINGS, _own(POSITIONAL, {"expected": "1"}), {}, ["needs a column for 'expected'"]),
+    # A value for something that this code does not take.
+    ("output expected", SETTINGS, _own(POSITIONAL, {"limit": 3}), {}, ["does not take 'limit' from params"]),
+    ("output expected", {}, _own(POSITIONAL, {"x": 3}), {}, ["does not take 'x' from params"]),
+    # Several at once.
+    ("output", {}, _own(STRICT, {"expected": None}), {}, ["'expected'", "'strict'", "<column>", "'strict': True"]),
+    # Nothing tells the inputs.
+    ("output expected", {}, _own("evaluate = lambda output, expected: 1.0\n"), {}, ["cannot be read", "mapping={}"]),
+    ("output expected", {}, _own(ANY_NAME), {}, ["cannot be read"]),
+])
+def test_own_code_without_a_value_for_everything_it_takes_is_refused(columns, template, config, call, lines, attached, is_async) -> None:
+    server = _CodeEvalServer(POSITIONAL, columns=columns.split(), attached=attached, template=template)
+    with pytest.raises(EvalRunError) as refused:
+        server.run(is_async, config=config, **call)
+    assert all(line in str(refused.value) for line in lines), refused.value
+    assert "new version of the evaluator" not in str(refused.value) or '"params"' not in str(refused.value)
+    assert server.changes == []
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("columns,attached,template,config,call,mapping,params", [
+    # The columns with the names of the inputs.
+    ("output gold", None, {}, _own(GOLD), {}, {"output": "output-id", "gold": "gold-id"}, None),
+    ("output expected gold", {"mapping": IDS}, {}, _own(GOLD), {}, {"output": "output-id", "gold": "gold-id"}, None),
+    ("output gold", None, {}, _own(JS_GOLD, language="javascript"), {}, {"output": "output-id", "gold": "gold-id"}, None),
+    # Values for all rows, also in place of a column.
+    ("output expected", {"mapping": IDS}, {}, _own(POSITIONAL, {"expected": "1"}), {}, {"output": "output-id"}, {"expected": "1"}),
+    ("output other", {"mapping": {"output": "output-id", "expected": "other-id"}}, {}, _own(POSITIONAL, {"expected": "1"}), {},
+     {"output": "output-id"}, {"expected": "1"}),
+    ("output", None, {}, _own(POSITIONAL, {"expected": "1"}), {}, {"output": "output-id"}, {"expected": "1"}),
+    ("output", None, {}, _own(GOLD, {"gold": None}), {}, {"output": "output-id"}, {"gold": None}),
+    ("output expected", None, {}, _own(STRICT, {"strict": False}), {}, IDS, {"strict": False}),
+    # A setting that the evaluator has too, with the same default or with a value of the call.
+    ("output", None, SETTINGS, _own("def evaluate(output, limit=5):\n    return 1.0\n"), {}, {"output": "output-id"}, None),
+    ("output", {"mapping": {"output": "output-id"}, "params": {"limit": 3}}, SETTINGS,
+     _own("def evaluate(output, limit=7):\n    return 1.0\n", {"limit": 3}), {}, {"output": "output-id"}, {"limit": 3}),
+    # A setting that only the evaluator has is sent as None: the server would fill in its default, and the function fails on it.
+    ("output", None, SETTINGS, _own("def evaluate(output):\n    return 1.0\n"), {}, {"output": "output-id"}, {"limit": None}),
+    ("output", {"mapping": {"output": "output-id"}, "params": {"limit": 3}}, SETTINGS,
+     _own("def evaluate(output):\n    return 1.0\n"), {}, {"output": "output-id"}, {"limit": None}),
+    # A value counts next to a mapping that leaves the input out.
+    ("output expected", None, {}, _own(POSITIONAL, {"expected": "1"}), {"mapping": {"output": "output"}}, {"output": "output-id"}, {"expected": "1"}),
+    # JavaScript takes the default of its code, and other names do no harm.
+    ("output expected", None, SETTINGS, _own(JS_STRICT, language="javascript"), {}, IDS, None),
+    # With a mapping the code need not be readable.
+    ("output", None, {}, _own(ANY_NAME), {"mapping": {"x": "output"}}, {"x": "output-id"}, None),
+    ("output", None, {}, _own("evaluate = max\n"), {"mapping": {}}, {}, None),
+])
+def test_own_code_runs_when_the_call_or_a_column_gives_everything(
+        columns, attached, template, config, call, mapping, params, is_async, recwarn) -> None:
+    server = _CodeEvalServer(POSITIONAL, columns=columns.split(), attached=attached, template=template)
+    sent = server.run(is_async, config=config, **call)
+    assert (sent["mapping"], sent.get("params"), sent["config"]["code"]) == (mapping, params, config["config"]["code"])
+    known = (attached or {}).get("mapping", {})
+    by_name = {key for key, column in mapping.items() if "mapping" not in call and known.get(key) != column}
+    said = " ".join(str(w.message) for w in recwarn.list)
+    assert all(repr(key) in said for key in by_name) and bool(said) == bool(by_name)
+
+
+@pytest.mark.parametrize("code,language", [
+    (STRICT, "python"),
+    (JS_STRICT, "javascript"),
+])
+def test_own_code_does_not_run_with_a_setting_of_an_earlier_call(code, language) -> None:
+    server = _CodeEvalServer(POSITIONAL, columns=("output", "expected"), attached={"mapping": IDS, "params": {"strict": False}})
+    with pytest.raises(EvalRunError, match=r"'strict' \(True in the code, but False would be sent\)"):
+        server.run(config=_own(code, language=language))
+    assert server.changes == []
+
+
+# The evaluator that the app writes for "check the JSON", shortened. It returns early when nothing is expected.
+APP_JSON = """def evaluate(input, output, expected, context, **kwargs):
+    if expected is None:
+        return {"score": 1.0, "reason": "Output is valid JSON"}
+    return output == expected
+"""
+APP_JSON_JS = """function evaluate({ input, output, expected, context, ...kwargs }) {
+  if (expected === null) return { score: 1, reason: "Valid JSON" };
+  return output === expected ? 1 : 0;
+}"""
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,language", [
+    (APP_JSON, "python"), (APP_JSON_JS, "javascript"),
+    ("def evaluate(output, expected=None):\n    return 1.0 if expected != None and output == expected else 0.5\n", "python"),
+])
+def test_an_input_that_the_code_compares_with_none_may_be_missing(code, language, is_async) -> None:
+    for call in ({}, {"mapping": {"output": "output"}}):
+        with pytest.warns(UserWarning, match="without a value for 'expected'"):
+            assert _CodeEvalServer(code, language=language).run(is_async, **call) == {"mapping": {"output": "output-id"}}
+    # A column of its name is used, and an evaluation that is attached without it is not questioned again.
+    assert "expected" in _CodeEvalServer(code, ("output", "expected"), language).run(is_async)["mapping"]
+    # Only what may be missing for certain: the other inputs are still needed.
+    if language == "python":
+        with pytest.raises(EvalRunError, match="'output'"):
+            _CodeEvalServer(code, ("answer",)).run(is_async)
+
+
+def test_an_evaluation_without_an_input_that_may_be_missing_is_not_questioned_again(recwarn) -> None:
+    assert _CodeEvalServer(APP_JSON, attached={"mapping": {"output": "output-id"}}).run() is None
+    assert not recwarn.list
+
+
+def test_own_code_needs_a_word_about_an_input_that_may_be_missing() -> None:
+    server = _CodeEvalServer(POSITIONAL)
+    with pytest.raises(EvalRunError, match="'expected'.* give None for it in params"):
+        server.run(config=_own(APP_JSON))
+    assert server.run(config=_own(APP_JSON, {"expected": None}))["mapping"] == {"output": "output-id"}
+
+
+def test_own_code_does_not_take_another_column_than_the_one_on_the_platform() -> None:
+    server = _CodeEvalServer(BOTH, columns=("output", "expected", "answer"), attached={"mapping": {**IDS, "expected": "answer-id"}})
+    with pytest.raises(EvalRunError, match=r"mapping=\{'output': 'output', 'expected': 'answer'\}"):
+        server.run(config=_own(POSITIONAL))
+    assert server.changes == []
+
+
+def test_a_setting_that_own_code_left_out_stays_left_out() -> None:
+    """The server fills in the default of a setting that is not sent, and the function fails on it."""
+    code = "def evaluate(output):\n    return 1.0\n"
+    attached = {"mapping": {"output": "output-id"}, "params": {"limit": None}}
+    versions = [{"id": "v1", "version_number": 1, "is_default": True, "config_snapshot": {"code": OPTIONAL}},
+                {"id": "v2", "version_number": 2, "config_snapshot": {"code": code}}]
+    for params in ({"limit": None}, {"limit": 5}, {}):
+        server = _CodeEvalServer(OPTIONAL, attached={**attached, "params": params}, versions=versions, template=SETTINGS)
+        server.metrics[0]["pinned_version_id"] = "v2"
+        assert server.run(config={"run_config": {"pass_threshold": 0.4}})["params"] == {"limit": None}
+    server = _CodeEvalServer(OPTIONAL, attached=attached, versions=versions, template=SETTINGS)
+    server.metrics[0]["pinned_version_id"] = "v2"
+    assert server.run() is None
+
+
+@pytest.mark.parametrize("value", [123, True, ["def evaluate(): ..."], {"python": "x"}])
+@pytest.mark.parametrize("attached", [None, {"mapping": IDS}])
+def test_code_that_is_no_text_is_refused(value, attached) -> None:
+    server = _CodeEvalServer(POSITIONAL, attached=attached)
+    with pytest.raises(EvalRunError, match="code as text"):
+        server.run(config={"config": {"code": value}})
+    assert server.changes == []
+
+
+@pytest.mark.parametrize("template", [{"owner": "system"}, {"eval_type": "llm"}, {"template_type": "composite"}])
+def test_code_for_an_evaluator_that_would_not_run_it_is_refused(template) -> None:
+    server = _CodeEvalServer(POSITIONAL, template=template)
+    with pytest.raises(EvalRunError, match="does not run code from config"):
+        server.run(config=_own(BOTH), mapping={"output": "output", "expected": "answer"})
+    assert server.changes == []
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {"mapping": IDS}])
+def test_a_key_that_the_code_does_not_take_is_left_out_of_a_mapping(attached, is_async) -> None:
+    mapping = {"output": "output", "expected": "answer", "gold": "no such column"}
+    server = _CodeEvalServer(POSITIONAL, attached=attached)
+    with pytest.warns(UserWarning, match="no input 'gold'"):
+        assert server.run(is_async, mapping=mapping)["mapping"] == {"output": "output-id", "expected": "answer-id"}
+    # Code that takes every name gets every key.
+    assert "extra" in _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping={"output": "output", "extra": "answer"})["mapping"]
+
+
+@pytest.mark.parametrize("code", [
+    "def main(output):\n    return 1.0\nevaluate = score\n",
+    "def evaluate(output):\n    return 1.0\nif True:\n    def evaluate(output, gold):\n        return 1.0\n",
+    "def evaluate(output):\n    return 1.0\nfrom scores import better as evaluate\n",
+    "class evaluate:\n    pass\ndef main(output):\n    return 1.0\n",
+])
+def test_nothing_is_left_out_when_another_function_may_run(code) -> None:
+    mapping = {"output": "output", "gold": "answer"}
+    assert _CodeEvalServer(code).run(mapping=mapping)["mapping"] == {"output": "output-id", "gold": "answer-id"}
+
+
+def test_a_function_inside_another_one_does_not_hide_the_inputs() -> None:
+    code = ("class Judge:\n    def evaluate(self, a):\n        return 1.0\n\n"
+            "def evaluate(output, expected):\n    def main(x):\n        return x\n    return Judge().evaluate(output == expected)\n")
+    with pytest.raises(EvalRunError, match="'expected'"):
+        _CodeEvalServer(code).run()
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -699,7 +907,61 @@ def test_cli_does_not_pass_stale_rows_when_job_fails_or_times_out(status, expect
         payload = json.loads(capsys.readouterr().out)
         assert payload["status"] == expected
         assert payload["rows"] == []
-    assert len([p for _, p in calls if p.endswith("get-dataset-table/")]) == 1
+        assert ("is_json" in payload["error"]) and status in payload["error"]
+    # The columns before the run, and after a failure the state of the run. No rows.
+    assert len([p for _, p in calls if p.endswith("get-dataset-table/")]) == (2 if expected == "failed" else 1)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("listed,table,expected,error", [
+    # After a failed run the list says so until the next run has ended. The table has the state of that run.
+    (["Failed", "Failed", "Completed"], ["NotStarted", "Running"], "completed", None),
+    (["PartialCompleted", "Completed"], ["Running"], "completed", None),
+    # The run ends between the two requests.
+    (["Failed", "Completed"], ["Completed"], "completed", None),
+    # The next run fails too: the list never changes.
+    (["Failed"], ["NotStarted", "Running", "Failed"], "failed", "The run failed: 'is_json' is Failed"),
+    (["Failed"], ["Running", "PartialCompleted"], "failed", "The run failed: 'is_json' is Failed"),
+    (["Failed"], [None], "failed", "The run failed: 'is_json' is Failed"),
+])
+def test_the_state_of_an_earlier_run_is_not_the_result(listed, table, expected, error, is_async) -> None:
+    result = _run_after(listed, table, is_async, timeout_s=5)
+    assert (result.status, result.error, len(result.rows)) == (expected, error, 1 if expected == "completed" else 0)
+    assert result.to_dict()["error"] == error
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_run_that_never_ends_says_what_happened(is_async) -> None:
+    result = _run_after(["Failed"], ["NotStarted"], is_async, timeout_s=0.01)
+    assert (result.status, result.rows) == ("pending", [])
+    assert result.error.startswith("No result after 0.01 seconds: 'is_json' is NotStarted.")
+
+
+def _run_after(listed, table, is_async, **call):
+    existing = [{"id": USER_EVAL_1, "name": "is_json", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
+                 "config": {"mapping": {"output": "result-id"}}, "status": "Failed"}]
+    api, _ = _mock_dataset_eval_api(existing_evals=existing, stats_sequence=[{"status": status} for status in listed],
+                                    rows=[{"row_id": "r", "col-json": {"cell_value": "0.8", "status": "pass"}}])
+    states = list(table)
+
+    def handler(request):
+        if request.url.path.endswith("/get-dataset-table/") and "column_config_only" in request.url.params:
+            state = states.pop(0) if len(states) > 1 else states[0]
+            column = {"id": "col-json", "name": "is_json", "status": state}
+            return httpx.Response(200, json={"status": True, "result": {"column_config": [column]}})
+        return api(request)
+
+    keys = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call = {"dataset": DATASET_ID, "eval_templates": "is_json", "poll_interval_s": 0.001, **call}
+
+    async def run_async():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await AsyncClient(**keys, http_client=http).evals.run(**call)
+
+    if is_async:
+        return asyncio.run(run_async())
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        return Client(**keys, http_client=http).evals.run(**call)
 
 
 @pytest.mark.parametrize("cell", [{"cell_value": 1, "status": "error"}, {"cell_value": "NaN"}, None])
