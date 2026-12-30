@@ -6,6 +6,7 @@ import json
 import time
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -31,6 +32,27 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
             pool=timeout.pool,
         )
     return httpx.Timeout(DEFAULT_TIMEOUT)
+
+
+def path_segment(value: Any, name: str, *, safe: str = "") -> str:
+    """``value`` quoted for use inside a URL path, so that it cannot reach another route.
+    ``safe`` holds the characters kept as they are (model ids contain ``/``)."""
+    text = str(value if value is not None else "").strip()
+    if any(part in ("", ".", "..") for part in (text.split("/") if "/" in safe else [text])):
+        raise ValueError(f"{name} is empty or not an id: {text!r}")
+    return quote(text, safe=safe)
+
+
+def response_without_request(response: Any) -> Any:
+    """A copy of an ``httpx.Response`` for an error to keep: the request it answers holds the API key."""
+    if not isinstance(response, httpx.Response):
+        return response
+    headers = httpx.Headers(response.headers)
+    # The content is already decoded; with these headers httpx would decode it again.
+    for name in ("content-encoding", "content-length"):
+        headers.pop(name, None)
+    content = response.content if response.is_closed else b""
+    return httpx.Response(response.status_code, headers=headers, content=content)
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:

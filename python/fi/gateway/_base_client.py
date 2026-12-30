@@ -274,6 +274,32 @@ def _is_pre_dispatch_error(
     return False
 
 
+@contextmanager
+def _transport_errors() -> Iterator[None]:
+    """Raise the httpx failures the retry loops do not handle (a connection lost after the request
+    went out, a URL httpx cannot use) as ``APIConnectionError``. It wraps the loops, so such a
+    request is not sent again: the gateway may have run it."""
+    try:
+        yield
+    except httpx.TransportError as exc:
+        raise APIConnectionError(f"Connection error: {exc}") from exc
+
+
+def _is_html(response: httpx.Response) -> bool:
+    return response.headers.get("content-type", "").lower().startswith("text/html")
+
+
+def _unexpected_answer(response: httpx.Response) -> APIStatusError:
+    """A success status whose body did not come from the gateway, such as a proxy's sign-in page."""
+    content_type = response.headers.get("content-type", "no content type")
+    return APIStatusError(
+        f"The answer is not JSON ({content_type}). Check that base_url is the address of the gateway.",
+        status_code=response.status_code,
+        response=response,
+        request_id=response.headers.get("x-agentcc-request-id"),
+    )
+
+
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
     try:
         for content, position in marks:
@@ -545,7 +571,8 @@ class BaseClient(ABC):
         """Report one start and only errors that escape the entire retry loop."""
         self._dispatch_callback("on_request_start", request)
         try:
-            yield
+            with _transport_errors():
+                yield
         except Exception as exc:
             self._dispatch_callback("on_error", request, self._for_callback_error(exc))
             raise
@@ -554,7 +581,10 @@ class BaseClient(ABC):
         """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
         from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError:
+            raise _unexpected_answer(response) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
@@ -618,6 +648,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -753,6 +784,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -880,6 +912,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             json=options.body,
             headers=headers,
             timeout=timeout,
@@ -900,9 +933,11 @@ class SyncBaseClient(BaseClient):
             err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
-        if response.status_code >= 300 or response.status_code == 246:
+        if response.status_code >= 300 or response.status_code == 246 or _is_html(response):
             try:
                 response.read()
+                if response.status_code < 300 and _is_html(response):
+                    raise _unexpected_answer(response)
                 if response.status_code == 246:
                     self._process_guardrail_warning(response)
                 self._process_error(response)
@@ -925,7 +960,8 @@ class SyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = self._stream_request(options, agentcc_params)
+            with _transport_errors():
+                response = self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
@@ -1007,6 +1043,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1140,6 +1177,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1267,6 +1305,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._default_query or None,
             json=options.body,
             headers=headers,
             timeout=timeout,
@@ -1287,9 +1326,11 @@ class AsyncBaseClient(BaseClient):
             err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
-        if response.status_code >= 300 or response.status_code == 246:
+        if response.status_code >= 300 or response.status_code == 246 or _is_html(response):
             try:
                 await response.aread()
+                if response.status_code < 300 and _is_html(response):
+                    raise _unexpected_answer(response)
                 if response.status_code == 246:
                     self._process_guardrail_warning(response)
                 self._process_error(response)
@@ -1307,7 +1348,8 @@ class AsyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = await self._stream_request(options, agentcc_params)
+            with _transport_errors():
+                response = await self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
