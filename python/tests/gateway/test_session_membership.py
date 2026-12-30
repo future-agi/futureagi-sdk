@@ -105,7 +105,8 @@ def test_answers_in_bytes_are_counted(run):
             assert call(client.files.content("f1")) == b"bytes"
         assert (session.request_count, session.total_cost, client.current_cost) == (2, 1.0, 1.0)
 
-    run(scenario)
+    # Reading a stored file has no session header, like the other calls that do not run a model.
+    assert run(scenario) == ["block", None]
 
 
 def test_the_same_session_entered_twice_ends_with_the_outer_block(run):
