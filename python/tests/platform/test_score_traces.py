@@ -261,7 +261,14 @@ NO_VALUE = ("completed", None, None, None, "the evaluation succeeded, but its ta
         (None, {"output_str": "", "results_explanation": {"data": {"result": ["2", "3"]}}}, "", ("completed", ["2", "3"], None, None, None)),
         (None, {"output_str": "", "results_explanation": '{"data": {"result": ["a]", "b"]}, "reason": "lo [truncated]'}, "",
          ("completed", ["a]", "b"], None, None, None)),
+        # The default kind of the form, whose judge is an agent.
+        (None, {"output_str": "", "results_explanation": {"data": ["2", "3"]}}, "", ("completed", ["2", "3"], None, None, None)),
+        (None, {"output_str": "", "results_explanation": '{"data": ["a]", "b"], "reason": "lo [truncated]'}, "",
+         ("completed", ["a]", "b"], None, None, None)),
         # The server has the value nowhere in the task: that is said, and not passed over.
+        (None, {"output_str": "", "results_explanation": {"data": []}}, "", NO_VALUE),
+        (None, {"output_str": "", "results_explanation": '{"data": ["a", "b [truncated]'}, "", NO_VALUE),
+        (None, {"output_str": "", "results_explanation": '{"data": "2", "reason": "lo [truncated]'}, "", NO_VALUE),
         (None, {"output_str": "", "results_explanation": {"data": {"result": []}}}, "", NO_VALUE),
         (None, {"output_str": "", "results_explanation": {"data": {"result": "2"}}}, "", NO_VALUE),
         (None, {"output_str": "", "results_explanation": '{"data": {"result": ["a", "b [truncated]'}, "", NO_VALUE),

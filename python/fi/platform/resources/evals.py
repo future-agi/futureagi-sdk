@@ -480,15 +480,20 @@ def _logged_value(detail: Dict[str, Any]) -> Any:
 
 
 def _several_choices(explanation: Any) -> Optional[List[Any]]:
-    """The choices of an evaluator from the form for custom evaluators that allows several: ``data.result``."""
+    """The choices of an evaluator from the form for custom evaluators that allows several.
+
+    They are in ``data`` when an agent chose them, the default of the form, and else in ``data.result``.
+    """
     if isinstance(explanation, str):  # the server cuts a long one, for example after a long reason
-        start = re.match(r'\{"data":\s*\{"result":\s*', explanation)
+        start = re.match(r'\{"data":\s*(?:\{"result":\s*)?(?=\[)', explanation)
         try:
             found = json.JSONDecoder().raw_decode(explanation, start.end())[0] if start else None
         except ValueError:
             return None
     else:
-        found = _as_dict(_as_dict(explanation).get("data")).get("result")
+        found = _as_dict(explanation).get("data")
+        if isinstance(found, dict):
+            found = found.get("result")
     return found if isinstance(found, list) and found else None
 
 
