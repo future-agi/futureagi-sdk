@@ -252,6 +252,7 @@ from fi.gateway._exceptions import APITimeoutError as APITimeoutError
 from fi.gateway._exceptions import AuthenticationError as AuthenticationError
 from fi.gateway._exceptions import BadGatewayError as BadGatewayError
 from fi.gateway._exceptions import BadRequestError as BadRequestError
+from fi.gateway._exceptions import ConnectionLostError as ConnectionLostError
 from fi.gateway._exceptions import GatewayTimeoutError as GatewayTimeoutError
 from fi.gateway._exceptions import GuardrailBlockedError as GuardrailBlockedError
 from fi.gateway._exceptions import GuardrailWarning as GuardrailWarning

@@ -10,7 +10,7 @@ import random
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, TypeVar
@@ -39,7 +39,7 @@ from fi.gateway._exceptions import (
     APITimeoutError,
     ConnectionLostError,
 )
-from fi.gateway._utils import parse_timeout, serialize_agentcc_param
+from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
 logger = logging.getLogger("agentcc")
@@ -298,7 +298,10 @@ def _transport_errors() -> Iterator[None]:
             "character that a header cannot hold."
         ) from None
     except httpx.TransportError as exc:
-        raise ConnectionLostError(f"Connection lost: {exc}") from exc
+        lost = ConnectionLostError(f"Connection lost: {exc}")
+        with suppress(RuntimeError):  # raised without a request
+            lost.request = request_for_error(exc.request)
+        raise lost from exc
 
 
 def _is_html(response: httpx.Response) -> bool:

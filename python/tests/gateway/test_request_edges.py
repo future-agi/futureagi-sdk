@@ -144,9 +144,13 @@ OWN = pytest.mark.parametrize("cls", [AgentCC, AsyncAgentCC], ids=["sync", "asyn
 @pytest.mark.parametrize("call", [_chat, _stream], ids=["chat", "stream"])
 def test_a_connection_closed_by_the_server_is_a_lost_connection(closing_server, cls, call) -> None:
     url = f"http://127.0.0.1:{closing_server.server_address[1]}"
-    with pytest.raises(ConnectionLostError):
+    with pytest.raises(httpx.TransportError) as caught:  # what earlier releases raised
         _call(cls, call, api_key=KEY, base_url=url)
     assert len(closing_server.received) == 1
+    for error in (caught.value, pickle.loads(pickle.dumps(caught.value))):
+        assert type(error) is ConnectionLostError and isinstance(error, AgentCCError)
+        assert (error.request.method, str(error.request.url)) == ("POST", f"{url}/v1/chat/completions")
+    assert KEY.encode() not in pickle.dumps(caught.value)
 
 
 @OWN
