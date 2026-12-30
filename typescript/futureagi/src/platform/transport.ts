@@ -489,8 +489,6 @@ async function send(config: ResolvedConfig, url: string, init: RequestInit & { m
 }
 
 export class Transport {
-  private loggedRedirectedWrite = false;
-
   constructor(readonly config: ResolvedConfig) {
     if (config.auth !== undefined) {
       validateAuth(config.auth);
@@ -556,6 +554,8 @@ export class Transport {
     }
     return merged;
   }
+
+  private loggedRedirectedWrite = false;
 
   /** One line for each client: its writes work, but each of them takes a second request. */
   private logRedirectedWrite(status: number, method: string, target: string): void {

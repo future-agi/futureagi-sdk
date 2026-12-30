@@ -1,12 +1,12 @@
 // What the catalog guarantees about the generated client, and how it is extended (no backend).
 
-import { APIKeyAuth } from "../../api/auth";
 import { Client } from "../client";
 import { OP_DATASETS_ROWS_ADD } from "../_operations";
 import { DatasetsColumnsResource, DatasetsResource } from "../resources/base";
 import { Datasets } from "../resources/datasets";
 import { resetStabilityWarnings } from "../stability";
 import type { FetchLike, Transport } from "../transport";
+import { APIKeyAuth } from "../../api/auth";
 
 const ok: FetchLike = async () => new Response(JSON.stringify({ status: true, result: { ids: ["s1"] } }), { status: 200 });
 
