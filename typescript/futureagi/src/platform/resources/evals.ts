@@ -405,6 +405,16 @@ function parsed(text: string): unknown {
   }
 }
 
+/** The start of `results_explanation` when the server cuts it: a long reason follows the choices. */
+const CUT_EXPLANATION = /^\{"data": \{"result": (\[(?:[^"\]]|"(?:[^"\\]|\\.)*")*\])/;
+
+/** Several choices of an evaluator of the form: the list has them only in the explanation of the result. */
+function explainedChoices(explanation: unknown): string[] {
+  if (typeof explanation === "string") return choicesOf(parsed(CUT_EXPLANATION.exec(explanation)?.[1] ?? ""));
+  const data = isRecord(explanation) && isRecord(explanation.data) ? explanation.data : {};
+  return Array.isArray(data.result) ? choicesOf(data.result) : [];
+}
+
 const CHOICE_TYPES = new Set(["choice", "choices", "deterministic"]);
 
 /** Whether the evaluator gives choices. The list has no output type for one of the form, so its template tells. */
@@ -429,7 +439,8 @@ async function givesChoices(s: Scoring, type: unknown, options: RequestOptions |
  */
 async function writtenScore(s: Scoring, index: number, item: Json, options: RequestOptions | undefined): Promise<TraceScore> {
   const base = pendingScore(s, index);
-  const { output_type: type, output_bool: passed, output_float: score, output_str: text } = isRecord(item.detail) ? item.detail : ({} as Json);
+  const detail = isRecord(item.detail) ? item.detail : {};
+  const { output_type: type, output_bool: passed, output_float: score, output_str: text } = detail;
   const done = { ...base, evalName: nonEmpty(item.eval_name) ? item.eval_name : base.evalName, status: "completed" as const };
   const isChoice = nonEmpty(text) || (nonEmpty(type) && type !== "pass_fail" && type !== "percentage");
   if (!isChoice && type !== "percentage" && typeof passed === "boolean") return { ...done, result: passed, score: passed ? 100 : 0, passed };
@@ -440,6 +451,8 @@ async function writtenScore(s: Scoring, index: number, item: Json, options: Requ
     const choices = choicesOf(parsed(text));
     return { ...done, result: choices.length ? choices : [text] };
   }
+  const explained = nonEmpty(text) ? [] : explainedChoices(detail.results_explanation);
+  if (explained.length) return { ...done, result: explained };
   // A score that is made from a choice comes with its text, and the trace shows both.
   if (nonEmpty(text) && !text.endsWith(CUT) && typeof score === "number") {
     return { ...done, result: text, score: Number((score * 100).toFixed(2)), passed: verdict(text) };

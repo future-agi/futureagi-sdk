@@ -730,6 +730,33 @@ describe("client.evals.scoreTraces", () => {
       }
     });
 
+    // An evaluator of the form that allows several choices: the text is empty, and the choices are in the explanation.
+    test.each([
+      ["two choices", { data: { result: ["red", "blue"] }, reason: "x" }, ["red", "blue"]],
+      ["one choice", { data: { result: ["red"] }, reason: "x" }, ["red"]],
+      ["a long reason, which the server cuts", '{"data": {"result": ["red", "a ] \\"b\\""]}, "model": "m", "reason": "long [truncated]', ["red", 'a ] "b"']],
+    ])("several choices of the form are a list at once, whatever the trace shows: %s", async (_what, results_explanation, result) => {
+      const next = row({ result: ["green"], output_type: "choices" });
+      for (const rows of [[], [next]]) {
+        const written = [[wrote(T1, { output_type: null, results_explanation })]];
+        const { scores, after } = await run({ earlier: { [T1]: rows }, scores: { [T1]: [rows] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result, score: null, passed: null, error: null });
+        expect(after).toEqual([LIST]);
+      }
+    });
+
+    test("an explanation without choices is no result", async () => {
+      for (const results_explanation of [null, {}, { data: { result: [] } }, { data: { result: "red" } }, "[truncated]"]) {
+        const [first, later] = await twoReads({ written: [[wrote(T1, { output_type: null, results_explanation })]] });
+        expect(first.status).toBe("pending");
+        expect(later).toMatchObject({ status: "failed", result: null });
+      }
+      // A score or a verdict counts before it.
+      const results_explanation = { data: { result: ["red"] } };
+      const { scores } = await run({ written: [[wrote(T1, { output_type: null, output_float: 0.5, results_explanation })]] });
+      expect(scores[0]).toMatchObject({ status: "completed", result: null, score: 50 });
+    });
+
     test("a score made from a choice has its text and its number, whatever the trace shows", async () => {
       const text = '{"score": 0.5, "choice": "fine"}';
       const next = row({ result: '{"score": 0.0, "choice": "bad"}', score: 0 });
