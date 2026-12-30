@@ -2,18 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any, List, Optional
+
+from pydantic import BaseModel
 
 
 def as_list(value: Any) -> List[Any]:
     """The items of a list argument. A value given on its own is a list of one: ``list()`` would split a text into
-    its letters and an object (a mapping or a pydantic model) into its fields."""
+    its letters and an object (a mapping or a pydantic model) into its fields. A pydantic model with an ``__iter__`` of
+    its own holds a list."""
     if value is None:
         raise TypeError("A list is needed, not None.")
-    if isinstance(value, (str, bytes, Mapping)) or hasattr(value, "model_dump") or not isinstance(value, Iterable):
+    if isinstance(value, (str, bytes, Mapping)):
         return [value]
-    return list(value)
+    if isinstance(value, BaseModel) and type(value).__iter__ is BaseModel.__iter__:
+        return [value]
+    try:
+        items = iter(value)
+    except TypeError:
+        return [value]
+    return list(items)
 
 
 def one_list(**given: Any) -> Optional[List[Any]]:

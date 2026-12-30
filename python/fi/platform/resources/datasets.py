@@ -1336,6 +1336,7 @@ class Datasets(DatasetsResource):
         Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
         (``order_by``, ``order``), and per-field character caps (``max_field_chars``).
         """
+        row_ids = None if row_ids is None else as_list(row_ids)  # read more than once below
         ds_id, norm_order = _validate_examples_params(
             dataset_id,
             limit=limit,
@@ -2499,6 +2500,7 @@ class AsyncDatasets(AsyncDatasetsResource):
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
         """Retrieve bounded, workspace-scoped dataset examples with cell payloads for application prompts."""
+        row_ids = None if row_ids is None else as_list(row_ids)  # read more than once below
         ds_id, norm_order = _validate_examples_params(
             dataset_id,
             limit=limit,

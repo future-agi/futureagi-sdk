@@ -21,6 +21,8 @@ export class Spans extends SpansResource {
    * parallel threads, so a first batch of several spans can race on its unique constraint.
    */
   ingest(spans: Array<Record<string, unknown>>, options?: RequestOptions): Promise<{ ids?: string[] }> {
-    return this._t.raw("POST", INGEST_PATH, { body: asList(spans) }, options) as Promise<{ ids?: string[] }>;
+    // An empty text has always been an empty batch, not one span.
+    const body = (spans as unknown) === "" ? [] : asList(spans);
+    return this._t.raw("POST", INGEST_PATH, { body }, options) as Promise<{ ids?: string[] }>;
   }
 }

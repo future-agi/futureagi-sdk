@@ -1,5 +1,6 @@
 // A list argument given as one value (no backend): it is sent as a list of one, or refused.
 
+import { runExperiment } from "../../experiments";
 import { asList, oneList } from "../../utils/lists";
 import { Client } from "../client";
 
@@ -109,6 +110,34 @@ describe("a list that cannot be sent is refused", () => {
     ["messages for an optimizer", (c) => c.datasets.runOptimization(U, { optimizerAlgorithm: "a", columnId: U, messages: [message] }), /messages cannot be sent/],
   ])("%s", async (_name, call, reason) => {
     await expect(sent(call, undefined)).rejects.toThrow(reason);
+  });
+});
+
+test("spans.ingest takes an empty text as an empty batch", async () => {
+  const ingest = (c: Client, x: any) => c.spans.ingest(x);
+  expect(await sent(ingest, "")).toEqual(await sent(ingest, []));
+});
+
+describe("runExperiment", () => {
+  const row = { question: "q", length: 3 };
+  const evaluator = { name: "fails", evaluate: () => false };
+
+  test.each<[string, any]>([["one row", row], ["a list", [row]], ["a Set", new Set([row])]])("runs %s", async (_name, dataset) => {
+    const { rows, summary } = await runExperiment({ dataset, task: (given) => given.question });
+    expect(rows.map((r) => [r.input, r.output])).toEqual([[row, "q"]]);
+    expect(summary).toMatchObject({ totalRows: 1, passed: true });
+  });
+
+  test.each<[string, any]>([["one evaluator", evaluator], ["a list", [evaluator]], ["a Set", new Set([evaluator])], ["functions by name", { fails: evaluator.evaluate }]])(
+    "uses %s",
+    async (_name, evaluators) => {
+      const { summary } = await runExperiment({ dataset: [row], task: () => "a", evaluators, failUnder: 1 });
+      expect(summary).toMatchObject({ meanScore: 0, evaluatorErrorRows: 0, passed: false });
+    },
+  );
+
+  test("without a row is an error, not a pass", async () => {
+    await expect(runExperiment({ dataset: [], task: () => "a" })).rejects.toThrow("the dataset has no rows");
   });
 });
 

@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import re
+from typing import Any, Dict, List
 
 import httpx
 import pytest
@@ -13,7 +14,9 @@ from fi.experiments import A2ASource, ClassifySource, ConditionalSource, Extract
 from fi.platform import AsyncClient, Client
 from fi.prompt.client import PromptFallbackSelector, _build_selector_chain
 from fi.prompt.types import UserMessage
+from fi.sandbox import AsyncSandboxes, Sandboxes
 from fi.utils._lists import as_list, one_list
+from pydantic import BaseModel, RootModel
 
 U = "11111111-1111-4111-8111-111111111111"
 V = "22222222-2222-4222-8222-222222222222"
@@ -156,6 +159,55 @@ def test_get_examples_takes_one_row_id_or_field(argument, value, use_async):
     result = _call(call, value, use_async=use_async)[1]
     assert result == _call(call, [value], use_async=use_async)[1]
     assert "yes" in json.dumps(result)
+    assert result == _call(call, (x for x in [value]), use_async=use_async)[1]
+
+
+class _ListModel(RootModel[List[Dict[str, Any]]]):
+    def __iter__(self):
+        return iter(self.root)
+
+
+class _BatchModel(BaseModel):
+    spans: List[Dict[str, Any]]
+
+    def __iter__(self):
+        return iter(self.spans)
+
+
+class _Sequence:
+    def __init__(self, items):
+        self.items = items
+
+    def __getitem__(self, index):
+        return self.items[index]
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("batch", [
+    tuple, _ListModel, lambda spans: _BatchModel(spans=spans), _Sequence, lambda spans: (span for span in spans),
+    lambda spans: dict(enumerate(spans)).values(),
+])
+def test_spans_ingest_takes_any_batch(batch, use_async):
+    spans = [{"name": "a"}, {"name": "b"}]
+    sent, _ = _call(lambda c, x: c.spans.ingest(x), spans, use_async=use_async)
+    assert _call(lambda c, x: c.spans.ingest(x), batch(spans), use_async=use_async)[0] == sent
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("nothing", [[], {}, "", b""])
+def test_spans_ingest_takes_an_empty_batch(nothing, use_async):
+    (sent,), _ = _call(lambda c, x: c.spans.ingest(x), nothing, use_async=use_async)
+    assert sent.endswith(" []")
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("argument", ["allow_domains", "deny_domains"])
+def test_one_domain_of_a_network_policy_is_a_list_of_one(argument, use_async):
+    def call(c, x):
+        return (AsyncSandboxes if use_async else Sandboxes)(c).network_policy_set("sb", **{argument: x})
+
+    (sent,), _ = _call(call, "evil.test", use_async=use_async)
+    assert json.loads(sent.split(" ", 2)[2]) == {argument: ["evil.test"]}
 
 
 @pytest.mark.parametrize("use_async", [False, True])
@@ -196,5 +248,12 @@ def test_as_list_and_one_list():
     assert [as_list("ab"), as_list(("ab",)), as_list({"a": 1}), as_list(i for i in "ab")] == [["ab"], ["ab"], [{"a": 1}], ["a", "b"]]
     with pytest.raises(TypeError, match="A list is needed, not None"):
         as_list(None)
+
+    def fails():
+        yield 1
+        raise TypeError("from the generator")
+
+    with pytest.raises(TypeError, match="from the generator"):
+        as_list(fails())
     assert one_list(a=None, b=None) is None
     assert one_list(a=None, b="x") == ["x"]

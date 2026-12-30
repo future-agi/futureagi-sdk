@@ -454,9 +454,9 @@ class Sandboxes:
         if mode is not None:
             body["mode"] = mode
         if allow_domains is not None:
-            body["allow_domains"] = list(allow_domains)
+            body["allow_domains"] = [allow_domains] if isinstance(allow_domains, str) else list(allow_domains)
         if deny_domains is not None:
-            body["deny_domains"] = list(deny_domains)
+            body["deny_domains"] = [deny_domains] if isinstance(deny_domains, str) else list(deny_domains)
         res = self._raw(
             "PUT",
             f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
@@ -874,9 +874,9 @@ class AsyncSandboxes:
         if mode is not None:
             body["mode"] = mode
         if allow_domains is not None:
-            body["allow_domains"] = list(allow_domains)
+            body["allow_domains"] = [allow_domains] if isinstance(allow_domains, str) else list(allow_domains)
         if deny_domains is not None:
-            body["deny_domains"] = list(deny_domains)
+            body["deny_domains"] = [deny_domains] if isinstance(deny_domains, str) else list(deny_domains)
         res = await self._raw(
             "PUT",
             f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/network-policy",
