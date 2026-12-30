@@ -196,6 +196,32 @@ def test_score_traces_sync_wait_false_and_failed_task_and_lag() -> None:
         assert second[0].error == "skipped: empty"
 
 
+SAME_ROW = {"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Passed", "score": 1.0}
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize(("task_status", "expected"), [("completed", ("completed", 1.0)), ("running", ("pending", None))])
+def test_a_trace_scored_again_with_the_same_result_is_completed_with_its_task(mode, task_status, expected) -> None:
+    # The new score replaces the old one, and both rows look the same.
+    handler, _ = _make_mock_api(trace_eval_sequence={TRACE_UUID: [[SAME_ROW]]}, task_status=task_status)
+    arguments = dict(
+        trace_ids=[TRACE_UUID], eval_template="is_json", project=PROJECT_ID, poll_interval_s=0.001, timeout_s=0.05
+    )
+    keys = dict(api_key="k", secret_key="s", base_url="https://api.example.com")
+
+    async def score_async() -> List[TraceScore]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await AsyncClient(**keys, http_client=http).evals.score_traces(**arguments)
+
+    if mode == "async":
+        scores = asyncio.run(score_async())
+    else:
+        with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+            scores = Client(**keys, http_client=http).evals.score_traces(**arguments)
+
+    assert (scores[0].status, scores[0].score) == expected
+
+
 def test_score_traces_validation_errors_before_any_request() -> None:
     calls: List[str] = []
 

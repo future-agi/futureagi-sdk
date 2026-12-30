@@ -365,6 +365,20 @@ def _new_rows(rows: Sequence[Dict[str, Any]], before: Sequence[Dict[str, Any]]) 
     return out
 
 
+def _score_row(
+    detail: Any, span_id: str, config_id: str, before: Sequence[Dict[str, Any]], task_completed: bool
+) -> Optional[Dict[str, Any]]:
+    """The row this task wrote, or None while it has written none.
+
+    Scoring a span again replaces its row. When the new score equals the old one the rows
+    look the same, so once the task has completed the row that is there is its result.
+    """
+    rows = _config_rows(detail, span_id, config_id)
+    mine = _new_rows(rows, before) or (rows if task_completed else [])
+    settled = next((r for r in mine if str(r.get("status") or "") not in _BUSY_ROW), None)
+    return settled if settled is not None else (mine[0] if mine else None)
+
+
 def _from_row(base: TraceScore, row: Optional[Mapping[str, Any]]) -> TraceScore:
     if not row:
         return base
@@ -484,7 +498,9 @@ class ScoreTracesTask:
         self._default_timeout_s = default_timeout_s
         self._default_poll_interval_s = default_poll_interval_s
 
-    def _read_trace(self, index: int, options: Optional[RequestOptions]) -> TraceScore:
+    def _read_trace(
+        self, index: int, options: Optional[RequestOptions], *, task_completed: bool = False
+    ) -> TraceScore:
         trace_id = self.trace_ids[index]
         span_id = self.span_ids[index]
         base = TraceScore(
@@ -505,14 +521,17 @@ class ScoreTracesTask:
             if exc.status_code in _READBACK_LAG:
                 return base
             raise
-        mine = _new_rows(_config_rows(detail, span_id, self.config_id), self._before[index])
-        settled = next((r for r in mine if str(r.get("status") or "") not in _BUSY_ROW), None)
-        return _from_row(base, settled if settled is not None else (mine[0] if mine else None))
+        return _from_row(base, _score_row(detail, span_id, self.config_id, self._before[index], task_completed))
 
     def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
         scores = [self._read_trace(i, options) for i in range(len(self.trace_ids))]
         if any(s.status == "pending" for s in scores):
             task = self._evals.tasks.get(self.task_id, options=options)
+            if _as_dict(task).get("status") == "completed":
+                return [
+                    self._read_trace(i, options, task_completed=True) if s.status == "pending" else s
+                    for i, s in enumerate(scores)
+                ]
             if _as_dict(task).get("status") == "failed":
                 return [
                     TraceScore(
@@ -583,7 +602,9 @@ class AsyncScoreTracesTask:
         self._default_timeout_s = default_timeout_s
         self._default_poll_interval_s = default_poll_interval_s
 
-    async def _read_trace(self, index: int, options: Optional[RequestOptions]) -> TraceScore:
+    async def _read_trace(
+        self, index: int, options: Optional[RequestOptions], *, task_completed: bool = False
+    ) -> TraceScore:
         trace_id = self.trace_ids[index]
         span_id = self.span_ids[index]
         base = TraceScore(
@@ -604,14 +625,17 @@ class AsyncScoreTracesTask:
             if exc.status_code in _READBACK_LAG:
                 return base
             raise
-        mine = _new_rows(_config_rows(detail, span_id, self.config_id), self._before[index])
-        settled = next((r for r in mine if str(r.get("status") or "") not in _BUSY_ROW), None)
-        return _from_row(base, settled if settled is not None else (mine[0] if mine else None))
+        return _from_row(base, _score_row(detail, span_id, self.config_id, self._before[index], task_completed))
 
     async def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
         scores = [await self._read_trace(i, options) for i in range(len(self.trace_ids))]
         if any(s.status == "pending" for s in scores):
             task = await self._evals.tasks.get(self.task_id, options=options)
+            if _as_dict(task).get("status") == "completed":
+                return [
+                    await self._read_trace(i, options, task_completed=True) if s.status == "pending" else s
+                    for i, s in enumerate(scores)
+                ]
             if _as_dict(task).get("status") == "failed":
                 return [
                     TraceScore(
