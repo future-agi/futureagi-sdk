@@ -51,6 +51,8 @@ _INPUT_KEYS = frozenset({"input", "query", "question", "prompt"})
 _READBACK_LAG = frozenset({400, 404, 503})
 _TASK_VALUES = "/tracer/eval-task/get_usage/"
 _TASK_LOG = "/tracer/eval-task/get_eval_task_logs/"
+_LOG_PAGES = 100  # the server has no more pages than this
+_NO_VALUE = "the evaluation succeeded, but its task does not give the value: read it from the trace with client.traces.get"
 _DATE_MARGIN = timedelta(seconds=60)
 _PROJECT_PAGE_SIZE = 100
 _PROJECT_PAGES = 50
@@ -352,6 +354,10 @@ class _TaskScores:
         self._default_timeout_s = default_timeout_s
         self._default_poll_interval_s = default_poll_interval_s
 
+    def _read(self, path: str, query: Dict[str, Any], options: Optional[RequestOptions]) -> Any:
+        """The answer to a GET request, or None when the server cannot give it yet."""
+        raise NotImplementedError
+
     def _values_query(self) -> Dict[str, Any]:
         return {"eval_task_id": self.task_id, "eval_id": self.config_id, "span_aggregation": "true"}
 
@@ -361,25 +367,67 @@ class _TaskScores:
         scores = []
         for trace_id, span_id in zip(self.trace_ids, self.span_ids):
             found = [e for e in map(_as_dict, _as_dict(by_span.get(span_id)).values()) if e.get("id") == self.config_id]
-            value = found[0].get("value") if found else None
-            score = None
-            if isinstance(value, bool):
-                score = 100.0 if value else 0.0
-            elif isinstance(value, (int, float)):
-                score = round(value * 100, 2)  # a percentage, as on the page of the trace
-            scores.append(TraceScore(
+            score = TraceScore(
                 trace_id=trace_id,
                 span_id=span_id,
                 eval_name=self.eval_name,
                 config_id=self.config_id,
                 task_id=self.task_id,
                 status="completed" if found else "pending",
-                result=value if isinstance(value, (bool, list)) else None,
-                score=score,
-                passed=value if isinstance(value, bool) else None,
+                result=None,
+                score=None,
+                passed=None,
                 error=None,
-            ))
+            )
+            scores.append(_valued(score, found[0].get("value")) if found else score)
         return scores
+
+    def _steps(self, options: Optional[RequestOptions]) -> Any:
+        """The steps of ``results``: each request is yielded, and its answer sent back."""
+        # The status comes first: the values of a completed task do not change any more.
+        status = _as_dict((yield self._evals.tasks.get(self.task_id, options=options))).get("status")
+        values = yield self._read(_TASK_VALUES, self._values_query(), options)
+        scores = self._scores(values)
+        if values is None:
+            return scores
+        if status == "failed":
+            scores = _failed(scores, "eval task failed")
+        elif status == "completed" and any(score.status == "pending" for score in scores):
+            scores = self._finished(scores, (yield self._read(_TASK_LOG, {"eval_task_id": self.task_id}, options)))
+        if any(map(_without_value, scores)):
+            scores = yield from self._logged(scores, options)
+        return scores
+
+    def _logged(self, scores: List[TraceScore], options: Optional[RequestOptions]) -> Any:
+        """``scores`` with the values that the task gives only in its log.
+
+        The server reads the value for the output type that the evaluator declares. A composite evaluator, or
+        one made with the form for custom evaluators, declares none, and then the value is null.
+        """
+        missing = {score.span_id for score in scores if _without_value(score)}
+        query = {"eval_task_id": self.task_id, "eval_id": self.config_id, "include_summary": "false",
+                 "period": "365d", "page_size": 100}
+        details: Dict[Any, Dict[str, Any]] = {}
+        for page in range(1, _LOG_PAGES + 1):
+            answer = yield self._read(_TASK_VALUES, {**query, "page": page}, options)
+            if answer is None:  # the server cannot give it now
+                return [replace(score, status="pending") if _without_value(score) else score for score in scores]
+            log = _as_dict(_as_dict(answer).get("logs"))
+            for row in map(_as_dict, log.get("results") or []):  # the newest first
+                details.setdefault(row.get("span_id"), _as_dict(row.get("detail")))
+            if missing <= details.keys() or not log.get("has_more"):
+                break
+
+        found = {span_id: _logged_value(details.get(span_id, {})) for span_id in missing}
+        if any(isinstance(value, str) for value in found.values()):
+            template = yield self._read(f"/model-hub/eval-templates/{self.template_id}/detail/", {}, options)
+            if _as_dict(template).get("output_type") == "deterministic":
+                found = {span_id: _labels(value) if isinstance(value, str) else value for span_id, value in found.items()}
+        return [
+            _valued(replace(score, error=None if found[score.span_id] is not None else _NO_VALUE), found[score.span_id])
+            if _without_value(score) else score
+            for score in scores
+        ]
 
     def _finished(self, scores: List[TraceScore], log: Any) -> List[TraceScore]:
         """``scores`` of a completed task. A trace that has none failed, when all successful ones are there."""
@@ -398,6 +446,47 @@ def _failed(scores: List[TraceScore], reason: str) -> List[TraceScore]:
     return [replace(score, status="failed", error=reason) if score.status == "pending" else score for score in scores]
 
 
+def _valued(score: TraceScore, value: Any) -> TraceScore:
+    """``score`` with a stored value, in the form of the page of the trace."""
+    if isinstance(value, bool):
+        return replace(score, result=value, score=100.0 if value else 0.0, passed=value)
+    if isinstance(value, (int, float)):
+        return replace(score, score=round(value * 100, 2))  # a percentage
+    return replace(score, result=value or None)
+
+
+def _without_value(score: TraceScore) -> bool:
+    return score.status == "completed" and score.score is None and score.result is None
+
+
+def _logged_value(detail: Dict[str, Any]) -> Any:
+    for key in ("output_bool", "output_float"):
+        if detail.get(key) is not None:
+            return detail[key]
+    return detail.get("output_str") or None
+
+
+def _labels(text: str) -> Optional[List[Any]]:
+    """The choices in the stored text of a choices evaluator: one label, or JSON with one entry per item."""
+    if text.endswith(" [truncated]"):
+        return None
+    try:
+        stored = json.loads(text)
+    except ValueError:
+        return [text]
+    items = stored if isinstance(stored, list) else [stored]
+    if not any(isinstance(item, dict) for item in items):
+        return [text]  # a label such as "2"
+    labels: List[Any] = []
+    for item in items:
+        choice = item.get("choice") if isinstance(item, dict) else item
+        choices = [choice] if isinstance(choice, str) else _as_dict(item).get("choices")
+        for label in choices if isinstance(choices, list) else []:
+            if label not in labels:
+                labels.append(label)
+    return labels or None
+
+
 class ScoreTracesTask(_TaskScores):
     """Handle returned by `client.evals.score_traces(..., wait=False)`."""
 
@@ -410,17 +499,13 @@ class ScoreTracesTask(_TaskScores):
             raise
 
     def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
-        # The status comes first: the values of a completed task do not change any more.
-        status = _as_dict(self._evals.tasks.get(self.task_id, options=options)).get("status")
-        values = self._read(_TASK_VALUES, self._values_query(), options)
-        scores = self._scores(values)
-        if values is None:
-            return scores
-        if status == "failed":
-            return _failed(scores, "eval task failed")
-        if status == "completed" and any(score.status == "pending" for score in scores):
-            return self._finished(scores, self._read(_TASK_LOG, {"eval_task_id": self.task_id}, options))
-        return scores
+        steps = self._steps(options)
+        answer = None
+        try:
+            while True:
+                answer = steps.send(answer)
+        except StopIteration as done:
+            return done.value
 
     def wait(
         self,
@@ -452,17 +537,13 @@ class AsyncScoreTracesTask(_TaskScores):
             raise
 
     async def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
-        # The status comes first: the values of a completed task do not change any more.
-        status = _as_dict(await self._evals.tasks.get(self.task_id, options=options)).get("status")
-        values = await self._read(_TASK_VALUES, self._values_query(), options)
-        scores = self._scores(values)
-        if values is None:
-            return scores
-        if status == "failed":
-            return _failed(scores, "eval task failed")
-        if status == "completed" and any(score.status == "pending" for score in scores):
-            return self._finished(scores, await self._read(_TASK_LOG, {"eval_task_id": self.task_id}, options))
-        return scores
+        steps = self._steps(options)
+        answer = None
+        try:
+            while True:
+                answer = await steps.send(answer)
+        except StopIteration as done:
+            return done.value
 
     async def wait(
         self,

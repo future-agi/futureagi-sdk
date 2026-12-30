@@ -35,6 +35,8 @@ def _make_mock_api(
     task_log: Dict[str, Any] | None = None,
     task_status: str = "completed",
     required_keys: List[str] | None = None,
+    log_pages: List[Any] | None = None,
+    output_type: str = "pass_fail",
 ) -> tuple[Callable[[httpx.Request], httpx.Response], List[tuple[str, str]]]:
     """``task_values`` has the answer to each read of the task's values: a value per span, or an error status."""
     calls: List[tuple[str, str]] = []
@@ -55,7 +57,7 @@ def _make_mock_api(
         if request.method == "GET" and path == f"/model-hub/eval-templates/{TEMPLATE_ID}/detail/":
             return httpx.Response(
                 200,
-                json={"result": {"id": TEMPLATE_ID, "name": "is_json", "required_keys": req_keys}},
+                json={"result": {"id": TEMPLATE_ID, "name": "is_json", "required_keys": req_keys, "output_type": output_type}},
             )
         if request.method == "GET" and path == "/tracer/custom-eval-config/":
             return httpx.Response(200, json={"results": configs, "next": None})
@@ -94,7 +96,17 @@ def _make_mock_api(
                 },
             )
         if request.method == "GET" and path == "/tracer/eval-task/get_usage/":
-            assert dict(request.url.params) == {"eval_task_id": TASK_ID, "eval_id": CONFIG_ID, "span_aggregation": "true"}
+            query = dict(request.url.params)
+            if "page" in query:
+                page = int(query.pop("page"))
+                assert query == {"eval_task_id": TASK_ID, "eval_id": CONFIG_ID, "include_summary": "false", "period": "365d", "page_size": "100"}
+                assert log_pages is not None and page <= len(log_pages)
+                rows = log_pages[page - 1]
+                if isinstance(rows, int):
+                    return httpx.Response(rows, json={"message": "not now"})
+                results = [{"span_id": span, "eval_id": CONFIG_ID, "detail": detail} for span, detail in rows]
+                return httpx.Response(200, json={"result": {"logs": {"results": results, "has_more": page < len(log_pages)}}})
+            assert query == {"eval_task_id": TASK_ID, "eval_id": CONFIG_ID, "span_aggregation": "true"}
             answer = values.pop(0) if len(values) > 1 else values[0]
             if isinstance(answer, int):
                 return httpx.Response(answer, json={"message": "not now"})
@@ -214,6 +226,66 @@ PENDING = ("pending", None, None, None, None)
 )
 def test_a_score_comes_from_the_task_and_not_from_the_page_of_the_trace(is_async, answers, log, status, expected) -> None:
     handler, _ = _make_mock_api(task_values=answers, task_log=log, task_status=status)
+    assert _read_once(handler, is_async)[0] == expected
+
+
+NO_VALUE = ("completed", None, None, None, "the evaluation succeeded, but its task does not give the value: "
+                                           "read it from the trace with client.traces.get")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("value", "detail", "output_type", "expected"),
+    [
+        # A composite evaluator, and one from the form for custom evaluators, have no value in the aggregation.
+        (None, {"output_float": 0.6000000000000001, "output_str": ""}, "percentage", ("completed", None, 60.0, None, None)),
+        (None, {"output_float": 0.0, "output_str": ""}, "percentage", ("completed", None, 0.0, None, None)),
+        (None, {"output_bool": False, "output_str": ""}, "pass_fail", ("completed", False, 0.0, False, None)),
+        (None, {"output_float": 0.8, "output_str": '{"score": 0.8}'}, "percentage", ("completed", None, 80.0, None, None)),
+        (None, {"output_str": "free words"}, "percentage", ("completed", "free words", None, None, None)),
+        # The labels of a choices evaluator.
+        (None, {"output_str": "2"}, "deterministic", ("completed", ["2"], None, None, None)),
+        (None, {"output_str": "very good"}, "deterministic", ("completed", ["very good"], None, None, None)),
+        (None, {"output_str": '{"score": 0.0, "choice": "bad"}'}, "deterministic", ("completed", ["bad"], None, None, None)),
+        (None, {"output_str": '{"score": 0.5, "choices": ["2", "3"]}'}, "deterministic", ("completed", ["2", "3"], None, None, None)),
+        (None, {"output_str": '[{"choice": "a"}, "b", {"choices": ["a", "c"]}]'}, "deterministic", ("completed", ["a", "b", "c"], None, None, None)),
+        ([], {"output_float": 0.5, "output_str": ""}, "deterministic", ("completed", None, 50.0, None, None)),
+        # The server has the value nowhere in the task: that is said, and not passed over.
+        (None, {"output_str": ""}, "deterministic", NO_VALUE),
+        (None, {"output_str": '{"score": 0.5, "choi [truncated]'}, "deterministic", NO_VALUE),
+    ],
+)
+def test_a_value_that_the_task_has_only_in_its_log(is_async, value, detail, output_type, expected) -> None:
+    handler, _ = _make_mock_api(task_values=[{SPAN_ID: value, SPAN_ID_2: True}], log_pages=[[(SPAN_ID, detail)]], output_type=output_type)
+    assert _read_once(handler, is_async) == [expected, ("completed", True, 100.0, True, None)]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_the_log_of_a_task_is_read_page_by_page(is_async) -> None:
+    both = [{SPAN_ID: None, SPAN_ID_2: None}]
+    # The newest row of a span counts. No page is read after both spans are found.
+    pages = [[("another-span", {"output_float": 0.1}), (SPAN_ID, {"output_float": 0.2})],
+             [(SPAN_ID, {"output_float": 0.3}), (SPAN_ID_2, {"output_float": 0.4})], 500]
+    handler, calls = _make_mock_api(task_values=both, log_pages=pages)
+    assert _read_once(handler, is_async) == [("completed", None, 20.0, None, None), ("completed", None, 40.0, None, None)]
+    assert calls.count(("GET", "/tracer/eval-task/get_usage/")) == 3
+
+    handler, _ = _make_mock_api(task_values=both, log_pages=[[(SPAN_ID, {"output_float": 0.2})]])
+    assert _read_once(handler, is_async) == [("completed", None, 20.0, None, None), NO_VALUE]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize(
+    ("log", "status", "other"),
+    [({**FAILED, "success_count": 2}, "completed", PENDING), ({**FAILED, "success_count": 1}, "completed", ("failed", None, None, None, ERROR)),
+     (None, "failed", ("failed", None, None, None, "eval task failed")), (None, "running", PENDING)],
+)
+def test_a_value_that_cannot_be_read_now_stays_pending(is_async, log, status, other) -> None:
+    handler, _ = _make_mock_api(task_values=[{SPAN_ID: None}], log_pages=[503], task_log=log, task_status=status)
+    assert _read_once(handler, is_async) == [PENDING, other]
+
+
+def _read_once(handler: Callable[[httpx.Request], httpx.Response], is_async: bool) -> List[tuple]:
     transport = httpx.MockTransport(handler)
     keys: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com", "max_retries": 0}
     call: Dict[str, Any] = {"trace_ids": [TRACE_UUID, TRACE_UUID_2], "eval_template": "is_json", "project": PROJECT_ID, "wait": False}
@@ -223,11 +295,11 @@ def test_a_score_comes_from_the_task_and_not_from_the_page_of_the_trace(is_async
             return await (await AsyncClient(**keys, http_client=http).evals.score_traces(**call)).results()
 
     if is_async:
-        score = asyncio.run(read_async())[0]
+        scores = asyncio.run(read_async())
     else:
         with httpx.Client(transport=transport) as http:
-            score = Client(**keys, http_client=http).evals.score_traces(**call).results()[0]
-    assert (score.status, score.result, score.score, score.passed, score.error) == expected
+            scores = Client(**keys, http_client=http).evals.score_traces(**call).results()
+    return [(score.status, score.result, score.score, score.passed, score.error) for score in scores]
 
 
 def test_score_traces_validation_errors_before_any_request() -> None:
