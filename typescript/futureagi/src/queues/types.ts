@@ -14,6 +14,8 @@ export type QueueItemStatus = 'pending' | 'assigned' | 'in_progress' | 'complete
 
 export interface QueueConfig {
     name: string;
+    /** IDs of the annotation labels the queue asks for; at least one. */
+    labelIds: string[];
     description?: string;
     instructions?: string;
     assignmentStrategy?: AssignmentStrategy;

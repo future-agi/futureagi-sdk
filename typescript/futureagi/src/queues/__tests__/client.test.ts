@@ -33,6 +33,7 @@ describe('AnnotationQueue', () => {
 
             const result = await client.create({
                 name: 'Test Queue',
+                labelIds: ['l1'],
                 description: 'A test queue',
                 instructions: 'Rate quality',
                 assignmentStrategy: 'round_robin',
@@ -54,15 +55,20 @@ describe('AnnotationQueue', () => {
         it('should create a queue with minimal config', async () => {
             mockRequest.mockResolvedValueOnce({ id: 'q2', name: 'Min' });
 
-            await client.create({ name: 'Min' });
+            await client.create({ name: 'Min', labelIds: ['l1'] });
 
             const config = mockRequest.mock.calls[0][0];
-            expect(config.json).toEqual({ name: 'Min' });
+            expect(config.json).toEqual({ name: 'Min', label_ids: ['l1'] });
+        });
+
+        it.each([undefined, []])('should refuse labelIds %p, which the server refuses too', async (labelIds) => {
+            await expect(client.create({ name: 'None', labelIds: labelIds as any })).rejects.toThrow('labelIds');
+            expect(mockRequest).not.toHaveBeenCalled();
         });
 
         it('should throw on invalid assignmentStrategy', async () => {
             await expect(
-                client.create({ name: 'Bad', assignmentStrategy: 'invalid' as any }),
+                client.create({ name: 'Bad', labelIds: ['l1'], assignmentStrategy: 'invalid' as any }),
             ).rejects.toThrow('Invalid assignmentStrategy');
         });
     });
@@ -213,6 +219,15 @@ describe('AnnotationQueue', () => {
             expect(config.method).toBe('GET');
             expect(config.url).toContain('annotations-labels');
             expect(result).toHaveLength(2);
+        });
+
+        it('should read every page', async () => {
+            mockRequest
+                .mockResolvedValueOnce({ results: [{ id: 'lbl1', name: 'A' }], next: 'http://localhost:8000/?page=2' })
+                .mockResolvedValueOnce({ results: [{ id: 'lbl2', name: 'B' }], next: null });
+
+            expect((await client.listLabels()).map((label) => label.id)).toEqual(['lbl1', 'lbl2']);
+            expect(mockRequest.mock.calls.map(([config]) => config.params.page)).toEqual([1, 2]);
         });
 
         it('should filter by projectId', async () => {

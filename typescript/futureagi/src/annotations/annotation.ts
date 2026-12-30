@@ -13,6 +13,15 @@ import {
   AnnotationOptions,
 } from './types';
 
+/** The label type on the server for each `annotation.{name}.{type}` column type. */
+const LABEL_TYPES: Record<string, string> = {
+  text: 'text',
+  label: 'categorical',
+  score: 'numeric',
+  rating: 'star',
+  thumbs: 'thumbs_up_down',
+};
+
 export class Annotation extends APIKeyAuth {
   /**
    * SDK client for logging human annotations using flat DataFrame-style format.
@@ -80,8 +89,6 @@ export class Annotation extends APIKeyAuth {
       records, 
       options.projectName
     );
-
-    console.log(`Sending ${backendRecords.length} annotation records via bulk endpoint`);
 
     const config: RequestConfig = {
       method: HttpMethod.POST,
@@ -190,11 +197,12 @@ export class Annotation extends APIKeyAuth {
     projectName?: string
   ): Promise<BackendAnnotationRecord[]> {
     const backendRecords: BackendAnnotationRecord[] = [];
+    let labels: AnnotationLabel[] | undefined;
 
-    for (const record of records) {
+    for (const [index, record] of records.entries()) {
       const spanId = record['context.span_id'];
       if (!spanId) {
-        continue;
+        throw new SDKException(`Record ${index + 1} has no 'context.span_id'; nothing was sent.`);
       }
 
       const backendRecord: BackendAnnotationRecord = {
@@ -206,10 +214,10 @@ export class Annotation extends APIKeyAuth {
       // Process annotation columns
       for (const [key, value] of Object.entries(record)) {
         if (key.startsWith('annotation.') && key !== 'annotation.notes' && value != null) {
-          const annotation = await this._parseAnnotationColumn(key, value, projectName);
-          if (annotation) {
-            backendRecord.annotations.push(annotation);
-          }
+          labels ??= await this.getLabels({
+            projectId: projectName ? await this._getProjectId(projectName) : undefined,
+          });
+          backendRecord.annotations.push(this._parseAnnotationColumn(key, value, labels, projectName));
         }
       }
 
@@ -226,29 +234,24 @@ export class Annotation extends APIKeyAuth {
     return backendRecords;
   }
 
-  private async _parseAnnotationColumn(
+  private _parseAnnotationColumn(
     column: string,
-    value: string | number | boolean,
+    value: NonNullable<AnnotationRecord[string]>,
+    labels: AnnotationLabel[],
     projectName?: string
-  ): Promise<{
-    annotation_label_id: string;
-    value?: string;
-    value_float?: number;
-    value_bool?: boolean;
-    value_str_list?: string[];
-  } | null> {
-    // Format: annotation.{name}.{type}
-    const parts = column.split('.');
-    if (parts.length !== 3) {
-      return null;
+  ): BackendAnnotationRecord['annotations'][number] {
+    // Format: annotation.{name}.{type}; the name may hold dots
+    const match = /^annotation\.(.+)\.([^.]+)$/.exec(column);
+    const labelType = match ? LABEL_TYPES[match[2]] : undefined;
+    if (!match || !labelType) {
+      throw new SDKException(
+        `'${column}' is not annotation.{name}.{type} with a type of ${Object.keys(LABEL_TYPES).join(', ')}.`
+      );
     }
-
-    const [, name, valueType] = parts;
-
-    // Get project-specific label ID
-    const labelId = await this._getLabelIdForNameAndType(name, valueType, projectName);
+    const [, name, valueType] = match;
+    const labelId = labels.find(label => label.name === name && label.type.toLowerCase() === labelType)?.id;
     if (!labelId) {
-      throw new Error(
+      throw new SDKException(
         `No annotation label found for name '${name}' and type '${valueType}' in project '${projectName}'`
       );
     }
@@ -267,72 +270,41 @@ export class Annotation extends APIKeyAuth {
             ? value.map(String) 
             : [String(value)],
         };
-      case 'score':
+      case 'thumbs': {
+        const thumbs = /^(true|up|1)$/i.test(String(value)) ? true : /^(false|down|0)$/i.test(String(value)) ? false : undefined;
+        if (thumbs === undefined) {
+          throw new SDKException(`'${column}' must be true or false, got '${value}'.`);
+        }
         return {
           annotation_label_id: labelId,
-          value_float: Number(value),
+          value_bool: thumbs,
         };
-      case 'rating':
+      }
+      default: {
+        // score and rating
+        const number = typeof value === 'string' && !value.trim() ? NaN : Number(value);
+        if (!Number.isFinite(number)) {
+          throw new SDKException(`'${column}' must be a number, got '${value}'.`);
+        }
         return {
           annotation_label_id: labelId,
-          value_float: Number(value),
+          value_float: number,
         };
-      case 'thumbs':
-        return {
-          annotation_label_id: labelId,
-          value_bool: Boolean(value),
-        };
-      default:
-        return null;
+      }
     }
   }
 
   private async _getProjectId(projectName: string): Promise<string> {
-    const projects = await this.listProjects({ name: projectName });
+    // The server also returns projects whose name only contains the given one.
+    const projects = (await this.listProjects({ name: projectName, pageSize: 100 })).filter(p => p.name === projectName);
     if (projects.length === 0) {
-      throw new Error(`Project '${projectName}' not found`);
+      throw new SDKException(`Project '${projectName}' not found`);
     }
     if (projects.length > 1) {
       const projectList = projects.map(p => `${p.name} (id: ${p.id})`).join(', ');
-      throw new Error(`Multiple projects found for '${projectName}': ${projectList}`);
+      throw new SDKException(`Multiple projects found for '${projectName}': ${projectList}`);
     }
     return projects[0].id;
-  }
-
-  private async _getLabelIdForNameAndType(
-    name: string,
-    columnType: string,
-    projectName?: string
-  ): Promise<string | null> {
-    // Get project ID if project name provided
-    let projectId: string | undefined;
-    if (projectName) {
-      projectId = await this._getProjectId(projectName);
-    }
-
-    // Get labels (filtered by project if specified)
-    const labels = await this.getLabels({ projectId });
-
-    // Map column types to backend label types
-    const typeMapping: Record<string, string> = {
-      text: 'text',
-      label: 'categorical',
-      score: 'numeric',
-      rating: 'star',
-      thumbs: 'thumbs_up_down',
-    };
-
-    const expectedLabelType = typeMapping[columnType];
-    if (!expectedLabelType) {
-      return null;
-    }
-
-    // Find matching label
-    const matchingLabel = labels.find(
-      label => label.name === name && label.type.toLowerCase() === expectedLabelType
-    );
-
-    return matchingLabel?.id || null;
   }
 
   private _handleRequestError(

@@ -7,7 +7,8 @@
  *
  * const client = new AnnotationQueue({ fiApiKey: '...', fiSecretKey: '...' });
  *
- * const queue = await client.create({ name: 'Review Queue' });
+ * const label = await client.createLabel({ name: 'Helpful', type: 'thumbs_up_down' });
+ * const queue = await client.create({ name: 'Review Queue', labelIds: [label.id] });
  * await client.activate(queue.id);
  * await client.addItems(queue.id, [{ sourceType: 'trace', sourceId: 'abc' }]);
  * const progress = await client.getProgress(queue.id);
@@ -151,13 +152,7 @@ class LabelResponseHandler extends ResponseHandler<AnnotationLabel> {
     }
 }
 
-class LabelListResponseHandler extends ResponseHandler<AnnotationLabel[]> {
-    static _parseSuccess(response: ApiResponse): AnnotationLabel[] {
-        const data = unwrap(response.data);
-        if (Array.isArray(data)) return data;
-        return data?.results ?? data?.data ?? [];
-    }
-}
+const LABEL_PAGE_SIZE = 100;
 
 // ---------------------------------------------------------------------------
 // URL helper
@@ -217,7 +212,11 @@ export class AnnotationQueue extends APIKeyAuth {
             );
         }
 
-        const body: Record<string, any> = { name: config.name };
+        if (!config.labelIds?.length) {
+            throw new SDKException('labelIds must name at least one annotation label (see createLabel and listLabels)');
+        }
+
+        const body: Record<string, any> = { name: config.name, label_ids: config.labelIds };
         if (config.description != null) body.description = config.description;
         if (config.instructions != null) body.instructions = config.instructions;
         if (config.assignmentStrategy != null) body.assignment_strategy = config.assignmentStrategy;
@@ -358,7 +357,7 @@ export class AnnotationQueue extends APIKeyAuth {
     // ------------------------------------------------------------------
 
     private async _getQueueIdFromName(queueName: string): Promise<string> {
-        const queues = await this.list({ search: queueName });
+        const queues = await this.list({ search: queueName, pageSize: 100 });
         const matches = queues.filter((q) => q.name.toLowerCase() === queueName.toLowerCase());
         if (matches.length === 0) {
             throw new SDKException(`Queue with name '${queueName}' not found.`);
@@ -423,18 +422,24 @@ export class AnnotationQueue extends APIKeyAuth {
         projectId?: string;
         timeout?: number;
     }): Promise<AnnotationLabel[]> {
-        const params: Record<string, any> = {};
-        if (options?.projectId != null) params.project_id = options.projectId;
+        const labels: AnnotationLabel[] = [];
+        for (let page = 1; ; page++) {
+            const params: Record<string, any> = { page, limit: LABEL_PAGE_SIZE };
+            if (options?.projectId != null) params.project_id = options.projectId;
 
-        return this.request(
-            {
-                method: HttpMethod.GET,
-                url: buildUrl(this._baseUrl, Routes.ANNOTATIONS_LABELS),
-                params,
-                timeout: options?.timeout,
-            },
-            LabelListResponseHandler,
-        ) as Promise<AnnotationLabel[]>;
+            const data = await this.request(
+                {
+                    method: HttpMethod.GET,
+                    url: buildUrl(this._baseUrl, Routes.ANNOTATIONS_LABELS),
+                    params,
+                    timeout: options?.timeout,
+                },
+                DictResponseHandler,
+            ) as any;
+            const rows: AnnotationLabel[] = Array.isArray(data) ? data : data?.results ?? data?.data ?? [];
+            labels.push(...rows);
+            if (!data?.next || rows.length === 0) return labels;
+        }
     }
 
     async getLabel(options: {
