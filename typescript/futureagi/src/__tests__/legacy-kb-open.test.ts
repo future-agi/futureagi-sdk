@@ -62,6 +62,22 @@ describe('awaitable knowledge-base initialization', () => {
         await expect(open('docs')).rejects.toBe(failure);
     });
 
+    it('getStatus reads the indexing status of the open knowledge base each time', async () => {
+        const request = jest.spyOn(KnowledgeBase.prototype, 'request')
+            .mockResolvedValueOnce({ result: { table_data: [{ id: 'docs-id', name: 'docs' }] } })
+            .mockResolvedValueOnce({ status: 'Processing', table_data: [], total_rows: 0 })
+            .mockResolvedValueOnce({ status: 'Completed', table_data: [], total_rows: 0 })
+            .mockResolvedValueOnce({ table_data: [], total_rows: 0 });
+        const kb = await open('docs');
+        try {
+            expect([await kb.getStatus(), await kb.getStatus()]).toEqual(['Processing', 'Completed']);
+            expect(kb.kb?.status).toBe('Completed');
+            expect(request.mock.calls[1][0].json).toMatchObject({ kb_id: 'docs-id' });
+            expect(await kb.getStatus()).toBe('Unknown');
+        } finally { await kb.close(); }
+        await expect(new KnowledgeBase(undefined, auth).getStatus()).rejects.toBeInstanceOf(SDKException);
+    });
+
     it('returns a missing-name failure through the factory promise', async () => {
         jest.spyOn(KnowledgeBase.prototype, 'request').mockResolvedValue({ result: { table_data: [] } });
         await expect(open('missing')).rejects.toThrow(/not found/i);

@@ -10,6 +10,7 @@ import {
     KnowledgeBaseOptions,
     CONTENT_TYPE_MAP,
     SUPPORTED_FILE_TYPES,
+    StatusType,
     SupportedFileType
 } from './types';
 import {
@@ -193,6 +194,24 @@ export class KnowledgeBase extends APIKeyAuth {
             await instance.close();
             throw error;
         }
+    }
+
+    /**
+     * How far indexing of the current Knowledge Base has come, as the server reports it now (see `StatusType`); also
+     * kept in `kb.status`. Files are searchable once it is `Completed`.
+     */
+    async getStatus(): Promise<string> {
+        await this.ready;
+        if (!this.kb?.id) {
+            throw new SDKException('No Knowledge Base is open; use KnowledgeBase.open(name) or createKb first.');
+        }
+        const { status } = await this.request({
+            method: HttpMethod.POST,
+            url: `${this.baseUrl}/${Routes.knowledge_base_files}`,
+            json: { kb_id: this.kb.id, page_number: 0, page_size: 1 }
+        }, KBResponseHandler) as { status?: string };
+        this.kb.status = status || StatusType.UNKNOWN;
+        return this.kb.status;
     }
 
     /**

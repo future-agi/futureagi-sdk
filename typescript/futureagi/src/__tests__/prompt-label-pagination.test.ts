@@ -158,11 +158,27 @@ describe("Prompt instance", () => {
     expect(posts().map((c) => c.path)).toEqual([`model-hub/prompt-templates/${TEMPLATE_ID}/commit/`]);
   });
 
+  it("commitCurrentVersion assigns every label queued on the draft, and the one it is given", async () => {
+    seed({ labelNames: ["Production", "Staging", "Canary"], versionNames: ["v1"] });
+    versions[0].is_draft = true;
+    const prompt = loadedPrompt("v1");
+    await prompt.labels().assign("Production");
+    await prompt.labels().assign("Staging");
+    expect(posts()).toHaveLength(0);
+
+    versions[0].is_draft = false; // what the commit does on the server
+    await prompt.commitCurrentVersion("msg", false, "Canary");
+    expect(posts().filter((c) => c.path.includes("assign-label-by-id"))).toHaveLength(3);
+
+    await prompt.commitCurrentVersion("again");
+    expect(posts().filter((c) => c.path.includes("assign-label-by-id"))).toHaveLength(3);
+  });
+
   it("createNewVersion opens the next draft even when the queued label fails, then rejects", async () => {
     seed({ labelNames: ["Production"], versionNames: ["v1"] });
     versions[0].is_draft = true;
     const prompt = loadedPrompt("v1");
-    (prompt as any)._pendingLabel = "Missing label";
+    (prompt as any)._pendingLabels.add("Missing label");
     jest.spyOn(console, "error").mockImplementation(() => undefined);
     const drafts: string[] = [];
     // Stands in for the add-draft request: the next version is a new draft.
@@ -249,7 +265,7 @@ describe("Prompt instance", () => {
     seed({ labelNames: ["Production"], versionNames: ["v1"] });
     versions[0].is_draft = true;
     const prompt = loadedPrompt("v1");
-    (prompt as any)._pendingLabel = "Missing label";
+    (prompt as any)._pendingLabels.add("Missing label");
     jest.spyOn(console, "error").mockImplementation(() => undefined);
     const boom = new Error("draft refused");
     (prompt as any)._createNewDraft = async () => {

@@ -7,6 +7,19 @@ const AUTH_OPTS = {
   fiBaseUrl: "https://api.example.test",
 };
 
+describe("Prompt.compile variables", () => {
+  const compile = (content: string, variables: Record<string, string>) =>
+    new Prompt({ name: "p", messages: [{ role: "user", content }] } as PromptTemplate, AUTH_OPTS).compile(variables)[0].content;
+
+  it.each(["first name", "user-id", "prénom", "user.name", "日本"])("fills {{%s}}, with or without spaces around it", (name) => {
+    expect(compile(`{{${name}}}/{{ ${name} }}`, { [name]: "$& v" })).toBe("$& v/$& v");
+  });
+
+  it("leaves a variable without a value as it is written", () => {
+    expect(compile("{{ a }} {{b}} {{constructor}}", { b: "" })).toBe("{{ a }}  {{constructor}}");
+  });
+});
+
 describe("Prompt.compile content normalization", () => {
   it("matches pre-fetch and post-fetch compiled messages without empty system message", () => {
     const userText = "V1: What\x27s the capital of {{country}}? Answer with one word.";
