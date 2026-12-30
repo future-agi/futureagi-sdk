@@ -472,9 +472,11 @@ qualification. No local execution is a substitute for that gate.
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`new Sandboxes(client)` from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new FutureAGIClient().sandboxes` and `Sandbox`, also from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
 Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+
+Sandbox requests go to `platformBaseUrl`, or to `/omega/api` under `baseUrl`. Without either option the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox` uses the same rule. A `Client` that you pass as `client` is used as it is.
 
 ## Contributing
 

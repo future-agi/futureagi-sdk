@@ -166,8 +166,9 @@ export interface SandboxTransportLike {
 export class Sandboxes {
   private readonly _client: SandboxTransportLike;
 
+  /** Without `client`, the address and the credentials are those of `new FutureAGIClient()`. */
   constructor(client?: SandboxTransportLike) {
-    this._client = client ?? new Client();
+    this._client = client ?? new FutureAGIClient().sandboxes["_api"]._client;
   }
 
   private _raw(
@@ -490,17 +491,21 @@ function isLoopbackOrigin(url: string): boolean {
   }
 }
 
+/** The address of the sandbox API: what the caller passed, else what the environment names. A platform (`baseUrl`,
+ * `FI_BASE_URL`) serves it under `/omega/api`. */
 function resolveSandboxBaseUrl(config: FutureAGIClientConfig): string | undefined {
   const env = typeof process !== "undefined" ? process.env : {};
-  if (config.platformBaseUrl) return config.platformBaseUrl.replace(/\/+$/, "");
-  const envPlatform = (env.FI_PLATFORM_BASE_URL ?? "").trim();
-  if (envPlatform) return envPlatform.replace(/\/+$/, "");
-  const envOmega = (env.OMEGA_BASE_URL ?? "").trim();
-  if (envOmega) return envOmega.replace(/\/+$/, "");
-  const rawBase = (config.baseUrl ?? env.FI_BASE_URL ?? "").trim();
-  if (rawBase) {
-    const cleaned = rawBase.replace(/\/+$/, "");
-    return cleaned.endsWith("/omega/api") ? cleaned : `${cleaned}/omega/api`;
+  const sources = [
+    [config.platformBaseUrl, config.baseUrl],
+    [env.FI_PLATFORM_BASE_URL, undefined],
+    [env.OMEGA_BASE_URL, env.FI_BASE_URL],
+  ];
+  for (const [sandboxUrl, platformUrl] of sources) {
+    if (sandboxUrl?.trim()) return sandboxUrl.trim().replace(/\/+$/, "");
+    if (platformUrl?.trim()) {
+      const cleaned = platformUrl.trim().replace(/\/+$/, "");
+      return cleaned.endsWith("/omega/api") ? cleaned : `${cleaned}/omega/api`;
+    }
   }
   return undefined;
 }
@@ -734,12 +739,14 @@ export class FutureAGIClient {
 
     this.platform = new Client(clientConfig);
 
+    const platformUrl = this.platform.transport.config.baseUrl;
+    const baseUrl = sandboxBaseUrl ?? `${platformUrl}/omega/api`;
     const sandboxTransport =
-      sandboxBaseUrl && sandboxBaseUrl !== (config.baseUrl ? config.baseUrl.replace(/\/+$/, "") : undefined)
+      baseUrl !== platformUrl
         ? new Client(
             config.auth
-              ? { auth: config.auth, baseUrl: sandboxBaseUrl, ...sharedOpts }
-              : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl: sandboxBaseUrl, ...sharedOpts },
+              ? { auth: config.auth, baseUrl, ...sharedOpts }
+              : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl, ...sharedOpts },
           )
         : this.platform;
 
