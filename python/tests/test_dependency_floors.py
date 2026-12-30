@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+from importlib.metadata import requires
 from pathlib import Path
+
+import pytest
+from packaging.requirements import Requirement
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,6 +40,17 @@ def test_python_pyproject_declares_updated_floors():
         "version = \">=2.33.0\", python = \">=3.10\"",
         "version = \">=2.8.0\", python = \">=3.10\"",
         "version = \">=4.14.2,<5.0\", python = \">=3.10\"",
-        "version = \">=1.45.2\", python = \">=3.10\", optional = true",
     ):
         assert expected in pyproject, f"Missing constraint {expected!r} in python/pyproject.toml"
+
+
+@pytest.mark.parametrize("extra", ["otel", "gateway-otel"])
+def test_tracing_extras_allow_the_opentelemetry_of_agent_learning_kit(extra):
+    needed = {
+        requirement.name: requirement.specifier
+        for requirement in map(Requirement, requires("futureagi"))
+        if requirement.marker and requirement.marker.evaluate({"extra": extra})
+        and not requirement.marker.evaluate({"extra": ""})
+    }
+    assert set(needed) == {"opentelemetry-api", "opentelemetry-sdk"}
+    assert all(specifier.contains("1.42.1") for specifier in needed.values())
