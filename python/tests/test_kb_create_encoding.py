@@ -26,7 +26,7 @@ def kb_http(monkeypatch):
         assert request.headers["Accept"] == "application/json"
         assert request.headers["X-Api-Key"] == "fixture-key"
         assert request.headers["X-Secret-Key"] == "fixture-secret"
-        assert kwargs["timeout"] == 300
+        assert kwargs["timeout"] == (10, 300)
         response = requests.Response()
         response.request = request
         response.url = request.url
