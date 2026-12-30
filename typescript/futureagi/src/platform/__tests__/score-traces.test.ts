@@ -730,12 +730,20 @@ describe("client.evals.scoreTraces", () => {
       }
     });
 
-    // An evaluator of the form that allows several choices: the text is empty, and the choices are in the explanation.
+    // Evaluators of the form that have the choices only in the explanation, the text is empty: another LLM that may give
+    // several (`data.result`), and Future AGI Agents, with one choice or several (`data`).
     test.each([
-      ["two choices", { data: { result: ["red", "blue"] }, reason: "x" }, ["red", "blue"]],
-      ["one choice", { data: { result: ["red"] }, reason: "x" }, ["red"]],
-      ["a long reason, which the server cuts", '{"data": {"result": ["red", "a ] \\"b\\""]}, "model": "m", "reason": "long [truncated]', ["red", 'a ] "b"']],
-    ])("several choices of the form are a list at once, whatever the trace shows: %s", async (_what, results_explanation, result) => {
+      ["another LLM, two choices", { data: { result: ["red", "blue"] }, reason: "x" }, ["red", "blue"]],
+      ["another LLM, one choice", { data: { result: ["red"] }, reason: "x" }, ["red"]],
+      ["another LLM, a long reason, which the server cuts", '{"data": {"result": ["red", "a ] \\"b\\""]}, "model": "m", "reason": "long [truncated]', ["red", 'a ] "b"']],
+      ["Future AGI Agents, two choices", { data: ["red", "blue"], reason: "x" }, ["red", "blue"]],
+      ["Future AGI Agents, one choice", { data: ["red"], reason: "x" }, ["red"]],
+      [
+        "Future AGI Agents, a long reason, which the server cuts",
+        '{"data": ["red", "a ] \\"b\\""], "model": "m", "output": "choices", "reason": "{\\"data\\": [\\"green\\"]} [truncated]',
+        ["red", 'a ] "b"'],
+      ],
+    ])("choices of the form are a list at once, whatever the trace shows: %s", async (_what, results_explanation, result) => {
       const next = row({ result: ["green"], output_type: "choices" });
       for (const rows of [[], [next]]) {
         const written = [[wrote(T1, { output_type: null, results_explanation })]];
@@ -746,15 +754,20 @@ describe("client.evals.scoreTraces", () => {
     });
 
     test("an explanation without choices is no result", async () => {
-      for (const results_explanation of [null, {}, { data: { result: [] } }, { data: { result: "red" } }, "[truncated]"]) {
+      // Of a list that is itself cut, no part is the result.
+      const cut = ['{"data": {"result": ["red", "bl [truncated]', '{"data": ["red", "bl [truncated]', '{"data": ["red", [truncated]'];
+      for (const results_explanation of [null, {}, { data: { result: [] } }, { data: { result: "red" } }, { data: [] }, { data: "red" }, "[truncated]", ...cut]) {
         const [first, later] = await twoReads({ written: [[wrote(T1, { output_type: null, results_explanation })]] });
         expect(first.status).toBe("pending");
         expect(later).toMatchObject({ status: "failed", result: null });
       }
       // A score or a verdict counts before it.
-      const results_explanation = { data: { result: ["red"] } };
-      const { scores } = await run({ written: [[wrote(T1, { output_type: null, output_float: 0.5, results_explanation })]] });
-      expect(scores[0]).toMatchObject({ status: "completed", result: null, score: 50 });
+      for (const results_explanation of [{ data: { result: ["red"] } }, { data: ["red"] }]) {
+        const number = await run({ written: [[wrote(T1, { output_type: null, output_float: 0.5, results_explanation })]] });
+        expect(number.scores[0]).toMatchObject({ status: "completed", result: null, score: 50 });
+        const verdict = await run({ written: [[wrote(T1, { output_type: null, output_bool: true, results_explanation })]] });
+        expect(verdict.scores[0]).toMatchObject({ status: "completed", result: true, score: 100, passed: true });
+      }
     });
 
     test("a score made from a choice has its text and its number, whatever the trace shows", async () => {

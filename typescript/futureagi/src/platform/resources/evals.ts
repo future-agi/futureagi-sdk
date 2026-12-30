@@ -406,13 +406,17 @@ function parsed(text: string): unknown {
 }
 
 /** The start of `results_explanation` when the server cuts it: a long reason follows the choices. */
-const CUT_EXPLANATION = /^\{"data": \{"result": (\[(?:[^"\]]|"(?:[^"\\]|\\.)*")*\])/;
+const CUT_EXPLANATION = /^\{"data": (?:\{"result": )?(\[(?:[^"\]]|"(?:[^"\\]|\\.)*")*\])/;
 
-/** Several choices of an evaluator of the form: the list has them only in the explanation of the result. */
+/**
+ * The choices of an evaluator of the form that the list has only in the explanation of the result: as `data` itself
+ * when Future AGI Agents evaluate, as `data.result` when another LLM may give several.
+ */
 function explainedChoices(explanation: unknown): string[] {
   if (typeof explanation === "string") return choicesOf(parsed(CUT_EXPLANATION.exec(explanation)?.[1] ?? ""));
-  const data = isRecord(explanation) && isRecord(explanation.data) ? explanation.data : {};
-  return Array.isArray(data.result) ? choicesOf(data.result) : [];
+  const data = isRecord(explanation) ? explanation.data : undefined;
+  const list = isRecord(data) ? data.result : data;
+  return Array.isArray(list) ? choicesOf(list) : [];
 }
 
 const CHOICE_TYPES = new Set(["choice", "choices", "deterministic"]);
