@@ -12,7 +12,6 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
-from fi.utils._default_property import default_property as _default_property
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
@@ -23,6 +22,7 @@ from fi.utils.routes import Routes
 from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
+from fi.utils._default_property import default_property as _default_property
 
 
 def _model_config_to_wire(config: ModelConfig) -> Dict:
