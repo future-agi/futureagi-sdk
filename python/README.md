@@ -500,8 +500,8 @@ reply = gw.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-- `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
 - With `stream=True` every chunk has a choice. The last one also has the `usage` and `agentcc_metadata["cost"]`; after the loop they are on `stream.usage` and `stream.agentcc.cost`. With `stream_options={"include_usage": True}` they come in one more chunk, without choices, as from OpenAI.
+- `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
 - Routing, fallbacks, caching and guardrails: pass `config=fi.gateway.GatewayConfig(...)`.
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.
