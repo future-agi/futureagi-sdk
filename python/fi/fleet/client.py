@@ -315,9 +315,15 @@ def _parse_run(data: Any, *, default_agent: Optional[str] = None) -> FleetRun:
     return FleetRun(agent_id=default_agent)
 
 
-def _run_of(agent: Optional[str], data: Any) -> FleetRun:
-    """The run in ``data``, refused when it is a run of another agent than the one asked for."""
+def _parse_conversation(data: Any, agent: Optional[str]) -> FleetRun:
+    """A run as the console lists it: a conversation, whose id is the id of the run."""
     run = _parse_run(data, default_agent=agent)
+    run.conversation_id = run.conversation_id or run.id or None
+    return run
+
+
+def _run_of(agent: Optional[str], run: FleetRun) -> FleetRun:
+    """``run``, refused when it is a run of another agent than the one asked for."""
     if agent is not None and run.agent_id != agent:
         raise FleetNotFoundError(
             404, "not_found", f"Run {run.id} is a run of {run.agent_id}, not of {agent}."
@@ -345,10 +351,10 @@ def _run_list_requests(
 
 
 def _parse_run_page(data: Any, agent: Optional[str]) -> FleetRunPage:
-    page = FleetRunPage(
-        _parse_run(item, default_agent=agent)
-        for item in _extract_list(data, "runs", "conversations")
-    )
+    if isinstance(data, dict) and isinstance(data.get("conversations"), list):
+        page = FleetRunPage(_parse_conversation(item, agent) for item in data["conversations"])
+    else:
+        page = FleetRunPage(_parse_run(item, default_agent=agent) for item in _extract_list(data, "runs"))
     if isinstance(data, dict):
         following = data.get("nextCursor", data.get("nextOffset"))
         page.next_cursor = None if following is None else str(following)
@@ -1880,7 +1886,8 @@ class FleetClient:
                 page = client.runs("triage", limit=50, cursor=page.next_cursor)
 
         ``status`` is a status as the server names it, such as ``"done"`` on the console and ``"succeeded"`` on an
-        agent server.
+        agent server. An agent server counts its pages from the newest run: when runs start while you read, the next
+        page begins with runs that you have seen.
         """
         requests = _run_list_requests(
             self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
@@ -1892,13 +1899,22 @@ class FleetClient:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
         path, params = requests[-1]
-        return _parse_run_page(self._request_json("GET", path, params=params), agent)
+        page = _parse_run_page(self._request_json("GET", path, params=params), agent)
+        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+            # The list of an agent that is not there is empty too.
+            try:
+                self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+            except FleetError as exc:
+                if exc.status_code == 404:
+                    raise
+        return page
 
     def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
         if mode == "studio":
-            return _run_of(agent, self._request_json("GET", f"/studio/v1/runs/{rseg}"))
+            data = self._request_json("GET", f"/studio/v1/runs/{rseg}")
+            return _run_of(agent, _parse_run(data, default_agent=agent))
         if agent is not None and mode != "workspace":
             aseg = _quote_seg(agent)
             try:
@@ -1909,7 +1925,8 @@ class FleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
-        return _run_of(agent, self._request_json("GET", f"/workspace/conversations/{rseg}"))
+        data = self._request_json("GET", f"/workspace/conversations/{rseg}")
+        return _run_of(agent, _parse_conversation(data, agent))
 
     def logs(
         self,
@@ -2889,13 +2906,22 @@ class AsyncFleetClient:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
         path, params = requests[-1]
-        return _parse_run_page(await self._request_json("GET", path, params=params), agent)
+        page = _parse_run_page(await self._request_json("GET", path, params=params), agent)
+        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+            # The list of an agent that is not there is empty too.
+            try:
+                await self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+            except FleetError as exc:
+                if exc.status_code == 404:
+                    raise
+        return page
 
     async def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
         if mode == "studio":
-            return _run_of(agent, await self._request_json("GET", f"/studio/v1/runs/{rseg}"))
+            data = await self._request_json("GET", f"/studio/v1/runs/{rseg}")
+            return _run_of(agent, _parse_run(data, default_agent=agent))
         if agent is not None and mode != "workspace":
             aseg = _quote_seg(agent)
             try:
@@ -2906,9 +2932,8 @@ class AsyncFleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
-        return _run_of(
-            agent, await self._request_json("GET", f"/workspace/conversations/{rseg}")
-        )
+        data = await self._request_json("GET", f"/workspace/conversations/{rseg}")
+        return _run_of(agent, _parse_conversation(data, agent))
 
     async def logs(
         self,

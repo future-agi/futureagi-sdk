@@ -34,6 +34,48 @@ def test_console_pages_with_a_cursor(mode: str, agent: Any, path: str, query: An
     assert ([run.id for run in page], page.next_cursor) == (["conv_2"], None)
 
 
+def workforce(request: httpx.Request) -> Any:
+    """A workspace with the agent `agent_1`, which has no runs yet."""
+    if request.url.path == "/workspace/conversations":
+        return 200, {"conversations": []}
+    if request.url.path == "/workspace/workforce/agents/agent_1":
+        return 200, {"agent": {"id": "agent_1"}}
+    message = f"Workforce agent not found: {request.url.path.rpartition('/')[2]}."
+    return 404, {"error": {"code": "not_found", "message": message}}
+
+
+@pytest.mark.parametrize("mode", ["workspace", "auto"])
+def test_an_unknown_agent_is_an_error_and_not_an_empty_list(mode: str) -> None:
+    error, _ = on_both("runs", workforce, "nope", mode=mode)
+    assert isinstance(error, FleetNotFoundError)
+    assert error.message == "Workforce agent not found: nope."
+    page, _ = on_both("runs", workforce, "agent_1", mode=mode)
+    assert page == []
+    page, sent = on_both("runs", workforce, "agent_1", cursor="c9", mode="workspace")
+    assert (page, len(sent)) == ([], 1)
+
+
+def test_an_operator_who_cannot_ask_for_an_agent_gets_the_empty_list() -> None:
+    def operator(request: httpx.Request) -> Any:
+        refused = 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required."}}
+        return refused if "workforce" in request.url.path else workforce(request)
+
+    page, _ = on_both("runs", operator, "nope", mode="auto")
+    assert page == []
+
+
+def test_a_run_of_the_console_names_its_conversation() -> None:
+    def answer(request: httpx.Request) -> Any:
+        run = {"id": "conv_1", "status": "done", "agentId": "agent_1"}
+        if request.url.path.endswith("/conv_1"):
+            return 200, {"conversation": run, "messages": []}
+        return 200, {"conversations": [run]}
+
+    page, _ = on_both("runs", answer, "agent_1", mode="workspace")
+    run, _ = on_both("get_run", answer, "conv_1", mode="workspace")
+    assert (page[0].conversation_id, run.conversation_id) == ("conv_1", "conv_1")
+
+
 def test_agent_server_pages_with_the_same_argument() -> None:
     def answer(request: httpx.Request) -> Any:
         assert "cursor" not in request.url.params
