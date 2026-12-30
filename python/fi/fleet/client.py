@@ -406,8 +406,24 @@ def _require_fork_point(*point: Any) -> None:
         )
 
 
+def _require_message(run: Any, run_id: str, message_id: str) -> None:
+    """Refuse a message that a console run does not have: the console copies the whole run for one.
+
+    The answer of a task may be named with another ending than the one it is listed with: the console takes them all.
+    """
+    listed = {str(item["id"]) for item in _extract_list(run, "messages") if isinstance(item, dict) and item.get("id")}
+    task, colon, ending = str(message_id).rpartition(":")
+    same_answer = ending in ("final", "answer", "unnarrated") and any(name.startswith(task + colon) for name in listed)
+    if listed and message_id not in listed and not (task and same_answer):
+        raise FleetValidationError(
+            400,
+            "unknown_message",
+            f"Run {run_id} has no message {message_id}. Pass the id of one of `get_run(run_id).messages`.",
+        )
+
+
 def _checkpoint_at(run: Any, run_id: str, step: int) -> str:
-    """The checkpoint an agent server wrote at ``step``: 1 is the first step, 0 the input of the run."""
+    """The checkpoint an agent server wrote at ``step``; 1 is the first step."""
     found: Dict[int, str] = {}
     for item in _extract_list(run, "checkpoints"):
         if isinstance(item, dict) and isinstance(item.get("superstep"), int) and item.get("id"):
@@ -2030,9 +2046,9 @@ class FleetClient:
 
         On the console the new conversation holds everything up to and including ``up_to_message_id`` (the ``id`` of
         an entry in ``get_run(run_id).messages``), or everything when it is left out. An agent server starts a new
-        run from one of the run's checkpoints: ``step`` is a step of the run (1 is the first, 0 its input) and
+        run from one of the run's checkpoints: ``step`` is a step of the run (1 is the first, its input) and
         ``checkpoint_id`` a checkpoint from ``get_run(run_id).checkpoints``. Arguments the server does not take are
-        refused before anything is sent.
+        refused before anything is sent, and a message or step that the run does not have before anything is copied.
         """
         surface = _fork_surface(
             self._effective_mode(),
@@ -2052,6 +2068,8 @@ class FleetClient:
             path = f"/studio/v1/runs/{rseg}/fork"
         else:
             if up_to_message_id is not None:
+                run = self._request_json("GET", f"/workspace/conversations/{rseg}")
+                _require_message(run, run_id, up_to_message_id)
                 body["upToMessageId"] = up_to_message_id
             path = f"/workspace/conversations/{rseg}/fork"
         data = self._request_json("POST", path, json_body=body, headers=headers)
@@ -3118,6 +3136,8 @@ class AsyncFleetClient:
             path = f"/studio/v1/runs/{rseg}/fork"
         else:
             if up_to_message_id is not None:
+                run = await self._request_json("GET", f"/workspace/conversations/{rseg}")
+                _require_message(run, run_id, up_to_message_id)
                 body["upToMessageId"] = up_to_message_id
             path = f"/workspace/conversations/{rseg}/fork"
         data = await self._request_json("POST", path, json_body=body, headers=headers)

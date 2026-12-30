@@ -34,6 +34,9 @@ def studio(request: httpx.Request) -> Any:
 
 
 def console(request: httpx.Request) -> Any:
+    if request.method == "GET":
+        messages = [{"id": "m1", "role": "user"}, {"id": "task_1:final", "role": "agent"}, {"id": "m3", "role": "user"}]
+        return 200, {"conversation": {"id": "conv_1", "status": "done"}, "messages": messages}
     return 201, {"conversation": {"id": "conv_2", "status": "done"}}
 
 
@@ -63,12 +66,24 @@ def test_a_step_that_the_run_does_not_have_is_refused() -> None:
 
 @pytest.mark.parametrize("mode", ["console", "workspace", "auto"])
 def test_console_forks_at_a_message(mode: str) -> None:
-    result, sent = on_both("fork", console, "conv_1", up_to_message_id="m3", mode=mode)
-    assert sent[0].url.path == "/workspace/conversations/conv_1/fork"
-    assert body(sent[0]) == {"upToMessageId": "m3"}
-    assert (result.id, result.up_to_message_id, result.source_run_id) == ("conv_2", "m3", "conv_1")
+    # The answer of a task has one id in the list of messages, and others that the console takes for it.
+    for message in ("m3", "task_1:final", "task_1:answer", "task_1:unnarrated"):
+        result, sent = on_both("fork", console, "conv_1", up_to_message_id=message, mode=mode)
+        assert [r.url.path for r in sent] == ["/workspace/conversations/conv_1", "/workspace/conversations/conv_1/fork"]
+        assert body(sent[1]) == {"upToMessageId": message}
+        assert (result.id, result.up_to_message_id, result.source_run_id) == ("conv_2", message, "conv_1")
     _, sent = on_both("fork", console, "conv_1", mode=mode)
-    assert body(sent[0]) == {}
+    assert [body(r) for r in sent] == [{}]
+
+
+@pytest.mark.parametrize("method", ["fork", "rewind"])
+@pytest.mark.parametrize("message", ["msg_typo", "", "task_1:typo", "task_2:final", ":final"])
+def test_a_message_that_the_run_does_not_have_is_refused(method: str, message: str) -> None:
+    error, sent = on_both(method, console, "conv_1", up_to_message_id=message)
+    assert isinstance(error, FleetValidationError)
+    assert error.code == "unknown_message"
+    assert "get_run(run_id).messages" in error.message
+    assert [r.method for r in sent] == ["GET"]
 
 
 @pytest.mark.parametrize(
