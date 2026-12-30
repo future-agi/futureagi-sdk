@@ -23,6 +23,8 @@ class Session:
         session_id: Unique identifier. Auto-generated UUID if not provided.
         name: Optional human-readable label for the session. The gateway records it with each request.
         path: Hierarchical path, starts at ``/``. The gateway records a path below ``/`` with each request.
+            Name and path are two of the 64 metadata names a request takes; when ``request_metadata`` and
+            ``properties`` leave no room, they are not sent and one warning says so.
         metadata: Arbitrary key-value metadata (kept locally, not sent; use ``request_metadata``
             for metadata the gateway records).
     """

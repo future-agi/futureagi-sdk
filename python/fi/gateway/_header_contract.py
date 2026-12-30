@@ -21,7 +21,8 @@ configuration; no header sets them.
 
 The gateway answers 400 to a value outside its limits, so such a value is brought to
 the limit or left out here, with one warning. A value of the wrong type is left out
-the same way: it does not fail the request.
+the same way: it does not fail the request. The limits of a whole request are checked
+last, when all its headers are known: ``leave_out_surplus_labels``.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ def tracking_headers(
             return
         text = str(value).strip()
         if text and text.isascii() and text.isprintable() and len(text) <= limit:
-            headers[header] = text
+            headers[header] = Label(text)
         else:
             warn_once(
                 param,
@@ -126,9 +127,91 @@ def tracking_headers(
     return headers
 
 
+MAX_METADATA_NAMES = 64
+MAX_LABEL_BYTES = 16 << 10  # The gateway takes more, but a proxy in front of it may take only 32 KB of headers in all.
+MAX_HEADER_BYTES = 1 << 20  # The gateway's default for all headers of a request.
+
+_PROPERTY_PREFIX = "x-agentcc-property-"
+_LABELS = {
+    "x-agentcc-session-name": (1, "session_name", "session name"),
+    "x-agentcc-session-path": (2, "session_path", "session path"),
+    "x-agentcc-request-id": (3, "client_request_id", "request_id"),
+}
+_BODY_METADATA_PATHS = ("/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/embeddings")
+
+
+class Label(str):
+    """A label's header value that this client made of a parameter or a session, not one the caller wrote."""
+
+
+def _label(header: str) -> Optional[Tuple[int, str, str]]:
+    """Of a header that holds a label: its place in the order below, the metadata name the gateway records it
+    under, and what the caller knows it as. None for any other header."""
+    header = header.lower()
+    if header.startswith(_PROPERTY_PREFIX):
+        name = header[len(_PROPERTY_PREFIX) :]
+        return 0, name, f"properties[{name!r}]"
+    return _LABELS.get(header)
+
+
+def _json_object(value: Any) -> Dict[str, Any]:
+    try:
+        parsed = json.loads(value) if isinstance(value, (str, bytes)) else value
+    except (ValueError, RecursionError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def leave_out_surplus_labels(headers: Dict[str, str], path: str = "", body: Any = None) -> None:
+    """Remove the labels one request has no room for from ``headers``, with one warning that names them.
+
+    The gateway answers 400 to more than 64 metadata names. It counts those of ``x-agentcc-metadata`` and of the
+    ``metadata`` in the body of a model call, which stay as they are, and the labels. A name in two places counts
+    once. The labels get the room that is left in this order: headers the caller wrote, ``properties``, session
+    name, session path, ``request_id``."""
+    labels = {header: label for header in headers if (label := _label(header))}
+    if not labels:
+        return
+    others = {header.lower(): value for header, value in headers.items() if header not in labels}
+    # x-agentcc-config can hold other x-agentcc- headers too; a header that is sent itself wins.
+    config = {f"x-agentcc-{key}": value for key, value in _json_object(others.get(HEADER_CONFIG)).items()}
+    names = {label[1] for label in map(_label, config) if label}
+    names.update(_json_object(others.get("x-agentcc-metadata", config.get("x-agentcc-metadata"))))
+    if path.endswith(_BODY_METADATA_PATHS):
+        names.update(map(str, _json_object((body or {}).get("metadata"))))
+
+    size = sum(len(header) + len(str(value)) + 4 for header, value in others.items())
+    added = 0
+    left_out = []
+    for header in sorted(labels, key=lambda header: (isinstance(headers[header], Label), labels[header][0])):
+        _, name, known_as = labels[header]
+        length = len(header) + len(str(headers[header])) + 4
+        own = length if isinstance(headers[header], Label) else 0
+        if len(names | {name}) > MAX_METADATA_NAMES or size + length > MAX_HEADER_BYTES or added + own > MAX_LABEL_BYTES:
+            del headers[header]
+            left_out.append(known_as)
+        else:
+            names.add(name)
+            size += length
+            added += own
+    with _warned_lock:
+        new = [label for label in left_out if f"surplus {label}" not in _warned]
+        _warned.update(f"surplus {label}" for label in new)
+    if new:
+        logger.warning(
+            "fi.gateway: not sent: %s. A request has room for %d metadata names, and for %d KB of properties, session "
+            "and request_id. request_metadata and the metadata of the body come first, then properties, session "
+            "name, session path and request_id.",
+            ", ".join(new),
+            MAX_METADATA_NAMES,
+            MAX_LABEL_BYTES >> 10,
+        )
+
+
 MAX_RETRIES = 4
 MAX_RETRY_DELAY_SECONDS = 60.0
 MAX_FALLBACK_TARGETS = 15
+MAX_CONFIG_LENGTH = 8000  # The gateway takes 16 KiB, but a proxy in front of it may take only 8 KB for one header.
 
 
 def _at_most(owner: str, field: str, value: float, limit: float) -> float:
@@ -237,9 +320,18 @@ def mirror_section(owner: str, enabled: bool, model: Any, provider: Any, sample_
 
 
 def config_headers(**sections: Dict[str, Any]) -> Dict[str, str]:
-    """``x-agentcc-config`` with the sections that hold something; no header when none does."""
+    """``x-agentcc-config`` with the sections that hold something; no header when none does, or when it is too
+    long, which takes many targets with long names that are not ASCII (each such character is six or more)."""
     held = {name: section for name, section in sections.items() if section}
-    return {HEADER_CONFIG: json.dumps(held, separators=(",", ":"))} if held else {}
+    text = json.dumps(held, separators=(",", ":"))
+    if len(text) > MAX_CONFIG_LENGTH:
+        warn_once(
+            "config length",
+            f"fi.gateway: {', '.join(held)} of the config not sent: {len(text)} characters as a header, and the most "
+            f"is {MAX_CONFIG_LENGTH}. Give fewer targets.",
+        )
+        return {}
+    return {HEADER_CONFIG: text} if held else {}
 
 
 def headers_for_request(headers: Dict[str, str], method: str, path: str, stream: bool) -> Dict[str, str]:
@@ -262,8 +354,10 @@ def headers_for_request(headers: Dict[str, str], method: str, path: str, stream:
         # A GET calls no model, and nothing is lost of a mirror that is switched off.
         if method == "POST" and section != {"enabled": False}:
             warn_once(f"config.{name} {is_chat}", f"fi.gateway: {name} of the client's config is not sent {reason}.")
-    others = {name: value for name, value in headers.items() if name != HEADER_CONFIG}
-    return {**others, **config_headers(**sections)}
+    kept = {name: value for name, value in headers.items() if name != HEADER_CONFIG}
+    if sections:
+        kept[HEADER_CONFIG] = json.dumps(sections, separators=(",", ":"))
+    return kept
 
 
 def warn_ignored_config(owner: str, fields: Iterable[str]) -> None:

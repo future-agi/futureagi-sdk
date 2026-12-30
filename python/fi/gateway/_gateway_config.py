@@ -27,11 +27,13 @@ from fi.gateway._header_contract import (
     HEADER_CACHE_NAMESPACE,
     HEADER_CACHE_TTL,
     HEADER_REQUEST_TIMEOUT,
+    Label,
     as_list,
     cache_ttl_value,
     config_headers,
     fallback_section,
     guardrail_policy_headers,
+    leave_out_surplus_labels,
     mirror_section,
     reject_per_request_guardrails,
     request_timeout_value,
@@ -468,7 +470,11 @@ def create_headers(
     ``"log-only"``, ``"disabled"`` or ``"strict"`` (the gateway honours it only for a key that
     allows policy overrides, and answers 403 otherwise); any other value, such as a policy id,
     raises ``ValueError``. ``session_name``, ``session_path``, ``request_id`` and ``properties`` are
-    recorded in the request's metadata by the gateway (v1.68.0 or later). ``user_id`` is accepted but
+    recorded in the request's metadata by the gateway (v1.68.0 or later). A request takes 64 metadata
+    names in all. What ``metadata`` leaves goes to ``properties`` (each one name), ``session_name``,
+    ``session_path`` and ``request_id``, in this order, up to 16 KB of them; the rest is left out with one
+    warning. The ``metadata`` you give in a request itself counts too and is not known here: leave room
+    for it, because the gateway answers 400 to more than 64 names. ``user_id`` is accepted but
     not sent: pass ``user`` in the request instead. The gateway applies the ``fallback``, ``retry`` and
     ``mirror`` of ``config`` to chat completions only.
     """
@@ -513,4 +519,5 @@ def create_headers(
         config_headers = config.to_headers()
         headers.update(config_headers)
 
-    return headers
+    leave_out_surplus_labels(headers)
+    return {name: str(value) if isinstance(value, Label) else value for name, value in headers.items()}

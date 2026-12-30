@@ -94,7 +94,9 @@ Changes from upstream:
     are not sent; the first use of each logs one warning on the `agentcc` logger. They are
     `user_id` (`x-agentcc-user-id`) and a session's `metadata` (`x-agentcc-metadata-{key}`).
     `properties`, `request_id` and a session's `name` and `path` are sent since gateway v1.68.0
-    reads them. Headers the caller writes (`default_headers`, `extra_headers`) are sent as given;
+    reads them, as far as the 64 metadata names and 16 KB of one request leave room; one warning
+    names the rest. Headers the caller writes (`default_headers`, `extra_headers`) are sent as given,
+    except labels over the 64 names, which the gateway would answer with a 400;
   - `GatewayConfig.to_headers()` (dataclass and Pydantic) sends `x-agentcc-config` with the
     sections gateway v1.68.0 reads (fallback, gateway retries, mirroring), in the gateway's
     names and within its limits. A client sends them with chat completions only, the only

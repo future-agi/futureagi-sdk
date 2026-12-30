@@ -435,6 +435,112 @@ def test_properties_of_another_type_do_not_fail_the_request(
     assert len(_warnings(caplog)) == warnings
 
 
+def _named(count: int, prefix: str = "k", value: str = "v") -> dict[str, str]:
+    return {f"{prefix}{i}": value for i in range(count)}
+
+
+def _labels_sent(request: httpx.Request) -> list[str]:
+    """The labels on the request, without the properties called k0, k1, ..."""
+    starts = ("x-agentcc-property-", "x-agentcc-session-name", "x-agentcc-session-path", "x-agentcc-request-id")
+    names = [name.replace("x-agentcc-", "") for name in _agentcc_names(request) if name.startswith(starts)]
+    return [name for name in names if not name.startswith("property-k")]
+
+
+@pytest.mark.parametrize(
+    ("create_kwargs", "sent", "left_out"),
+    [
+        ({"request_metadata": _named(62)}, ["session-name", "session-path"], []),
+        ({"request_metadata": _named(63)}, ["session-name"], ["session path"]),
+        ({"request_metadata": _named(64)}, [], ["session name", "session path"]),
+        ({"request_metadata": _named(62), "request_id": "r"}, ["session-name", "session-path"], ["request_id"]),
+        ({"request_metadata": _named(61), "properties": {"a": 1, "b": 2}, "request_id": "r"},
+         ["property-a", "property-b", "session-name"], ["session path", "request_id"]),
+        ({"properties": _named(66)}, [], ["properties['k64']", "properties['k65']", "session name", "session path"]),
+        # The metadata of the body counts too, and one name in several places counts once.
+        ({"metadata": _named(63)}, ["session-name"], ["session path"]),
+        ({"metadata": _named(32), "request_metadata": _named(31, "m")}, ["session-name"], ["session path"]),
+        ({"metadata": _named(62), "request_metadata": _named(62), "properties": _named(62)},
+         ["session-name", "session-path"], []),
+        ({"request_metadata": {**_named(62), "session_name": "own"}}, ["session-name", "session-path"], []),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("stream", [False, True])
+def test_labels_leave_the_64_metadata_names_of_a_request_to_the_metadata(
+    create_kwargs: dict[str, Any], sent: list[str], left_out: list[str], stream: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AgentCC(api_key=KEY, base_url=BASE)
+        with client.session(name="checkout") as session:
+            session.step("search")
+            for _ in range(2):
+                client.chat.completions.create(model="m", messages=MSG, stream=stream, **create_kwargs)
+        request = route.calls.last.request
+    assert _labels_sent(request) == sent
+    metadata = create_kwargs.get("request_metadata")
+    assert request.headers.get("x-agentcc-metadata") == (metadata and json.dumps(metadata, separators=(",", ":")))
+    messages = _warnings(caplog)
+    assert [message.partition(". ")[0] for message in messages] == ([f"fi.gateway: not sent: {', '.join(left_out)}"] if left_out else [])
+
+
+async def test_labels_of_an_async_client_with_metadata() -> None:
+    with respx.mock:
+        route = respx.post(f"{BASE}/v1/responses").mock(return_value=httpx.Response(200, json={"id": "r", "output": []}))
+        async with AsyncAgentCC(api_key=KEY, base_url=BASE, metadata=_named(40)) as client, client.session(name="checkout"):
+            await client.responses.create(model="m", input="q", metadata=_named(23, "b"), request_id="r")
+    assert _labels_sent(route.calls.last.request) == ["session-name"]
+
+
+def test_a_later_call_names_only_what_is_new(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    _send(request_metadata=_named(64), request_id="r")
+    _send(request_metadata=_named(64), request_id="r", properties={"team": "a"})
+    assert [message.partition(". ")[0] for message in _warnings(caplog)] == [
+        "fi.gateway: not sent: request_id",
+        "fi.gateway: not sent: properties['team']",
+    ]
+
+
+def test_labels_the_caller_wrote_go_before_those_of_parameters() -> None:
+    own = {f"X-AgentCC-Property-own{i}": "v" for i in range(65)}
+    sixty_four = dict(list(own.items())[:64])
+    assert len(_labels_sent(_send(extra_headers=sixty_four))) == 64
+    request = _send(extra_headers=sixty_four, properties={"team": "a"}, request_id="r")
+    assert len(_labels_sent(request)) == 64 and "x-agentcc-property-team" not in request.headers
+    assert len(_labels_sent(_send(extra_headers=own))) == 64  # the gateway answers 400 to the 65th
+
+    # x-agentcc-config can hold the metadata or a label in place of the header
+    config = {"metadata": _named(62), "property-team": "a"}
+    request = _send(extra_headers={"x-agentcc-config": json.dumps(config)}, request_id="r", properties={"b": "1"})
+    assert _labels_sent(request) == ["property-b"]
+
+
+def test_labels_have_16_kb_of_a_request() -> None:
+    """A proxy in front of the gateway may take 32 KB of headers, and the gateway 1 MB."""
+    request = _send(properties=_named(64, value="v" * 1000), request_id="r")
+    names = _agentcc_names(request)
+    assert names == sorted([*(f"x-agentcc-property-k{i}" for i in range(15)), "x-agentcc-request-id"])
+    assert sum(len(name) + len(request.headers[name]) + 4 for name in names) <= 16 * 1024
+    assert len(_agentcc_names(_send(properties=_named(64, value="v" * 200)))) == 64
+    own = {f"x-agentcc-property-own{i}": "v" * 1000 for i in range(40)}
+    assert len(_labels_sent(_send(extra_headers=own))) == 40
+
+    request = _send(request_metadata={"a": "v" * 1_045_000}, properties=_named(14, value="v" * 1000))
+    assert _agentcc_names(request) == ["x-agentcc-metadata", "x-agentcc-property-k0", "x-agentcc-property-k1", "x-agentcc-property-k2"]
+
+
+def test_create_headers_keeps_to_the_limits(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    headers = create_headers(metadata=_named(62), properties={"team": "a"}, session_name="s", session_path="/p", request_id="r")
+    assert list(headers) == ["x-agentcc-metadata", "x-agentcc-session-name", "x-agentcc-property-team"]
+    assert all(type(value) is str for value in headers.values())
+    assert len(create_headers(properties=_named(65))) == 64
+    assert len(_warnings(caplog)) == 2
+    # Given to a client, they leave the room to the metadata of a request as well.
+    assert _labels_sent(_send({"default_headers": headers}, request_metadata=_named(64))) == []
+
+
 # ----------------------------------------------------------------------------- x-agentcc-config
 
 
@@ -506,6 +612,12 @@ def test_defaults_leave_status_codes_and_backoff_to_the_gateway() -> None:
         ),
         ({"mirror": TrafficMirrorConfig()}, None, "mirror is not sent"),
         ({"mirror": TrafficMirrorConfig(target_model="m4", sample_rate=2)}, None, "mirror is not sent"),
+        # 15 targets with the longest names fit, unless the names are not ASCII: a header holds six characters for each
+        (
+            {"fallback": FallbackConfig([FallbackTarget("ж" * 128, provider="ж" * 64)] * 15), "retry": RetryConfig()},
+            None,
+            "fallback, retry of the config not sent: 17",
+        ),
     ],
 )
 def test_config_outside_the_gateways_limits(
@@ -635,6 +747,11 @@ def test_other_parts_of_the_config_go_out_with_every_endpoint(caplog: pytest.Log
     caplog.clear()
     off = GatewayConfig(mirror=TrafficMirrorConfig(enabled=False), timeout=TimeoutConfig(total=1))
     assert _config_sent_with(ask, False, off) is None and _warnings(caplog) == []
+
+
+def test_fifteen_targets_with_the_longest_names_are_sent() -> None:
+    longest = FallbackConfig([FallbackTarget("m" * 256, provider="p" * 128)] * 15, on_status_codes=list(range(500, 532)))
+    assert len(_config(fallback=longest)["fallback"]["targets"]) == 15
 
 
 def test_long_delays_go_out_as_the_gateways_longest() -> None:
