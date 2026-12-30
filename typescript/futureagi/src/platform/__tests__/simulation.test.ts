@@ -27,32 +27,6 @@ function scripted(routes: Record<string, unknown[]>): { fetch: FetchLike; seen: 
 
 const client = (fetch: FetchLike) => new Client({ apiKey: "k", secretKey: "s", baseUrl: BASE, fetch, maxRetries: 0 });
 
-test("a dataset helper that waits returns the values of cells that are keyed by their column's id", async () => {
-  const cell = { cell_value: "Paris", status: "pass" };
-  const table = (metadata: object) => ({
-    result: {
-      column_config: [{ id: "col-1", name: "capital", status: "completed" }],
-      table: [{ row_id: "r1", order: 0, "col-1": cell }, { row_id: "r2", order: 1, "col-1": { cell_value: null, status: "error" } }],
-      metadata,
-    },
-  });
-  const { fetch } = scripted({
-    "/model-hub/develops/add_run_prompt_column/": [{ result: { column_id: "col-1" } }],
-    "/model-hub/develops/ds-1/get-dataset-table/": [table({ total_pages: 1, has_more: false })],
-  });
-  const done = await client(fetch).datasets.runPrompt("ds-1", {
-    name: "capital",
-    model: "m",
-    messages: [{ role: "user", content: "hi" }],
-    wait: true,
-    pollIntervalMs: 1,
-  });
-  expect(done.rows).toEqual([
-    expect.objectContaining({ row_id: "r1", output: "Paris", cell }),
-    expect.objectContaining({ row_id: "r2", output: null, cell: { cell_value: null, status: "error" } }),
-  ]);
-});
-
 describe("simulation wait helpers", () => {
   test("waitForJob polls until a terminal state", async () => {
     const { fetch, seen } = scripted({ [JOB]: [ok(job("running")), ok(job("running")), ok(job("completed"))] });

@@ -468,10 +468,6 @@ function extractColumnRows(
       } else if (match !== undefined) {
         output = match;
       }
-    } else if (colId && isRecord(row[colId])) {
-      // The table endpoint answers with the cells of a row keyed by the id of their column.
-      cellDetail = { ...row[colId] };
-      output = cellDetail.cell_value ?? null;
     } else if (colName && colName in row) {
       output = row[colName];
     } else if (colId && colId in row) {
