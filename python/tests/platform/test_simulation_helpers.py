@@ -95,6 +95,103 @@ def test_wait_for_job_times_out():
         _client(handler).simulation.wait_for_job("j1", timeout=0)
 
 
+class _Clock:
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr(sim.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(sim.time, "sleep", self.advance)
+
+        async def asleep(seconds):
+            self.advance(seconds)
+
+        monkeypatch.setattr(sim.asyncio, "sleep", asleep)
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    @property
+    def elapsed(self):
+        return self.now - 1000.0
+
+
+def _sync_wait(handler, method, *args, **kwargs):
+    return getattr(_client(handler).simulation, method)(*args, **kwargs)
+
+
+def _async_wait(handler, method, *args, **kwargs):
+    async def go():
+        return await getattr(_async_client(handler).simulation, method)(*args, **kwargs)
+
+    return asyncio.run(go())
+
+
+both_clients = pytest.mark.parametrize("wait", [_sync_wait, _async_wait], ids=["sync", "async"])
+
+
+@both_clients
+def test_a_poll_interval_longer_than_the_timeout_still_waits_until_the_limit(wait, monkeypatch):
+    clock = _Clock(monkeypatch)
+    handler, seen = _scripted({JOB: [_ok(_job("running"))]})
+    with pytest.raises(TimeoutError, match="job j1 did not finish within 3s"):
+        wait(handler, "wait_for_job", "j1", timeout=3, poll_interval=5)
+    assert clock.elapsed == 3 and seen == [JOB, JOB]
+
+    clock.now = 1000.0
+    handler, _ = _scripted({JOB: [_ok(_job("running")), _ok(_job("completed"))]})
+    assert wait(handler, "wait_for_job", "j1", timeout=3, poll_interval=5)["status"]["state"] == "completed"
+
+
+@both_clients
+@pytest.mark.parametrize(
+    "method, args", [("wait_for_job", ("j1",)), ("wait_for_run", ("j1",)), ("wait_for_agent_version", ("e1", "v2")), ("wait_for_insights", ("te1",))]
+)
+def test_a_stalled_read_gets_only_the_time_left(wait, method, args, monkeypatch):
+    clock = _Clock(monkeypatch)
+
+    def stall(request):
+        clock.advance(request.extensions["timeout"]["read"])
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    with pytest.raises(TimeoutError, match="did not finish within 3s"):
+        wait(stall, method, *args, timeout=3, poll_interval=1)
+    assert clock.elapsed <= 3 + sim._LAST_READ_SECONDS
+
+
+@both_clients
+def test_a_retry_delay_from_the_server_does_not_outlast_the_limit(wait, monkeypatch):
+    clock = _Clock(monkeypatch)
+    busy = httpx.Response(503, json={"message": "busy"}, headers={"retry-after": "10"})
+    handler, _ = _scripted({JOB: [busy]})
+    with pytest.raises(TimeoutError, match="within 3s") as caught:
+        wait(handler, "wait_for_job", "j1", timeout=3, poll_interval=1)
+    assert clock.elapsed == 3 and isinstance(caught.value.__cause__, fp.InternalServerError)
+
+
+@both_clients
+def test_a_wait_rides_out_as_many_failures_in_a_row_as_the_client_retries(wait):
+    busy, running = httpx.Response(503, json={"message": "busy"}), _ok(_job("running"))
+    handler, seen = _scripted({JOB: [busy, busy, running, busy, busy, _ok(_job("completed"))]})
+    assert wait(handler, "wait_for_job", "j1")["status"]["state"] == "completed" and len(seen) == 6
+    handler, seen = _scripted({JOB: [busy]})
+    with pytest.raises(fp.InternalServerError, match="busy"):
+        wait(handler, "wait_for_job", "j1")
+    assert len(seen) == 3
+    handler, seen = _scripted({JOB: [httpx.Response(404, json={"detail": "gone"})]})
+    with pytest.raises(fp.NotFoundError, match="gone"):
+        wait(handler, "wait_for_job", "j1")
+    assert len(seen) == 1
+
+
+@both_clients
+def test_wait_for_run_shares_one_limit_between_the_job_and_its_grading(wait, monkeypatch):
+    clock = _Clock(monkeypatch)
+    te = "/simulate/test-executions/te1/"
+    handler, _ = _scripted({JOB: [_ok(_job("running")), _ok(_job("completed"))], te: [httpx.Response(200, json={"status": "evaluating"})]})
+    with pytest.raises(TimeoutError, match="test execution te1 did not finish within 10s"):
+        wait(handler, "wait_for_run", "j1", test_execution_id="te1", timeout=10, poll_interval=4)
+    assert clock.elapsed == 10
+
+
 def test_wait_for_run_waits_for_grading_after_the_job():
     te = "/simulate/test-executions/te1/"
     handler, seen = _scripted({

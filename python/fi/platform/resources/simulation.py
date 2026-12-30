@@ -18,11 +18,21 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any, Callable, Dict, Literal, Optional, TypedDict
+from typing import Any, Awaitable, Callable, Dict, Literal, Optional, TypedDict
 
 from .. import models
-from .._errors import NotFoundError
-from .._transport import NOT_GIVEN, NotGiven, RequestOptions, _path_segment
+from .._errors import APIConnectionError, APIError, FutureAGIError, NotFoundError
+from .._transport import (
+    NOT_GIVEN,
+    RETRY_IDEMPOTENT,
+    RETRY_RATE_LIMITED,
+    Config,
+    NotGiven,
+    RequestOptions,
+    _backoff,
+    _path_segment,
+    _retry_after_exceeds_budget,
+)
 from .base import (
     AsyncSimulationResource,
     AsyncSimulationRlEvaluationsResource,
@@ -40,6 +50,8 @@ EXECUTION_TERMINAL = frozenset({"completed", "failed", "cancelled"})
 INSIGHTS_TERMINAL = frozenset({"completed", "failed", "not_requested"})
 # A builder chat turn still running (internal/cli/sim_env_jobs.go simConvBusy).
 CONVERSATION_BUSY = frozenset({"starting", "hydrating", "responding"})
+
+_LAST_READ_SECONDS = 1.0
 
 
 def _get(obj: Any, dotted: str) -> Any:
@@ -99,33 +111,75 @@ def _agent_version(versions: Any, version_id: str) -> Any:
     raise LookupError(f"agent version {version_id} is no longer listed for this environment")
 
 
-def _check(timeout: float, poll_interval: float) -> None:
-    if timeout <= 0 or poll_interval <= 0:
-        raise ValueError("timeout and poll_interval must be positive")
+class _Wait:
+    """The time limit of one wait, shared by all its reads.
+
+    A read is a single attempt that gets no more than the time left; a failure the client would
+    retry is retried here instead, up to the client's `max_retries` in a row, so that neither a
+    stalled request nor its retries outlast the limit. The last read starts at the limit and gets
+    `_LAST_READ_SECONDS`.
+    """
+
+    def __init__(self, config: Config, timeout: float, poll_interval: float) -> None:
+        if timeout <= 0 or poll_interval <= 0:
+            raise ValueError("timeout and poll_interval must be positive")
+        self._config = config
+        self._timeout = timeout
+        self._poll_interval = poll_interval
+        self._deadline = time.monotonic() + timeout
+        self._failures = 0
+
+    def options(self) -> RequestOptions:
+        left = max(self._deadline - time.monotonic(), _LAST_READ_SECONDS)
+        return RequestOptions(timeout=min(self._config.timeout or left, left), max_retries=0)
+
+    def pause(self, what: str) -> float:
+        """Seconds until the next read."""
+        self._failures = 0
+        return self._within_limit(self._poll_interval, what, None)
+
+    def pause_after(self, error: FutureAGIError, what: str) -> float:
+        """Seconds until the read that failed with `error` is tried again; raises `error` when it is not worth it."""
+        response = error.response if isinstance(error, APIError) else None
+        if response is not None and response.status_code not in RETRY_RATE_LIMITED | RETRY_IDEMPOTENT:
+            raise error
+        delay = self._within_limit(_backoff(self._failures, response), what, error)
+        if self._failures >= self._config.max_retries or _retry_after_exceeds_budget(response):
+            raise error
+        self._failures += 1
+        return delay
+
+    def _within_limit(self, seconds: float, what: str, cause: Exception | None) -> float:
+        left = self._deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"{what} did not finish within {self._timeout:g}s") from cause
+        return min(seconds, left)
 
 
-def _poll(read: Callable[[], Any], done: Callable[[Any], bool], what: str, timeout: float, poll_interval: float) -> Any:
-    _check(timeout, poll_interval)
-    deadline = time.monotonic() + timeout
+def _poll(wait: _Wait, read: Callable[[RequestOptions], Any], done: Callable[[Any], bool], what: str) -> Any:
     while True:
-        value = read()
-        if done(value):
-            return value
-        if time.monotonic() + poll_interval > deadline:
-            raise TimeoutError(f"{what} did not finish within {timeout:g}s")
-        time.sleep(poll_interval)
+        try:
+            value = read(wait.options())
+        except (APIConnectionError, APIError) as exc:
+            delay = wait.pause_after(exc, what)
+        else:
+            if done(value):
+                return value
+            delay = wait.pause(what)
+        time.sleep(delay)
 
 
-async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str, timeout: float, poll_interval: float) -> Any:
-    _check(timeout, poll_interval)
-    deadline = time.monotonic() + timeout
+async def _apoll(wait: _Wait, read: Callable[[RequestOptions], Awaitable[Any]], done: Callable[[Any], bool], what: str) -> Any:
     while True:
-        value = await read()
-        if done(value):
-            return value
-        if time.monotonic() + poll_interval > deadline:
-            raise TimeoutError(f"{what} did not finish within {timeout:g}s")
-        await asyncio.sleep(poll_interval)
+        try:
+            value = await read(wait.options())
+        except (APIConnectionError, APIError) as exc:
+            delay = wait.pause_after(exc, what)
+        else:
+            if done(value):
+                return value
+            delay = wait.pause(what)
+        await asyncio.sleep(delay)
 
 
 class RlRunPolicy(TypedDict):
@@ -330,7 +384,10 @@ class Simulation(SimulationResource):
         """Poll a harness job (an environment build, or a run's job) until it is completed, failed
         or canceled and its builder chat is idle (see `conversation_busy`), or until the builder
         asks a question (see `open_question`). Returns the job."""
-        return _poll(lambda: self.jobs.get(job_id), _job_settled, f"job {job_id}", timeout, poll_interval)
+        return self._wait_for_job(_Wait(self._t.config, timeout, poll_interval), job_id)
+
+    def _wait_for_job(self, wait: _Wait, job_id: str) -> Dict[str, Any]:
+        return _poll(wait, lambda options: self.jobs.get(job_id, options=options), _job_settled, f"job {job_id}")
 
     def wait_for_run(self, job_id: str, *, test_execution_id: Optional[str] = None, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """Wait for a run started with `environments.run`: its job settles, then its test execution,
@@ -338,18 +395,17 @@ class Simulation(SimulationResource):
         can still be grading the calls that finished). The execution is `test_execution_id`, or the
         job's own `job.test_execution_id`. Returns `{"job": ..., "execution_status": ...}`;
         `execution_status` is None when the run has no execution to read."""
-        deadline = time.monotonic() + timeout
-        job = self.wait_for_job(job_id, timeout=timeout, poll_interval=poll_interval)
+        wait = _Wait(self._t.config, timeout, poll_interval)
+        job = self._wait_for_job(wait, job_id)
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
             path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
             status = _poll(
-                lambda: _get(self._t.raw("GET", path, query={"limit": 1}), "status"),
+                wait,
+                lambda options: _get(self._t.raw("GET", path, query={"limit": 1}, options=options), "status"),
                 _execution_settled,
                 f"test execution {execution_id}",
-                max(deadline - time.monotonic(), poll_interval),
-                poll_interval,
             )
         return {"job": job, "execution_status": status or None}
 
@@ -358,21 +414,19 @@ class Simulation(SimulationResource):
         (`preflight_status`), after `versions.create_agent`, `versions.retry_agent` or
         `jobs.set_secret_values`. Returns the version."""
         return _poll(
-            lambda: _agent_version(self.environments.versions.list(environment_id), version_id),
+            _Wait(self._t.config, timeout, poll_interval),
+            lambda options: _agent_version(self.environments.versions.list(environment_id, options=options), version_id),
             lambda v: _get(v, "preflight_status") != "pending",
             f"agent version {version_id}",
-            timeout,
-            poll_interval,
         )
 
     def wait_for_insights(self, test_execution_id: str, *, timeout: float = 1800, poll_interval: float = 5) -> Any:
         """Poll a run's Insights (after `executions.insights.start`) until completed or failed."""
         return _poll(
-            lambda: self.executions.insights.get(test_execution_id),
+            _Wait(self._t.config, timeout, poll_interval),
+            lambda options: self.executions.insights.get(test_execution_id, options=options),
             lambda a: _get(a, "status") in INSIGHTS_TERMINAL,
             f"insights of {test_execution_id}",
-            timeout,
-            poll_interval,
         )
 
 
@@ -383,31 +437,40 @@ class AsyncSimulation(AsyncSimulationResource):
 
     async def wait_for_job(self, job_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """See `Simulation.wait_for_job`."""
-        return await _apoll(lambda: self.jobs.get(job_id), _job_settled, f"job {job_id}", timeout, poll_interval)
+        return await self._wait_for_job(_Wait(self._t.config, timeout, poll_interval), job_id)
+
+    async def _wait_for_job(self, wait: _Wait, job_id: str) -> Dict[str, Any]:
+        return await _apoll(wait, lambda options: self.jobs.get(job_id, options=options), _job_settled, f"job {job_id}")
 
     async def wait_for_run(self, job_id: str, *, test_execution_id: Optional[str] = None, timeout: float = 3600, poll_interval: float = 5) -> Dict[str, Any]:
         """See `Simulation.wait_for_run`."""
-        deadline = time.monotonic() + timeout
-        job = await self.wait_for_job(job_id, timeout=timeout, poll_interval=poll_interval)
+        wait = _Wait(self._t.config, timeout, poll_interval)
+        job = await self._wait_for_job(wait, job_id)
         execution_id = _execution_id(job, test_execution_id)
         status = None
         if execution_id:
             path = f"/simulate/test-executions/{_path_segment('simulation.wait_for_run', 'test_execution_id', execution_id)}/"
 
-            async def read() -> Any:
-                return _get(await self._t.raw("GET", path, query={"limit": 1}), "status")
+            async def read(options: RequestOptions) -> Any:
+                return _get(await self._t.raw("GET", path, query={"limit": 1}, options=options), "status")
 
-            status = await _apoll(read, _execution_settled, f"test execution {execution_id}", max(deadline - time.monotonic(), poll_interval), poll_interval)
+            status = await _apoll(wait, read, _execution_settled, f"test execution {execution_id}")
         return {"job": job, "execution_status": status or None}
 
     async def wait_for_agent_version(self, environment_id: str, version_id: str, *, timeout: float = 3600, poll_interval: float = 5) -> Any:
         """See `Simulation.wait_for_agent_version`."""
 
-        async def read() -> Any:
-            return _agent_version(await self.environments.versions.list(environment_id), version_id)
+        async def read(options: RequestOptions) -> Any:
+            return _agent_version(await self.environments.versions.list(environment_id, options=options), version_id)
 
-        return await _apoll(read, lambda v: _get(v, "preflight_status") != "pending", f"agent version {version_id}", timeout, poll_interval)
+        wait = _Wait(self._t.config, timeout, poll_interval)
+        return await _apoll(wait, read, lambda v: _get(v, "preflight_status") != "pending", f"agent version {version_id}")
 
     async def wait_for_insights(self, test_execution_id: str, *, timeout: float = 1800, poll_interval: float = 5) -> Any:
         """See `Simulation.wait_for_insights`."""
-        return await _apoll(lambda: self.executions.insights.get(test_execution_id), lambda a: _get(a, "status") in INSIGHTS_TERMINAL, f"insights of {test_execution_id}", timeout, poll_interval)
+        return await _apoll(
+            _Wait(self._t.config, timeout, poll_interval),
+            lambda options: self.executions.insights.get(test_execution_id, options=options),
+            lambda a: _get(a, "status") in INSIGHTS_TERMINAL,
+            f"insights of {test_execution_id}",
+        )
