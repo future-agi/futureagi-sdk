@@ -583,8 +583,10 @@ async function openExternalUrl(url: string): Promise<void> {
     args = [safeUrl];
   }
   // Loaded here, not at the top: the client is also bundled for browsers and edge runtimes. The built package maps this
-  // name (without "node:", which bundlers do not map) to an empty module for them, see `postbuild` in package.json.
-  const { spawn } = await import("child_process");
+  // name (without "node:", which bundlers do not map) to an empty module for them, see `postbuild` in package.json. A
+  // bundler that reads no such map leaves an import with a `catch` unresolved instead of failing.
+  const { spawn } = await import("child_process").catch(() => ({ spawn: undefined }));
+  if (!spawn) throw new Error("open() cannot start a browser from this runtime. Give it an `opener` function.");
   const child = spawn(cmd, args, {
     detached: true,
     stdio: "ignore",

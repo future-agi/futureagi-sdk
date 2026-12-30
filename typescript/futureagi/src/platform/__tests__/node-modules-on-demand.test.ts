@@ -17,6 +17,12 @@ test("the client loads without them", () => {
   }
   const { Client } = require("../index") as typeof import("../index");
   expect(new Client({ apiKey: "a", secretKey: "b", baseUrl: "https://api.example.com" }).experiments).toBeDefined();
+}, 30_000);
+
+test("open() names the way out in a runtime that cannot start a program", async () => {
+  for (const name of ["child_process", "node:child_process"]) jest.doMock(name, () => ({}));
+  const { ExperimentRun, Experiments } = require("../resources/experiments") as typeof import("../resources/experiments");
+  await expect(new ExperimentRun(new Experiments(transport), fields).open()).rejects.toThrow("opener");
 });
 
 test("open() starts the opener of the system, and rejects when that cannot start", async () => {
