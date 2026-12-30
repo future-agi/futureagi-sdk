@@ -150,8 +150,9 @@ def get_model_info(model: str) -> ModelInfo | None:
     1. Exact match in ``MODEL_INFO``.
     2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives.
     3. The longest known name that ``model`` starts with: a dated version (``"gpt-4o-2024-08-06"`` ->
-       ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``). It has to end where a word of
-       ``model`` ends: ``"o1-pro-eu"`` is ``"o1-pro"``, ``"o1-prod"`` is ``"o1"``.
+       ``"gpt-4o"``) or your own name for a deployment (``"gpt-4o-prod"``). Letters that go on with its last
+       word make another name: ``"o1-pro-eu"`` is ``"o1-pro"``, ``"o1-prod"`` is ``"o1"``. Only a few older
+       names, such as ``"gpt-4o"`` and ``"gemini-1.5-pro"``, also match then (``"gpt-4omni"``).
 
     Another version number (``"gpt-4.2"`` for ``"gpt-4"``) and a speech or image model
     (``"gpt-4o-mini-tts"``) do not match in step 3 and give ``None``, unless you registered the shorter name.
