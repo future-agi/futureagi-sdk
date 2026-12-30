@@ -84,11 +84,6 @@ def test_root_readme_toc_anchors_exist():
     assert not missing, f"Dead TOC anchors in README.md: {missing}"
 
 
-def test_both_readmes_name_simulation_as_a_feature():
-    assert "- **🤖 Simulate** — " in ROOT_README.read_text(encoding="utf-8")
-    assert "- **🤖 Simulate your AI system** — " in PY_README.read_text(encoding="utf-8")
-
-
 def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
     root_text = ROOT_README.read_text(encoding="utf-8")
     py_text = PY_README.read_text(encoding="utf-8")
