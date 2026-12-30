@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from typing import (
     Any,
     Dict,
+    FrozenSet,
     Iterable,
     List,
     Literal,
@@ -33,6 +34,7 @@ from fi.utils._eval_inputs import (
     EvalInputs,
     declared_inputs,
     gets_whole_row,
+    given_params,
     quoted,
     running_version,
     version_inputs,
@@ -250,21 +252,23 @@ def _trace_mapping(evals, name, template_id, mapping, config, options):
         return dict(mapping or {}), None
     if mapping is None and declared_inputs(template) is not None:
         return _default_mapping(name, inputs.names), None
+    given = given_params(config)
     if mapping is None:
-        complete = _default_mapping(name, [key for key in inputs.names if key in _OUTPUT_KEYS or key in _INPUT_KEYS])
+        known = [key for key in inputs.names if key not in given and (key in _OUTPUT_KEYS or key in _INPUT_KEYS)]
+        complete = _default_mapping(name, known)
     else:
         complete = dict(mapping)
     if gets_whole_row(template.config, config):
         return complete, None
 
-    missing = [key for key in inputs.names if key not in complete and key not in inputs.optional]
+    missing = [key for key in inputs.names if key not in {*complete, *given, *inputs.optional}]
     certain = [key for key in missing if key in inputs.required]
     if certain:
         raise ScoreTracesError(
             f'eval template "{name}" needs a value for {quoted(certain)}; '
             f'add it to mapping, e.g. {{{certain[0]!r}: "output.value"}}'
         )
-    if mapping is None and inputs.any_name and not inputs.names:
+    if mapping is None and inputs.any_name and not inputs.names and not given:
         return complete, _unknown_inputs(name)
     # With a mapping, an input that has a default was left out on purpose.
     doubtful = [key for key in missing if mapping is None or key in inputs.unsure]
@@ -868,32 +872,40 @@ def _resolve_mapping_columns(columns: Iterable[Any], mapping: Mapping[str, Any])
     return resolved
 
 
-def _open_inputs(inputs: EvalInputs, mapping: Mapping[str, str]) -> List[str]:
-    """The inputs that still need a column: all of them without a mapping, else those it may not leave out."""
+def _open_inputs(inputs: EvalInputs, mapping: Mapping[str, str], given: FrozenSet[str]) -> List[str]:
+    """The inputs that still need a column: all of them without a mapping, else those it may not leave out.
+
+    ``given`` has the inputs with a value in ``config["params"]``.
+    """
     mapped = any(inputs.any_name or key in inputs.names for key in mapping)
-    return [key for key in inputs.names if key not in mapping and (key in inputs.required or not mapped)]
+    return [
+        key for key in inputs.names
+        if key not in mapping and key not in given and (key in inputs.required or not mapped)
+    ]
 
 
-def _complete_mapping(name, columns, inputs, mapping, needed) -> Dict[str, str]:
+def _complete_mapping(name, columns, inputs, mapping, given, needed) -> Dict[str, str]:
     """Map open inputs to columns of the same name, and refuse when one of ``needed`` stays without a value."""
     complete = dict(mapping)
     missing = []
-    for key in _open_inputs(inputs, mapping):
+    for key in _open_inputs(inputs, mapping, given):
         ids = _column_ids(columns, key)
         if len(ids) == 1:
             complete[key] = ids[0]
         elif key in needed or (ids and needed):
             missing.append(key)
     if missing:
-        whole_row = (
-            " The code reads row_context, but the template does not ask for the row: "
-            'pass config={"run_config": {"data_injection": {"full_row": True}}}.'
-        )
         raise EvalRunError(
             f"Eval template {name!r} needs a value for {quoted(missing)}, and the dataset has no single "
-            f"column of that name. {_mapping_hint(columns, missing[0])}{whole_row if inputs.reads_row else ''}"
+            f"column of that name. {_mapping_hint(columns, missing[0])}{' ' + _NO_ROW if inputs.reads_row else ''}"
         )
     return complete
+
+
+_NO_ROW = (
+    "The code reads row_context, but the template does not ask for the row: "
+    'pass config={"run_config": {"data_injection": {"full_row": True}}}.'
+)
 
 
 def _mapping_hint(columns, key: str) -> str:
@@ -1032,12 +1044,14 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         attached_mapping = current.get("mapping") if isinstance(current.get("mapping"), Mapping) else {}
         # The server replaces the whole config of an attached evaluation: start from the one it has.
         settings = dict(current)
-        if not metric or requested_mapping is not None:
-            for key, value in (config or {}).items():
-                nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
-                settings[key] = {**settings[key], **value} if nested else value
+        for key, value in (config or {}).items():
+            nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
+            settings[key] = {**settings[key], **value} if nested else value
+        given = given_params(settings)
         inputs = yield from _template_inputs(evals, metric, details[name], options)
-        used_mapping = {key: value for key, value in attached_mapping.items() if value}
+        # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
+        replaced = given_params(config)
+        used_mapping = {key: value for key, value in attached_mapping.items() if value and key not in replaced}
         if requested_mapping is not None:
             if not isinstance(requested_mapping, Mapping):
                 raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")
@@ -1045,21 +1059,23 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                 columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
             used_mapping = _resolve_mapping_columns(columns, requested_mapping)
         if inputs is not None:
-            needs_values = not gets_whole_row(details[name].config, {**current, **settings})
-            if _open_inputs(inputs, used_mapping):
+            needs_values = not gets_whole_row(details[name].config, settings)
+            if _open_inputs(inputs, used_mapping, given):
                 if columns is None:
                     columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
                 needed = frozenset(inputs.names) - inputs.optional if needs_values else frozenset()
                 if metric and declared_inputs(details[name]) is not None:
                     needed &= inputs.required  # it ran without the others before
-                used_mapping = _complete_mapping(name, columns, inputs, used_mapping, needed)
+                used_mapping = _complete_mapping(name, columns, inputs, used_mapping, given, needed)
             if needs_values and (requested_mapping is not None or (metric and not attached_mapping)) and inputs.names:
-                doubtful = [key for key in inputs.names if key in inputs.unsure and key not in used_mapping]
+                doubtful = [key for key in inputs.names if key in inputs.unsure and key not in used_mapping and key not in given]
                 if doubtful:
                     warnings.warn(_doubtful_inputs(name, doubtful), UserWarning, stacklevel=4)
             elif (needs_values and inputs.any_name and not inputs.names
-                  and not used_mapping and requested_mapping is None):
+                  and not used_mapping and not given and requested_mapping is None):
                 warnings.warn(_unknown_inputs(name), UserWarning, stacklevel=4)
+            if needs_values and inputs.reads_row and "row_context" not in {*used_mapping, *given}:
+                warnings.warn(f"Eval template {name!r} runs without the row. {_NO_ROW}", UserWarning, stacklevel=4)
             open_settings = _open_settings(inputs, used_mapping, config, current) if needs_values else []
             if open_settings and requested_mapping is None:
                 if columns is None:
@@ -1078,7 +1094,8 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # Existing attachments are mutable server-side resources.  Reusing an
             # ID without applying a corrected mapping leaves the old column IDs in
             # place and produces zero scored rows.
-            if not _same_mapping({k: v for k, v in attached_mapping.items() if v}, used_mapping):
+            before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
+            if settings != before:
                 body = {"config": settings, "run": False}
                 if metric.get("name") is not None:
                     body["name"] = metric["name"]
@@ -1391,7 +1408,7 @@ class Evals(EvalsResource):
         counts. ``config={"params": {"reference": "..."}}`` sets a value for all rows.
 
         An evaluation that is attached to the dataset already keeps its settings. ``mapping`` replaces only
-        its mapping, and a ``config`` in the same call only the settings it names.
+        its mapping, and ``config`` only the settings it names, for this run and for later ones.
         """
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")

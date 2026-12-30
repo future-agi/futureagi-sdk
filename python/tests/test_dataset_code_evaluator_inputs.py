@@ -9,11 +9,24 @@ POSITIONAL = "def evaluate(output, expected):\n    return output == expected\n"
 WITH_DEFAULT = "def evaluate(output, expected=None):\n    return bool(output)\n"
 
 
-def _add_evaluation(monkeypatch, code, mapping, *more_answers):
+# The evaluator that the app starts a new one with. It never uses ``input``.
+STARTER = (
+    "def evaluate(input, output, expected, context, **kwargs):\n"
+    "    if expected is None:\n        return None\n"
+    "    return {'score': 1.0 if output == expected else 0.0, 'reason': 'Exact match check'}\n"
+)
+ROW = (
+    "def evaluate(input, output, expected, context, **kwargs):\n    row = kwargs['row_context']\n"
+    "    return row['output'] == row['answer'] or (input, output, expected)\n"
+)
+
+
+def _add_evaluation(monkeypatch, code, mapping, *more_answers, config=None):
     """The requests of a dataset, and a call that adds an evaluation with an evaluator that runs ``code``."""
     dataset = _dataset()
     monkeypatch.setattr(dataset, "get_column_id", lambda name: f"id-of-{name}")
-    evaluator = {"name": "same", "eval_id": 0, "id": "t-1", "config": {"required_keys": [], "code": code, "language": "python"}}
+    config = {"required_keys": [], "code": code, "language": "python", **(config or {})}
+    evaluator = {"name": "same", "eval_id": 0, "id": "t-1", "config": config}
     sent = _sent(monkeypatch, dataset, answers=[[evaluator], *more_answers])
     return sent, lambda: dataset.add_evaluation(
         name="same", eval_template="same", required_keys_to_column_names=mapping, model="turing_flash"
@@ -28,9 +41,19 @@ def test_an_input_without_a_default_may_not_be_left_out(monkeypatch, mapping):
     assert not [config for config in sent if config.url.endswith("/add_user_eval/")]
 
 
+@pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
+@pytest.mark.parametrize("code", [ROW, POSITIONAL])
+def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(monkeypatch, code, flag):
+    """The mapping may not be empty, so it names some column."""
+    sent, add = _add_evaluation(monkeypatch, code, {"output": "answer"}, config={"data_injection": {flag: True}})
+    add()
+    assert len(sent) == 2
+
+
 @pytest.mark.parametrize(
     ("code", "mapping", "answers"),
     [
+        (STARTER, {"output": "answer", "expected": "truth"}, []),
         (POSITIONAL, {"output": "answer", "expected": "truth"}, []),
         (WITH_DEFAULT, {"output": "answer"}, []),
         ("def evaluate(:", {"output": "answer"}, []),
@@ -46,7 +69,7 @@ def test_an_input_without_a_default_may_not_be_left_out(monkeypatch, mapping):
         # The template cannot be read: nothing is certain.
         (POSITIONAL, {"output": "answer"}, [None]),
     ],
-    ids=["full", "has-default", "unreadable", "other-version", "no-detail"],
+    ids=["starter", "full", "has-default", "unreadable", "other-version", "no-detail"],
 )
 def test_the_call_goes_on_when_no_input_is_certainly_missing(monkeypatch, code, mapping, answers):
     sent, add = _add_evaluation(monkeypatch, code, mapping, *answers)

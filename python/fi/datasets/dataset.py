@@ -46,7 +46,7 @@ from fi.utils.errors import (
     UnexpectedDataFormatError
 )
 from fi.utils import _http_guard as _guard
-from fi.utils._eval_inputs import EvalInputs, code_inputs, quoted, running_version, version_inputs
+from fi.utils._eval_inputs import EvalInputs, code_inputs, gets_whole_row, quoted, running_version, version_inputs
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
@@ -713,9 +713,10 @@ class Dataset(APIKeyAuth):
         """Refuse a mapping that leaves out an input of a code evaluator that has no default.
 
         Such an evaluator lists no required keys, and the server scores a missing input as empty.
+        One that gets the whole row needs no mapping.
         """
         config = config or {}
-        if config.get("required_keys") or not config.get("code"):
+        if config.get("required_keys") or not config.get("code") or gets_whole_row(config, None):
             return
 
         def missing(inputs: EvalInputs) -> List[str]:

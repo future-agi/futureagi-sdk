@@ -23,7 +23,8 @@ _ROW_FLAGS = (
     "session_context", "sessionContext", "call_context", "callContext",
 )
 _JS_ENTRY = re.compile(r"\bfunction\s+(?:evaluate|main)\s*\(\s*(?:\{([^{}]*)\}\s*)?\)")
-_JS_PARAMETER = re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
+_JS_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_JS_PARAMETER =re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ class EvalInputs:
     required: FrozenSet[str] = frozenset()
     # The evaluator may or may not work without these.
     unsure: FrozenSet[str] = frozenset()
-    # The template itself lists these as optional.
+    # The template itself lists these as optional, or the code does not use them.
     optional: FrozenSet[str] = frozenset()
     # The code may read inputs under names that are not listed here.
     any_name: bool = False
@@ -78,7 +79,7 @@ def _python_inputs(code: str) -> EvalInputs:
     positional = [*args.posonlyargs, *args.args]
     defaults: List[Optional[ast.expr]] = [None] * (len(positional) - len(args.defaults))
     parameters = [*zip(positional, [*defaults, *args.defaults]), *zip(args.kwonlyargs, args.kw_defaults)]
-    names, required, settings = [], set(), {}
+    names, required, settings, unused = [], set(), {}, set()
     for arg, default in parameters:
         if arg.arg in _NOT_INPUTS:
             continue
@@ -86,10 +87,13 @@ def _python_inputs(code: str) -> EvalInputs:
             settings[arg.arg] = _literal(default)
             continue
         names.append(arg.arg)
-        if default is None:
+        # The runner passes None for a missing standard input, and an error for any other one.
+        if arg.arg in _STANDARD_INPUTS and not _uses(entry, arg.arg, ast.Load):
+            unused.add(arg.arg)
+        elif default is None:
             required.add(arg.arg)
     any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
-    return EvalInputs(tuple(names), frozenset(required), any_name=any_name, settings=settings)
+    return EvalInputs(tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings)
 
 
 def _javascript_inputs(code: str) -> EvalInputs:
@@ -99,6 +103,7 @@ def _javascript_inputs(code: str) -> EvalInputs:
         return _UNREADABLE
     names: List[str] = []
     unsure = set()
+    unused = set()
     settings = {}
     any_name = False
     for part in (entry[1] or "").split(","):
@@ -120,9 +125,13 @@ def _javascript_inputs(code: str) -> EvalInputs:
                     settings[name] = value
                 continue
             names.append(name)
-            if default is None:
+            if name in _STANDARD_INPUTS and len(re.findall(rf"\b{name}\b", _JS_COMMENT.sub("", code))) == 1:
+                unused.add(name)
+            elif default is None:
                 unsure.add(name)
-    return EvalInputs(tuple(names), unsure=frozenset(unsure), any_name=any_name, settings=settings)
+    return EvalInputs(
+        tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), any_name=any_name, settings=settings
+    )
 
 
 def code_inputs(code: str, language: Optional[str]) -> EvalInputs:
@@ -169,6 +178,11 @@ def gets_whole_row(template_config: Any, binding_config: Any) -> bool:
         if chosen is not None:
             return any(_mapping(chosen).get(flag) for flag in _ROW_FLAGS)
     return False
+
+
+def given_params(config: Any) -> FrozenSet[str]:
+    """The inputs that have one value for all rows: ``config={"params": {...}}``."""
+    return frozenset(key for key, value in _mapping(_mapping(config).get("params")).items() if value is not None)
 
 
 def quoted(names: Iterable[str]) -> str:
