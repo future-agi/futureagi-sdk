@@ -402,6 +402,56 @@ def test_an_edit_keeps_the_version_that_an_attached_evaluation_is_bound_to(pin, 
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("pin", ["v1", None])
+def test_an_edit_leaves_out_the_code_that_is_stored_with_an_evaluation(pin, is_async) -> None:
+    """The app stores a copy of the code. The server takes older code for an edit of the evaluator."""
+    copy = {"code": BOTH, "code_language": "python", "output": "score"}
+    attached = {"mapping": {"output": "output-id", "expected": "output-id"}, "config": copy, "run_config": {"pass_threshold": 0.9}}
+    kept = {**attached, "config": {"code_language": "python", "output": "score"}}
+    newer = "def evaluate(output=None, expected=None, **kwargs):\n    return 0.9\n"
+    versions = [{"id": "v1", "version_number": 1, "config_snapshot": {"code": BOTH}},
+                {"id": "v2", "version_number": 2, "is_default": True, "config_snapshot": {"code": newer}}]
+
+    def edit(**call):
+        server = _CodeEvalServer(newer, attached=attached, versions=versions)
+        server.metrics[0]["pinned_version_id"] = pin
+        server.run(is_async, **call)
+        assert [step for step, _ in server.changes][1:] == ["start_evals_process"] * (len(server.changes) - 1)
+        return server.changes[0][1] if len(server.changes) > 1 else None
+
+    mapping = {"output": "output", "expected": "answer"}
+    body = edit(mapping=mapping)
+    assert body["config"] == {**kept, "mapping": {"output": "output-id", "expected": "answer-id"}}
+    assert body["pinned_version_id"] == pin
+    # So does a change of another setting. A call without a change sends nothing.
+    assert edit(config={"config": {"output": "Pass/Fail"}})["config"]["config"] == {"code_language": "python", "output": "Pass/Fail"}
+    assert edit() is None
+    assert edit(mapping={"output": "output", "expected": "output"}) is None
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_code_in_the_config_of_the_call_is_sent(is_async) -> None:
+    attached = {"mapping": {"output": "output-id", "expected": "answer-id"}, "config": {"code": BOTH, "output": "score"}}
+    # The stored copy counts for nothing, so the same code is sent as well: the evaluator may have newer code.
+    assert _CodeEvalServer(POSITIONAL, attached=attached).run(is_async, config={"config": {"code": BOTH}}) == attached
+    # Its inputs are the ones that need a value.
+    code = "def evaluate(output, gold):\n    return output == gold\n"
+    server = _CodeEvalServer(POSITIONAL, attached=attached)
+    with pytest.raises(EvalRunError, match="'gold'"):
+        server.run(is_async, config={"config": {"code": code}})
+    assert server.changes == []
+    assert server.run(is_async, config={"config": {"code": code}}, mapping={"output": "output", "gold": "answer"}) == {
+        "mapping": {"output": "output-id", "gold": "answer-id"}, "config": {"code": code, "output": "score"}}
+
+
+def test_a_judge_keeps_the_prompt_that_is_stored_with_an_evaluation() -> None:
+    prompt = {"rule_prompt": "Is {{output}} right?", "output": "score"}
+    server = _CodeEvalServer(None, attached={"mapping": {"output": "answer-id"}, "config": prompt},
+                             template={"eval_type": "llm", "required_keys": ["output"], "config": {"required_keys": ["output"]}})
+    assert server.run(mapping={"output": "output"}) == {"mapping": {"output": "output-id"}, "config": prompt}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 def test_a_config_reaches_an_evaluation_that_has_the_mapping_already(is_async) -> None:
     attached = {"mapping": {"output": "output-id"}, "params": {"reference": "", "limit": 3}, "reason_column": True}
     config = {"params": {"reference": "c"}}

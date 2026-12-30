@@ -32,6 +32,7 @@ from urllib.parse import quote
 
 from fi.utils._eval_inputs import (
     EvalInputs,
+    code_inputs,
     declared_inputs,
     gets_whole_row,
     given_params,
@@ -783,12 +784,14 @@ def _running_version(evals, tid, pin, template, options):
     return version
 
 
-def _template_inputs(evals, metric, template, options):
-    """The inputs of the version that will run, or None when nothing tells them."""
+def _template_inputs(evals, metric, template, options, edited=None):
+    """The inputs of the version that will run, or None when nothing tells them. ``edited`` holds new code for it."""
     inputs = declared_inputs(template)
     code = template.code or (template.config or {}).get("code")
     if inputs is not None or not code:
         return inputs
+    if edited and template.owner != "system":  # the server saves it as a version, but not for a system evaluator
+        return code_inputs(edited["code"], edited.get("language") or edited.get("code_language") or template.code_language)
     version = yield from _running_version(
         evals, template.id, (metric or {}).get("pinned_version_id"), template, options)
     inputs = version_inputs(version, code, template.code_language)
@@ -1048,7 +1051,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
             settings[key] = {**settings[key], **value} if nested else value
         given = given_params(settings)
-        inputs = yield from _template_inputs(evals, metric, details[name], options)
+        edited = (config or {}).get("config") if metric else None
+        new_code = edited.get("code") if isinstance(edited, Mapping) else None
+        inputs = yield from _template_inputs(evals, metric, details[name], options, edited if new_code else None)
         # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
         replaced = given_params(config)
         used_mapping = {key: value for key, value in attached_mapping.items() if value and key not in replaced}
@@ -1095,9 +1100,14 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # ID without applying a corrected mapping leaves the old column IDs in
             # place and produces zero scored rows.
             before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
-            if settings != before:
+            if settings != before or new_code:
                 # Without the version, the server takes a run_config for an edit of the evaluator: it saves the
                 # present code as a new version and binds the evaluation to it. None follows the default version.
+                # The code that the app stores with an evaluation is such an edit too, once the evaluator has newer
+                # code. Only the code of this call is meant as one. A run uses the code of the version, not this copy.
+                stored = settings.get("config")
+                if isinstance(stored, Mapping) and not new_code:
+                    settings["config"] = {key: value for key, value in stored.items() if key != "code"}
                 body = {"config": settings, "run": False, "pinned_version_id": metric.get("pinned_version_id") or None}
                 if metric.get("name") is not None:
                     body["name"] = metric["name"]
