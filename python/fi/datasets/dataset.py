@@ -707,6 +707,9 @@ class Dataset(APIKeyAuth):
     def get_eval_stats(self) -> Dict[str, Any]:
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset must be configured with an ID to get evaluation stats.")
+        return self._get_eval_stats()
+
+    def _get_eval_stats(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         url = (
             self._base_url
             + "/"
@@ -715,7 +718,7 @@ class Dataset(APIKeyAuth):
             )
         )
         return self.request_with_retry(
-            config=RequestConfig(method=HttpMethod.GET, url=url, timeout=DEFAULT_API_TIMEOUT),
+            config=RequestConfig(method=HttpMethod.GET, url=url, params=params or {}, timeout=DEFAULT_API_TIMEOUT),
             response_handler=DatasetResponseHandler,
         )
 
@@ -761,25 +764,25 @@ class Dataset(APIKeyAuth):
             eval_template_ids = [metric["id"] for metric in metrics_response["result"]]
 
         except Exception as e:
-            # If we can't get metrics by column, try to get all evaluations for this dataset
             print(f"Warning: Could not get metrics by column ({e}). Trying alternative approach...")
             eval_template_ids = []
 
-        # If no metrics found by column, try to get all evaluations for this dataset
+        # That list leaves out some built-in evaluators. The statistics of the column have all that use it.
         if not eval_template_ids:
             try:
-                # Get all evaluations for this dataset
-                eval_stats = self.get_eval_stats()
+                eval_stats = self._get_eval_stats({"column_ids": column_id})
                 templates = eval_stats.get("result") if isinstance(eval_stats, dict) else eval_stats
-                # Each entry is an eval template; the evaluations of the dataset are in its "result".
+                # Each entry is an eval template, or None for one without statistics. The evaluations of
+                # the dataset are in its "result".
                 eval_template_ids = [
                     evaluation["id"]
                     for template in templates or []
+                    if isinstance(template, dict)
                     for evaluation in template.get("result") or []
-                    if evaluation.get("id")
+                    if isinstance(evaluation, dict) and evaluation.get("id")
                 ]
-                print(f"Found {len(eval_template_ids)} evaluations in dataset")
-                
+                print(f"Found {len(eval_template_ids)} evaluations that use column '{prompt_column_name}'")
+
             except Exception as e:
                 print(f"Warning: Could not get evaluation stats ({e})")
 
