@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -20,189 +22,86 @@ class ModelInfo:
     supports_json_mode: bool = False
 
 
-# Pricing as of Feb 2026 -- update periodically
+def _model(context: int, output: int | None, usd_in: float, usd_out: float, features: str = "") -> ModelInfo:
+    """A table row. The prices are USD per million tokens; `features` holds any of vision, tools and json."""
+    return ModelInfo(
+        max_tokens=context,
+        max_output_tokens=output,
+        input_cost_per_token=float(f"{usd_in}e-6"),
+        output_cost_per_token=float(f"{usd_out}e-6"),
+        supports_vision="vision" in features,
+        supports_function_calling="tools" in features,
+        supports_json_mode="json" in features,
+    )
+
+
+# Limits, prices and features as in the model catalogue the AgentCC gateway ships, of 30 Dec 2026
+# (agentcc-gateway/internal/modeldb, the entry of the model's own vendor). Not from there:
+# - Llama, which the catalogue lists per hosting provider only, and the retired Gemini 1.5;
+# - the window of claude-sonnet-4, whose 1,000,000 tokens need a beta header;
+# - json for models with JSON mode but without response schemas, which the catalogue does not say.
 MODEL_INFO: dict[str, ModelInfo] = {
     # OpenAI
-    "gpt-4o": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=16384,
-        input_cost_per_token=2.5e-6,
-        output_cost_per_token=10e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "gpt-4o-mini": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=16384,
-        input_cost_per_token=0.15e-6,
-        output_cost_per_token=0.6e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "gpt-4-turbo": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=4096,
-        input_cost_per_token=10e-6,
-        output_cost_per_token=30e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "gpt-4": ModelInfo(
-        max_tokens=8192,
-        max_output_tokens=8192,
-        input_cost_per_token=30e-6,
-        output_cost_per_token=60e-6,
-        supports_function_calling=True,
-    ),
-    "gpt-3.5-turbo": ModelInfo(
-        max_tokens=16385,
-        max_output_tokens=4096,
-        input_cost_per_token=0.5e-6,
-        output_cost_per_token=1.5e-6,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "o1": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=100000,
-        input_cost_per_token=15e-6,
-        output_cost_per_token=60e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-    ),
-    "o1-mini": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=65536,
-        input_cost_per_token=3e-6,
-        output_cost_per_token=12e-6,
-        supports_function_calling=True,
-    ),
-    "o3-mini": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=100000,
-        input_cost_per_token=1.1e-6,
-        output_cost_per_token=4.4e-6,
-        supports_function_calling=True,
-    ),
+    "gpt-4.1": _model(1047576, 32768, 2, 8, "vision tools json"),
+    "gpt-4.1-mini": _model(1047576, 32768, 0.4, 1.6, "vision tools json"),
+    "gpt-4.1-nano": _model(1047576, 32768, 0.1, 0.4, "vision tools json"),
+    "gpt-4.5-preview": _model(128000, 16384, 75, 150, "vision tools json"),
+    "gpt-4o": _model(128000, 16384, 2.5, 10, "vision tools json"),
+    "gpt-4o-2024-05-13": _model(128000, 4096, 5, 15, "vision tools json"),
+    "gpt-4o-audio-preview": _model(128000, 16384, 2.5, 10, "tools json"),
+    "gpt-4o-realtime-preview": _model(128000, 4096, 5, 20, "tools"),
+    "gpt-4o-search-preview": _model(128000, 16384, 2.5, 10, "vision tools json"),
+    "gpt-4o-mini": _model(128000, 16384, 0.15, 0.6, "vision tools json"),
+    "gpt-4o-mini-audio-preview": _model(128000, 16384, 0.15, 0.6, "tools json"),
+    "gpt-4o-mini-realtime-preview": _model(128000, 4096, 0.6, 2.4, "tools"),
+    "gpt-4o-mini-search-preview": _model(128000, 16384, 0.15, 0.6, "vision tools json"),
+    "gpt-4-turbo": _model(128000, 4096, 10, 30, "vision tools json"),
+    "gpt-4-turbo-preview": _model(128000, 4096, 10, 30, "tools json"),
+    "gpt-4-1106-preview": _model(128000, 4096, 10, 30, "tools json"),
+    "gpt-4-0125-preview": _model(128000, 4096, 10, 30, "tools json"),
+    "gpt-4": _model(8192, 4096, 30, 60, "tools"),
+    "gpt-4-0314": _model(8192, 4096, 30, 60),
+    "gpt-4-32k": _model(32768, 4096, 60, 120),
+    "gpt-3.5-turbo": _model(16385, 4096, 0.5, 1.5, "tools json"),
+    "gpt-3.5-turbo-1106": _model(16385, 4096, 1, 2, "tools json"),
+    "gpt-3.5-turbo-0613": _model(4097, 4096, 1.5, 2, "tools"),
+    "gpt-3.5-turbo-0301": _model(4097, 4096, 1.5, 2),
+    "gpt-3.5-turbo-16k": _model(16385, 4096, 3, 4),
+    "gpt-3.5-turbo-instruct": _model(8192, 4096, 1.5, 2),
+    "o1": _model(200000, 100000, 15, 60, "vision tools json"),
+    "o1-pro": _model(200000, 100000, 150, 600, "vision tools json"),
+    "o1-preview": _model(128000, 32768, 15, 60, "vision"),
+    "o1-mini": _model(128000, 65536, 1.1, 4.4, "vision"),
+    "o1-mini-2024-09-12": _model(128000, 65536, 3, 12, "vision"),
+    "o3-mini": _model(200000, 100000, 1.1, 4.4, "tools json"),
     # OpenAI Embeddings
-    "text-embedding-3-small": ModelInfo(
-        max_tokens=8191,
-        input_cost_per_token=0.02e-6,
-    ),
-    "text-embedding-3-large": ModelInfo(
-        max_tokens=8191,
-        input_cost_per_token=0.13e-6,
-    ),
-    "text-embedding-ada-002": ModelInfo(
-        max_tokens=8191,
-        input_cost_per_token=0.1e-6,
-    ),
+    "text-embedding-3-small": _model(8191, None, 0.02, 0),
+    "text-embedding-3-large": _model(8191, None, 0.13, 0),
+    "text-embedding-ada-002": _model(8191, None, 0.1, 0),
     # Anthropic
-    "claude-sonnet-4-20250514": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=64000,
-        input_cost_per_token=3e-6,
-        output_cost_per_token=15e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "claude-3-5-sonnet-20241022": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=8192,
-        input_cost_per_token=3e-6,
-        output_cost_per_token=15e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "claude-3-5-haiku-20241022": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=8192,
-        input_cost_per_token=0.8e-6,
-        output_cost_per_token=4e-6,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "claude-3-opus-20240229": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=4096,
-        input_cost_per_token=15e-6,
-        output_cost_per_token=75e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-    ),
-    "claude-3-haiku-20240307": ModelInfo(
-        max_tokens=200000,
-        max_output_tokens=4096,
-        input_cost_per_token=0.25e-6,
-        output_cost_per_token=1.25e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-    ),
+    "claude-sonnet-4-20250514": _model(200000, 64000, 3, 15, "vision tools json"),
+    "claude-3-5-sonnet-20241022": _model(200000, 8192, 3, 15, "vision tools json"),
+    "claude-3-5-haiku-20241022": _model(200000, 8192, 0.8, 4, "vision tools json"),
+    "claude-3-opus-20240229": _model(200000, 4096, 15, 75, "vision tools json"),
+    "claude-3-haiku-20240307": _model(200000, 4096, 0.25, 1.25, "vision tools json"),
     # Google
-    "gemini-2.0-flash": ModelInfo(
-        max_tokens=1048576,
-        max_output_tokens=8192,
-        input_cost_per_token=0.1e-6,
-        output_cost_per_token=0.4e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "gemini-1.5-pro": ModelInfo(
-        max_tokens=2097152,
-        max_output_tokens=8192,
-        input_cost_per_token=1.25e-6,
-        output_cost_per_token=5e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "gemini-1.5-flash": ModelInfo(
-        max_tokens=1048576,
-        max_output_tokens=8192,
-        input_cost_per_token=0.075e-6,
-        output_cost_per_token=0.3e-6,
-        supports_vision=True,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
+    "gemini-2.0-flash": _model(1048576, 8192, 0.1, 0.4, "vision tools json"),
+    "gemini-2.0-flash-lite": _model(1048576, 8192, 0.075, 0.3, "vision tools json"),
+    "gemini-1.5-pro": _model(2097152, 8192, 1.25, 5, "vision tools json"),
+    "gemini-1.5-flash": _model(1048576, 8192, 0.075, 0.3, "vision tools json"),
     # Meta
-    "llama-3.1-70b": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=4096,
-        input_cost_per_token=0.88e-6,
-        output_cost_per_token=0.88e-6,
-        supports_function_calling=True,
-    ),
-    "llama-3.1-8b": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=4096,
-        input_cost_per_token=0.18e-6,
-        output_cost_per_token=0.18e-6,
-    ),
+    "llama-3.1-70b": _model(128000, 4096, 0.88, 0.88, "tools"),
+    "llama-3.1-8b": _model(128000, 4096, 0.18, 0.18),
     # Mistral
-    "mistral-large-latest": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=4096,
-        input_cost_per_token=2e-6,
-        output_cost_per_token=6e-6,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
-    "mistral-small-latest": ModelInfo(
-        max_tokens=128000,
-        max_output_tokens=4096,
-        input_cost_per_token=0.2e-6,
-        output_cost_per_token=0.6e-6,
-        supports_function_calling=True,
-        supports_json_mode=True,
-    ),
+    "mistral-large-latest": _model(262144, 262144, 0.7, 2.1, "vision tools json"),
+    "mistral-small-latest": _model(262144, 262144, 0.15, 0.6, "vision tools json"),
 }
+_SHIPPED = frozenset(MODEL_INFO)
+
+# What may follow a name of the table when it is still the same model: how Llama is served, and a version.
+_SAME_MODEL = re.compile(
+    r"(-instruct|-instant|-versatile)?(-latest|-\d{3,4}|-\d{8}|-\d{4}-\d{2}-\d{2})?(-v\d+(:\d+)?)?"
+)
 
 model_alias_map: dict[str, str] = {}
 """Map short names to full model names. E.g. ``{"gpt4": "gpt-4o"}``"""
@@ -218,22 +117,20 @@ def get_model_info(model: str) -> ModelInfo | None:
     Resolution order:
 
     1. Exact match in ``MODEL_INFO``.
-    2. Alias lookup via ``model_alias_map``, then exact match.
-    3. Prefix match (e.g., ``"gpt-4o-2024-08-06"`` -> ``"gpt-4o"``).
+    2. Alias lookup via ``model_alias_map``, then steps 1 and 3 for the name it gives.
+    3. The longest name of the table that ``model`` is a version of (``"gpt-4o-2024-08-06"`` ->
+       ``"gpt-4o"``), or, for a model you registered, that ``model`` starts with.
+
+    Another model with a similar name (``"gpt-4.1"`` for ``"gpt-4"``) is not a version: it has its own
+    entry or gives ``None``.
     """
-    # 1. Exact match
     if model in MODEL_INFO:
         return MODEL_INFO[model]
 
-    # 2. Alias resolution
-    resolved = model_alias_map.get(model)
-    if resolved is not None and resolved in MODEL_INFO:
-        return MODEL_INFO[resolved]
-
-    # 3. Prefix match (longest match first)
-    for known_model in sorted(MODEL_INFO.keys(), key=len, reverse=True):
-        if model.startswith(known_model):
-            return MODEL_INFO[known_model]
+    model = model_alias_map.get(model, model)
+    for known in sorted(MODEL_INFO, key=len, reverse=True):
+        if model.startswith(known) and (known not in _SHIPPED or _SAME_MODEL.fullmatch(model[len(known) :])):
+            return MODEL_INFO[known]
     return None
 
 
@@ -242,14 +139,14 @@ def get_valid_models() -> list[str]:
     return list(MODEL_INFO.keys())
 
 
-def register_model(model_name: str, model_info: ModelInfo) -> None:
+def register_model(model_name: str, model_info: ModelInfo | Mapping[str, Any]) -> None:
     """Register or update a model in the info database.
 
     Args:
         model_name: The model identifier (e.g. ``"my-custom-model"``).
-        model_info: A :class:`ModelInfo` instance with the model's metadata.
+        model_info: A :class:`ModelInfo`, or a dict of its fields (``{"max_tokens": 32000}``).
     """
-    MODEL_INFO[model_name] = model_info
+    MODEL_INFO[model_name] = model_info if isinstance(model_info, ModelInfo) else ModelInfo(**model_info)
 
 
 def supports_vision(model: str) -> bool:

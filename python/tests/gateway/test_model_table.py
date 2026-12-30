@@ -1,0 +1,78 @@
+"""Prices and limits of the model table, and which names an entry stands for."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+import fi.gateway as gateway
+from fi.gateway import MODEL_INFO, ModelInfo
+
+
+@pytest.mark.parametrize(
+    ("model", "window", "usd_in", "usd_out"),
+    [
+        ("gpt-4", 8192, 30.0, 60.0),
+        ("gpt-4.1", 1047576, 2.0, 8.0),
+        ("gpt-4.1-mini", 1047576, 0.4, 1.6),
+        ("gpt-4.1-nano-2025-04-14", 1047576, 0.1, 0.4),
+        ("gpt-4-32k", 32768, 60.0, 120.0),
+        ("gpt-4o-2024-05-13", 128000, 5.0, 15.0),
+        ("gpt-3.5-turbo-0613", 4097, 1.5, 2.0),
+        ("o1", 200000, 15.0, 60.0),
+        ("o1-pro", 200000, 150.0, 600.0),
+        ("o1-mini", 128000, 1.1, 4.4),
+        ("gemini-2.0-flash-lite", 1048576, 0.075, 0.3),
+        ("mistral-large-latest", 262144, 0.7, 2.1),
+    ],
+)
+def test_prices_and_windows(model: str, window: int, usd_in: float, usd_out: float) -> None:
+    assert gateway.get_max_tokens(model) == window
+    assert gateway.completion_cost(model, 10**6, 0) == pytest.approx(usd_in)
+    assert gateway.completion_cost(model, 0, 10**6) == pytest.approx(usd_out)
+
+
+@pytest.mark.parametrize(
+    ("name", "entry"),
+    [
+        ("gpt-4o-2024-08-06", "gpt-4o"),
+        ("gpt-4o-mini-2024-07-18", "gpt-4o-mini"),
+        ("gpt-4-0613", "gpt-4"),
+        ("gemini-1.5-pro-002", "gemini-1.5-pro"),
+        ("gemini-2.0-flash-latest", "gemini-2.0-flash"),
+        ("claude-3-5-sonnet-20241022-v2:0", "claude-3-5-sonnet-20241022"),
+        ("llama-3.1-70b-instruct", "llama-3.1-70b"),
+        ("llama-3.1-8b-instant", "llama-3.1-8b"),
+        ("llama-3.1-70b-instruct-v1:0", "llama-3.1-70b"),
+    ],
+)
+def test_a_version_has_the_entry_of_its_model(name: str, entry: str) -> None:
+    assert gateway.get_model_info(name) is MODEL_INFO[entry]
+
+
+@pytest.mark.parametrize(
+    "name", ["gpt-4.2", "gpt-4.1-micro", "gpt-4o-mini-tts", "gpt-4o-transcribe", "gpt-4omega", "o1-ultra", "o11", "gemini-2.0-flash-exp"]
+)
+def test_another_model_with_a_similar_name_is_unknown(name: str) -> None:
+    assert gateway.get_model_info(name) is None
+    assert gateway.completion_cost(name, 1000, 1000) is None
+
+
+def test_trim_keeps_a_history_that_fits_a_large_window() -> None:
+    history = [{"role": "user", "content": "word " * 1000} for _ in range(20)]
+    assert gateway.trim_messages(history, "gpt-4.1-mini") == history
+
+
+def test_registered_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("fi.gateway._models_info.MODEL_INFO", dict(MODEL_INFO))
+    monkeypatch.setitem(gateway.model_alias_map, "mini", "gpt-4o-mini-2024-07-18")
+    assert gateway.get_model_info("mini") is MODEL_INFO["gpt-4o-mini"]
+
+    info: Any = ModelInfo(max_tokens=32000)
+    gateway.register_model("acme-7b", info)
+    assert gateway.get_model_info("acme-7b-tuned") is info  # as for any name that starts with it
+    gateway.register_model("acme-8b", {"max_tokens": 5, "supports_vision": True})
+    assert gateway.get_max_tokens("acme-8b") == 5 and gateway.supports_vision("acme-8b")
+    with pytest.raises(TypeError, match="max_token"):
+        gateway.register_model("acme-9b", {"max_token": 5})
