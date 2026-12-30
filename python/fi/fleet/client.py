@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import hashlib
+import functools
 import hmac
 import json
 import os
@@ -16,6 +17,7 @@ import uuid
 from typing import (
     Any,
     AsyncIterator,
+    Callable,
     Dict,
     Iterable,
     Iterator,
@@ -23,6 +25,7 @@ from typing import (
     Literal,
     Mapping,
     Optional,
+    TypeVar,
     Sequence,
     Tuple,
 )
@@ -261,13 +264,44 @@ def _render_agent_markdown(
 
 
 def _is_route_missing_error(exc: FleetError) -> bool:
-    return exc.status_code in (404, 405, 501)
+    """Whether another kind of route may answer: this one is not there, a gateway in front of the console does not pass
+    it on, or it is not for the caller (``/os`` belongs to the operator of a console, ``/workspace`` to its users)."""
+    return exc.status_code in (404, 405, 501) or (
+        exc.status_code == 403 and exc.code in ("forbidden", "scope_denied", "route_not_allowed")
+    )
 
 
-def _is_workspace_envelope_error(exc: FleetError) -> bool:
-    return isinstance(exc.details, dict) and str(
-        exc.details.get("schemaVersion", "")
-    ).startswith("omega-")
+def _says_no_agent_server(exc: FleetError) -> bool:
+    """Whether a route of an agent server is not there. An agent server that has it names what is missing, or refuses."""
+    return exc.code in ("scope_denied", "route_not_allowed") or (
+        exc.status_code in (404, 405, 501) and exc.code != "entry_not_found"
+    )
+
+
+_Method = TypeVar("_Method", bound=Callable[..., Any])
+
+
+def _knows_server(method: _Method) -> _Method:
+    """With ``mode="auto"``, find out before the first such call whether an agent server answers: it has its own routes
+    for ``method``. The parent of a sub-client is asked."""
+
+    @functools.wraps(method)
+    def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+        getattr(self, "_parent", self)._is_agent_server()
+        return method(self, *args, **kwargs)
+
+    return call  # type: ignore[return-value]
+
+
+def _knows_server_async(method: _Method) -> _Method:
+    """:func:`_knows_server` for a coroutine method."""
+
+    @functools.wraps(method)
+    async def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+        await getattr(self, "_parent", self)._is_agent_server()
+        return await method(self, *args, **kwargs)
+
+    return call  # type: ignore[return-value]
 
 
 def _extract_list(data: Any, *keys: str) -> List[Any]:
@@ -1181,6 +1215,7 @@ class FleetSchedulesClient:
     def __init__(self, parent: "FleetClient") -> None:
         self._parent = parent
 
+    @_knows_server
     def list(self) -> List[FleetSchedule]:
         path = (
             "/studio/v1/crons"
@@ -1193,6 +1228,7 @@ class FleetSchedulesClient:
             for item in _extract_list(data, "schedules", "crons")
         ]
 
+    @_knows_server
     def create(
         self,
         prompt: str,
@@ -1228,6 +1264,7 @@ class FleetSchedulesClient:
         data = self._parent._request_json("POST", path, json_body=body, headers=headers)
         return _parse_schedule(data)
 
+    @_knows_server
     def get(self, schedule_id: str) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -1239,6 +1276,7 @@ class FleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server
     def update(self, schedule_id: str, **patch: Any) -> FleetSchedule:
         """Change a schedule: ``enabled``, ``prompt`` and ``cadence`` on every server.
 
@@ -1257,6 +1295,7 @@ class FleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server
     def run_now(
         self, schedule_id: str, *, idempotency_key: Optional[str] = None
     ) -> FleetRun:
@@ -1280,6 +1319,7 @@ class FleetSchedulesClient:
         )
         return _parse_fired_run(data)
 
+    @_knows_server
     def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
             "/studio/v1/crons"
@@ -1436,6 +1476,7 @@ class AsyncFleetSchedulesClient:
     def __init__(self, parent: "AsyncFleetClient") -> None:
         self._parent = parent
 
+    @_knows_server_async
     async def list(self) -> List[FleetSchedule]:
         path = (
             "/studio/v1/crons"
@@ -1448,6 +1489,7 @@ class AsyncFleetSchedulesClient:
             for item in _extract_list(data, "schedules", "crons")
         ]
 
+    @_knows_server_async
     async def create(
         self,
         prompt: str,
@@ -1479,6 +1521,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def get(self, schedule_id: str) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -1490,6 +1533,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def update(self, schedule_id: str, **patch: Any) -> FleetSchedule:
         prefix = (
             "/studio/v1/crons"
@@ -1502,6 +1546,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_schedule(data)
 
+    @_knows_server_async
     async def run_now(
         self, schedule_id: str, *, idempotency_key: Optional[str] = None
     ) -> FleetRun:
@@ -1519,6 +1564,7 @@ class AsyncFleetSchedulesClient:
         )
         return _parse_fired_run(data)
 
+    @_knows_server_async
     async def delete(self, schedule_id: str) -> Dict[str, Any]:
         prefix = (
             "/studio/v1/crons"
@@ -1639,6 +1685,39 @@ class FleetClient:
 
     def _effective_mode(self) -> FleetMode:
         return self._resolved_mode or self.mode
+
+    _no_agent_server = False  # what a look at the server said
+
+    def _is_agent_server(self) -> bool:
+        """Whether an agent server answers. With ``mode="auto"`` this asks it once, when nothing told it before."""
+        if self._effective_mode() == "auto" and not self._no_agent_server:
+            try:
+                answer = self._request_json("GET", "/studio/v1/entries")
+            except FleetError as exc:
+                if exc.status_code in (None, 408):  # no server answers at all
+                    raise
+                self._no_agent_server = exc.status_code in (403, 404, 405, 501)
+            else:
+                # A project without agents has an empty list. A web page has none.
+                if isinstance(answer, dict) and isinstance(answer.get("entries"), list):
+                    self._resolved_mode = "studio"
+                else:
+                    self._no_agent_server = True
+        return self._effective_mode() == "studio"
+
+    def _ask_agent_server(self, refused: FleetError, method: str, path: str, **request: Any) -> Any:
+        """The answer of an agent server, asked after the routes of a console answered ``refused``. That is raised when
+        no agent server answers either."""
+        if self._effective_mode() in ("console", "workspace") or refused.status_code == 403:
+            raise refused
+        try:
+            answer = self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if _says_no_agent_server(exc) else exc) from None
+        if not isinstance(answer, dict) or "raw" in answer:  # a web page, such as that of a proxy
+            raise refused
+        self._resolved_mode = "studio"
+        return answer
 
     def _compose_headers(
         self,
@@ -1770,8 +1849,7 @@ class FleetClient:
             except FleetError as exc2:
                 if not _is_route_missing_error(exc2):
                     raise
-                data = self._request_json("GET", "/studio/v1/entries")
-                self._resolved_mode = "studio"
+                data = self._ask_agent_server(exc2, "GET", "/studio/v1/entries")
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
@@ -1796,12 +1874,13 @@ class FleetClient:
                     self._request_json("GET", f"/workspace/workforce/agents/{seg}")
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(exc2):
+                if not _is_route_missing_error(exc2):
                     raise
                 return _parse_agent(
-                    self._request_json("GET", f"/studio/v1/entries/{seg}")
+                    self._ask_agent_server(exc2, "GET", f"/studio/v1/entries/{seg}")
                 )
 
+    @_knows_server
     def create(
         self,
         name: Optional[str] = None,
@@ -1856,6 +1935,7 @@ class FleetClient:
         path, body = requests[-1]
         return _parse_agent(self._request_json("POST", path, json_body=body, headers=headers))
 
+    @_knows_server
     def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
     ) -> FleetAgent:
@@ -1950,15 +2030,15 @@ class FleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                # A run of an agent server has no title, so with one it has to be sure that this is an agent server.
+                if not _is_route_missing_error(exc2) or (title is not None and not self._is_agent_server()):
                     raise
                 studio_headers = {**req_headers, "Prefer": "respond-async"}
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
-                data = self._request_json(
+                data = self._ask_agent_server(
+                    exc2,
                     "POST",
                     st_path,
                     json_body=st_payload,
@@ -2053,6 +2133,8 @@ class FleetClient:
         last_event_id: Optional[str | int] = None,
         surface: InvokeSurface = "auto",
     ) -> Iterator[FleetEvent]:
+        if surface == "auto":
+            self._is_agent_server()
         effective = surface if surface != "auto" else self._effective_mode()
         if effective == "studio":
             path = f"/studio/v1/runs/{_quote_seg(run_id)}/stream"
@@ -2144,6 +2226,7 @@ class FleetClient:
         except httpx.HTTPError as exc:
             raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
+    @_knows_server
     def runs(
         self,
         agent: Optional[str] = None,
@@ -2188,6 +2271,7 @@ class FleetClient:
                     raise
         return page
 
+    @_knows_server
     def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
@@ -2207,6 +2291,7 @@ class FleetClient:
         data = self._request_json("GET", f"/workspace/conversations/{rseg}")
         return _run_of(agent, _parse_conversation(data, agent))
 
+    @_knows_server
     def logs(
         self,
         run_id: str,
@@ -2250,6 +2335,7 @@ class FleetClient:
                     raise
         return []
 
+    @_knows_server
     def fork(
         self,
         run_id: str,
@@ -2296,6 +2382,7 @@ class FleetClient:
 
     # --- Approvals ---
 
+    @_knows_server
     def approvals(
         self,
         *,
@@ -2313,6 +2400,7 @@ class FleetClient:
             for item in _extract_list(data, "approvals", "pending", "decided")
         ]
 
+    @_knows_server
     def approve(
         self,
         approval_id: str,
@@ -2338,6 +2426,7 @@ class FleetClient:
             data, approval_id=approval_id, default_decision="approve"
         )
 
+    @_knows_server
     def reject(
         self,
         approval_id: str,
@@ -2367,6 +2456,7 @@ class FleetClient:
 
     # --- Control (Pause / Resume) ---
 
+    @_knows_server
     def pause(
         self,
         target: str,
@@ -2439,6 +2529,7 @@ class FleetClient:
                 data, action="pause", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server
     def resume(
         self,
         target: str,
@@ -2514,6 +2605,7 @@ class FleetClient:
                 data, action="resume", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server
     def delete(self, agent: str) -> Dict[str, Any]:
         """Delete an agent. An agent server has only runs to delete, so there ``agent`` is the id of a run."""
         seg = _quote_seg(agent)
@@ -2610,6 +2702,38 @@ class AsyncFleetClient:
 
     def _effective_mode(self) -> FleetMode:
         return self._resolved_mode or self.mode
+
+    _no_agent_server = False  # what a look at the server said
+
+    async def _is_agent_server(self) -> bool:
+        """See :meth:`FleetClient._is_agent_server`."""
+        if self._effective_mode() == "auto" and not self._no_agent_server:
+            try:
+                answer = await self._request_json("GET", "/studio/v1/entries")
+            except FleetError as exc:
+                if exc.status_code in (None, 408):  # no server answers at all
+                    raise
+                self._no_agent_server = exc.status_code in (403, 404, 405, 501)
+            else:
+                # A project without agents has an empty list. A web page has none.
+                if isinstance(answer, dict) and isinstance(answer.get("entries"), list):
+                    self._resolved_mode = "studio"
+                else:
+                    self._no_agent_server = True
+        return self._effective_mode() == "studio"
+
+    async def _ask_agent_server(self, refused: FleetError, method: str, path: str, **request: Any) -> Any:
+        """See :meth:`FleetClient._ask_agent_server`."""
+        if self._effective_mode() in ("console", "workspace") or refused.status_code == 403:
+            raise refused
+        try:
+            answer = await self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if _says_no_agent_server(exc) else exc) from None
+        if not isinstance(answer, dict) or "raw" in answer:  # a web page, such as that of a proxy
+            raise refused
+        self._resolved_mode = "studio"
+        return answer
 
     def _compose_headers(
         self,
@@ -2741,8 +2865,7 @@ class AsyncFleetClient:
             except FleetError as exc2:
                 if not _is_route_missing_error(exc2):
                     raise
-                data = await self._request_json("GET", "/studio/v1/entries")
-                self._resolved_mode = "studio"
+                data = await self._ask_agent_server(exc2, "GET", "/studio/v1/entries")
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
@@ -2771,14 +2894,13 @@ class AsyncFleetClient:
                     )
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                if not _is_route_missing_error(exc2):
                     raise
                 return _parse_agent(
-                    await self._request_json("GET", f"/studio/v1/entries/{seg}")
+                    await self._ask_agent_server(exc2, "GET", f"/studio/v1/entries/{seg}")
                 )
 
+    @_knows_server_async
     async def create(
         self,
         name: Optional[str] = None,
@@ -2835,6 +2957,7 @@ class AsyncFleetClient:
             await self._request_json("POST", path, json_body=body, headers=headers)
         )
 
+    @_knows_server_async
     async def deploy(
         self, agent: str, *, idempotency_key: Optional[str] = None
     ) -> FleetAgent:
@@ -2932,15 +3055,14 @@ class AsyncFleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or _is_workspace_envelope_error(
-                    exc2
-                ):
+                if not _is_route_missing_error(exc2) or (title is not None and not await self._is_agent_server()):
                     raise
                 studio_headers = {**req_headers, "Prefer": "respond-async"}
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
-                data = await self._request_json(
+                data = await self._ask_agent_server(
+                    exc2,
                     "POST",
                     st_path,
                     json_body=st_payload,
@@ -3035,6 +3157,8 @@ class AsyncFleetClient:
         last_event_id: Optional[str | int] = None,
         surface: InvokeSurface = "auto",
     ) -> AsyncIterator[FleetEvent]:
+        if surface == "auto":
+            await self._is_agent_server()
         effective = surface if surface != "auto" else self._effective_mode()
         if effective == "studio":
             path = f"/studio/v1/runs/{_quote_seg(run_id)}/stream"
@@ -3126,6 +3250,7 @@ class AsyncFleetClient:
         except httpx.HTTPError as exc:
             raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
+    @_knows_server_async
     async def runs(
         self,
         agent: Optional[str] = None,
@@ -3157,6 +3282,7 @@ class AsyncFleetClient:
                     raise
         return page
 
+    @_knows_server_async
     async def get_run(self, run_id: str, *, agent: Optional[str] = None) -> FleetRun:
         mode = self._effective_mode()
         rseg = _quote_seg(run_id)
@@ -3176,6 +3302,7 @@ class AsyncFleetClient:
         data = await self._request_json("GET", f"/workspace/conversations/{rseg}")
         return _run_of(agent, _parse_conversation(data, agent))
 
+    @_knows_server_async
     async def logs(
         self,
         run_id: str,
@@ -3219,6 +3346,7 @@ class AsyncFleetClient:
                     raise
         return []
 
+    @_knows_server_async
     async def fork(
         self,
         run_id: str,
@@ -3265,6 +3393,7 @@ class AsyncFleetClient:
 
     # --- Approvals ---
 
+    @_knows_server_async
     async def approvals(
         self,
         *,
@@ -3282,6 +3411,7 @@ class AsyncFleetClient:
             for item in _extract_list(data, "approvals", "pending", "decided")
         ]
 
+    @_knows_server_async
     async def approve(
         self,
         approval_id: str,
@@ -3307,6 +3437,7 @@ class AsyncFleetClient:
             data, approval_id=approval_id, default_decision="approve"
         )
 
+    @_knows_server_async
     async def reject(
         self,
         approval_id: str,
@@ -3336,6 +3467,7 @@ class AsyncFleetClient:
 
     # --- Control (Pause / Resume) ---
 
+    @_knows_server_async
     async def pause(
         self,
         target: str,
@@ -3408,6 +3540,7 @@ class AsyncFleetClient:
                 data, action="pause", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server_async
     async def resume(
         self,
         target: str,
@@ -3483,6 +3616,7 @@ class AsyncFleetClient:
                 data, action="resume", target=target, target_kind="agent", reason=reason
             )
 
+    @_knows_server_async
     async def delete(self, agent: str) -> Dict[str, Any]:
         seg = _quote_seg(agent)
         mode = self._effective_mode()
