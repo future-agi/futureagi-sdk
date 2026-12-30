@@ -187,14 +187,22 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
     )
     assert transport.calls[0][0] == "GET"
     assert transport.calls[0][1] == "/model-hub/develops/ds-prompt-1/get-dataset-table/"
-    assert transport.calls[0][2]["sort"] == "question"
+    # The column's id is looked up first. The rows then keep the order of the server.
+    assert transport.calls[0][2] == {"column_config_only": "true"}
+    assert json.loads(transport.calls[1][2]["sort"]) == [{"column_id": "col-q", "type": "ascending"}]
     assert res["dataset_id"] == "ds-prompt-1"
     assert res["columns"] == ["question", "answer"]
     assert res["total_returned"] == 2
     assert res["truncated_fields"] is True
-    assert [ex["row_id"] for ex in res["examples"]] == ["r-2", "r-1"]
-    assert res["examples"][0]["values"] == {"question": "Alpha question", "answer": "A"}
-    assert res["examples"][1]["values"] == {"question": "Beta question ", "answer": "B"}
+    assert [ex["row_id"] for ex in res["examples"]] == ["r-1", "r-2"]
+    assert res["examples"][0]["values"] == {"question": "Beta question ", "answer": "B"}
+    assert res["examples"][1]["values"] == {"question": "Alpha question", "answer": "A"}
+
+    newest_first = datasets.get_examples("ds-prompt-1", order_by="order", order="desc")
+    assert [ex["row_id"] for ex in newest_first["examples"]] == ["r-2", "r-1"]
+    assert "sort" not in transport.calls[-1][2]
+    with pytest.raises(ValueError, match="'missing' is not in the dataset"):
+        datasets.get_examples("ds-prompt-1", order_by="missing")
 
     selected = datasets.get_examples("ds-prompt-1", row_ids=["r-2"], fields=["answer"])
     assert [ex["row_id"] for ex in selected["examples"]] == ["r-2"]
@@ -216,8 +224,31 @@ def test_datasets_get_examples_json_encodes_search_query() -> None:
         adatasets = AsyncDatasets(atransport)  # type: ignore[arg-type]
         await adatasets.get_examples("ds-prompt-1", search="beta6")
         assert json.loads(atransport.calls[0][2]["search"]) == {"key": "beta6", "type": ["text"]}
+        await adatasets.get_examples("ds-prompt-1", order_by="question", order="desc")
+        assert json.loads(atransport.calls[-1][2]["sort"]) == [{"column_id": "col-q", "type": "descending"}]
 
     asyncio.run(_run_async())
+
+
+def test_rows_of_a_waited_column_give_the_value_and_the_cell() -> None:
+    cell = {"cell_value": "Paris", "status": "pass"}
+    transport = _StubSyncTransport(
+        lambda m, p, q: {"result": {"column_id": "c-1"}} if m == "POST" else {
+            "result": {
+                "column_config": [{"id": "c-1", "name": "answer", "status": "Completed"}],
+                "table": [{"row_id": "r-1", "order": 0, "c-1": cell}, {"row_id": "r-2", "order": 1}],
+                "metadata": {"has_more": False},
+            }
+        }
+    )
+    datasets = Datasets(transport)  # type: ignore[arg-type]
+
+    waited = datasets.run_prompt("ds-1", name="answer", model="m", messages=[{"role": "user", "content": "x"}], wait=True)
+
+    assert [(row["row_id"], row["output"], row.get("cell")) for row in waited["rows"]] == [
+        ("r-1", "Paris", cell),
+        ("r-2", None, None),
+    ]
 
 
 def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> (
