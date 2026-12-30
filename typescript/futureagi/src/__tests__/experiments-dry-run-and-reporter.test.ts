@@ -53,7 +53,6 @@ describe("TypeScript dry-run / preview short-circuit", () => {
     const previewRes = await exps.createTraceRun("ds-1", {
       datasetVersionId: "ver-1",
       projectId: "proj-1",
-      traceIds: ["tr-a", "tr-b"],
       preview: true,
     });
     expect(calls).toHaveLength(0);
@@ -69,7 +68,6 @@ describe("TypeScript dry-run / preview short-circuit", () => {
       dataset_version_id: "ver-1",
       project_id: "proj-1",
       match_key: "example_id",
-      trace_ids: ["tr-a", "tr-b"],
       preview: true,
     });
 
