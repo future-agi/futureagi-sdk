@@ -130,7 +130,9 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                 "metadata": data.get("metadata"),
                 "placeholders": (prompt_config_raw or {}).get("placeholders", {}),
             }
-            return PromptTemplate(**template_data)
+            template = PromptTemplate(**template_data)
+            template._is_draft = data.get("is_draft") is True
+            return template
 
         if response.request.method == HttpMethod.POST.value and response.url.endswith(
             Routes.create_template.value
@@ -349,6 +351,36 @@ def _template_missing(exc: BaseException) -> bool:
     return isinstance(exc, TemplateNotFound) or _status_of(exc) == 404
 
 
+_default_version_warned: set = set()
+_default_version_lock = threading.Lock()
+
+
+def _may_use_default_version(allow_default_fallback: Optional[bool], has_chain: bool) -> bool:
+    """Whether a lookup that names no version or label may use the server's choice when none is labelled 'production'.
+
+    The caller's own word counts. Without one it may, unless the caller gave a chain, which says what to try.
+    """
+    return not has_chain if allow_default_fallback is None else bool(allow_default_fallback)
+
+
+def _accept_default_version(name: str, template: PromptTemplate) -> PromptTemplate:
+    """Take the version the server chose for a caller who named none, with one warning per prompt name."""
+    with _default_version_lock:
+        is_first = name not in _default_version_warned
+        _default_version_warned.add(name)
+    if is_first:
+        draft = " This is an uncommitted draft and can change at any time; commit it before you label it."
+        logger.warning(
+            "No version of prompt '%s' is labelled 'production', so version '%s' is used.%s To choose one, label it "
+            "with Prompt.assign_label_to_template_version(template_name=..., version=..., label='production'), or "
+            "ask for one with version=... or label=...",
+            name,
+            template.version,
+            draft if template._is_draft else "",
+        )
+    return template
+
+
 @dataclass(frozen=True)
 class PromptFallbackSelector:
     """Single candidate selector for caller-defined prompt fallback chains.
@@ -488,10 +520,10 @@ def _fetch_template(
     Precedence:
     1. Explicit primary selector (``version`` > ``label`` > ``environment``), or ``label='production'`` when unset.
     2. Caller-provided ``fallback_selector`` and ordered ``fallback_chain`` candidates.
-    3. Server default version endpoint when ``allow_default_fallback=True``.
+    3. Server default version endpoint when ``allow_default_fallback=True`` (see ``_may_use_default_version``).
 
-    Without a custom chain, missing labels raise ``TemplateNotFound`` (unless ``allow_default_fallback`` is set) and
-    any denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+    Without a custom chain, a version or label that the caller named and that is missing raises ``TemplateNotFound``,
+    and any denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
     through the chain and fail with an actionable error summarizing the exhausted chain if none succeed.
     """
 
@@ -530,12 +562,7 @@ def _fetch_template(
         except Exception as exc:  # noqa: BLE001 - only a missing label falls back; anything else is re-raised
             if not (allow_default_fallback and _template_missing(exc)):
                 raise
-        logger.warning(
-            "No version of prompt template '%s' has the 'production' label; using its default version "
-            "because allow_default_fallback is set.",
-            name,
-        )
-        return get(Routes.get_template_by_name, {"name": name})
+        return _accept_default_version(name, get(Routes.get_template_by_name, {"name": name}))
 
     attempts: List[str] = []
     saw_auth_error: Optional[InvalidAuthError] = None
@@ -1195,20 +1222,22 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
         allow_insecure_http: Optional[bool] = None,
         fallback: Optional[PromptTemplate] = None,
-        allow_default_fallback: bool = False,
+        allow_default_fallback: Optional[bool] = None,
         ttl_sec: Optional[int] = None,
     ) -> "Prompt":
         """
         Retrieve a prompt template by its exact name.
 
-        If a version or label is specified, that version is fetched. If neither is provided, the version with the
-        'production' label is fetched. When no version has that label, ``TemplateNotFound`` is raised, unless
-        ``allow_default_fallback=True`` is passed: then the server's default version is fetched instead and a
-        warning is logged.
+        If a version or label is specified, that version is fetched, and ``TemplateNotFound`` is raised when it does
+        not exist. If neither is provided, the version with the 'production' label is fetched. When no version has
+        that label, the server chooses: the default version, else the newest committed one, else the newest draft.
+        One warning per prompt name then says which version is used, and whether it is an uncommitted draft.
+        ``allow_default_fallback=False`` raises ``TemplateNotFound`` instead. With ``fallback_selector`` or
+        ``fallback_chain`` the server chooses only when ``allow_default_fallback=True`` is passed.
 
         ``fallback`` is a ``PromptTemplate`` to use when the server answers that the template, or the version or
-        label asked for, does not exist. A deep copy of it is then returned (nothing is fetched for it) with a
-        warning, and it is not cached, so the next call asks the server again.
+        label asked for, does not exist, and has no version to choose either. A deep copy of it is then returned
+        (nothing is fetched for it) with a warning, and it is not cached, so the next call asks the server again.
 
         The returned ``Prompt`` holds a template of its own: a deep copy of the cached template, or of the
         ``fallback``. When this call fetches the template, it returns what it fetched and caches a deep copy. So
@@ -1238,6 +1267,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if ttl_sec is not None and not (0 <= ttl_sec <= MAX_TTL_SEC):
             raise ValueError(f"ttl_sec must be a number of seconds from 0 to {MAX_TTL_SEC} (one day)")
         use_cache = ttl_sec != 0
+        allow_default_fallback = _may_use_default_version(
+            allow_default_fallback, fallback_selector is not None or bool(fallback_chain)
+        )
 
         client = APIKeyAuth(
             fi_api_key=fi_api_key,
@@ -1403,8 +1435,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         if self.template.id and not has_explicit_lookup:
             return self
         name = self.template.name
-        has_custom = fallback_selector is not None or bool(fallback_chain)
-        resolved_default = (not has_custom) if allow_default_fallback is None else bool(allow_default_fallback)
+        resolved_default = _may_use_default_version(
+            allow_default_fallback, fallback_selector is not None or bool(fallback_chain)
+        )
         had_existing_template = bool(self.template.id)
         if name:
             try:
