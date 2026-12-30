@@ -290,13 +290,9 @@ test.each([undefined, 2])('PATCH retries only with a per-request attempt count (
 });
 
 describe('KnowledgeBase.updateKb', () => {
-    test.each(['cached IDs', 'count only', 'after deletion'])('accepts new IDs when an earlier file disappears (%s)', async source => {
+    test.each(['cached IDs', 'count only'])('accepts new IDs when an earlier file disappears (%s)', async source => {
         const pages: number[] = [];
         await withApi((req, body) => {
-            if (req.method === 'DELETE') {
-                expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
-                return {};
-            }
             if (req.method === 'POST') {
                 expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
                 const { kb_id, page_number } = JSON.parse(body.toString());
@@ -313,12 +309,7 @@ describe('KnowledgeBase.updateKb', () => {
             const dir = mkdtempSync(join(tmpdir(), 'kb-update-'));
             try {
                 kb.kb = { name: 'library', id: 'kb-id', files_uploaded: 2 };
-                if (source !== 'count only') kb.kb.files = ['kept', 'removed'];
-                if (source === 'after deletion') {
-                    await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['old.txt'] });
-                    expect(kb.kb.files).toBeUndefined();
-                    expect(kb.kb.files_uploaded).toBeUndefined();
-                }
+                if (source === 'cached IDs') kb.kb.files = ['kept', 'removed'];
                 const file = join(dir, 'new.txt');
                 writeFileSync(file, 'replacement');
                 await kb.updateKb({ kbName: 'library', filePaths: [file] });
@@ -329,6 +320,68 @@ describe('KnowledgeBase.updateKb', () => {
                 rmSync(dir, { recursive: true, force: true });
             }
         });
+    });
+
+    // A deleted file stays in the answer to an upload until the server has removed it; the listing leaves it out at once.
+    async function withDeletingFile(run: (kb: KnowledgeBase, file: string, stored: Map<string, string>) => Promise<void>, options: { losesUploads?: boolean; listing?: number } = {}) {
+        const stored = new Map([['id-a', 'Completed'], ['id-b', 'Completed']]);
+        await withApi((req, _body, res) => {
+            if (req.method === 'DELETE') {
+                stored.set('id-a', 'Deleting');
+                return { status: true, result: 'Deleting selected files' };
+            }
+            if (req.method === 'POST') {
+                res.statusCode = options.listing ?? 200;
+                const listed = [...stored].filter(([, status]) => status !== 'Deleting').map(([id]) => ({ id }));
+                return { result: { table_data: listed, total_rows: listed.length } };
+            }
+            if (!options.losesUploads) stored.set(`id-${stored.size}`, 'Processing');
+            return { result: { id: 'kb-id', name: 'library', files: [...stored.keys()] } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            const dir = mkdtempSync(join(tmpdir(), 'kb-delete-'));
+            try {
+                kb.kb = { name: 'library', id: 'kb-id', files: ['id-a', 'id-b'] };
+                const file = join(dir, 'new.txt');
+                writeFileSync(file, 'new');
+                await run(kb, file, stored);
+            } finally {
+                await kb.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    }
+
+    test('a file can be added right after another one was deleted, and kb.files stays the list of the files', async () => {
+        await withDeletingFile(async (kb, file) => {
+            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            expect(kb.kb).toMatchObject({ files: ['id-b'], files_uploaded: 1 });
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-b', 'id-2'], files_uploaded: 2 });
+        });
+    });
+
+    test('a file can be added while another client deletes one', async () => {
+        await withDeletingFile(async (kb, file, stored) => {
+            stored.set('id-a', 'Deleting');
+            delete kb.kb!.files;
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-b', 'id-2'], files_uploaded: 2 });
+        });
+    });
+
+    test('an upload that the server does not confirm is still an error', async () => {
+        await withDeletingFile(async (kb, file) => {
+            await expect(kb.updateKb({ kbName: 'library', filePaths: [file] })).rejects.toThrow('expected 1 file IDs, received 0');
+        }, { losesUploads: true });
+    });
+
+    test('a delete succeeds when the files cannot be listed afterwards', async () => {
+        await withDeletingFile(async (kb, file) => {
+            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            expect(kb.kb!.files).toEqual(['id-a', 'id-b']);
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+        }, { listing: 400 });
     });
 
     test.each([
