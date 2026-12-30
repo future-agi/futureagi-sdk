@@ -89,7 +89,9 @@ describe("Dataset.addOptimization contract", () => {
         let postedBody: Record<string, any> | undefined;
 
         jest.spyOn(ds, "getColumnId").mockResolvedValue("col-prompt-2");
-        jest.spyOn(ds, "getEvalStats").mockResolvedValue({ result: [{ id: "eval-fallback" }] });
+        jest.spyOn(ds, "getEvalStats").mockResolvedValue([
+            { id: "template-1", result: [{ id: "eval-fallback" }] },
+        ]);
         jest.spyOn(ds, "request").mockImplementation(async (config: any) => {
             if (config.url.endsWith("/model-hub/metrics/by-column/")) {
                 throw new Error("metrics endpoint unavailable");

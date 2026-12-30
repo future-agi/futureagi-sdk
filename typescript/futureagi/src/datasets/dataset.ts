@@ -833,7 +833,9 @@ export class Dataset extends APIKeyAuth {
                     : Array.isArray(evalStats?.result)
                       ? evalStats.result
                       : [];
+                // Each entry is an eval template; the evaluations of the dataset are in its "result".
                 evalTemplateIds = list
+                    .flatMap((template: any) => (Array.isArray(template?.result) ? template.result : []))
                     .filter((metric: any) => metric && typeof metric === "object" && metric.id)
                     .map((metric: any) => String(metric.id));
             } catch {

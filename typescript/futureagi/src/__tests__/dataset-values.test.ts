@@ -179,6 +179,20 @@ test("the client's timeout applies to dataset calls", async () => {
   await expect(slow.getColumnId("prompt")).rejects.toMatchObject({ code: "ECONNABORTED" });
 });
 
+test("an optimization names the dataset's evaluations when the server lists none for the column", async () => {
+  answer = ({ url }) =>
+    url.includes("metrics/by-column")
+      ? { body: { status: true, result: [] } }
+      : url.includes("eval-stats")
+        ? { body: { status: true, result: [{ id: "template-1", name: "one_line", result: [{ id: "evaluation-1", name: "e" }] }] } }
+        : { body: table([]) };
+  await dataset().addOptimization({ optimizationName: "o", promptColumnName: "prompt" });
+  expect(sent[sent.length - 1].body).toMatchObject({
+    user_eval_template_ids: ["evaluation-1"],
+    user_eval_template_mapping: { "evaluation-1": "evaluation-1" },
+  });
+});
+
 test("a run prompt may write spaces around a column name", async () => {
   await dataset().addRunPrompt({ name: "n", model: "m", messages: [{ role: "user", content: "{{ prompt }} {{prompt}}" }] });
   expect(sent[sent.length - 1].body.config.messages[0].content[0].text).toBe(`{{${COLUMN.prompt}}} {{${COLUMN.prompt}}}`);
