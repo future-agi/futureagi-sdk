@@ -36,6 +36,7 @@ from ._stability import BetaWarning
 
 if TYPE_CHECKING:
     from . import models as models
+    from . import resources as resources
     from ._client import AsyncClient as AsyncClient
     from ._client import Client as Client
     from ._pagination import AsyncPager as AsyncPager
@@ -71,6 +72,12 @@ if TYPE_CHECKING:
 
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "models": (".models", None),
+    "resources": (".resources", None),
+    "_client": ("._client", None),
+    "_operations": ("._operations", None),
+    "_pagination": ("._pagination", None),
+    "_transport": ("._transport", None),
+    "_wire": ("._wire", None),
     "AsyncClient": ("._client", "AsyncClient"),
     "Client": ("._client", "Client"),
     "AsyncPager": ("._pagination", "AsyncPager"),
@@ -114,7 +121,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(_LAZY_IMPORTS) | set(__all__))
 
 __all__ = [
     "APIConnectionError",

@@ -10,9 +10,14 @@ from typing import TYPE_CHECKING, Any, List
 __path__ = extend_path(__path__, __name__)
 
 if TYPE_CHECKING:
+    from fi import annotations as annotations
+    from fi import api as api
     from fi import experiments as experiments
     from fi import fleet as fleet
+    from fi import platform as platform
+    from fi import queues as queues
     from fi import sandbox as sandbox
+    from fi import utils as utils
     from fi.annotations import Annotation as Annotation
     from fi.annotations import BulkAnnotationResponse as BulkAnnotationResponse
     from fi.experiments import AsyncExperimentRun as AsyncExperimentRun
@@ -40,7 +45,12 @@ if TYPE_CHECKING:
     from fi.sandbox import Sandboxes as Sandboxes
 
 _LAZY_IMPORTS = {
-    "Annotation": ("fi.annotations", "Annotation"),
+    "annotations": ("fi.annotations", None),
+    "api": ("fi.api", None),
+    "platform": ("fi.platform", None),
+    "queues": ("fi.queues", None),
+    "utils": ("fi.utils", None),
+    "Annotation":("fi.annotations", "Annotation"),
     "BulkAnnotationResponse": ("fi.annotations", "BulkAnnotationResponse"),
     "AnnotationQueue": ("fi.queues", "AnnotationQueue"),
     "AnnotationLabel": ("fi.queues", "AnnotationLabel"),
@@ -85,7 +95,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> List[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(_LAZY_IMPORTS) | set(__all__))
 
 
 __all__ = [
