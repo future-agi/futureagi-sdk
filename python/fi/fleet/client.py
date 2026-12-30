@@ -254,6 +254,13 @@ def _is_route_missing_error(exc: FleetError) -> bool:
     )
 
 
+def _says_no_agent_server(exc: FleetError) -> bool:
+    """Whether a route of an agent server is not there. An agent server that has it names what is missing, or refuses."""
+    return exc.code in ("scope_denied", "route_not_allowed") or (
+        exc.status_code in (404, 405, 501) and exc.code != "entry_not_found"
+    )
+
+
 _Method = TypeVar("_Method", bound=Callable[..., Any])
 
 
@@ -1304,11 +1311,26 @@ class FleetClient:
             except FleetError as exc:
                 if exc.status_code in (None, 408):  # no server answers at all
                     raise
-                self._no_agent_server = _is_route_missing_error(exc)
+                self._no_agent_server = exc.status_code in (403, 404, 405, 501)
             else:
-                if _extract_list(answer, "entries"):
+                # A project without agents has an empty list. A web page has none.
+                if isinstance(answer, dict) and isinstance(answer.get("entries"), list):
                     self._resolved_mode = "studio"
+                else:
+                    self._no_agent_server = True
         return self._effective_mode() == "studio"
+
+    def _ask_agent_server(self, refused: FleetError, method: str, path: str, **request: Any) -> Any:
+        """The answer of an agent server, asked after the routes of a console answered ``refused``. That is raised when
+        no agent server answers either."""
+        if self._effective_mode() in ("console", "workspace") or refused.status_code == 403:
+            raise refused
+        try:
+            answer = self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if _says_no_agent_server(exc) else exc) from None
+        self._resolved_mode = "studio"
+        return answer
 
     def _compose_headers(
         self,
@@ -1438,9 +1460,9 @@ class FleetClient:
                 self._resolved_mode = "workspace"
                 return [_parse_agent(item) for item in _extract_list(data, "agents")]
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not self._is_agent_server():
+                if not _is_route_missing_error(exc2):
                     raise
-                data = self._request_json("GET", "/studio/v1/entries")
+                data = self._ask_agent_server(exc2, "GET", "/studio/v1/entries")
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
@@ -1465,10 +1487,10 @@ class FleetClient:
                     self._request_json("GET", f"/workspace/workforce/agents/{seg}")
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not self._is_agent_server():
+                if not _is_route_missing_error(exc2):
                     raise
                 return _parse_agent(
-                    self._request_json("GET", f"/studio/v1/entries/{seg}")
+                    self._ask_agent_server(exc2, "GET", f"/studio/v1/entries/{seg}")
                 )
 
     @_knows_server
@@ -1674,7 +1696,8 @@ class FleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not self._is_agent_server():
+                # A run of an agent server has no title, so with one it has to be sure that this is an agent server.
+                if not _is_route_missing_error(exc2) or (title is not None and not self._is_agent_server()):
                     raise
                 studio_headers = dict(req_headers)
                 if prefer_async:
@@ -1682,7 +1705,8 @@ class FleetClient:
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
-                data = self._request_json(
+                data = self._ask_agent_server(
+                    exc2,
                     "POST",
                     st_path,
                     json_body=st_payload,
@@ -2378,11 +2402,25 @@ class AsyncFleetClient:
             except FleetError as exc:
                 if exc.status_code in (None, 408):  # no server answers at all
                     raise
-                self._no_agent_server = _is_route_missing_error(exc)
+                self._no_agent_server = exc.status_code in (403, 404, 405, 501)
             else:
-                if _extract_list(answer, "entries"):
+                # A project without agents has an empty list. A web page has none.
+                if isinstance(answer, dict) and isinstance(answer.get("entries"), list):
                     self._resolved_mode = "studio"
+                else:
+                    self._no_agent_server = True
         return self._effective_mode() == "studio"
+
+    async def _ask_agent_server(self, refused: FleetError, method: str, path: str, **request: Any) -> Any:
+        """See :meth:`FleetClient._ask_agent_server`."""
+        if self._effective_mode() in ("console", "workspace") or refused.status_code == 403:
+            raise refused
+        try:
+            answer = await self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if _says_no_agent_server(exc) else exc) from None
+        self._resolved_mode = "studio"
+        return answer
 
     def _compose_headers(
         self,
@@ -2512,9 +2550,9 @@ class AsyncFleetClient:
                 self._resolved_mode = "workspace"
                 return [_parse_agent(item) for item in _extract_list(data, "agents")]
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
+                if not _is_route_missing_error(exc2):
                     raise
-                data = await self._request_json("GET", "/studio/v1/entries")
+                data = await self._ask_agent_server(exc2, "GET", "/studio/v1/entries")
                 return [
                     _parse_agent(item)
                     for item in _extract_list(data, "entries", "agents")
@@ -2543,10 +2581,10 @@ class AsyncFleetClient:
                     )
                 )
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
+                if not _is_route_missing_error(exc2):
                     raise
                 return _parse_agent(
-                    await self._request_json("GET", f"/studio/v1/entries/{seg}")
+                    await self._ask_agent_server(exc2, "GET", f"/studio/v1/entries/{seg}")
                 )
 
     @_knows_server_async
@@ -2752,7 +2790,7 @@ class AsyncFleetClient:
                 )
                 return _parse_run(data, default_agent=agent), "workspace"
             except FleetError as exc2:
-                if not _is_route_missing_error(exc2) or not await self._is_agent_server():
+                if not _is_route_missing_error(exc2) or (title is not None and not await self._is_agent_server()):
                     raise
                 studio_headers = dict(req_headers)
                 if prefer_async:
@@ -2760,7 +2798,8 @@ class AsyncFleetClient:
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
-                data = await self._request_json(
+                data = await self._ask_agent_server(
+                    exc2,
                     "POST",
                     st_path,
                     json_body=st_payload,

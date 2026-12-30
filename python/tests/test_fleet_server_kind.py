@@ -56,7 +56,7 @@ def test_what_invoke_found_is_kept() -> None:
     assert client.get_run(client.invoke("greet", "hi", wait=False).id).id == "run_1"
     assert list(client.runs())[0].id == "run_1"
     assert paths[-2:] == ["/studio/v1/runs/run_1", "/studio/v1/runs"]
-    assert paths.count("/studio/v1/entries") == 1
+    assert paths.count("/studio/v1/entries") == 0  # the start of the run told it
 
     async def use() -> None:
         async with AsyncFleetClient("http://127.0.0.1:4100", transport=transport) as other:
@@ -64,6 +64,41 @@ def test_what_invoke_found_is_kept() -> None:
             assert (await other.get_run(run.id)).id == "run_1"
 
     asyncio.run(use())
+
+
+def test_an_agent_server_without_agents_has_empty_lists() -> None:
+    def answer(request: httpx.Request) -> Any:
+        found = {"/studio/v1/entries": {"entries": []}, "/studio/v1/runs": {"runs": []}}.get(request.url.path)
+        return (200, found) if found is not None else MISSING
+
+    for method in ("list", "runs"):
+        result, _ = on_both(method, answer, mode="auto")
+        assert result == []
+
+
+@pytest.mark.parametrize("code", ["insufficient_scope", "forbidden"])
+def test_a_run_starts_for_a_caller_who_may_not_list_the_agents(code: str) -> None:
+    def answer(request: httpx.Request) -> Any:
+        if request.url.path.startswith("/studio/v1/entries"):
+            return 403, {"error": {"code": code, "message": "You may not list the agents."}}
+        return agent_server(request)
+
+    run, _ = on_both("invoke", answer, "greet", "hi", mode="auto")
+    assert run.id == "run_1"
+    for method, arguments in (("list", ()), ("get", ("greet",))):
+        error, _ = on_both(method, answer, *arguments, mode="auto")
+        assert (error.status_code, error.message) == (403, "You may not list the agents.")
+
+
+def test_an_unknown_agent_of_an_agent_server_is_reported_by_it() -> None:
+    def answer(request: httpx.Request) -> Any:
+        if request.url.path in ("/studio/v1/runs", "/studio/v1/entries/x"):
+            return 404, {"error": {"code": "entry_not_found", "message": 'No entry has the id "x"'}}
+        return MISSING
+
+    for method, arguments in (("get", ("x",)), ("invoke", ("x", "hi"))):
+        error, _ = on_both(method, answer, *arguments, mode="auto")
+        assert error.message == 'No entry has the id "x"'
 
 
 def test_a_console_is_asked_once_and_used_as_before() -> None:
@@ -88,8 +123,9 @@ def test_an_unknown_agent_of_a_console_is_reported_by_the_console() -> None:
             return 404, {"schemaVersion": "omega-workspace/v1", "error": error}
         return MISSING
 
-    error, _ = on_both("invoke", answer, "x", "hi", mode="auto")
-    assert error.message == "Agent not found: x."
+    for title in (None, "T"):
+        error, _ = on_both("invoke", answer, "x", "hi", title=title, mode="auto")
+        assert error.message == "Agent not found: x."
 
 
 @pytest.mark.parametrize(
