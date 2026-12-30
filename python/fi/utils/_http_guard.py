@@ -418,18 +418,17 @@ def refuse_requests_proxy(url: str, proxies: Any, session: Any) -> None:
 # --- sending directly -------------------------------------------------------------------------
 
 
-def requests_direct_proxies(url: Any) -> Dict[str, Optional[str]]:
-    """``proxies=`` for a ``requests`` call that must not use a proxy: every entry that could match is cleared."""
+def requests_direct_proxies(url: Any, session: Any = None) -> Dict[str, str]:
+    """``proxies=`` for a ``requests`` call that must not use a proxy: every entry that could match is empty, on the
+    first request and on a redirect. The entries are not ``None``, which ``requests`` leaves out, to look in the
+    environment again on a redirect. Nor is there a ``no_proxy`` entry: ``requests`` puts its value into ``os.environ``
+    while it looks for a proxy, where every other thread of the program reads it. An ``https`` proxy set on
+    ``session`` stays for a redirect to ``https://``."""
     from urllib.parse import urlparse
 
     host = urlparse(str(url)).hostname or ""
-    return {
-        "http": None,
-        "all": None,
-        f"http://{host}": None,
-        f"all://{host}": None,
-        "no_proxy": "*",
-    }
+    https = (getattr(session, "proxies", None) or {}).get("https") or ""
+    return {"http": "", "https": https, "all": "", f"http://{host}": "", f"all://{host}": ""}
 
 
 def requests_keyed_proxies(proxies: Any) -> Dict[str, Optional[str]]:
