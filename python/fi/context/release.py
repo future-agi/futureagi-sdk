@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from fi.context._output import print_json, write_private_json
 from fi.platform import Client, RequestOptions
 from fi.platform._errors import APIConnectionError, APIError
 
@@ -227,8 +228,7 @@ def main(argv: list[str] | None = None) -> int:
                     UUID(context_id)
                 plan = (plan_publish(client, args.context_ids) if args.command == "plan-publish"
                         else plan_release(client, args.context_ids, version=args.version, label=args.label))
-                args.out.write_text(json.dumps(plan))
-                args.out.chmod(0o600)
+                write_private_json(args.out, plan)
                 result = {**_summary(plan), "plan_file": str(args.out)}
             else:
                 raw = args.plan.read_bytes()[: 2 * 1024 * 1024 + 1]
@@ -242,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     result = request_set(client, document, reviewed_plan=args.reviewed_plan, reviewer=args.reviewer,
                                          confirm_request_only=args.confirm_request_only)
-        print(json.dumps(result, ensure_ascii=False))
+        print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
         code = getattr(error, "code", None)

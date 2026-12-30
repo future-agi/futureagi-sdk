@@ -500,12 +500,18 @@ def write_plan(path: Path, plan: InstallPlan) -> None:
     """Write an explicit private plan without overwriting a preexisting file."""
     absolute = Path(os.path.abspath(path))
     with SafeProject(absolute.parent) as parent:
-        fd = os.open(
-            absolute.name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=parent.fd,
-        )
+        try:
+            fd = os.open(
+                absolute.name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=parent.fd,
+            )
+        except FileExistsError as exc:
+            raise InstallationError(
+                "filesystem_error",
+                "The plan file already exists; name a new one.",
+            ) from exc
         with os.fdopen(fd, "wb") as stream:
             stream.write(plan.to_bytes())
             stream.flush()
