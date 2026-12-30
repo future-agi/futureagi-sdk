@@ -56,7 +56,10 @@ def test_a_missing_object_keeps_the_server_message(error_for) -> None:
 
 
 @pytest.mark.parametrize("field", ["api_key", "secret_key"])
-@pytest.mark.parametrize("bad", ["synthetic-value\n", "synthetic-\r\nvalue", "synthetic-välue", "synthetic-\x00value"])
+@pytest.mark.parametrize(
+    "bad",
+    ["synthetic-value\n", "synthetic-value ", " synthetic-value", "synthetic-\r\nvalue", "synthetic-välue", "synthetic-\x00value"],
+)
 def test_a_key_that_cannot_be_a_header_is_refused_without_quoting_it(field: str, bad: str) -> None:
     with pytest.raises(ValueError) as caught:
         Client(**{**KEYS, field: bad})
