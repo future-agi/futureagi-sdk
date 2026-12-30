@@ -28,6 +28,7 @@ from typing import (
 )
 from urllib.parse import quote
 
+from ...utils._lists import as_list, one_list
 from .. import _operations as _ops
 from .. import models
 from .._errors import ResponseValidationError
@@ -248,7 +249,7 @@ class ClassifySource:
             raise ValueError("ClassifySource requires column_id (or input_column)")
         payload: Dict[str, Any] = {
             "column_id": resolved_col,
-            "labels": list(self.labels),
+            "labels": as_list(self.labels),
             "language_model_id": _coerce_optional_str(self.language_model_id, self.model) or "gpt-4o",
             "concurrency": int(self.concurrency),
         }
@@ -273,7 +274,7 @@ class ConditionalSource:
         resolved_name = _coerce_optional_str(self.new_column_name, self.column_name)
         if not resolved_name:
             raise ValueError("ConditionalSource requires new_column_name (or column_name)")
-        raw_cfg = self.config if self.config is not None else self.conditions
+        raw_cfg = one_list(config=self.config, conditions=self.conditions or None) or []
         return {
             "new_column_name": resolved_name,
             "config": [dict(c) for c in raw_cfg],
@@ -329,8 +330,10 @@ class ExtractEntitiesSource:
     def to_payload(self) -> Dict[str, Any]:
         resolved_col = _coerce_optional_str(self.column_id, self.input_column)
         resolved_instruction = self.instruction
-        if not resolved_instruction and self.entities:
-            resolved_instruction = f"Extract entities: {', '.join(str(e) for e in self.entities)}"
+        if resolved_instruction and self.entities:
+            raise ValueError("Give ExtractEntitiesSource either instruction or entities, not both.")
+        if self.entities:
+            resolved_instruction = f"Extract entities: {', '.join(str(e) for e in as_list(self.entities))}"
         if not resolved_col:
             raise ValueError("ExtractEntitiesSource requires column_id (or input_column)")
         if not resolved_instruction:
@@ -623,7 +626,7 @@ def _build_run_prompt_body(
 ) -> Dict[str, Any]:
     prompt_config: Dict[str, Any] = {
         "model": model,
-        "messages": [dict(m) for m in messages],
+        "messages": [dict(m) for m in as_list(messages)],
         "output_format": output_format,
     }
     rpc: Dict[str, Any] = {}
@@ -652,12 +655,12 @@ def _build_run_prompt_for_rows_body(
     selected_all_rows: bool = False,
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    ids = list(run_prompt_ids) if run_prompt_ids is not None else ([column_id] if column_id else [])
+    ids = one_list(run_prompt_ids=run_prompt_ids, column_id=column_id or None)
     if not ids:
         raise ValueError("run_prompt_ids (or column_id) is required")
     return {
         "run_prompt_ids": ids,
-        "row_ids": list(row_ids),
+        "row_ids": as_list(row_ids),
         "selected_all_rows": bool(selected_all_rows),
         **extra,
     }
@@ -716,18 +719,12 @@ def _build_evaluate_rows_body(
     selected_all_rows: bool = False,
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    resolved_ids: Optional[List[str]] = None
-    if user_eval_metric_ids is not None:
-        resolved_ids = list(user_eval_metric_ids)
-    elif eval_ids is not None:
-        resolved_ids = list(eval_ids)
-    elif eval_id is not None:
-        resolved_ids = [eval_id]
+    resolved_ids = one_list(user_eval_metric_ids=user_eval_metric_ids, eval_ids=eval_ids, eval_id=eval_id)
     if not resolved_ids:
         raise ValueError("user_eval_metric_ids (or eval_id) is required")
     return {
         "user_eval_metric_ids": resolved_ids,
-        "row_ids": list(row_ids),
+        "row_ids": as_list(row_ids),
         "selected_all_rows": bool(selected_all_rows),
         **extra,
     }
@@ -742,9 +739,9 @@ def _build_start_evals_body(
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {**extra}
-    resolved_ids = user_eval_ids if user_eval_ids is not None else eval_ids
+    resolved_ids = one_list(user_eval_ids=user_eval_ids, eval_ids=eval_ids)
     if resolved_ids is not None:
-        body["user_eval_ids"] = list(resolved_ids)
+        body["user_eval_ids"] = resolved_ids
     if experiment_id is not None:
         body["experiment_id"] = experiment_id
     if failed_only is not None:
@@ -773,7 +770,7 @@ def _build_expression_body(
     if resolved_name:
         body["new_column_name"] = resolved_name
     if reads is not None:
-        body["reads"] = list(reads)
+        body["reads"] = as_list(reads)
     if dry_run is not None:
         body["dry_run"] = bool(dry_run)
     if first_n_rows is not None:
@@ -799,13 +796,13 @@ def _build_compare_body(
     common_column_names: Optional[Sequence[str]] = None,
     extra: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    resolved_ds = dataset_ids if dataset_ids is not None else compare_dataset_ids
+    resolved_ds = one_list(dataset_ids=dataset_ids, compare_dataset_ids=compare_dataset_ids)
     if not resolved_ds:
         raise ValueError("dataset_ids is required")
     if not base_column_name or not base_column_name.strip():
         raise ValueError("base_column_name is required")
     body: Dict[str, Any] = {
-        "dataset_ids": list(resolved_ds),
+        "dataset_ids": resolved_ds,
         "base_column_name": base_column_name,
         **extra,
     }
@@ -818,7 +815,7 @@ def _build_compare_body(
     if dataset_info is not None:
         body["dataset_info"] = dict(dataset_info)
     if common_column_names is not None:
-        body["common_column_names"] = list(common_column_names)
+        body["common_column_names"] = as_list(common_column_names)
     return body
 
 
@@ -841,12 +838,14 @@ def _build_optimization_request(
     config: Optional[Mapping[str, Any]] = None,
     extra: Mapping[str, Any],
 ) -> Tuple[str, Dict[str, Any]]:
-    resolved_evals = list(user_eval_template_ids if user_eval_template_ids is not None else (eval_ids or ()))
+    resolved_evals = one_list(user_eval_template_ids=user_eval_template_ids, eval_ids=eval_ids) or []
     resolved_col = column_id or prompt_template_id
     resolved_name = name or str(extra.get("optimization_name") or f"optimization-{dataset_id[:8]}")
     if optimizer_algorithm is not None:
         if not resolved_col:
             raise ValueError("column_id is required when optimizer_algorithm is specified")
+        if messages is not None:
+            raise ValueError("messages cannot be sent with optimizer_algorithm: it optimizes the prompt of column_id")
         body: Dict[str, Any] = {
             "name": resolved_name,
             "column_id": resolved_col,
@@ -875,7 +874,7 @@ def _build_optimization_request(
     if resolved_col is not None:
         body["column_id"] = resolved_col
     if messages is not None:
-        body["messages"] = [dict(m) for m in messages]
+        body["messages"] = [dict(m) for m in as_list(messages)]
     if resolved_evals:
         body["user_eval_template_ids"] = resolved_evals
     mapping = user_eval_template_mapping if user_eval_template_mapping is not None else config
@@ -984,7 +983,7 @@ class _ExamplesPageAccumulator:
         self.limit = limit
         self.offset = offset
         self.requested_row_set: Optional[set[str]] = (
-            {str(r).strip() for r in row_ids if str(r).strip()}
+            {str(r).strip() for r in as_list(row_ids) if str(r).strip()}
             if row_ids is not None
             else None
         )
@@ -1116,14 +1115,14 @@ def _extract_examples_from_table_payload(
 
     field_allowlist: Optional[List[str]] = None
     if fields is not None:
-        field_allowlist = [str(f).strip() for f in fields if str(f).strip()]
+        field_allowlist = [str(f).strip() for f in as_list(fields) if str(f).strip()]
         if not field_allowlist:
             raise ValueError("fields, when provided, must contain at least one non-empty field name.")
 
     requested_row_ids: Optional[List[str]] = None
     requested_row_set: Optional[set[str]] = None
     if row_ids is not None:
-        requested_row_ids = [str(r).strip() for r in row_ids if str(r).strip()]
+        requested_row_ids = [str(r).strip() for r in as_list(row_ids) if str(r).strip()]
         requested_row_set = set(requested_row_ids)
 
     raw_rows = _extract_table_rows(data)
@@ -2286,7 +2285,7 @@ class Datasets(DatasetsResource):
         """Run an Agent Playground graph over its linked dataset (X2)."""
         body: Dict[str, Any] = dict(extra)
         if row_ids is not None:
-            body["row_ids"] = list(row_ids)
+            body["row_ids"] = as_list(row_ids)
         return _as_dict(
             self._t.raw(
                 "POST",
@@ -2332,7 +2331,7 @@ class Datasets(DatasetsResource):
         """Start a remote scorer job against a run (X4)."""
         body: Dict[str, Any] = {"run_id": run_id, **extra}
         if row_ids is not None:
-            body["row_ids"] = list(row_ids)
+            body["row_ids"] = as_list(row_ids)
         return _as_dict(
             self._t.raw(
                 "POST",
@@ -3441,7 +3440,7 @@ class AsyncDatasets(AsyncDatasetsResource):
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = dict(extra)
         if row_ids is not None:
-            body["row_ids"] = list(row_ids)
+            body["row_ids"] = as_list(row_ids)
         return _as_dict(
             await self._t.raw(
                 "POST",
@@ -3485,7 +3484,7 @@ class AsyncDatasets(AsyncDatasetsResource):
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {"run_id": run_id, **extra}
         if row_ids is not None:
-            body["row_ids"] = list(row_ids)
+            body["row_ids"] = as_list(row_ids)
         return _as_dict(
             await self._t.raw(
                 "POST",

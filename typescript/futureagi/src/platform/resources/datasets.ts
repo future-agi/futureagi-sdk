@@ -8,6 +8,7 @@
 
 import { DatasetsResource } from "./base";
 import { RequestOptions } from "../transport";
+import { asList, oneList } from "../../utils/lists";
 import {
   ExperimentEvalInput,
   ExperimentRun,
@@ -278,7 +279,7 @@ function normalizeDynamicPayload(source: unknown, kind: string): Record<string, 
   if (kind === "classify") {
     const resolvedCol = coerceOptionalStr(raw.columnId ?? raw.column_id, raw.inputColumn ?? raw.input_column);
     if (!resolvedCol) throw new Error("ClassifySource requires columnId (or inputColumn)");
-    const labels = Array.isArray(raw.labels) ? [...raw.labels] : [];
+    const labels = asList<unknown>(raw.labels ?? []);
     const payload: Record<string, unknown> = {
       column_id: resolvedCol,
       labels,
@@ -298,11 +299,7 @@ function normalizeDynamicPayload(source: unknown, kind: string): Record<string, 
       raw.columnName ?? raw.column_name ?? raw.name,
     );
     if (!resolvedName) throw new Error("ConditionalSource requires newColumnName (or columnName)");
-    const rawCfg = Array.isArray(raw.config)
-      ? raw.config
-      : Array.isArray(raw.conditions)
-        ? raw.conditions
-        : [];
+    const rawCfg = oneList<unknown>({ config: raw.config, conditions: raw.conditions }) ?? [];
     return {
       new_column_name: resolvedName,
       config: rawCfg.map((c) => (isRecord(c) ? { ...c } : c)),
@@ -329,8 +326,11 @@ function normalizeDynamicPayload(source: unknown, kind: string): Record<string, 
   if (kind === "extract_entities") {
     const resolvedCol = coerceOptionalStr(raw.columnId ?? raw.column_id, raw.inputColumn ?? raw.input_column);
     let resolvedInstruction = coerceOptionalStr(raw.instruction, undefined);
-    const entities = Array.isArray(raw.entities) ? raw.entities : [];
-    if (!resolvedInstruction && entities.length > 0) {
+    const entities = asList<unknown>(raw.entities ?? []);
+    if (resolvedInstruction && entities.length > 0) {
+      throw new Error("Give ExtractEntitiesSource either instruction or entities, not both.");
+    }
+    if (entities.length > 0) {
       resolvedInstruction = `Extract entities: ${entities.map((e) => String(e)).join(", ")}`;
     }
     if (!resolvedCol) throw new Error("ExtractEntitiesSource requires columnId (or inputColumn)");
@@ -810,7 +810,7 @@ export class Datasets extends DatasetsResource {
   ): Promise<Record<string, unknown>> {
     const promptConfig: Record<string, unknown> = {
       model: params.model,
-      messages: params.messages,
+      messages: params.messages === undefined ? undefined : asList(params.messages),
       output_format: params.outputFormat ?? "string",
     };
     const rpc: Record<string, unknown> = {
@@ -848,13 +848,13 @@ export class Datasets extends DatasetsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const ids = params.runPromptIds ? [...params.runPromptIds] : params.columnId ? [params.columnId] : [];
+    const ids = oneList<string>({ runPromptIds: params.runPromptIds, columnId: params.columnId }) ?? [];
     if (ids.length === 0) {
       throw new Error("runPromptIds (or columnId) is required");
     }
     const body: Record<string, unknown> = {
       run_prompt_ids: ids,
-      row_ids: [...params.rowIds],
+      row_ids: asList(params.rowIds),
       selected_all_rows: Boolean(params.selectedAllRows),
       ...(params.extra ?? {}),
     };
@@ -929,19 +929,18 @@ export class Datasets extends DatasetsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const resolvedIds = params.userEvalMetricIds
-      ? [...params.userEvalMetricIds]
-      : params.evalIds
-        ? [...params.evalIds]
-        : params.evalId
-          ? [params.evalId]
-          : [];
+    const resolvedIds =
+      oneList<string>({
+        userEvalMetricIds: params.userEvalMetricIds,
+        evalIds: params.evalIds,
+        evalId: params.evalId,
+      }) ?? [];
     if (resolvedIds.length === 0) {
       throw new Error("userEvalMetricIds (or evalId) is required");
     }
     const body: Record<string, unknown> = {
       user_eval_metric_ids: resolvedIds,
-      row_ids: [...params.rowIds],
+      row_ids: asList(params.rowIds),
       selected_all_rows: Boolean(params.selectedAllRows),
       ...(params.extra ?? {}),
     };
@@ -962,8 +961,8 @@ export class Datasets extends DatasetsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    const resolvedIds = params.userEvalIds ?? params.evalIds;
-    if (resolvedIds !== undefined) body.user_eval_ids = [...resolvedIds];
+    const resolvedIds = oneList<string>({ userEvalIds: params.userEvalIds, evalIds: params.evalIds });
+    if (resolvedIds !== undefined) body.user_eval_ids = resolvedIds;
     if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
     if (params.failedOnly !== undefined) body.failed_only = Boolean(params.failedOnly);
     return unwrapResult(
@@ -1216,7 +1215,8 @@ export class Datasets extends DatasetsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const resolvedEvals = [...(params.userEvalTemplateIds ?? params.evalIds ?? [])];
+    const resolvedEvals =
+      oneList<string>({ userEvalTemplateIds: params.userEvalTemplateIds, evalIds: params.evalIds }) ?? [];
     const resolvedCol = params.columnId ?? params.promptTemplateId;
     const extraCopy: Record<string, unknown> = { ...(params.extra ?? {}) };
     const resolvedName =
@@ -1231,6 +1231,9 @@ export class Datasets extends DatasetsResource {
     if (params.optimizerAlgorithm !== undefined) {
       if (!resolvedCol) {
         throw new Error("columnId is required when optimizerAlgorithm is specified");
+      }
+      if (params.messages !== undefined && params.messages !== null) {
+        throw new Error("messages cannot be sent with optimizerAlgorithm: it optimizes the prompt of columnId");
       }
       delete extraCopy.prompt_template_id;
       path = "/model-hub/dataset-optimization/";
@@ -1257,7 +1260,7 @@ export class Datasets extends DatasetsResource {
         ...extraCopy,
       };
       if (resolvedCol !== undefined) body.column_id = resolvedCol;
-      if (params.messages !== undefined) body.messages = params.messages.map((m) => ({ ...m }));
+      if (params.messages !== undefined) body.messages = asList(params.messages).map((m) => ({ ...m }));
       if (resolvedEvals.length > 0) body.user_eval_template_ids = resolvedEvals;
       const mapping = params.userEvalTemplateMapping ?? params.config;
       if (isRecord(mapping)) body.user_eval_template_mapping = { ...mapping };
@@ -1353,7 +1356,7 @@ export class Datasets extends DatasetsResource {
     const resolvedName = coerceOptionalStr(params.newColumnName, params.name) ?? "";
     const body: Record<string, unknown> = { expr: resolvedExpr, ...(params.extra ?? {}) };
     if (resolvedName) body.new_column_name = resolvedName;
-    if (params.reads !== undefined) body.reads = [...params.reads];
+    if (params.reads !== undefined) body.reads = asList(params.reads);
     if (params.dryRun !== undefined) body.dry_run = Boolean(params.dryRun);
     if (params.firstNRows !== undefined) body.first_n_rows = Math.trunc(params.firstNRows);
     if (params.columnId !== undefined) body.column_id = params.columnId;
@@ -1390,15 +1393,16 @@ export class Datasets extends DatasetsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const resolvedDs = params.datasetIds ?? params.compareDatasetIds;
-    if (!resolvedDs || resolvedDs.length === 0) {
+    const resolvedDs =
+      oneList<string>({ datasetIds: params.datasetIds, compareDatasetIds: params.compareDatasetIds }) ?? [];
+    if (resolvedDs.length === 0) {
       throw new Error("datasetIds is required");
     }
     if (!params.baseColumnName || !params.baseColumnName.trim()) {
       throw new Error("baseColumnName is required");
     }
     const body: Record<string, unknown> = {
-      dataset_ids: [...resolvedDs],
+      dataset_ids: resolvedDs,
       base_column_name: params.baseColumnName,
       ...(params.extra ?? {}),
     };
@@ -1409,7 +1413,7 @@ export class Datasets extends DatasetsResource {
     }
     if (params.datasetInfo !== undefined) body.dataset_info = { ...params.datasetInfo };
     if (params.commonColumnNames !== undefined) {
-      body.common_column_names = [...params.commonColumnNames];
+      body.common_column_names = asList(params.commonColumnNames);
     }
     return unwrapResult(
       await this._t.raw(
@@ -1495,7 +1499,7 @@ export class Datasets extends DatasetsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.rowIds) body.row_ids = [...params.rowIds];
+    if (params.rowIds) body.row_ids = asList(params.rowIds);
     return unwrapResult(
       await this._t.raw(
         "POST",
@@ -1533,7 +1537,7 @@ export class Datasets extends DatasetsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = { run_id: params.runId, ...(params.extra ?? {}) };
-    if (params.rowIds) body.row_ids = [...params.rowIds];
+    if (params.rowIds) body.row_ids = asList(params.rowIds);
     return unwrapResult(
       await this._t.raw(
         "POST",

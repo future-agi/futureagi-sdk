@@ -194,7 +194,7 @@ def test_experiment_run_structured_create_wait_rows_stats_download_cancel(tmp_pa
 
     assert run.rerun_cells(source_ids=["src-1"], cells={"src-1": ["r-1"]})["rerun"] is True
     assert run.rerun(name="nightly-eval-v2")["experiment_id"] == "exp-102"
-    assert run.compare(compare_experiment_ids=["exp-102"], eval_template_ids=["tpl-1"])["compared"] == ["exp-101", "exp-102"]
+    assert run.compare(eval_template_ids=["tpl-1"])["compared"] == ["exp-101", "exp-102"]
     rerun_cells_call = next(c for c in transport.calls if c[1].endswith("/rerun-cells/"))
     assert rerun_cells_call[3]["cells"] == [{"column_id": "src-1", "row_id": "r-1"}]
     rerun_call = next(c for c in transport.calls if c[1] == "/model-hub/experiments/v2/re-run/")

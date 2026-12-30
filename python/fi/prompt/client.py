@@ -12,6 +12,7 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
+from fi.utils._lists import as_list
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.prompt.types import ModelConfig, PromptTemplate
@@ -423,7 +424,7 @@ def _build_selector_chain(
     if fallback_selector is not None:
         raw_items.append(fallback_selector)
     if fallback_chain:
-        raw_items.extend(fallback_chain)
+        raw_items.extend(as_list(fallback_chain))
     if allow_default_fallback:
         raw_items.append(PromptFallbackSelector(default=True))
 

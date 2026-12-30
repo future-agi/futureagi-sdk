@@ -123,7 +123,7 @@ describe("ExperimentRun and dataset native run options", () => {
     expect(new TextDecoder().decode(await run.download())).toContain("row-1,0.91");
     expect((await run.rerunCells({ sourceIds: ["s1"], cells: { s1: ["row-1"] } })).rerun).toBe(true);
     expect(((await run.rerun({ name: "ts-eval-2" })) as Record<string, any>).experiment_id).toBe("exp-ts-2");
-    expect((await run.compare({ compareExperimentIds: ["exp-ts-2"], evalTemplateIds: ["tpl-1"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
+    expect((await run.compare({ evalTemplateIds: ["tpl-1"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
     expect((await run.cancel()).stopped).toBe(true);
     expect(run.status).toBe("stopped");
   });

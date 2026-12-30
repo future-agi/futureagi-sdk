@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from ...utils._lists import as_list
 from .._transport import RequestOptions
 from .base import AsyncSpansResource, SpansResource
 
@@ -26,7 +27,7 @@ class Spans(SpansResource):
         Send one span for a brand-new project first; the backend creates the project from
         parallel threads, so a first batch of several spans can race on its unique constraint.
         """
-        return self._t.raw("POST", INGEST_PATH, body=list(spans), options=options)
+        return self._t.raw("POST", INGEST_PATH, body=as_list(spans), options=options)
 
 
 class AsyncSpans(AsyncSpansResource):
@@ -34,4 +35,4 @@ class AsyncSpans(AsyncSpansResource):
 
     async def ingest(self, spans: List[Dict[str, Any]], *, options: RequestOptions | None = None) -> Dict[str, Any]:
         """See `Spans.ingest`."""
-        return await self._t.raw("POST", INGEST_PATH, body=list(spans), options=options)
+        return await self._t.raw("POST", INGEST_PATH, body=as_list(spans), options=options)

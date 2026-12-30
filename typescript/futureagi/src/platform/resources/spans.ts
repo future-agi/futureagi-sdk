@@ -5,6 +5,7 @@
 
 import { SpansResource } from "./base";
 import type { RequestOptions } from "../transport";
+import { asList } from "../../utils/lists";
 
 const INGEST_PATH = "/tracer/observation-span/create_otel_span/";
 
@@ -20,6 +21,6 @@ export class Spans extends SpansResource {
    * parallel threads, so a first batch of several spans can race on its unique constraint.
    */
   ingest(spans: Array<Record<string, unknown>>, options?: RequestOptions): Promise<{ ids?: string[] }> {
-    return this._t.raw("POST", INGEST_PATH, { body: [...spans] }, options) as Promise<{ ids?: string[] }>;
+    return this._t.raw("POST", INGEST_PATH, { body: asList(spans) }, options) as Promise<{ ids?: string[] }>;
   }
 }

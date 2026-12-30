@@ -118,6 +118,16 @@ describe("Dataset.addOptimization contract", () => {
         });
     });
 
+    test("one evaluation id on its own is used, not replaced by those of the column", async () => {
+        const ds = makeDataset();
+        jest.spyOn(ds, "getColumnId").mockResolvedValue("col-prompt-1");
+        const request = jest.spyOn(ds, "request").mockResolvedValue({ result: [{ id: "eval-of-the-column" }] });
+        const options = { optimizationName: "one", promptColumnName: "prompt", userEvalTemplateIds: "eval-1" as any };
+        await ds.addOptimization(options);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls[0][0].json).toMatchObject({ user_eval_template_ids: ["eval-1"] });
+    });
+
     test("validates optimizeType and missing evaluations", async () => {
         const ds = makeDataset();
         await expect(
