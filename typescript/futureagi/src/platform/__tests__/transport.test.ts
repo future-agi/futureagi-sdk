@@ -1,11 +1,10 @@
 // The hand-written transport, against an injected `fetch` (no backend, no mocking framework).
 
+import axios from "axios";
+import { format, inspect } from "node:util";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { format, inspect } from "node:util";
-
-import axios from "axios";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
