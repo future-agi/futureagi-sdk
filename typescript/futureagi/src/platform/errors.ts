@@ -12,19 +12,20 @@ export class FutureAGIError extends Error {
  * The request never got a response (DNS, TLS, timeout, connection reset). It is also the base for refused redirects
  * (RedirectNotFollowedError, and the refusal of a redirect to another origin), where an answer arrived but was not
  * used.
+ *
+ * When the request failed below HTTP, `cause` holds the name, message and code of what the runtime (or the caller's
+ * `fetch`) reported, and the same of its own `cause`.
  */
 export class APIConnectionError extends FutureAGIError {
-  /** What the runtime (or the caller's `fetch`) reported, when the request failed below HTTP. */
-  declare readonly cause?: ConnectionErrorCause;
-
-  constructor(message: string, cause?: ConnectionErrorCause) {
+  constructor(message: string, cause?: unknown) {
     super(message);
-    // Not enumerable, as the `cause` of any error: JSON and copies leave it out.
+    // Not enumerable, as the `cause` of any error: JSON and copies leave it out. Not declared as a field, so that its
+    // type stays that of `Error`.
     if (cause !== undefined) Object.defineProperty(this, "cause", { value: cause, configurable: true, writable: true });
   }
 }
 
-export interface ConnectionErrorCause {
+interface ConnectionErrorCause {
   readonly name: string;
   readonly message: string;
   readonly code?: string;
