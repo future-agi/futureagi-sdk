@@ -31,6 +31,7 @@ import httpx
 
 from .errors import (
     FleetError,
+    FleetNotFoundError,
     FleetValidationError,
     error_from_response,
     mask_secrets,
@@ -697,6 +698,17 @@ def _check_control(mode: str, target_kind: str, reason: Optional[str]) -> None:
     """What a server would leave out, said before anything is sent."""
     if target_kind == "agent" and mode == "workspace":
         _refuse_arguments("Pausing or resuming an agent of the workforce", {"reason": reason})
+
+
+def _runs_only(exc: FleetNotFoundError) -> FleetNotFoundError:
+    """``exc`` of an agent server for a run that is not there, for a caller who passed the name of an agent."""
+    return FleetNotFoundError(
+        exc.status_code,
+        exc.code,
+        f"{exc.message.rstrip('.')}. An agent server pauses, resumes and deletes runs, not agents: pass the id of a run.",
+        exc.details,
+        request_id=exc.request_id,
+    )
 
 
 def _definition_name(markdown: str) -> Optional[str]:
@@ -2160,6 +2172,13 @@ class FleetClient:
             data, approval_id=approval_id, default_decision="deny"
         )
 
+    def _change_run(self, method: str, path: str, **request: Any) -> Any:
+        """A request that pauses, resumes or deletes a run of an agent server."""
+        try:
+            return self._request_json(method, path, **request)
+        except FleetNotFoundError as exc:
+            raise _runs_only(exc) from None
+
     # --- Control (Pause / Resume) ---
 
     def pause(
@@ -2181,7 +2200,7 @@ class FleetClient:
         _check_control(mode, target_kind, reason)
 
         if mode == "studio":
-            data = self._request_json(
+            data = self._change_run(
                 "POST", f"/studio/v1/runs/{seg}/pause", json_body=body
             )
             return _parse_control_result(
@@ -2253,7 +2272,7 @@ class FleetClient:
         _check_control(mode, target_kind, reason)
 
         if mode == "studio":
-            data = self._request_json(
+            data = self._change_run(
                 "POST",
                 f"/studio/v1/runs/{seg}/resume",
                 json_body=body,
@@ -2317,7 +2336,7 @@ class FleetClient:
             data = self._request_json("DELETE", f"/workspace/workforce/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            data = self._request_json("DELETE", f"/studio/v1/runs/{seg}")
+            data = self._change_run("DELETE", f"/studio/v1/runs/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         try:
             data = self._request_json("DELETE", f"/os/agents/{seg}")
@@ -3173,6 +3192,13 @@ class AsyncFleetClient:
             data, approval_id=approval_id, default_decision="deny"
         )
 
+    async def _change_run(self, method: str, path: str, **request: Any) -> Any:
+        """See :meth:`FleetClient._change_run`."""
+        try:
+            return await self._request_json(method, path, **request)
+        except FleetNotFoundError as exc:
+            raise _runs_only(exc) from None
+
     # --- Control (Pause / Resume) ---
 
     async def pause(
@@ -3194,7 +3220,7 @@ class AsyncFleetClient:
         _check_control(mode, target_kind, reason)
 
         if mode == "studio":
-            data = await self._request_json(
+            data = await self._change_run(
                 "POST", f"/studio/v1/runs/{seg}/pause", json_body=body
             )
             return _parse_control_result(
@@ -3266,7 +3292,7 @@ class AsyncFleetClient:
         _check_control(mode, target_kind, reason)
 
         if mode == "studio":
-            data = await self._request_json(
+            data = await self._change_run(
                 "POST",
                 f"/studio/v1/runs/{seg}/resume",
                 json_body=body,
@@ -3331,7 +3357,7 @@ class AsyncFleetClient:
             )
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            data = await self._request_json("DELETE", f"/studio/v1/runs/{seg}")
+            data = await self._change_run("DELETE", f"/studio/v1/runs/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         try:
             data = await self._request_json("DELETE", f"/os/agents/{seg}")

@@ -7,7 +7,7 @@ from typing import Any, Dict
 import httpx
 import pytest
 
-from fi.fleet import FleetValidationError
+from fi.fleet import FleetNotFoundError, FleetValidationError
 from tests import _fleet_calls
 from tests._fleet_calls import body
 
@@ -119,6 +119,17 @@ def test_auto_goes_to_the_console_when_the_workforce_is_closed_to_the_key() -> N
 def test_an_agent_server_undeploys_no_agents() -> None:
     error, sent = on_both("undeploy", made, "greet", mode="studio")
     assert (error.code, sent) == ("unsupported_in_studio_mode", [])
+
+
+@pytest.mark.parametrize("method", ["delete", "pause", "resume"])
+def test_the_name_of_an_agent_is_no_run(method: str) -> None:
+    refusal = {"error": {"code": "not_found", "message": "run greet was not found"}}
+    error, sent = on_both(method, lambda request: (404, refusal), "greet", mode="studio")
+    assert isinstance(error, FleetNotFoundError)
+    assert (error.status_code, error.code, len(sent)) == (404, "not_found", 1)
+    assert error.message == (
+        "run greet was not found. An agent server pauses, resumes and deletes runs, not agents: pass the id of a run."
+    )
 
 
 @pytest.mark.parametrize("options", [{}, {"target_kind": "run"}])
