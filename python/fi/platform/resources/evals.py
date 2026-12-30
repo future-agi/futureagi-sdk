@@ -1065,13 +1065,20 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         for key, value in (config or {}).items():
             nested = isinstance(value, Mapping) and isinstance(settings.get(key), Mapping)
             settings[key] = {**settings[key], **value} if nested else value
-        given = given_params(settings)
         edited = (config or {}).get("config")
         new_code = edited.get("code") if isinstance(edited, Mapping) else None
         inputs = yield from _template_inputs(evals, metric, details[name], options, edited if new_code else None)
         # The server prefers a column to a value for all rows, so a value in this call takes the column's place.
         replaced = given_params(config)
         used_mapping = {key: value for key, value in attached_mapping.items() if value and key not in replaced}
+        if inputs is not None and inputs.accepted is not None:
+            # The attached evaluation may have inputs of earlier code. The runner passes them all, and the code fails.
+            used_mapping = {key: value for key, value in used_mapping.items() if key in inputs.accepted}
+            if metric and isinstance(settings.get("params"), Mapping):
+                asked = (config or {}).get("params") or {}
+                settings["params"] = {
+                    key: value for key, value in settings["params"].items() if key in inputs.accepted or key in asked}
+        given = given_params(settings)
         if requested_mapping is not None:
             if not isinstance(requested_mapping, Mapping):
                 raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")

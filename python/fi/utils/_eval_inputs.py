@@ -44,6 +44,8 @@ class EvalInputs:
     settings: Mapping[str, Any] = field(default_factory=dict)
     # The code uses ``row_context``, which it gets only with ``data_injection``.
     reads_row: bool = False
+    # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
+    accepted: Optional[FrozenSet[str]] = None
 
 
 _UNREADABLE = EvalInputs(any_name=True)
@@ -93,7 +95,10 @@ def _python_inputs(code: str) -> EvalInputs:
         elif default is None:
             required.add(arg.arg)
     any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
-    return EvalInputs(tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings)
+    accepted = None if args.kwarg else frozenset(arg.arg for arg, _ in parameters)
+    return EvalInputs(
+        tuple(names), frozenset(required), optional=frozenset(unused), any_name=any_name, settings=settings, accepted=accepted
+    )
 
 
 def _javascript_inputs(code: str) -> EvalInputs:
