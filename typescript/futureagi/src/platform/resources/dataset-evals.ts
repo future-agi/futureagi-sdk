@@ -22,8 +22,8 @@ export interface EvalRunParams {
    */
   mapping?: Record<string, string>;
   /**
-   * Settings for a newly attached evaluation. A `mapping` in it works like the parameter. Together with a mapping, they
-   * are also added to those of an evaluation that is attached already.
+   * Settings of the evaluation, e.g. `{ run_config: { pass_threshold: 0.8 } }`. A `mapping` in it works like the
+   * parameter. For an evaluation that is attached already, they are saved with it, and it keeps those not named here.
    */
   config?: Record<string, unknown>;
   model?: string;
@@ -85,12 +85,25 @@ interface Metric {
   config?: unknown;
 }
 
-function checkedThreshold(raw: unknown): number {
+function checkedThreshold(raw: unknown, name = "passThreshold"): number {
   const value = typeof raw === "string" && raw.trim() ? Number(raw) : raw;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
-    throw new EvalRunError("passThreshold must be between 0 and 1");
+    throw new EvalRunError(`${name} must be between 0 and 1`);
   }
   return value;
+}
+
+/** The `config` of a call, checked before anything is changed. */
+function checkedConfig(config: unknown): Record<string, unknown> {
+  if (config == null) return {};
+  if (!isRecord(config)) throw new EvalRunError("config must be an object");
+  for (const key of ["run_config", "params", "config"]) {
+    if (config[key] != null && !isRecord(config[key])) throw new EvalRunError(`config.${key} must be an object`);
+  }
+  const run = isRecord(config.run_config) ? config.run_config : {};
+  if (run.pass_threshold != null) checkedThreshold(run.pass_threshold, "config.run_config.pass_threshold");
+  if (config.pass_threshold != null) checkedThreshold(config.pass_threshold, "config.pass_threshold");
+  return config;
 }
 
 async function threshold(
@@ -209,7 +222,11 @@ function withSettings(config: Record<string, unknown>, extra: Record<string, unk
     const old = config[key];
     return [key, isRecord(old) && isRecord(value) ? { ...old, ...value } : value];
   });
-  return { ...config, ...Object.fromEntries(merged) };
+  const settings: Record<string, unknown> = { ...config, ...Object.fromEntries(merged) };
+  // The threshold in `run_config` counts before this one, so an older one there must not hide it.
+  const run = settings.run_config;
+  const isHidden = extra.pass_threshold != null && isRecord(run) && run.pass_threshold != null && !(isRecord(extra.run_config) && extra.run_config.pass_threshold != null);
+  return isHidden ? { ...settings, run_config: { ...run, pass_threshold: extra.pass_threshold } } : settings;
 }
 
 /**
@@ -274,6 +291,7 @@ export async function runDatasetEvals(
   const evalNames = [...new Set<string>(names.map(n => n.trim()))];
   if (![timeoutMs, pollIntervalMs].every(n => Number.isFinite(n) && n > 0)) throw new EvalRunError("Invalid polling interval or timeout");
   if (passThreshold != null) checkedThreshold(passThreshold);
+  const given = checkedConfig(params.config);
 
   const datasets = new DatasetsResource(transport);
   let datasetId = dataset.toLowerCase();
@@ -297,8 +315,8 @@ export async function runDatasetEvals(
   let read: Columns | undefined;
   const columns = async () =>
     (read ??= (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? []);
-  const requested = params.mapping ?? params.config?.mapping;
-  const code = ownCode(params.config);
+  const requested = params.mapping ?? given.mapping;
+  const code = ownCode(given);
   const checks = [];
   for (const name of evalNames) {
     const matches = existing.filter(m => m.name === name);
@@ -315,13 +333,16 @@ export async function runDatasetEvals(
     const metric = matches[0];
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
-    // An attached evaluation keeps its own settings. This call can replace its mapping or code and add settings to it.
-    const settings = metric && requested == null && !code ? current : withSettings(current, params.config ?? {});
+    // An attached evaluation keeps what this call does not name: its mapping, version and other settings.
+    const settings = withSettings(current, given);
     const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options, code);
     let mapping = requested == null ? attachedMapping : resolveColumns(await columns(), requested);
-    if (code && requested == null && inputs && !inputs.anyName) {
+    if (requested == null) {
       // The attached mapping belongs to the code before: an input that the new code does not take would make it fail.
-      mapping = Object.fromEntries(Object.entries(mapping).filter(([key]) => inputs.names.includes(key) || inputs.settings.has(key)));
+      const isTaken = (key: string) => !code || !inputs || inputs.anyName || inputs.names.includes(key) || inputs.settings.has(key);
+      // The server prefers a column to a value, so a value of this call takes the place of the column.
+      const values = isRecord(given.params) ? given.params : {};
+      mapping = Object.fromEntries(Object.entries(mapping).filter(([key]) => isTaken(key) && !Object.hasOwn(values, key)));
     }
     if (inputs) {
       const isMapped = Object.keys(mapping).length > 0;

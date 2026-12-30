@@ -33,11 +33,16 @@ interface Setup {
   pin?: string;
   template?: Json;
   versions?: Json[];
+  /** More evaluations that are attached already. */
+  others?: Json[];
+  /** The server refuses to change an evaluation. */
+  refuses?: boolean;
 }
 
 /** A dataset with the columns `output` and `answer` (or others) and one evaluator, `quality`. */
-function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, pin, template, versions = [] }: Setup = {}) {
+function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, pin, template, versions = [], others = [], refuses }: Setup = {}) {
   const metrics: Json[] = attached ? [{ id: "metric", name: "quality", template_id: "template", config: attached, pinned_version_id: pin ?? null }] : [];
+  metrics.push(...others);
   const changes: Array<[string, Json]> = [];
   const detail = { id: "template", required_keys: [], config: { required_keys: [] }, code, code_language: language, version_count: 1, ...template };
   const answer = (path: string, body: Json): unknown => {
@@ -52,8 +57,9 @@ function server(code: string | null, { columns = ["output", "answer"], language 
   };
   const client = new Client({
     apiKey: "k", secretKey: "s", baseUrl: "https://backend.test", maxRetries: 0,
-    fetch: async (url, init) =>
-      new Response(JSON.stringify({ status: true, result: answer(new URL(url).pathname, init.body ? JSON.parse(String(init.body)) : {}) }), {
+    fetch: async (url, init) => refuses && url.includes("/edit_and_run_user_eval/")
+      ? new Response(JSON.stringify({ status: false, message: "Unknown function params: nope" }), { status: 400 })
+      : new Response(JSON.stringify({ status: true, result: answer(new URL(url).pathname, init.body ? JSON.parse(String(init.body)) : {}) }), {
         headers: { "content-type": "application/json" },
       }),
   });
@@ -186,6 +192,80 @@ describe("evals.run", () => {
       mapping: sentMapping, run_config, config: { ...definition, code: POSITIONAL },
     });
     expect(await server(POSITIONAL, { attached: { ...old, mapping: sentMapping } }).run({ mapping })).toBeUndefined();
+  });
+
+  describe("a config for an attached evaluation, without a mapping in the call", () => {
+    const mapping = { output: "output-id", expected: "answer-id" };
+    const judgePrompt = { rule_prompt: "the prompt from when it was attached" };
+    const attached = { mapping, run_config: { pass_threshold: 0.4, agent_mode: "quick" }, config: judgePrompt, params: { limit: 7 } };
+    const strict = { run_config: { pass_threshold: 0.9 } };
+
+    test("a threshold alone counts, and all the rest stays", async () => {
+      const versions = [
+        { id: "v2", version_number: 2, is_default: true, config_snapshot: { code: POSITIONAL } },
+        { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: POSITIONAL } },
+      ];
+      for (const pin of [undefined, "v1"]) {
+        const { run, changes } = server(POSITIONAL, { attached, pin, versions, template: { version_count: 2 } });
+        expect(await run({ config: strict })).toEqual({ ...attached, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
+        expect(changes[0][0]).toBe("edit_and_run_user_eval");
+        expect(changes[0][1]).toHaveProperty("pinned_version_id", pin ?? null);
+      }
+    });
+
+    test("a threshold outside of run_config is not hidden by an older one in it", async () => {
+      const sent = await server(POSITIONAL, { attached }).run({ config: { pass_threshold: 0.9 } });
+      expect(sent).toEqual({ ...attached, pass_threshold: 0.9, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
+    });
+
+    test("a threshold and code count together", async () => {
+      const config = { ...strict, config: { code: BOTH } };
+      const sent = await server(POSITIONAL, { attached }).run({ config });
+      expect(sent).toEqual({ ...attached, run_config: { pass_threshold: 0.9, agent_mode: "quick" }, config: { ...judgePrompt, code: BOTH } });
+    });
+
+    test("one that is equal to the stored settings changes nothing", async () => {
+      for (const config of [{}, { run_config: { pass_threshold: 0.4 } }, { params: { limit: 7 }, config: judgePrompt }, attached]) {
+        expect(await server(POSITIONAL, { attached }).run({ config })).toBeUndefined();
+      }
+    });
+
+    test("two evaluations in one call take it, and each keeps its own settings", async () => {
+      const second = { id: "second", name: "other", template_id: "template", pinned_version_id: null, config: { mapping, run_config: { pass_threshold: 0.8, check_internet: true } } };
+      const { run, changes } = server(POSITIONAL, { attached, others: [second] });
+      await run({ evalTemplates: ["quality", "other"], config: strict });
+      expect(changes.map(([step]) => step)).toEqual(["edit_and_run_user_eval", "edit_and_run_user_eval", "start_evals_process"]);
+      expect(changes[0][1].config).toEqual({ ...attached, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
+      expect(changes[1][1]).toMatchObject({ name: "other", config: { mapping, run_config: { pass_threshold: 0.9, check_internet: true } } });
+      // Only the one that differs is changed.
+      await run({ evalTemplates: ["quality", "other"], config: { run_config: { pass_threshold: 0.8 } } });
+      expect(changes.map(([step, body]) => [step, body.name])).toEqual([["edit_and_run_user_eval", "quality"], ["start_evals_process", undefined]]);
+    });
+
+    test("a value takes the place of the column that is mapped", async () => {
+      const code = 'def evaluate(output, word: str = "a"):\n    return output == word\n';
+      const config = { params: { word: "b" } };
+      const stored = { mapping: { output: "output-id", word: "answer-id" }, params: { word: "a" } };
+      expect(await server(code, { attached: stored }).run({ config })).toEqual({ mapping: { output: "output-id" }, ...config });
+    });
+
+    test.each([
+      [{ run_config: { pass_threshold: 5 } }, "config.run_config.pass_threshold must be between 0 and 1"],
+      [{ run_config: { pass_threshold: "high" } }, "config.run_config.pass_threshold must be between 0 and 1"],
+      [{ pass_threshold: -1 }, "config.pass_threshold must be between 0 and 1"],
+      [{ run_config: 0.9 }, "config.run_config must be an object"],
+      ["strict", "config must be an object"],
+    ])("a wrong one is refused before anything is changed: %j", async (config, message) => {
+      const { run, changes } = server(POSITIONAL, { attached });
+      await expect(run({ config })).rejects.toThrow(message);
+      expect(changes).toEqual([]);
+    });
+
+    test("nothing is scored when the server refuses it", async () => {
+      const { run, changes } = server(POSITIONAL, { attached, refuses: true });
+      await expect(run({ config: { params: { nope: 1 } } })).rejects.toThrow("Unknown function params: nope");
+      expect(changes).toEqual([]);
+    });
   });
 
   describe("code that the call gives", () => {
