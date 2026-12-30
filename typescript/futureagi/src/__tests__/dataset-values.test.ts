@@ -85,20 +85,46 @@ test("cells that name their column by name need no extra request", async () => {
   expect(sent.map((request) => request.method)).toEqual(["POST"]);
 });
 
-test("a downloaded row has the id the server gave it, long cells included, and may have no cells yet", async () => {
+test("a downloaded row has the id the server gave it, long cells included", async () => {
   const long = "x".repeat(70_000);
-  answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: long } }, { row_id: "r2", order: 1 }]) });
+  answer = () => ({ body: table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: long } }]) });
   const downloaded = (await dataset().download(undefined, true)) as DatasetTable;
-  expect(downloaded.rows.map((row) => row.id)).toEqual([ROW_ID, "r2"]);
+  expect(downloaded.rows.map((row) => row.id)).toEqual([ROW_ID]);
   expect(downloaded.rows[0].cells[0]).toMatchObject({ column_id: COLUMN.prompt, row_id: ROW_ID, value: long });
-  expect(downloaded.rows[1].cells).toEqual([]);
+});
+
+test("a download waits until the server has imported the file", async () => {
+  const importing = table([{ row_id: ROW_ID, order: 0 }]);
+  Object.assign(importing.result, { is_processing_data: true });
+  const done = table([{ row_id: ROW_ID, order: 0, [COLUMN.prompt]: { cell_value: "p" }, [COLUMN.answer]: { cell_value: "a" } }]);
+  answer = () => ({ body: sent.length < 3 ? importing : done });
+  const downloaded = (await dataset().download(undefined, true)) as DatasetTable;
+  expect(DatasetTableUtils.toRecords(downloaded)).toEqual([{ prompt: "p", answer: "a" }]);
+});
+
+test("an evaluation sends every mapped key, also those its template does not require", async () => {
+  answer = ({ url }) =>
+    url.includes("get-evals")
+      ? { body: { result: [{ id: ROW_ID, eval_id: 0, name: "My Code Eval", config: {} }] } }
+      : { body: table([]) };
+  const evaluation = { name: "e", evalTemplate: "my code eval", model: "m" };
+  await dataset().addEvaluation({ ...evaluation, requiredKeysToColumnNames: { output: "answer", input: "prompt" } });
+  expect(sent[sent.length - 1].body.config.mapping).toEqual({ output: COLUMN.answer, input: COLUMN.prompt });
+
+  const posts = sent.filter((request) => request.method === "POST").length;
+  await expect(
+    dataset().addEvaluation({ ...evaluation, requiredKeysToColumnNames: { output: "missing" } }),
+  ).rejects.toThrow("Column 'missing'");
+  expect(sent.filter((request) => request.method === "POST")).toHaveLength(posts);
 });
 
 test("records hold each value in its column's type", () => {
   const cases: Array<[DataTypeChoices, unknown, unknown]> = [
     [DataTypeChoices.BOOLEAN, "True", true],
     [DataTypeChoices.BOOLEAN, "false", false],
-    [DataTypeChoices.BOOLEAN, "1", "1"],
+    [DataTypeChoices.BOOLEAN, "1", true],
+    [DataTypeChoices.BOOLEAN, "0", false],
+    [DataTypeChoices.BOOLEAN, "error", "error"],
     [DataTypeChoices.INTEGER, "0", 0],
     [DataTypeChoices.INTEGER, "-7", -7],
     [DataTypeChoices.INTEGER, "9007199254740993", "9007199254740993"],

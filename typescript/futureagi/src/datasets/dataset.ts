@@ -35,6 +35,10 @@ import {
 
 const DEFAULT_API_TIMEOUT = 30000; // 30 seconds in milliseconds
 
+/** Milliseconds to wait for the server to import an uploaded file, and between two looks. */
+const IMPORT_TIMEOUT = 120_000;
+const IMPORT_POLL_INTERVAL = 1_000;
+
 /** Keys of a table row that are not column ids. */
 const ROW_FIELDS = new Set(['row_id', 'order', 'row_meta']);
 
@@ -138,8 +142,7 @@ export class DatasetResponseHandler extends ResponseHandler {
                 order_index: col.order_index,
             }));
 
-            // Stored rows are taken as they are: the limits of createRow and createCell are for new ones, and a row
-            // has no cells yet while the server is still filling the dataset.
+            // Stored rows are taken as they are: the limits of createRow and createCell are for new ones.
             const rows: Row[] = result.table.map((row: any) => ({
                 id: row.row_id,
                 order: row.order ?? 0,
@@ -160,7 +163,7 @@ export class DatasetResponseHandler extends ResponseHandler {
                 id,
                 columns,
                 rows,
-                metadata: result.metadata,
+                metadata: { ...result.metadata, is_processing_data: result.is_processing_data === true },
             };
         }
 
@@ -390,17 +393,34 @@ export class Dataset extends APIKeyAuth {
     }
 
     private async _getColumns(): Promise<Column[]> {
+        return (await this._getPage(0, 1)).columns;
+    }
+
+    /**
+     * A page of the dataset, once the server has finished importing the file it was created from: it answers the
+     * creation before it has written the columns and cells of the file.
+     */
+    private async _getPage(pageIndex: number, pageSize: number): Promise<DatasetTable> {
         const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig?.id ?? '')}`;
-        const datasetTable = await this.request<DatasetTable>(
-            {
-                method: HttpMethod.GET,
-                url,
-                params: { page_size: 1, current_page_index: 0 },
-                timeout: this._apiTimeout,
-            },
-            DatasetResponseHandler
-        ) as DatasetTable;
-        return datasetTable.columns;
+        const deadline = Date.now() + IMPORT_TIMEOUT;
+        for (;;) {
+            const page = await this.request<DatasetTable>(
+                {
+                    method: HttpMethod.GET,
+                    url,
+                    params: { page_size: pageSize, current_page_index: pageIndex },
+                    timeout: this._apiTimeout,
+                },
+                DatasetResponseHandler
+            ) as DatasetTable;
+            if (!page.metadata?.is_processing_data) {
+                return page;
+            }
+            if (Date.now() >= deadline) {
+                throw new DatasetError(`The server is still importing dataset '${this._datasetConfig?.name}'. Try again later.`);
+            }
+            await new Promise(resolve => setTimeout(resolve, IMPORT_POLL_INTERVAL));
+        }
     }
 
     /** `text` with each `{{column name}}` written as `{{column id}}`, which is how the server refers to columns. */
@@ -661,12 +681,15 @@ export class Dataset extends APIKeyAuth {
         }
 
         // --- Build column mapping -------------------------------------------------------------
-        const mapping: Record<string, string> = {};
         for (const key of requiredKeys) {
             if (!(key in requiredKeysToColumnNames)) {
                 throw new DatasetValidationError(`Required key '${key}' not found in requiredKeysToColumnNames for template '${evalTemplate}'.`);
             }
-            const columnName = requiredKeysToColumnNames[key];
+        }
+        // Every key is sent: a code evaluator does not declare its inputs as required keys, and it scores a row
+        // without them instead of failing.
+        const mapping: Record<string, string> = {};
+        for (const [key, columnName] of Object.entries(requiredKeysToColumnNames)) {
             if (!columnName) {
                 throw new DatasetValidationError(`Column name mapping for key '${key}' cannot be empty.`);
             }
@@ -969,17 +992,8 @@ export class Dataset extends APIKeyAuth {
             throw new DatasetError("Dataset ID is required for download.");
         }
 
-        const url = `${this._baseUrl}/${Routes.dataset_table.replace('{dataset_id}', this._datasetConfig.id)}`;
         const pageSize = 500;
-        const fetchPage = (pageIndex: number) => this.request<DatasetTable>(
-            {
-                method: HttpMethod.GET,
-                url,
-                params: { page_size: pageSize, current_page_index: pageIndex },
-                timeout: this._apiTimeout,
-            },
-            DatasetResponseHandler
-        ) as Promise<DatasetTable>;
+        const fetchPage = (pageIndex: number) => this._getPage(pageIndex, pageSize);
 
         const maxPages = 10_000;
         let pageIndex = 0;

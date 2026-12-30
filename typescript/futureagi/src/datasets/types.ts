@@ -239,7 +239,7 @@ function parseCellValue(value: any, dataType: DataTypeChoices | string | undefin
     switch (String(dataType ?? '').toLowerCase() as DataTypeChoices) {
         case DataTypeChoices.BOOLEAN:
             if (!text) return null;
-            return /^true$/i.test(text) ? true : /^false$/i.test(text) ? false : value;
+            return /^(true|1)$/i.test(text) ? true : /^(false|0)$/i.test(text) ? false : value;
         case DataTypeChoices.INTEGER:
             if (!text) return null;
             // An integer past the safe range would lose digits as a number.
