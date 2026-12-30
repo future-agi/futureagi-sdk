@@ -18,13 +18,14 @@ CODE = "insecure_http_origin"
 CONNECTED = "no network in this test"
 PRIVATE_HOSTS = [
     "10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.1.20", "[fd00::1]",
-    "console", "omega-console", "console.internal", "host.docker.internal", "nas.home.arpa",
+    "console", "omega-console", "omega_server", "a_b", "_console", "console.internal", "agent_server.corp.internal",
+    "host.docker.internal", "nas.home.arpa",
     "console.team.svc", "console.team.svc.cluster.local",
 ]  # fmt: skip
 PUBLIC_HOSTS = [
     "8.8.8.8", "172.32.0.1", "100.64.0.1", "169.254.1.1", "[2001:db8::1]", "0.0.0.0", "[::ffff:10.0.0.1]",
     "console.example.invalid", "internal.example.invalid", "console.svc", "console.local", "fleet.local",
-    "console.internal.", "10.1", "0x0a000001", "a_b", "user@console.internal",
+    "console.internal.", "10.1", "0x0a000001", "console_a.example.invalid", "console.team", "user@console.internal",
 ]  # fmt: skip
 
 
@@ -152,6 +153,8 @@ def test_the_platform_client_passes_its_opt_in_to_its_fleet_client() -> None:
 
 
 def test_the_environment_proxy_is_still_used(monkeypatch) -> None:
+    for name in ("NO_PROXY", "no_proxy", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.invalid:3128")
     make = {"platform_token": "synthetic", "platform_base_url": LOOPBACK}
     for http in (
