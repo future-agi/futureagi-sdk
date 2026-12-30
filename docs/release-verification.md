@@ -1,13 +1,13 @@
 # Release Artifact Verification (Signatures, SBOM & Provenance)
 
-Every SDK and CLI release built by `.github/workflows/publish.yml` generates, verifies, and publishes the following supply-chain artifacts before publishing to PyPI or npm:
+When the release signing key (`RELEASE_SIGNING_PRIVATE_KEY`) is configured, `.github/workflows/publish.yml` generates, verifies, and publishes the following supply-chain artifacts before publishing to PyPI or npm, and any failure in this step stops the release. Without the key, a release has none of them and the workflow run summary says so. PyPI and npm publish through trusted publishing in both cases.
 
-- **Detached cryptographic signature** (`<artifact>.sig`) and provenance signature (`<artifact>.intoto.jsonl.sig`) signed with Ed25519 via OpenSSL using the configured CI release signing key (`RELEASE_SIGNING_PRIVATE_KEY`; release signing fails closed if the key is absent).
+- **Detached cryptographic signature** (`<artifact>.sig`) and provenance signature (`<artifact>.intoto.jsonl.sig`) signed with Ed25519 via OpenSSL using the release signing key.
 - **SLSA v1.0 in-toto provenance statement** (`<artifact>.intoto.jsonl`) binding the exact artifact SHA-256 digest to the release commit, tag, and GitHub Actions workflow.
 - **CycloneDX 1.5 SBOM** (`<artifact>.sbom.cdx.json`) with an RFC-4122 UUIDv5 `serialNumber` (`urn:uuid:...`) tied directly to the exact artifact SHA-256 digest (`metadata.component.hashes`).
 - **Digest manifest & release metadata** (`SHA256SUMS.txt` and `release-metadata.json`) recording every shipped artifact's SHA-256, byte size, public key digest, and verification command.
 
-Each publish run uploads the verification bundle both as a GitHub Actions workflow artifact (`release-provenance-<tag>`) and as assets attached to the GitHub Release for `<tag>`.
+Each signed publish run uploads the verification bundle both as a GitHub Actions workflow artifact (`release-provenance-<tag>`) and as assets attached to the GitHub Release for `<tag>`.
 
 ## Clean-Install Verification Steps
 
