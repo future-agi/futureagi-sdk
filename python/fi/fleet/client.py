@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 import random
+import re
 import struct
 import time
 import uuid
@@ -693,15 +694,20 @@ def _check_undeploy(mode: str) -> None:
 
 
 def _check_control(mode: str, target_kind: str, reason: Optional[str]) -> None:
-    """What a server cannot pause or resume, said before anything is sent."""
-    if target_kind != "agent":
-        return
-    if mode == "studio":
-        raise _no_agents_here(
-            'pauses and resumes runs, not agents: pass the id of a run and `target_kind="run"`'
-        )
-    if mode == "workspace":
+    """What a server would leave out, said before anything is sent."""
+    if target_kind == "agent" and mode == "workspace":
         _refuse_arguments("Pausing or resuming an agent of the workforce", {"reason": reason})
+
+
+def _definition_name(markdown: str) -> Optional[str]:
+    """The name in the front matter of an agent definition."""
+    found = re.search(r"""^name:[ \t]*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n]*?)[ \t]*(?:[ \t]#.*)?$)""", markdown, re.MULTILINE)
+    return next((text for text in found.groups() if text is not None), None) if found else None
+
+
+def _is_not_for_workspace(exc: FleetError) -> bool:
+    """Whether the workforce is closed to this key, as to the key of the operator of a console."""
+    return exc.status_code == 403 and exc.code == "unauthenticated"
 
 
 def _agent_requests(
@@ -742,7 +748,7 @@ def _agent_requests(
         if markdown and markdown.lstrip().startswith("---"):
             _refuse_arguments(
                 "`markdown` with front matter is the whole definition, so `create`",
-                {"name": name, "model_id": model_id, **described},
+                {"name": None if name == _definition_name(markdown) else name, "model_id": model_id, **described},
                 " Write it into the front matter or the text.",
             )
             return "/os/agents", {"markdown": markdown}
@@ -1585,7 +1591,8 @@ class FleetClient:
         In the workforce of a workspace (``mode="workspace"``) use ``purpose`` and ``responsibilities`` instead of
         ``markdown``; ``work_mode`` (``"on_demand"`` or ``"always_on"``), ``connector_binding_ids`` and ``sharing``
         exist only there. With ``mode="auto"``, ``markdown`` or a name alone goes to the console and other fields
-        to the workforce. An argument that the server does not take is refused before anything is sent.
+        to the workforce, or to the console when the workforce is closed to the key, as to that of an operator. An
+        argument that the server does not take is refused before anything is sent.
         """
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         mode = self._effective_mode()
@@ -1608,7 +1615,7 @@ class FleetClient:
                     self._request_json("POST", path, json_body=body, headers=headers)
                 )
             except FleetError as exc:
-                if not _is_route_missing_error(exc):
+                if not _is_route_missing_error(exc) and not _is_not_for_workspace(exc):
                     raise
         path, body = requests[-1]
         return _parse_agent(self._request_json("POST", path, json_body=body, headers=headers))
@@ -2303,13 +2310,15 @@ class FleetClient:
             )
 
     def delete(self, agent: str) -> Dict[str, Any]:
+        """Delete an agent. An agent server has only runs to delete, so there ``agent`` is the id of a run."""
         seg = _quote_seg(agent)
         mode = self._effective_mode()
         if mode == "workspace":
             data = self._request_json("DELETE", f"/workspace/workforce/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            raise _no_agents_here("deletes no agents: its entries come from the project")
+            data = self._request_json("DELETE", f"/studio/v1/runs/{seg}")
+            return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         try:
             data = self._request_json("DELETE", f"/os/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
@@ -2590,7 +2599,8 @@ class AsyncFleetClient:
         In the workforce of a workspace (``mode="workspace"``) use ``purpose`` and ``responsibilities`` instead of
         ``markdown``; ``work_mode`` (``"on_demand"`` or ``"always_on"``), ``connector_binding_ids`` and ``sharing``
         exist only there. With ``mode="auto"``, ``markdown`` or a name alone goes to the console and other fields
-        to the workforce. An argument that the server does not take is refused before anything is sent.
+        to the workforce, or to the console when the workforce is closed to the key, as to that of an operator. An
+        argument that the server does not take is refused before anything is sent.
         """
         headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         mode = self._effective_mode()
@@ -2613,7 +2623,7 @@ class AsyncFleetClient:
                     await self._request_json("POST", path, json_body=body, headers=headers)
                 )
             except FleetError as exc:
-                if not _is_route_missing_error(exc):
+                if not _is_route_missing_error(exc) and not _is_not_for_workspace(exc):
                     raise
         path, body = requests[-1]
         return _parse_agent(
@@ -3321,7 +3331,8 @@ class AsyncFleetClient:
             )
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         if mode == "studio":
-            raise _no_agents_here("deletes no agents: its entries come from the project")
+            data = await self._request_json("DELETE", f"/studio/v1/runs/{seg}")
+            return data if isinstance(data, dict) else {"deleted": True, "id": agent}
         try:
             data = await self._request_json("DELETE", f"/os/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}

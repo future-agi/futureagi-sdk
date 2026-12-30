@@ -95,22 +95,44 @@ def test_auto_goes_to_the_other_routes_when_the_first_are_missing() -> None:
     assert [r.url.path for r in sent] == ["/os/agents", "/workspace/workforce/agents"]
 
 
-@pytest.mark.parametrize("method", ["delete", "pause", "resume", "undeploy"])
-def test_an_agent_name_is_never_used_as_a_run_id(method: str) -> None:
-    error, sent = on_both(method, made, "greet", mode="studio")
-    assert error.code == "unsupported_in_studio_mode"
-    assert sent == []
+def test_the_name_of_the_definition_may_be_given_too() -> None:
+    for line in ("name: triage", 'name: "triage"', "name: 'triage'", "name:   triage  # the first one"):
+        markdown = f"---\n{line}\ndescription: d\n---\nname: other"
+        assert definition(name="triage", markdown=markdown) == markdown
+        error, sent = on_both("create", made, name="other", markdown=markdown)
+        assert ("does not take `name`" in error.message, sent) == (True, [])
 
 
-def test_runs_of_an_agent_server_pause_and_resume() -> None:
+def test_auto_goes_to_the_console_when_the_workforce_is_closed_to_the_key() -> None:
+    def operator(request: httpx.Request) -> Any:
+        if "workforce" not in request.url.path:
+            return made(request)
+        return 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required."}}
+
+    agent, sent = on_both("create", operator, name="triage", role="Support", unattended=True, mode="auto")
+    assert (agent.name, [r.url.path for r in sent]) == ("triage", ["/workspace/workforce/agents", "/os/agents"])
+    assert "Role: Support" in body(sent[1])["markdown"]
+    error, sent = on_both("create", operator, name="triage", work_mode="always_on", mode="auto")
+    assert (error.status_code, len(sent)) == (403, 1)
+
+
+def test_an_agent_server_undeploys_no_agents() -> None:
+    error, sent = on_both("undeploy", made, "greet", mode="studio")
+    assert (error.code, sent) == ("unsupported_in_studio_mode", [])
+
+
+@pytest.mark.parametrize("options", [{}, {"target_kind": "run"}])
+def test_runs_of_an_agent_server_are_paused_resumed_and_deleted(options: Dict[str, Any]) -> None:
     def answer(request: httpx.Request) -> Any:
-        return 202, {"id": "run_1", "status": "running"}
+        return (200, {"deleted": "run_1"}) if request.method == "DELETE" else (202, {"id": "run_1", "status": "running"})
 
-    _, sent = on_both("pause", answer, "run_1", target_kind="run", reason="lunch", mode="studio")
+    _, sent = on_both("pause", answer, "run_1", reason="lunch", mode="studio", **options)
     assert (sent[0].url.path, body(sent[0])) == ("/studio/v1/runs/run_1/pause", {"reason": "lunch"})
-    _, sent = on_both("resume", answer, "run_1", target_kind="run", mode="studio")
+    _, sent = on_both("resume", answer, "run_1", mode="studio", **options)
     # The answer comes when the run goes on, not when it has ended.
     assert sent[0].headers["prefer"] == "respond-async"
+    result, sent = on_both("delete", answer, "run_1", mode="studio")
+    assert (result, sent[0].method, sent[0].url.path) == ({"deleted": "run_1"}, "DELETE", "/studio/v1/runs/run_1")
 
 
 def test_workforce_takes_no_reason_for_a_pause() -> None:
