@@ -80,7 +80,7 @@ class FakeServer:
 def make_client(server, template=None):
     client = Prompt.__new__(Prompt)
     client._base_url = BASE
-    client._pending_label = None
+    client._pending_labels = []
     client.template = template
 
     def request(config, response_handler=None):
@@ -200,7 +200,27 @@ def test_commit_with_unresolvable_label_does_not_report_success():
     # The commit request was sent; no label assignment was.
     paths = [path for _, path, _, _ in server.posts()]
     assert paths == [f"model-hub/prompt-templates/{TEMPLATE_ID}/commit/"]
-    assert client._pending_label is None
+    assert client._pending_labels == []
+
+
+def test_every_label_queued_on_a_draft_is_assigned_by_the_commit(monkeypatch):
+    server = FakeServer(label_names=["Production", "Staging", "Canary"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v1", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+
+    assert client.assign_label("production")["queued"] is True
+    assert client.assign_label("Missing")["queued"] is True
+    assert client.assign_label("Staging", version="v1")["queued"] is True
+    assert client.assign_label("Production")["queued"] is True
+    with pytest.raises(PromptLabelAssignmentFailed) as error:
+        client.commit_current_version("msg", label="canary")
+
+    assert error.value.label == "Missing"
+    assert [path for _, path, _, _ in server.posts()] == [
+        f"model-hub/prompt-templates/{TEMPLATE_ID}/commit/",
+        *(f"model-hub/prompt-labels/{TEMPLATE_ID}/label-{i}/assign-label-by-id/" for i in range(3)),
+    ]
+    assert client._pending_labels == []
 
 
 def test_commit_with_resolvable_label_on_later_page_succeeds():

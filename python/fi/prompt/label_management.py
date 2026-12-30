@@ -106,14 +106,17 @@ class LabelManagementMixin:
                 return str(entry[key])
         return None
 
+    def _queue_label(self, label: str) -> None:
+        """Remember ``label`` for the next commit. Label names are case-insensitive."""
+        if label.lower() not in (queued.lower() for queued in self._pending_labels):
+            self._pending_labels.append(label)
+
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:
         """Assign a label by name to the given or current version (creates the label if missing)."""
         # Prevent assignment to drafts
-        if version is None and self._current_version_is_draft():
-            self._pending_label = label
-            return {"detail": "Label will be assigned after commit", "queued": True}
-        if version is not None and version == (self.template.version if self.template else None) and self._current_version_is_draft():
-            self._pending_label = label
+        is_current = version is None or version == (self.template.version if self.template else None)
+        if is_current and self._current_version_is_draft():
+            self._queue_label(label)
             return {"detail": "Label will be assigned after commit", "queued": True}
         return self._assign_label_by_name(label, version=version)
 
@@ -206,9 +209,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_set_default.value,
                     json={"template_name": template_name, "version": version},
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -241,9 +244,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_template_labels.value,
                     params=params,
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -388,7 +391,8 @@ class LabelManagementMixin:
         entry = self._find_version_entry(str(self.template.id), version_name)
         return self._entry_version_id(entry) if entry else None
 
-    def _get_simple_json_response_handler(self):
+    @staticmethod
+    def _get_simple_json_response_handler():
         """Return the SimpleJsonResponseHandler class for use in requests."""
         # Import here to avoid circular imports
         from fi.prompt.client import SimpleJsonResponseHandler

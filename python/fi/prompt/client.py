@@ -31,6 +31,8 @@ def _model_config_to_wire(config: ModelConfig) -> Dict:
     prompt never stores null where the backend later expects a value such as
     a list of tools. Values nested inside a setting are sent unchanged.
     """
+    if config is None:
+        raise ValueError("Set the model_configuration of the template before you save it.")
     raw = config.model_dump() if hasattr(config, "model_dump") else vars(config)
     payload = {key: value for key, value in raw.items() if value is not None}
     payload["model"] = payload.pop("model_name")
@@ -579,8 +581,11 @@ def _fetch_template(
             "Verify API credentials/permissions or adjust fallback_chain selectors."
         ) from saw_auth_error
     raise TemplateNotFound(
-        f"Prompt template '{name}' could not be resolved across configured fallback chain. {summary} "
-        "Pass a valid version/label/environment, extend fallback_chain, or supply a fallback PromptTemplate."
+        name,
+        message=(
+            f"Prompt template '{name}' could not be resolved across configured fallback chain. {summary} "
+            "Pass a valid version/label/environment, extend fallback_chain, or supply a fallback PromptTemplate."
+        ),
     ) from last_exc
 
 
@@ -753,18 +758,16 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             user_agent=handwritten_user_agent(),
         )
 
-        response = auth_client.request(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=auth_client._base_url + "/" + Routes.list_templates.value,
+        try:
+            return auth_client.request(
+                config=RequestConfig(
+                    method=HttpMethod.GET,
+                    url=auth_client._base_url + "/" + Routes.list_templates.value,
+                ),
+                response_handler=SimpleJsonResponseHandler,
             )
-        )
-
-        data = response.json()
-
-        auth_client.close()
-
-        return data
+        finally:
+            auth_client.close()
 
     def __init__(
         self,
@@ -782,8 +785,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             **kwargs,
         )
 
-        # Label requested during draft create; will be assigned on commit
-        self._pending_label: Optional[str] = None
+        # Labels requested for a draft; they are assigned on commit
+        self._pending_labels: List[str] = []
         self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
 
@@ -903,6 +906,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         json = {
             "name": self.template.name,
+            "description": self.template.description or "",
             "prompt_config": [
                 {
                     "messages": messages,
@@ -942,9 +946,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Remember label for assignment on commit (cannot assign on drafts)
         if label is not None:
-            self._pending_label = label
+            self._queue_label(label)
 
         return self
+
     def _create_new_draft(self, *, label: Optional[str] = None) -> None:
         """
         Calls the internal add-new-draft endpoint to create a new version
@@ -1469,18 +1474,19 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             response_handler=SimpleJsonResponseHandler,
         )
 
-        # Perform label assignment after successful commit if requested
-        label_to_assign = label or self._pending_label
+        # Perform label assignment after successful commit if requested. A label that fails does not stop the others.
+        if label:
+            self._queue_label(label)
+        labels, self._pending_labels = self._pending_labels, []
         label_failure: Optional[PromptLabelAssignmentFailed] = None
-        if label_to_assign is not None and self.template and self.template.id and self.template.version:
+        for label_to_assign in labels:
             try:
                 self._assign_label_by_name(label_to_assign)
             except Exception as exc:
                 logger.error("Failed to assign label '%s' to version %s after commit: %s", label_to_assign, self.template.version, exc)
-                label_failure = PromptLabelAssignmentFailed(label_to_assign, self.template.version, cause=exc)
-            finally:
-                # Clear pending label regardless of success
-                self._pending_label = None
+                label_failure = label_failure or PromptLabelAssignmentFailed(
+                    label_to_assign, self.template.version, cause=exc
+                )
 
         # After successful commit we refresh status info using history
         if not self._current_version_is_draft():
