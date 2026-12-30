@@ -509,6 +509,20 @@ function resolveSandboxBaseUrl(config: FutureAGIClientConfig): string | undefine
   return undefined;
 }
 
+const MAX_REDIRECTS = 5;
+const MAX_TIMER = 2 ** 31 - 1;
+
+/** The target of a redirect from `from`, when it is on the same origin. */
+function withinOrigin(from: URL, location: string | null): URL | undefined {
+  if (!location) return undefined;
+  try {
+    const target = new URL(location, from);
+    return target.origin === from.origin ? target : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 class BearerSandboxTransport implements SandboxTransportLike {
   private readonly _baseUrl: string;
   private readonly _token: string;
@@ -571,27 +585,39 @@ class BearerSandboxTransport implements SandboxTransportLike {
       body = JSON.stringify(args.body);
     }
 
-    // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and never to the
-    // target of a redirect.
+    // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and not to the target
+    // of a redirect that leaves it.
     plainHttpRoute(url.toString(), true, this._allowInsecureHttp);
-    const timeout = options?.timeout ?? this._timeout;
+    const timeout = Math.ceil(options?.timeout ?? this._timeout ?? 0);
+    // Timers take 31 bits: a longer limit, like Infinity, is none.
+    const signal = timeout > 0 && timeout <= MAX_TIMER ? AbortSignal.timeout(timeout) : undefined;
+    let target = url;
     let res: Response;
     let text: string;
-    try {
-      res = await this._fetch(url.toString(), {
-        method,
-        headers,
-        body,
-        redirect: "manual",
-        ...(timeout !== undefined ? { signal: AbortSignal.timeout(timeout) } : {}),
-      });
-      text = await res.text();
-    } catch (err) {
-      const reason = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
-      throw new SandboxConnectionError(`${method} ${url.origin}: ${reason}`);
-    }
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-      throw new SandboxError(`${url.origin} answered with a redirect, which is not followed; check platformBaseUrl`);
+    for (let redirects = 0; ; redirects += 1) {
+      try {
+        res = await this._fetch(target.toString(), {
+          method,
+          headers,
+          body,
+          redirect: "manual",
+          ...(signal ? { signal } : {}),
+        });
+        text = await res.text();
+      } catch (err) {
+        let reason = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
+        // The runtime repeats a header value that it refuses.
+        for (const value of Object.values(headers)) {
+          if (value) reason = reason.split(value).join("[REDACTED]");
+        }
+        throw new SandboxConnectionError(`${method} ${url.origin}: ${reason}`);
+      }
+      if (res.type !== "opaqueredirect" && (res.status < 300 || res.status >= 400)) break;
+      const next = withinOrigin(target, res.headers.get("location"));
+      if (method !== "GET" || !next || redirects >= MAX_REDIRECTS) {
+        throw new SandboxError(`${url.origin} answered with a redirect, which is not followed; check platformBaseUrl`);
+      }
+      target = next;
     }
     let parsed: unknown = {};
     if (text) {
@@ -712,7 +738,7 @@ export class FutureAGIClient {
     const hasExplicitKeys = Boolean(config.apiKey || config.secretKey || config.auth);
     const hasEnvKeys = Boolean(env.FI_API_KEY && env.FI_SECRET_KEY);
     const resolvedToken =
-      config.platformToken ?? (!hasExplicitKeys && !hasEnvKeys ? (env.FUTUREAGI_OMEGA_API_KEY ?? "").trim() || undefined : undefined);
+      config.platformToken?.trim() ?? (!hasExplicitKeys && !hasEnvKeys ? (env.FUTUREAGI_OMEGA_API_KEY ?? "").trim() || undefined : undefined);
 
     const workspaceId = config.workspaceId ?? ((env.FI_WORKSPACE_ID ?? "").trim() || undefined);
     const organizationId = config.organizationId ?? ((env.FI_ORGANIZATION_ID ?? "").trim() || undefined);

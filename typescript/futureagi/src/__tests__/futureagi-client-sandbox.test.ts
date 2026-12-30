@@ -138,7 +138,49 @@ describe("FutureAGIClient and Sandbox exports", () => {
       expect(fetched).toHaveLength(1);
     });
 
-    test.each([301, 302, 307, 308])("a %i is not followed", async (status) => {
+    test("a redirect within the server is followed for a read, not for a write, and not for ever", async () => {
+      const seen: string[] = [];
+      const base = await listen((req, res) => {
+        seen.push(`${req.method} ${req.url} ${req.headers.authorization}`);
+        if (req.url!.includes("/loop") || !req.url!.endsWith("/")) {
+          res.writeHead(308, { location: `${req.url}${req.url!.includes("/loop") ? "" : "/"}` }).end();
+        } else {
+          res.end(JSON.stringify({ sandboxes: [] }));
+        }
+      });
+      const { sandboxes } = new FutureAGIClient({ platformBaseUrl: base, platformToken: " tok\n" });
+      expect(await sandboxes.list()).toEqual({ sandboxes: [] });
+      expect(seen).toEqual(["GET /workspace/sandboxes Bearer tok", "GET /workspace/sandboxes/ Bearer tok"]);
+
+      seen.length = 0;
+      await expect(sandboxes.create({})).rejects.toThrow("redirect, which is not followed");
+      expect(seen).toHaveLength(1);
+
+      seen.length = 0;
+      const looping = new FutureAGIClient({ platformBaseUrl: `${base}/loop`, platformToken: "tok" });
+      await expect(looping.sandboxes.list()).rejects.toThrow("redirect, which is not followed");
+      expect(seen).toHaveLength(6);
+    });
+
+    test("a header value that the runtime refuses is not in the error", async () => {
+      const base = await listen((_req, res) => res.end("{}"));
+      for (const config of [
+        { platformToken: "sekret\nvalue" },
+        { platformToken: "tok", extraHeaders: { "X-Gateway-Token": "sekret\nvalue" } },
+      ]) {
+        const error = await new FutureAGIClient({ platformBaseUrl: base, ...config }).sandboxes.list().catch((e) => e);
+        expect(error).toBeInstanceOf(SandboxConnectionError);
+        expect(error.message).not.toContain("sekret");
+      }
+    });
+
+    test.each([Infinity, 2 ** 31, 0, 1500.5])("a timeout of %p does not end a call at once", async (timeout) => {
+      const base = await listen((_req, res) => void setTimeout(() => res.end(JSON.stringify({ sandboxes: [] })), 50));
+      const client = new FutureAGIClient({ platformBaseUrl: base, platformToken: "tok", timeout });
+      expect(await client.sandboxes.list()).toEqual({ sandboxes: [] });
+    });
+
+    test.each([301, 302, 307, 308])("a %i to another origin is not followed", async (status) => {
       let reached = 0;
       const other = await listen((_req, res) => {
         reached++;
