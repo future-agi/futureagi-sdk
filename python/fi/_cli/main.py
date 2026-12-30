@@ -34,7 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {fi.__version__}")
-    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+    # Not "command": `sandbox exec` has an argument of that name, and Python 3.9.8 keeps only the outer value.
+    subparsers = parser.add_subparsers(dest="command_group", metavar="COMMAND")
     sandbox_cmd.register(subparsers)
     evals_cmd.register(subparsers)
     experiments_cmd.register(subparsers)

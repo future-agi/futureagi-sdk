@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 from typing import Any
 
 import fi
 import pytest
 from fi._cli import sandbox as sandbox_cmd
-from fi._cli.main import main
+from fi._cli.main import build_parser, main
 from fi.sandbox import ExecResult
 
 
@@ -44,6 +45,21 @@ def api(monkeypatch) -> _Api:
 def test_exec_keeps_arguments_whole(api, arguments, command) -> None:
     assert main(["sandbox", "exec", "sb-1", "--", *arguments]) == 0
     assert api.commands == [command]
+
+
+def test_no_argument_has_the_name_of_an_argument_of_its_group() -> None:
+    # Python 3.9.8 keeps the outer value of such a name.
+    def names(parser: argparse.ArgumentParser) -> set[str]:
+        return {action.dest for action in parser._actions} - {"help"}
+
+    def check(parser: argparse.ArgumentParser, outer: set[str]) -> None:
+        assert not names(parser) & outer, parser.prog
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    check(child, outer | names(parser))
+
+    check(build_parser(), set())
 
 
 @pytest.mark.parametrize("arguments", [[], ["--"], ["--", " "]])
