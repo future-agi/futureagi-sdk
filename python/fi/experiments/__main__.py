@@ -17,6 +17,27 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from fi.utils.constants import get_base_url
+
+# Keys of a row entry that hold what the target did with the row. A dataset column
+# of the same name is an input: copied in, it would be uploaded as the row's result.
+_RESULT_KEYS = frozenset(
+    {
+        "output",
+        "error",
+        "status",
+        "score",
+        "passed",
+        "latency_ms",
+        "trace_id",
+        "root_span_id",
+        "token_usage",
+        "cost",
+        "score_refs",
+        "receipt_key",
+    }
+)
+
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -57,13 +78,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--run-id",
         default=None,
         metavar="RUN_ID",
-        help="Platform run ID to resume or attach uploaded results to",
+        help="Existing platform run ID to attach uploaded results to (no new run is created)",
     )
     run_p.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="Maximum number of platform dataset rows to run (all rows by default)",
+        help="Maximum number of dataset rows to run (all rows by default)",
     )
     wait_group = run_p.add_mutually_exclusive_group()
     wait_group.add_argument(
@@ -98,7 +119,10 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument(
         "--upload",
         action="store_true",
-        help="Upload results to the Future AGI platform when credentials and a dataset ID are provided",
+        help=(
+            "Upload results to the Future AGI platform when credentials and a dataset ID are provided; "
+            "rows of a local --dataset need their platform row UUID in row_id"
+        ),
     )
     run_p.add_argument("--no-trace", action="store_true", help="Disable tracing during local run")
     run_p.add_argument("--resume", default=None, metavar="RUN_ID", help="Resume an interrupted run by ID")
@@ -206,7 +230,9 @@ def _load_platform_dataset(
                 if example.get("example_id") is not None:
                     row["example_id"] = str(example["example_id"])
                 else:
-                    row.setdefault("example_id", str(row_id))
+                    # Not setdefault: a dataset column named example_id is not the
+                    # row's identity (it stays readable in row["values"]).
+                    row["example_id"] = str(row_id)
             rows.append(row)
             if remaining is not None and len(rows) >= limit:
                 return rows[:limit]
@@ -260,7 +286,13 @@ def _load_module_from_file(file_path: Path) -> Any:
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load module from {file_path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # @dataclass resolves postponed annotations through sys.modules[cls.__module__].
+    sys.modules[mod_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(mod_name, None)
+        raise
     return module
 
 
@@ -353,6 +385,71 @@ def _invoke_target(fn: Callable[..., Any], row: Dict[str, Any]) -> Any:
 
 
 
+def _new_row_entry(row: Mapping[str, Any], idx: int, *, from_platform: bool) -> Dict[str, Any]:
+    """The report and upload entry of one row before its target runs: inputs and identity only."""
+    entry: Dict[str, Any] = {
+        str(k): _coerce_json_value(v)
+        for k, v in (row or {}).items()
+        if str(k) not in _RESULT_KEYS and not (from_platform and str(k) == "trial_number")
+    }
+    if "row_index" not in entry:
+        entry["row_index"] = idx
+    if "row_id" not in entry and "example_id" not in entry:
+        entry["row_id"] = str(entry.get("id") or f"row-{idx}")
+    return entry
+
+
+def _is_uuid(value: Any) -> bool:
+    try:
+        uuid.UUID(str(value).strip())
+    except ValueError:
+        return False
+    return True
+
+
+def _upload_identity_error(entries: Sequence[Mapping[str, Any]]) -> Optional[str]:
+    """Why these rows cannot be uploaded, or None when each names its platform row.
+
+    The server accepts only UUIDs. Checked before anything is sent, because an upload
+    refused half-way leaves an unused dataset version behind.
+    """
+    bad: List[str] = []
+    for idx, entry in enumerate(entries):
+        ids = [entry[key] for key in ("row_id", "example_id") if entry.get(key)]
+        invalid = [value for value in ids if not _is_uuid(value)]
+        if invalid or not ids:
+            bad.append(f"row {idx + 1}: {str(invalid[0])!r}" if invalid else f"row {idx + 1}: no row_id")
+    if not bad:
+        return None
+    shown = ", ".join(bad[:3]) + (", ..." if len(bad) > 3 else "")
+    return (
+        f"{len(bad)} of {len(entries)} rows have no platform row UUID ({shown}). Uploaded results are "
+        "attached to platform dataset rows: set each row's row_id to its row UUID in the dataset, or omit "
+        "--dataset to run the rows of --dataset-id/--dataset-name, or run without --upload."
+    )
+
+
+def _platform_error_code(exc: BaseException, default: str) -> str:
+    status = getattr(exc, "status_code", None)
+    if status in (401, 403):
+        return "AUTH_FAILED"
+    if status == 404:
+        return "DATASET_NOT_FOUND"
+    return default
+
+
+def _read_run_header(client: Any, run_id: str) -> Mapping[str, Any]:
+    """The platform's record of a run, or {} when it cannot be read. Used for links only."""
+    read = getattr(client.experiments, "get_external_run", None)
+    if not callable(read):
+        return {}
+    try:
+        header = read(run_id)
+    except Exception:  # noqa: BLE001 - the results are uploaded; only a link is missing
+        return {}
+    return header if isinstance(header, Mapping) else {}
+
+
 def _normalize_trace_field(value: Any) -> str | None:
     if value is None:
         return None
@@ -423,7 +520,11 @@ def _invoke_with_trace(
     label: str,
     enable_trace: bool,
 ) -> tuple[Any, str | None, str | None, Exception | None]:
-    """Run one target row, capturing OTel or runner trace_id and root_span_id."""
+    """Run one target row and return its output, trace_id, root_span_id and exception.
+
+    The ids are those of a recorded trace, from OpenTelemetry or from the target.
+    Without either there is no trace, so none are reported.
+    """
     if not enable_trace:
         try:
             return _invoke_target(fn, row), None, None, None
@@ -468,15 +569,10 @@ def _invoke_with_trace(
     if isinstance(out, dict):
         explicit_tid = _normalize_trace_field(out.get("trace_id"))
         explicit_sid = _normalize_trace_field(out.get("root_span_id") or out.get("span_id"))
-        if explicit_tid:
+        if explicit_tid and explicit_tid.replace("-", "").lower() != trace_id:
+            # The target's own trace: the runner's span is not in it.
             trace_id = explicit_tid
-        if explicit_sid:
             root_span_id = explicit_sid
-
-    if not trace_id:
-        trace_id = uuid.uuid4().hex
-    if not root_span_id:
-        root_span_id = uuid.uuid4().hex[:16]
     return out, trace_id, root_span_id, caught
 
 
@@ -498,11 +594,15 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     except Exception as exc:
         return _emit_error("INVALID_ENV_FILE", str(exc), 2)
 
+    if args.limit is not None and args.limit < 1:
+        return _emit_error("INVALID_LIMIT", "--limit must be a positive integer", 2)
+
     platform_client: Any = None
+    from_platform = not args.dataset and bool(args.dataset_id or args.dataset_name)
     resolved_dataset_id: Optional[str] = args.dataset_id
     try:
         if args.dataset:
-            rows = _load_dataset(args.dataset)
+            rows = _load_dataset(args.dataset)[: args.limit]
         elif args.dataset_id:
             from fi.platform import Client
 
@@ -527,12 +627,11 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         code = "DATASET_FETCH_FAILED" if args.dataset_id and not args.dataset else "INVALID_DATASET"
         return _emit_error(code, str(exc), 2)
     except Exception as exc:
-        code = (
-            "DATASET_FETCH_FAILED"
-            if (args.dataset_id or args.dataset_name) and not args.dataset
-            else "INVALID_DATASET"
-        )
+        code = _platform_error_code(exc, "DATASET_FETCH_FAILED") if from_platform else "INVALID_DATASET"
         return _emit_error(code, str(exc), 2)
+    if not rows:
+        source = args.dataset or args.dataset_id or args.dataset_name
+        return _emit_error("EMPTY_DATASET", f"dataset has no rows: {source}", 2)
 
     try:
         targets = _discover_targets(args.target)
@@ -546,11 +645,24 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
     if not targets:
         return _emit_error("NOT_FOUND", f"no evaluation targets discovered for {args.target}", 2)
 
+    uploading = bool(args.upload and not args.no_upload)
+    attach_run_id: Optional[str] = args.run_id or args.resume
+    if uploading and (attach_run_id or args.dataset_id or args.dataset_name):
+        identity_error = _upload_identity_error(
+            [_new_row_entry(row, idx, from_platform=from_platform) for idx, row in enumerate(rows)]
+        )
+        if identity_error:
+            return _emit_error("INVALID_ROW_IDS", identity_error, 2)
+
     runs_out: List[Dict[str, Any]] = []
     worst = 0
 
     for label, fn in targets:
-        run_id = args.run_id or args.resume or f"local-{uuid.uuid4().hex[:12]}"
+        # An upload creates the run under this id, and the spans below carry it: the
+        # platform lists a trace under a run only when its root span names that run.
+        run_id = attach_run_id or (
+            str(uuid.uuid4()) if uploading else f"local-{uuid.uuid4().hex[:12]}"
+        )
         completed = 0
         failed = 0
         scores: List[float] = []
@@ -558,13 +670,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         enable_trace = not bool(args.no_trace)
         for idx, row in enumerate(rows):
             started = time.perf_counter()
-            row_entry: Dict[str, Any] = {
-                str(k): _coerce_json_value(v) for k, v in (row or {}).items()
-            }
-            if "row_index" not in row_entry:
-                row_entry["row_index"] = idx
-            if "row_id" not in row_entry and "example_id" not in row_entry:
-                row_entry["row_id"] = str(row_entry.get("id") or f"row-{idx}")
+            row_entry = _new_row_entry(row, idx, from_platform=from_platform)
             row_id_str = str(row_entry.get("row_id") or row_entry.get("example_id") or f"row-{idx}")
             out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
                 fn,
@@ -622,7 +728,8 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             gate_code = 1
         elif args.max_error_rate is not None and error_rate > args.max_error_rate:
             gate_code = 5
-        elif failed > 0 and args.max_error_rate is None and args.fail_under is None:
+        elif failed > 0 and args.max_error_rate is None:
+            # Failed rows have no score, so the --fail-under mean does not show them.
             gate_code = 5
 
         if gate_code == 1 or (gate_code == 5 and worst == 0):
@@ -636,9 +743,10 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         run_app_url: str | None = None
         url_note: Optional[str] = "local run" if args.no_upload else None
         upload_failed = False
-        if args.upload and not args.no_upload:
+        wait_failed = False
+        if uploading:
             upload_dataset_id = resolved_dataset_id or args.dataset_id or args.dataset_name
-            if not upload_dataset_id:
+            if not upload_dataset_id and not attach_run_id:
                 upload_failed = True
                 url_note = "upload failed: --dataset-id or --dataset-name is required"
             elif not (os.environ.get("FI_API_KEY") and os.environ.get("FI_SECRET_KEY")):
@@ -650,21 +758,28 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         from fi.platform import Client
 
                         platform_client = Client()
-                    if args.dataset_name and not resolved_dataset_id:
+                    if args.dataset_name and not resolved_dataset_id and not attach_run_id:
                         upload_dataset_id = _resolve_dataset_name_for_upload(
                             platform_client, args.dataset_name
                         )
-                    upload_kwargs: Dict[str, Any] = {
-                        "dataset_id": upload_dataset_id,
-                        "name": args.name or label,
-                    }
+                    upload_kwargs: Dict[str, Any] = {"run_id": run_id}
+                    if attach_run_id:
+                        # Creating a run under an id that exists is a 409.
+                        upload_kwargs["create"] = False
+                    else:
+                        upload_kwargs["dataset_id"] = upload_dataset_id
+                        upload_kwargs["name"] = args.name or label
                     if args.experiment_id:
                         upload_kwargs["experiment_id"] = args.experiment_id
-                    if args.run_id or args.resume:
-                        upload_kwargs["run_id"] = args.run_id or args.resume
-                    if args.wait is not None:
-                        upload_kwargs["wait"] = bool(args.wait)
-                    uploaded = platform_client.experiments.upload_results(row_results, **upload_kwargs)
+                    uploaded = dict(
+                        platform_client.experiments.upload_results(row_results, **upload_kwargs)
+                    )
+                    if attach_run_id and not uploaded.get("app_url"):
+                        header = _read_run_header(platform_client, run_id)
+                        for key in ("app_url", "dataset_id", "experiment_id"):
+                            if header.get(key) and not uploaded.get(key):
+                                uploaded[key] = header[key]
+                        upload_dataset_id = uploaded.get("dataset_id") or upload_dataset_id
                     if uploaded.get("run_id"):
                         run_id = str(uploaded["run_id"])
                     if uploaded.get("experiment_id"):
@@ -673,7 +788,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         uploaded_project_id = (
                             str(uploaded["project_id"]).strip() or uploaded_project_id
                         )
-                    base_ui = os.environ.get("FI_BASE_URL", "https://api.futureagi.com").rstrip("/")
+                    base_ui = get_base_url().rstrip("/")
                     run_app_url = _normalize_trace_field(uploaded.get("app_url"))
                     # FI_BASE_URL is the API, which serves no dashboard pages on a
                     # self-hosted stack: it is only the last resort for a link.
@@ -684,7 +799,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     # different UI origin/path than FI_BASE_URL, so preserve it
                     # verbatim instead of constructing an API-host dashboard URL.
                     url = run_app_url
-                    if not url:
+                    if not url and upload_dataset_id:
                         url = f"{base_ui}/dashboard/datasets/{upload_dataset_id}/experiments/{run_id}"
                     explicit_trace_url = _normalize_trace_field(
                         uploaded.get("trace_url") or run_app_url
@@ -700,7 +815,20 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     upload_failed = True
                     url_note = f"upload failed: {type(exc).__name__}: {exc}"
 
-        if upload_failed:
+            if args.wait and not upload_failed:
+                # Separate from the upload: the results are stored whatever happens here.
+                try:
+                    platform_client.experiments.upload_results(
+                        [], run_id=run_id, create=False, wait=True
+                    )
+                except Exception as exc:
+                    wait_failed = True
+                    url_note = (
+                        f"results uploaded to run {run_id}, but waiting for it failed: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
+        if upload_failed or (wait_failed and gate_code == 0):
             gate_code = 5
             if worst == 0:
                 worst = gate_code
@@ -746,7 +874,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         run_record: Dict[str, Any] = {
             "label": label,
             "run_id": run_id,
-            "name": label,
+            "name": args.name or label,
             "status": "completed" if failed == 0 and not upload_failed else "failed",
             "url": url,
             "trace_url": trace_url,

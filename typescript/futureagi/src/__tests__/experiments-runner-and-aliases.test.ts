@@ -34,8 +34,8 @@ describe("runExperiment local code-first runner and Experiments aliases", () => 
       name: "upload-eval",
       datasetId: "ds-123",
       dataset: [
-        { id: "r1", ok: true },
-        { id: "r2", ok: false },
+        { id: "00000000-0000-4000-8000-000000000001", ok: true },
+        { id: "00000000-0000-4000-8000-000000000002", ok: false },
       ],
       task: async (row) => {
         if (!row.ok) throw new Error("boom");

@@ -222,17 +222,17 @@ export class KnowledgeBase extends APIKeyAuth {
                 } catch (error) {
                     if (error instanceof FileNotFoundException || error instanceof UnsupportedFileType) {
                         throw new SDKException(
-                            "Knowledge Base update failed due to a file processing issue.",
+                            `Knowledge Base update failed due to a file processing issue: ${error.message}`,
                             error
                         );
                     } else if (error instanceof SDKException) {
                         throw new SDKException(
-                            "Knowledge Base update failed due to invalid file path arguments.",
+                            `Knowledge Base update failed due to invalid file path arguments: ${error.message}`,
                             error
                         );
                     } else {
                         throw new SDKException(
-                            "An unexpected error occurred during file path validation for update.",
+                            `An unexpected error occurred during file path validation for update: ${error instanceof Error ? error.message : String(error)}`,
                             error as Error
                         );
                     }
@@ -575,6 +575,8 @@ export class KnowledgeBase extends APIKeyAuth {
                     const allFiles: string[] = [];
                     
                     for (const file of files) {
+                        // Hidden files such as .DS_Store are not documents.
+                        if (file.startsWith('.')) continue;
                         const fullPath = path.join(filePaths, file);
                         const fileStats = await fs.promises.stat(fullPath);
                         if (fileStats.isFile()) {

@@ -7,7 +7,14 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from fi.experiments.__main__ import main as experiments_cli_main
+
+ROW_1 = "00000000-0000-4000-8000-000000000001"
+ROW_2 = "00000000-0000-4000-8000-000000000002"
+ROW_3 = "00000000-0000-4000-8000-000000000003"
+RUN_ID = "11111111-1111-4111-8111-111111111111"
 
 
 def test_experiments_cli_run_sync_async_zero_arg_and_env_file(tmp_path: Path, capsys, monkeypatch):
@@ -86,7 +93,7 @@ def test_experiments_cli_upload_flag_calls_experiments_upload_results(tmp_path: 
     target = tmp_path / "eval_u.py"
     target.write_text("def score_fn(row):\n    return {'output': 'ok', 'score': 0.9}\n", encoding="utf-8")
     dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(json.dumps([{"id": "ex-1", "q": "hi"}]), encoding="utf-8")
+    dataset_file.write_text(json.dumps([{"id": ROW_1, "q": "hi"}]), encoding="utf-8")
 
     monkeypatch.setenv("FI_API_KEY", "test-ak")
     monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
@@ -95,7 +102,7 @@ def test_experiments_cli_upload_flag_calls_experiments_upload_results(tmp_path: 
     uploaded_calls = []
 
     class _FakeExp:
-        def upload_results(self, rows, *, dataset_id, name):
+        def upload_results(self, rows, *, run_id, dataset_id, name):
             uploaded_calls.append((rows, dataset_id, name))
             return {"run_id": "run-uploaded-1"}
 
@@ -128,13 +135,13 @@ def test_experiments_cli_uses_server_returned_app_url(tmp_path: Path, capsys, mo
     target = tmp_path / "eval_u.py"
     target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
     dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    dataset_file.write_text(json.dumps([{"id": ROW_1}]), encoding="utf-8")
 
     monkeypatch.setenv("FI_API_KEY", "test-ak")
     monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
 
     class _FakeExp:
-        def upload_results(self, rows, *, dataset_id, name):
+        def upload_results(self, rows, *, run_id, dataset_id, name):
             return {
                 "run_id": "run-uploaded-2",
                 "app_url": "https://app.futureagi.com/dashboard/develop/ds-123?tab=experiments&run=run-uploaded-2",
@@ -167,7 +174,7 @@ def test_experiments_cli_unknown_dataset_name_fails_upload(tmp_path: Path, capsy
     target = tmp_path / "eval_u.py"
     target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
     dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    dataset_file.write_text(json.dumps([{"id": ROW_1}]), encoding="utf-8")
 
     monkeypatch.setenv("FI_API_KEY", "test-ak")
     monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
@@ -207,7 +214,7 @@ def test_experiments_cli_resolves_dataset_name_before_upload(tmp_path: Path, cap
     target = tmp_path / "eval_u.py"
     target.write_text("def score_fn(row):\n    return {'score': 1.0}\n", encoding="utf-8")
     dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    dataset_file.write_text(json.dumps([{"id": ROW_1}]), encoding="utf-8")
 
     monkeypatch.setenv("FI_API_KEY", "test-ak")
     monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
@@ -218,7 +225,7 @@ def test_experiments_cli_resolves_dataset_name_before_upload(tmp_path: Path, cap
             return [{"id": "ds-resolved", "name": "friendly-name"}]
 
     class _FakeExp:
-        def upload_results(self, rows, *, dataset_id, name):
+        def upload_results(self, rows, *, run_id, dataset_id, name):
             uploaded_dataset_ids.append(dataset_id)
             return {"run_id": "run-resolved", "app_url": "https://app.example/run-resolved"}
 
@@ -249,7 +256,7 @@ def test_experiments_cli_zero_scorers_do_not_vacuously_pass_fail_under(tmp_path:
     target = tmp_path / "eval_no_score.py"
     target.write_text("def score_fn(row):\n    return {'output': 'ok'}\n", encoding="utf-8")
     dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    dataset_file.write_text(json.dumps([{"id": ROW_1}]), encoding="utf-8")
 
     code = experiments_cli_main(
         [
@@ -287,13 +294,13 @@ def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
             if offset == 0:
                 return {
                     "examples": [
-                        {"row_id": "row-a", "values": {"question": "first"}},
-                        {"row_id": "row-b", "values": {"question": "second"}},
+                        {"row_id": ROW_1, "values": {"question": "first"}},
+                        {"row_id": ROW_2, "values": {"question": "second"}},
                     ],
                     "has_more": True,
                 }
             return {
-                "examples": [{"row_id": "row-c", "values": {"question": "third"}}],
+                "examples": [{"row_id": ROW_3, "values": {"question": "third"}}],
                 "has_more": False,
             }
 
@@ -318,8 +325,6 @@ def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
             "ds-platform",
             "--experiment-id",
             "exp-1",
-            "--run-id",
-            "run-1",
             "--limit",
             "3",
             "--upload",
@@ -333,16 +338,16 @@ def test_experiments_cli_dataset_id_fetches_rows_and_forwards_run_options(
     assert fetch_calls == [("ds-platform", 3, 0), ("ds-platform", 3, 2)]
     assert len(upload_calls) == 1
     rows, kwargs = upload_calls[0]
-    assert [row["row_id"] for row in rows] == ["row-a", "row-b", "row-c"]
+    assert [row["row_id"] for row in rows] == [ROW_1, ROW_2, ROW_3]
     assert [row["values"]["question"] for row in rows] == ["first", "second", "third"]
+    report = json.loads(capsys.readouterr().out)
     assert kwargs == {
         "dataset_id": "ds-platform",
         "experiment_id": "exp-1",
-        "run_id": "run-1",
+        "run_id": report["runs"][0]["run_id"],
         "name": "platform-run",
-        "wait": False,
     }
-    report = json.loads(capsys.readouterr().out)
+    assert report["runs"][0]["name"] == "platform-run"
     assert report["runs"][0]["dataset_id"] == "ds-platform"
     assert report["runs"][0]["experiment_id"] == "exp-1"
 
@@ -419,3 +424,252 @@ def test_experiments_cli_resolves_dataset_name_and_loads_rows_without_upload(
     report = json.loads(capsys.readouterr().out)
     assert len(report["runs"][0]["rows"]) == 2
     assert [r["output"] for r in report["runs"][0]["rows"]] == ["ALPHA", "BETA"]
+
+
+class _Transport:
+    """Stands in for the HTTP transport under the real ``Experiments`` resource."""
+
+    def __init__(self, *, run_status: str = "completed", app_url: str | None = None) -> None:
+        self.calls: list[tuple[str, str, dict | None]] = []
+        self.run_status = run_status
+        self.app_url = app_url
+
+    def raw(self, method, path, *, body=None, **kwargs):
+        self.calls.append((method, path, body))
+        if method == "GET" and path == f"/model-hub/experiment-runs/{RUN_ID}/":
+            return {"result": {"id": RUN_ID, "status": self.run_status, "app_url": self.app_url}}
+        if method == "POST" and path == "/model-hub/experiment-runs/":
+            return {"result": {"id": body["run_id"], "app_url": self.app_url}}
+        if method == "POST" and path.endswith("/results/"):
+            return {"result": {}}
+        raise AssertionError(f"unexpected request: {method} {path}")
+
+
+def _use_platform(monkeypatch, transport=None, *, datasets=None):
+    from fi.platform.resources.experiments import Experiments
+
+    client = type("C", (), {"experiments": Experiments(transport), "datasets": datasets})
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": client})())
+    monkeypatch.setenv("FI_API_KEY", "test-ak")
+    monkeypatch.setenv("FI_SECRET_KEY", "test-sk")
+
+
+def _run(tmp_path: Path, capsys, target_source: str, rows, *argv: str):
+    target = tmp_path / "eval_t.py"
+    target.write_text(target_source, encoding="utf-8")
+    args = ["run", str(target), "--json", *argv]
+    if rows is not None:
+        dataset = tmp_path / "rows.json"
+        dataset.write_text(json.dumps(rows), encoding="utf-8")
+        args += ["--dataset", str(dataset)]
+    code = experiments_cli_main(args)
+    return code, json.loads(capsys.readouterr().out)
+
+
+_ECHO = "def run(row):\n    return {'output': 'answer', 'score': 1.0}\n"
+_CRASH = "def run(row):\n    raise RuntimeError('boom')\n"
+_RESULT_COLUMNS = {
+    "output": "dataset text",
+    "error": "dataset error",
+    "status": "archived",
+    "score": "n/a",
+    "passed": False,
+    "latency_ms": "slow",
+    "trace_id": "column-trace",
+    "root_span_id": "column-span",
+    "token_usage": "many",
+    "cost": "cheap",
+    "score_refs": "none",
+    "receipt_key": "same-for-every-row",
+}
+
+
+@pytest.mark.parametrize("source", ["local", "platform"])
+@pytest.mark.parametrize("target", [_ECHO, _CRASH], ids=["ok", "crash"])
+def test_cli_never_uploads_dataset_columns_as_results(tmp_path, capsys, monkeypatch, source, target):
+    class _Datasets:
+        def get_examples(self, dataset_id, *, limit, offset):
+            values = {**_RESULT_COLUMNS, "trial_number": "third", "example_id": "column-example"}
+            return {"examples": [{"row_id": ROW_1, "values": values}], "has_more": False}
+
+    transport = _Transport()
+    _use_platform(monkeypatch, transport, datasets=_Datasets())
+    rows = [{"row_id": ROW_1, **_RESULT_COLUMNS}] if source == "local" else None
+    code, report = _run(tmp_path, capsys, target, rows, "--dataset-id", "ds-1", "--upload", "--no-trace")
+
+    run_id = report["runs"][0]["run_id"]
+    create, results = [body for method, _, body in transport.calls]
+    assert create["expected_items"] == [{"example_id": ROW_1, "trial_number": 1}]
+    (item,) = results["items"]
+    latency = item.pop("latency_ms")
+    assert isinstance(latency, float)
+    expected = {"example_id": ROW_1, "trial_number": 1, "receipt_key": f"{run_id}:{ROW_1}:1"}
+    if target is _ECHO:
+        assert code == 0
+        assert item == {**expected, "status": "completed", "output": "answer"}
+        assert report["runs"][0]["rows"][0]["passed"] is True
+    else:
+        assert code == 5
+        assert item == {**expected, "status": "failed", "error": "RuntimeError: boom"}
+
+
+def test_cli_fail_under_does_not_hide_failed_rows(tmp_path, capsys):
+    source = (
+        "def run(row):\n"
+        "    if row['id'] == 'bad':\n"
+        "        raise RuntimeError('boom')\n"
+        "    return 1.0\n"
+    )
+    rows = [{"id": "good"}, {"id": "bad"}]
+
+    code, report = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9")
+    assert code == 5
+    assert report["runs"][0]["gate"] == {"exit_code": 5, "passed": False}
+
+    # An explicit tolerance still allows them.
+    code, _ = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9", "--max-error-rate", "0.5")
+    assert code == 0
+
+
+@pytest.mark.parametrize("flag", ["--run-id", "--resume"])
+@pytest.mark.parametrize("dataset_args", [[], ["--dataset-id", "ds-1"]], ids=["no-dataset-id", "dataset-id"])
+def test_cli_run_id_attaches_without_creating_a_run(tmp_path, capsys, monkeypatch, flag, dataset_args):
+    app_url = f"https://app.example/dashboard/develop/ds-1?tab=experiments&run={RUN_ID}"
+    transport = _Transport(app_url=app_url)
+    _use_platform(monkeypatch, transport)
+
+    code, report = _run(
+        tmp_path, capsys, _ECHO, [{"row_id": ROW_1}], flag, RUN_ID, "--upload", "--no-trace", *dataset_args
+    )
+
+    assert code == 0, report
+    posts = [path for method, path, _ in transport.calls if method == "POST"]
+    assert posts == [f"/model-hub/experiment-runs/{RUN_ID}/results/"]
+    assert report["runs"][0]["run_id"] == RUN_ID
+    assert report["runs"][0]["url"] == app_url
+
+
+@pytest.mark.parametrize(
+    ("rows", "named"),
+    [
+        ([{"q": "a"}], "'row-0'"),
+        ([{"id": ROW_1}, {"id": "ex-2"}], "1 of 2 rows"),
+        ([{"row_id": ""}], "no row_id"),
+        ([{"row_id": ROW_1, "example_id": "ex-1"}], "'ex-1'"),
+    ],
+    ids=["no-id", "text-id", "empty-id", "bad-example-id"],
+)
+def test_cli_refuses_rows_without_a_platform_uuid_before_running_or_uploading(
+    tmp_path, capsys, monkeypatch, rows, named
+):
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+    marker = tmp_path / "ran"
+    source = f"def run(row):\n    open({str(marker)!r}, 'w').close()\n    return 1.0\n"
+
+    code, report = _run(tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--upload")
+
+    assert code == 2
+    assert report["error"]["code"] == "INVALID_ROW_IDS"
+    assert named in report["error"]["message"]
+    assert "row_id" in report["error"]["message"]
+    assert transport.calls == []
+    assert not marker.exists()
+
+    # The same rows are fine for a run that stays local.
+    code, _ = _run(tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--no-upload")
+    assert code == 0
+
+
+def test_cli_wait_failure_keeps_the_uploaded_run(tmp_path, capsys, monkeypatch):
+    from fi.platform.resources.experiments import Experiments
+
+    app_url = "https://app.example/dashboard/develop/ds-1?tab=experiments&run=r"
+    transport = _Transport(app_url=app_url)
+    _use_platform(monkeypatch, transport)
+    waited = []
+
+    def _never_finishes(self, run_id, **kwargs):
+        waited.append(run_id)
+        raise TimeoutError(f"Experiment run {run_id} did not finish within 600s")
+
+    monkeypatch.setattr(Experiments, "get_external_run", _never_finishes)
+
+    code, report = _run(
+        tmp_path, capsys, _ECHO, [{"row_id": ROW_1}], "--dataset-id", "ds-1", "--upload", "--wait", "--no-trace"
+    )
+
+    run = report["runs"][0]
+    assert code == 5
+    assert waited == [run["run_id"]]
+    assert run["run_id"] == transport.calls[0][2]["run_id"]
+    assert run["url"] == app_url
+    assert run["url_note"].startswith(f"results uploaded to run {run['run_id']}")
+    assert "did not finish" in run["url_note"]
+    assert [path for _, path, _ in transport.calls].count(
+        f"/model-hub/experiment-runs/{run['run_id']}/results/"
+    ) == 1
+
+
+def test_cli_limit_applies_to_a_local_dataset(tmp_path, capsys):
+    rows = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+    code, report = _run(tmp_path, capsys, _ECHO, rows, "--limit", "2")
+    assert code == 0
+    assert [row["row_id"] for row in report["runs"][0]["rows"]] == ["a", "b"]
+
+    for limit in ("0", "-1"):
+        code, report = _run(tmp_path, capsys, _ECHO, rows, "--limit", limit)
+        assert code == 2
+        assert report["error"]["code"] == "INVALID_LIMIT"
+
+
+def test_cli_empty_dataset_is_an_error(tmp_path, capsys):
+    code, report = _run(tmp_path, capsys, _ECHO, [])
+    assert code == 2
+    assert report["error"]["code"] == "EMPTY_DATASET"
+    assert "rows.json" in report["error"]["message"]
+
+
+def test_cli_loads_a_target_with_postponed_dataclass_annotations(tmp_path, capsys):
+    source = (
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "from typing import ClassVar\n"
+        "@dataclass\n"
+        "class Case:\n"
+        "    kind: ClassVar[str] = 'x'\n"
+        "    score: float = 1.0\n"
+        "def run(row):\n"
+        "    return Case().score\n"
+    )
+    code, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert code == 0, report
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(401, "AUTH_FAILED"), (403, "AUTH_FAILED"), (404, "DATASET_NOT_FOUND"), (500, "DATASET_FETCH_FAILED")],
+)
+@pytest.mark.parametrize("flag", ["--dataset-id", "--dataset-name"])
+def test_cli_maps_platform_refusals_to_error_codes(tmp_path, capsys, monkeypatch, flag, status, expected):
+    class _Refused(Exception):
+        status_code = status
+
+    class _Datasets:
+        def list(self, **kwargs):
+            raise _Refused("refused")
+
+        def get_examples(self, dataset_id, **kwargs):
+            raise _Refused("refused")
+
+    _use_platform(monkeypatch, datasets=_Datasets())
+    code, report = _run(tmp_path, capsys, _ECHO, None, flag, "ds-1")
+    assert code == 2
+    assert report["error"]["code"] == expected
+
+
+def test_empty_base_url_means_the_default(monkeypatch):
+    from fi.utils.constants import get_base_url
+
+    monkeypatch.setenv("FI_BASE_URL", "")
+    assert get_base_url() == "https://api.futureagi.com"

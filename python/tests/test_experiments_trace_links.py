@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,124 +21,200 @@ from fi.platform.resources.experiments import (
 )
 
 
+ROW_1 = "00000000-0000-4000-8000-000000000001"
+ROW_2 = "00000000-0000-4000-8000-000000000002"
+
+
+def _install_fake_tracer(monkeypatch) -> list[dict]:
+    """A configured OpenTelemetry tracer; returns the recorded spans' ids and attributes."""
+    spans: list[dict] = []
+
+    class _Span:
+        def __init__(self, number: int) -> None:
+            self.record = {"trace_id": f"{number:032x}", "span_id": f"{number:016x}", "attributes": {}}
+            self._context = SimpleNamespace(is_valid=True, trace_id=number, span_id=number)
+
+        def set_attribute(self, key, value):
+            self.record["attributes"][key] = value
+
+        def get_span_context(self):
+            return self._context
+
+        def record_exception(self, exc):
+            self.record["exception"] = exc
+
+    class _Tracer:
+        @contextmanager
+        def start_as_current_span(self, name):
+            span = _Span(len(spans) + 1)
+            spans.append(span.record)
+            yield span
+
+    monkeypatch.setitem(
+        sys.modules, "opentelemetry.trace", SimpleNamespace(get_tracer=lambda name: _Tracer())
+    )
+    return spans
+
+
+def _install_untraced_otel(monkeypatch) -> None:
+    """OpenTelemetry's API without a tracer provider: every span context is invalid."""
+
+    class _Tracer:
+        @contextmanager
+        def start_as_current_span(self, name):
+            context = SimpleNamespace(is_valid=False, trace_id=0, span_id=0)
+            yield SimpleNamespace(get_span_context=lambda: context)
+
+    monkeypatch.setitem(
+        sys.modules, "opentelemetry.trace", SimpleNamespace(get_tracer=lambda name: _Tracer())
+    )
+
+
+def _install_client(monkeypatch, response) -> list[tuple[list, dict]]:
+    monkeypatch.setenv("FI_API_KEY", "ak-test")
+    monkeypatch.setenv("FI_SECRET_KEY", "sk-test")
+    calls: list[tuple[list, dict]] = []
+
+    class _FakeExp:
+        def upload_results(self, rows, **kwargs):
+            calls.append(([dict(row) for row in rows], kwargs))
+            return {"run_id": kwargs["run_id"], **response}
+
+    class _FakeClient:
+        experiments = _FakeExp()
+
+    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    return calls
+
+
+def _write_two_row_target(tmp_path: Path, body: str) -> tuple[str, str]:
+    dataset = tmp_path / "rows.json"
+    dataset.write_text(json.dumps([{"id": ROW_1, "q": "sky"}, {"id": ROW_2, "q": "grass"}]), encoding="utf-8")
+    target = tmp_path / "eval_traced.py"
+    target.write_text(f"def run(row):\n    {body}\n", encoding="utf-8")
+    return str(target), str(dataset)
+
+
+@pytest.mark.parametrize("otel", ["not-installed", "no-provider"])
+def test_python_runner_invents_no_trace_ids_without_a_tracer(tmp_path: Path, capsys, monkeypatch, otel):
+    monkeypatch.chdir(tmp_path)
+    if otel == "not-installed":
+        monkeypatch.setitem(sys.modules, "opentelemetry.trace", None)
+    else:
+        _install_untraced_otel(monkeypatch)
+    calls = _install_client(monkeypatch, {})
+    target, dataset = _write_two_row_target(tmp_path, "return {'output': row['q'], 'score': 1.0}")
+
+    code = experiments_cli_main(
+        ["run", target, "--dataset", dataset, "--dataset-id", "ds-1", "--upload", "--json"]
+    )
+
+    assert code == 0
+    run = json.loads(capsys.readouterr().out)["runs"][0]
+    assert run["trace_ids"] == []
+    assert run["traces"] == []
+    uploaded = calls[0][0]
+    assert [row["output"] for row in uploaded] == ["sky", "grass"]
+    for row in [*run["rows"], *uploaded]:
+        assert "trace_id" not in row
+        assert "root_span_id" not in row
+
+
 def test_python_runner_records_distinct_trace_ids_and_honors_no_trace(
     tmp_path: Path, capsys, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FI_APP_URL", raising=False)
-    monkeypatch.delenv("FI_BASE_URL", raising=False)
+    spans = _install_fake_tracer(monkeypatch)
+    target, dataset = _write_two_row_target(tmp_path, "return {'output': row['q'], 'score': 1.0}")
+    argv = ["run", target, "--dataset", dataset, "--no-upload", "--json"]
 
-    dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(
-        json.dumps([{"id": "r1", "q": "sky"}, {"id": "r2", "q": "grass"}]),
-        encoding="utf-8",
-    )
-    target = tmp_path / "eval_colors.py"
-    target.write_text(
-        "def run(row):\n"
-        "    return {'output': row['q'].upper(), 'score': 1.0}\n",
-        encoding="utf-8",
-    )
-
-    code = experiments_cli_main(
-        ["run", str(target), "--dataset", str(dataset_file), "--no-upload", "--json"]
-    )
-    assert code == 0
-    report = json.loads(capsys.readouterr().out)
-    run = report["runs"][0]
-    assert len(run["trace_ids"]) == 2
+    assert experiments_cli_main(argv) == 0
+    run = json.loads(capsys.readouterr().out)["runs"][0]
+    assert run["trace_ids"] == [span["trace_id"] for span in spans]
     assert len(set(run["trace_ids"])) == 2
-    assert len(run["traces"]) == 2
-    for row in run["rows"]:
-        assert isinstance(row["trace_id"], str) and len(row["trace_id"]) == 32
-        assert isinstance(row["root_span_id"], str) and len(row["root_span_id"]) == 16
+    assert [row["root_span_id"] for row in run["rows"]] == [span["span_id"] for span in spans]
     assert run["trace_url"] is None
 
-    code_no_trace = experiments_cli_main(
-        [
-            "run",
-            str(target),
-            "--dataset",
-            str(dataset_file),
-            "--no-upload",
-            "--no-trace",
-            "--json",
-        ]
+    assert experiments_cli_main([*argv, "--no-trace"]) == 0
+    untraced = json.loads(capsys.readouterr().out)["runs"][0]
+    assert len(spans) == 2
+    assert untraced["trace_ids"] == []
+    assert untraced["traces"] == []
+    assert all("trace_id" not in row for row in untraced["rows"])
+
+
+def test_python_runner_tags_spans_with_the_run_id_it_uploads_to(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    spans = _install_fake_tracer(monkeypatch)
+    calls = _install_client(monkeypatch, {})
+    target, dataset = _write_two_row_target(tmp_path, "return {'output': row['q'], 'score': 1.0}")
+
+    code = experiments_cli_main(
+        ["run", target, "--dataset", dataset, "--dataset-id", "ds-1", "--upload", "--json"]
     )
-    assert code_no_trace == 0
-    report_no_trace = json.loads(capsys.readouterr().out)
-    run_no_trace = report_no_trace["runs"][0]
-    assert run_no_trace["trace_ids"] == []
-    assert run_no_trace["traces"] == []
-    assert all("trace_id" not in row for row in run_no_trace["rows"])
+
+    assert code == 0
+    (rows, kwargs), = calls
+    run_id = kwargs["run_id"]
+    assert str(uuid.UUID(run_id)) == run_id
+    assert [span["attributes"]["fi.experiment.run_id"] for span in spans] == [run_id, run_id]
+    assert [span["attributes"]["fi.experiment.row_id"] for span in spans] == [ROW_1, ROW_2]
+    assert [row["trace_id"] for row in rows] == [span["trace_id"] for span in spans]
+    assert json.loads(capsys.readouterr().out)["runs"][0]["run_id"] == run_id
+
+
+def test_python_runner_does_not_pair_the_targets_trace_with_its_own_span(
+    tmp_path: Path, capsys, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    spans = _install_fake_tracer(monkeypatch)
+    target, dataset = _write_two_row_target(
+        tmp_path,
+        f"return {{'score': 1.0, 'trace_id': 'a' * 32 if row['id'] == {ROW_1!r} else f'{{2:032x}}'}}",
+    )
+
+    assert experiments_cli_main(["run", target, "--dataset", dataset, "--no-upload", "--json"]) == 0
+
+    first, second = json.loads(capsys.readouterr().out)["runs"][0]["rows"]
+    assert first["trace_id"] == "a" * 32
+    assert "root_span_id" not in first
+    # The target reported the runner's own trace: its root span is known.
+    assert (second["trace_id"], second["root_span_id"]) == (spans[1]["trace_id"], spans[1]["span_id"])
 
 
 def test_python_runner_preserves_explicit_trace_and_records_uploaded_trace_urls(
     tmp_path: Path, capsys, monkeypatch
 ):
     monkeypatch.chdir(tmp_path)
-    dataset_file = tmp_path / "rows.json"
-    dataset_file.write_text(
-        json.dumps([{"id": "ex-1", "q": "a"}, {"id": "ex-2", "q": "b"}]),
-        encoding="utf-8",
-    )
-    target = tmp_path / "eval_traced.py"
-    target.write_text(
-        "def score_fn(row):\n"
-        "    if row['id'] == 'ex-1':\n"
-        "        return {'output': 'ok', 'score': 1.0, 'trace_id': 'a' * 32, 'root_span_id': 'b' * 16}\n"
-        "    return {'output': 'ok2', 'score': 0.9}\n",
-        encoding="utf-8",
-    )
-
-    monkeypatch.setenv("FI_API_KEY", "ak-test")
-    monkeypatch.setenv("FI_SECRET_KEY", "sk-test")
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", None)
     monkeypatch.setenv("FI_BASE_URL", "https://api.futureagi.com")
     monkeypatch.setenv("FI_APP_URL", "https://app.futureagi.com")
-
-    uploaded_rows = []
-
-    class _FakeExp:
-        def upload_results(self, rows, *, dataset_id, name):
-            uploaded_rows.extend(rows)
-            return {
-                "run_id": "run-up-42",
-                "experiment_id": "exp-up-9",
-                "project_id": "proj-7",
-            }
-
-    class _FakeClient:
-        experiments = _FakeExp()
-
-    monkeypatch.setitem(sys.modules, "fi.platform", type("M", (), {"Client": _FakeClient})())
+    calls = _install_client(monkeypatch, {"experiment_id": "exp-up-9", "project_id": "proj-7"})
+    target, dataset = _write_two_row_target(
+        tmp_path,
+        "return {'output': 'ok', 'score': 1.0, "
+        f"**({{'trace_id': 'a' * 32, 'root_span_id': 'b' * 16}} if row['id'] == {ROW_1!r} else {{}})}}",
+    )
 
     code = experiments_cli_main(
-        [
-            "run",
-            f"{target}:score_fn",
-            "--dataset",
-            str(dataset_file),
-            "--dataset-name",
-            "ds-55",
-            "--upload",
-            "--json",
-        ]
+        ["run", target, "--dataset", dataset, "--dataset-name", "ds-55", "--upload", "--json"]
     )
-    assert code == 0
-    assert len(uploaded_rows) == 2
-    assert uploaded_rows[0]["trace_id"] == "a" * 32
-    assert uploaded_rows[0]["root_span_id"] == "b" * 16
-    assert len(uploaded_rows[1]["trace_id"]) == 32
 
-    report = json.loads(capsys.readouterr().out)
-    run = report["runs"][0]
-    assert run["url"] == "https://api.futureagi.com/dashboard/datasets/ds-55/experiments/run-up-42"
-    assert (
-        run["trace_url"]
-        == "https://app.futureagi.com/dashboard/develop/experiment/exp-up-9/traces?datasetId=ds-55&run=run-up-42"
+    assert code == 0
+    uploaded = calls[0][0]
+    assert uploaded[0]["trace_id"] == "a" * 32
+    assert uploaded[0]["root_span_id"] == "b" * 16
+    assert "trace_id" not in uploaded[1]
+
+    run = json.loads(capsys.readouterr().out)["runs"][0]
+    run_id = calls[0][1]["run_id"]
+    assert run["url"] == f"https://api.futureagi.com/dashboard/datasets/ds-55/experiments/{run_id}"
+    assert run["trace_url"] == (
+        "https://app.futureagi.com/dashboard/develop/experiment/exp-up-9/traces"
+        f"?datasetId=ds-55&run={run_id}"
     )
-    assert run["trace_ids"][0] == "a" * 32
-    assert len(run["trace_ids"]) == 2
+    assert run["trace_ids"] == ["a" * 32]
     assert (
         run["rows"][0]["trace_url"]
         == f"https://app.futureagi.com/dashboard/observe/proj-7/trace/{'a' * 32}"
@@ -199,7 +277,7 @@ def test_python_runner_row_trace_url_uses_the_web_app_not_the_api(
     tmp_path: Path, capsys, monkeypatch, app_url, project_id, app_env, expected
 ):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "rows.json").write_text(json.dumps([{"id": "ex-1"}]), encoding="utf-8")
+    (tmp_path / "rows.json").write_text(json.dumps([{"id": ROW_1}]), encoding="utf-8")
     target = tmp_path / "eval_web_origin.py"
     target.write_text(
         "def score_fn(row):\n    return {'output': 'ok', 'score': 1.0, 'trace_id': 'a' * 32}\n",
@@ -215,7 +293,7 @@ def test_python_runner_row_trace_url_uses_the_web_app_not_the_api(
             monkeypatch.setenv(name, value)
 
     class _FakeExp:
-        def upload_results(self, rows, *, dataset_id, name):
+        def upload_results(self, rows, *, run_id, dataset_id, name):
             return {"run_id": "run-1", **({"app_url": app_url} if app_url else {})}
 
     class _FakeClient:

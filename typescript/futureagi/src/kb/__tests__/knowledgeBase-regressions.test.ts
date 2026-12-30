@@ -32,6 +32,32 @@ describe("KnowledgeBase regression fixes", () => {
     }
   });
 
+  test("a directory upload skips hidden files, and an update error names its cause", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "fi-kb-regression-"));
+    const request = jest.spyOn(KnowledgeBase.prototype as any, "request").mockResolvedValue({
+      kb_id: "kb-1",
+      kb_name: "docs",
+      file_ids: ["file-1"],
+    });
+    try {
+      await writeFile(join(directory, ".DS_Store"), "x");
+      await writeFile(join(directory, "notes.md"), "# Notes\n");
+      const client = new KnowledgeBase(undefined, {
+        fiApiKey: "key",
+        fiSecretKey: "secret",
+        fiBaseUrl: "https://api.example.test",
+      });
+      await client.createKb("docs", directory);
+      const body = (request.mock.calls[0]![0] as any).data as FormData;
+      expect(body.getAll("file").map((file) => (file as File).name)).toEqual(["notes.md"]);
+
+      const missing = join(directory, "missing.md");
+      await expect(client.updateKb({ kbName: "docs", filePaths: missing })).rejects.toThrow(missing);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("formats structured backend details as readable JSON", () => {
     expect(formatKnowledgeBaseError({ file: ["is corrupt"] })).toBe('{"file":["is corrupt"]}');
   });

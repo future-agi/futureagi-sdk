@@ -591,7 +591,8 @@ export class Datasets extends DatasetsResource {
           for (const [key, cell] of Object.entries(cells)) {
             const name = idToName.get(key) ?? key;
             if (isRecord(cell)) {
-              values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? cell;
+              const empty = ["value", "cell_value", "cellValue", "output"].some((k) => k in cell) ? null : cell;
+              values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? empty;
             } else {
               values[name] = cell;
             }
@@ -603,7 +604,7 @@ export class Datasets extends DatasetsResource {
             if (["id", "row_id", "rowId", "order", "dataset_id", "workspace_id", "cells"].includes(key)) continue;
             const name = idToName.get(key) ?? key;
             if (isRecord(value) && ("value" in value || "cell_value" in value || "cellValue" in value)) {
-              values[name] = value.value ?? value.cell_value ?? value.cellValue;
+              values[name] = value.value ?? value.cell_value ?? value.cellValue ?? null;
             } else {
               values[name] = value;
             }
@@ -642,7 +643,7 @@ export class Datasets extends DatasetsResource {
       const data = unwrapResult(raw);
       const count = appendRows(data);
       const metadata = isRecord(data.metadata) ? data.metadata : {};
-      const rawTotal = data.total ?? metadata.total;
+      const rawTotal = data.total ?? metadata.total ?? metadata.total_rows;
       if (typeof rawTotal === "number" && Number.isFinite(rawTotal)) total = rawTotal;
       if (limit !== undefined && examples.length >= offset + limit) {
         hasMore = total !== undefined ? offset + limit < total : count >= pageSize;

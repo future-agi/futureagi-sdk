@@ -738,7 +738,8 @@ function extractLiveRowsFromTablePage(
       for (const [key, cell] of Object.entries(cells)) {
         const cname = idToName.get(key) ?? key;
         if (isRecord(cell)) {
-          values[cname] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell;
+          const empty = ["value", "cell_value", "cellValue"].some((k) => k in cell) ? null : cell;
+          values[cname] = cell.value ?? cell.cell_value ?? cell.cellValue ?? empty;
         } else {
           values[cname] = cell;
         }
@@ -754,7 +755,7 @@ function extractLiveRowsFromTablePage(
         }
         const cname = idToName.get(key) ?? key;
         if (isRecord(value) && ("value" in value || "cell_value" in value || "cellValue" in value)) {
-          values[cname] = value.value ?? value.cell_value ?? value.cellValue;
+          values[cname] = value.value ?? value.cell_value ?? value.cellValue ?? null;
         } else {
           values[cname] = value;
         }
