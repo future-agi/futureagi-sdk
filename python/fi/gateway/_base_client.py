@@ -35,7 +35,7 @@ from fi.gateway._constants import (
 from fi.gateway._env import check_headers
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
 from fi.gateway._transport_errors import no_attempt_error, not_json_error, transport_errors
-from fi.gateway._utils import parse_timeout, serialize_agentcc_param
+from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 
 logger = logging.getLogger("agentcc")
@@ -390,7 +390,12 @@ class BaseClient(ABC):
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
 
-        check_headers(headers, self._api_key)
+        try:
+            check_headers(headers, self._api_key)
+        except httpx.LocalProtocolError as error:
+            url = self._build_url(options.url)
+            error.request = request_for_error(httpx.Request(options.method, url, params=self._query(url)))
+            raise
         return headers
 
     @staticmethod

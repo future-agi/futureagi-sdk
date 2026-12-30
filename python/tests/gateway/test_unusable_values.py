@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import dataclasses
 import pickle
 import traceback
@@ -53,11 +54,47 @@ def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(client_cls, key
         with pytest.raises(AgentCCError, match="api_key cannot be sent: character") as caught:
             _chat(client, stream=stream)
         error = caught.value
-        copy = pickle.loads(pickle.dumps(error))
-        assert _caught_by(error) == _caught_by(copy) == [httpx.LocalProtocolError if key.isascii() else UnicodeEncodeError]
+        copied = pickle.loads(pickle.dumps(error))
+        assert _caught_by(error) == _caught_by(copied) == [httpx.LocalProtocolError if key.isascii() else UnicodeEncodeError]
         shown = "".join(traceback.format_exception(type(error), error, error.__traceback__))
-        for text in (shown, repr(error), repr(error.args), repr(vars(error)), repr(copy), repr(pickle.dumps(error))):
+        for text in (shown, repr(error), repr(error.args), repr(vars(error)), repr(copied), repr(pickle.dumps(error))):
             assert "0123456789" not in text
+
+
+CALLS = {
+    "chat": (lambda c: c.chat.completions.create(model="m", messages=MSG), "POST", "/v1/chat/completions"),
+    "stream": (lambda c: c.chat.completions.create(model="m", messages=MSG, stream=True), "POST", "/v1/chat/completions"),
+    "models": (lambda c: c.models.list(), "GET", "/v1/models"),
+    "file upload": (lambda c: c.files.create(file=("a.txt", b"x"), purpose="batch"), "POST", "/v1/files"),
+    "file content": (lambda c: c.files.content("f1"), "GET", "/v1/files/f1/content"),
+}
+
+
+@both
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"api_key": f"{SECRET}\nx"},
+        {"api_key": " \n"},
+        {"session_id": "PRIVATE\ntwo"},
+        {"default_headers": {"X-A": "PRIVATE\ntwo"}},
+    ],
+)
+def test_the_error_has_the_method_and_the_address_of_the_request_and_no_headers(client_cls, call, settings):
+    run, method, path = CALLS[call]
+    client = client_cls(**{"api_key": SECRET, "base_url": "https://me:PRIVATE@gateway.test", "default_query": {"q": "1"}, **settings})
+    with pytest.raises(httpx.RequestError) as caught:
+        result = run(client)
+        if asyncio.iscoroutine(result):
+            asyncio.run(_finish(result))
+    error = caught.value
+    for one in (error, copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert (type(one), str(one)) == (type(error), str(error))
+        assert (one.request.method, str(one.request.url)) == (method, f"{BASE}{path}?q=1")
+        assert set(one.request.headers) <= {"host", "content-length"}  # httpx sets them itself
+        for text in (repr(one), repr(vars(one)), repr(one.request.headers.raw), repr(pickle.dumps(one))):
+            assert "0123456789" not in text and "PRIVATE" not in text
 
 
 @both
