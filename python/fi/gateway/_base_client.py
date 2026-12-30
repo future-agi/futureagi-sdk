@@ -389,10 +389,9 @@ class BaseClient(ABC):
 
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
-
         from ._header_contract import leave_out_surplus_labels
-
         leave_out_surplus_labels(headers, options.url, options.body)
+
         return headers
 
     @staticmethod
