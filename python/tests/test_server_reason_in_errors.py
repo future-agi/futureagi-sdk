@@ -56,7 +56,28 @@ def test_the_error_is_still_an_http_error_with_its_response(handler):
     assert isinstance(error, requests.HTTPError)
     assert error.response is response
     assert error.request is response.request
-    assert str(pickle.loads(pickle.dumps(error))) == str(error)
+    assert repr(error).count("Credits limit reached") and "unknown error" not in repr(error)
+
+
+@pytest.mark.parametrize("handler", HTTP_ERRORS)
+def test_a_pickled_error_holds_no_keys(handler):
+    error = _refusal(handler, _response(402, {"message": "Credits limit reached"}))
+    stored = pickle.dumps(error)
+    assert not [value for value in KEYS.values() if value.encode() in stored]
+    copy = pickle.loads(stored)
+    assert (str(copy), copy.response.status_code) == (str(error), 402)
+    assert error.response.request.headers["X-Api-Key"] == KEYS["X-Api-Key"]
+
+
+# The prompt and knowledge base clients have a text of their own for such a 400.
+@pytest.mark.parametrize("handler", [h for h in ALL if h not in (PromptResponseHandler, KBResponseHandler)])
+@pytest.mark.parametrize(
+    ("body", "text"),
+    [({"name": ["This field is required."]}, "This field is required."), (["Bad row"], "Bad row"), (b"File is too large", "File is too large")],
+    ids=["field-errors", "list", "plain-text"],
+)
+def test_an_answer_without_a_known_key_is_the_reason_itself(handler, body, text):
+    assert text in str(_refusal(handler, _response(400, body)))
 
 
 @pytest.mark.parametrize("handler", ALL)
@@ -67,7 +88,7 @@ def test_a_missing_permission_is_not_reported_as_wrong_keys(handler):
 
 
 @pytest.mark.parametrize("handler", ALL)
-@pytest.mark.parametrize("status", [403, 429, 500])
+@pytest.mark.parametrize("status", [400, 403, 429, 500])
 def test_keys_that_the_server_echoes_are_left_out(handler, status):
     body = {"code": "waitlisted", "message": "No access for example-api-key / example-secret-key / example-token"}
     text = repr(vars(_refusal(handler, _response(status, body)))["custom_message"])
