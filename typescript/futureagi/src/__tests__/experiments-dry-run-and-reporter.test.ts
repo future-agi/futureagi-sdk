@@ -172,6 +172,8 @@ describe("TypeScript dry-run / preview short-circuit", () => {
   });
 });
 
+const ROW_ID = "11111111-1111-4111-8111-111111111111";
+
 describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
   afterEach(() => {
     clearExperimentAttachments();
@@ -293,7 +295,7 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
   test("JestExperimentReporter preserves identity, attachments, and supports upload", async () => {
     const uploaded: unknown[] = [];
     recordExperimentResult("math.test.ts::math adds", {
-      rowId: "row-add",
+      rowId: ROW_ID,
       inputs: { a: 3, b: 4 },
       output: 7,
       scores: { accuracy: 1.0 },
@@ -332,11 +334,73 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
     );
     const report = await reporter.onRunComplete();
     expect(report.framework).toBe("jest");
-    expect(report.results[0]!.rowId).toBe("row-add");
+    expect(report.results[0]!.rowId).toBe(ROW_ID);
     expect(report.results[0]!.inputs).toEqual({ a: 3, b: 4 });
     expect(report.results[0]!.output).toBe(7);
     expect(report.uploadResult).toEqual({ run_id: "ext-jest-1", count: 1 });
     expect(uploaded).toHaveLength(1);
+  });
+
+  test("a run that Vitest ends with both of its calls is finalized once, and a second run again", async () => {
+    let uploads = 0;
+    const reporter = createVitestExperimentReporter({
+      datasetId: "ds",
+      upload: true,
+      client: { experiments: { uploadResults: async () => ({ run: ++uploads }) } },
+    });
+    const testCase = { id: "c1", name: "t", meta: () => ({ rowId: ROW_ID }), result: () => ({ state: "passed" }) };
+    for (const run of [1, 2]) {
+      reporter.onTestCaseResult(testCase);
+      const ended = await reporter.onTestRunEnd();
+      expect(await reporter.onFinished([])).toBe(ended);
+      expect(uploads).toBe(run);
+    }
+  });
+
+  test.each([
+    ["qa.spec.ts::math > adds", "a file name"],
+    ["src/qa.spec.ts::math > adds", "a relative path"],
+    ["math > adds", "only the name"],
+  ])("what a test in another process records under %s reaches the report", async (key) => {
+    const reporter = createVitestExperimentReporter();
+    // A module registry of its own stands for the other process: it shares only the environment.
+    const shared = Symbol.for("futureagi.experiments.testAttachments");
+    const globals = globalThis as { [shared]?: unknown };
+    const own = globals[shared];
+    globals[shared] = undefined;
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      require("../experiments/reporter").recordExperimentResult(key, { output: 4, scores: { s: 1 } });
+    });
+    globals[shared] = own;
+    reporter.onTestCaseResult({ id: "x_0", name: "adds", fullName: "math > adds", module: { moduleId: "/repo/src/qa.spec.ts" } });
+    reporter.onTestCaseResult({ id: "x_1", name: "adds", fullName: "math > adds more", module: { moduleId: "/repo/src/qa.spec.ts" } });
+    const [adds, other] = (await reporter.onTestRunEnd()).results;
+    expect(adds.output).toBe(4);
+    expect(other.output).toBeUndefined();
+  });
+
+  test("an upload refuses tests without a row UUID before any request, and the report file stays", async () => {
+    const outputFile = path.join(os.tmpdir(), `fi-rep-${Date.now()}-${Math.random()}.json`);
+    const uploadResults = jest.fn(async (_items: ReadonlyArray<Record<string, unknown>>) => ({}));
+    const reporter = new ExperimentTestReporter({ outputFile, upload: true, datasetId: "ds", client: { experiments: { uploadResults } } });
+    try {
+      reporter.record({ testId: "has row", rowId: ROW_ID });
+      reporter.record({ testId: "skipped", status: "skipped" });
+      reporter.record({ testId: "no row" });
+      await expect(reporter.finalize()).rejects.toThrow("1 of 3 tests have no platform row UUID (first: no row)");
+      expect(uploadResults).not.toHaveBeenCalled();
+      expect(JSON.parse(fs.readFileSync(outputFile, "utf8")).results).toHaveLength(3);
+
+      reporter.record({ testId: "no row", rowId: ROW_ID.replace(/1/g, "2") });
+      await reporter.finalize();
+      expect(uploadResults.mock.calls[0][0].map((item) => item.metadata)).toEqual([
+        expect.objectContaining({ test_id: "has row" }),
+        expect.objectContaining({ test_id: "no row" }),
+      ]);
+    } finally {
+      fs.rmSync(outputFile, { force: true });
+    }
   });
 
   test("ExperimentTestReporter validates non-empty testId", () => {

@@ -1,7 +1,9 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
+import { UUID_RE } from "./runner";
 
 export type ExperimentTestStatus = "passed" | "failed" | "skipped" | "error";
 
@@ -140,6 +142,11 @@ export function recordExperimentResult(testId: string, data: ExperimentAttachmen
   if (!key) {
     throw new Error("recordExperimentResult requires a non-empty testId.");
   }
+  mergeAttachment(key, data);
+  sendAttachment(key, data);
+}
+
+function mergeAttachment(key: string, data: ExperimentAttachment): void {
   const store = attachmentStore();
   const prev = store.get(key);
   store.set(key, {
@@ -155,6 +162,61 @@ export function recordExperimentResult(testId: string, data: ExperimentAttachmen
 
 export function getExperimentAttachment(testId: string): ExperimentAttachment | undefined {
   return attachmentStore().get(String(testId).trim());
+}
+
+// Vitest and Jest run test files in other processes, or with globals of their own, so what a test records reaches the
+// reporter through a private folder that the reporter names in the environment of the test run.
+const ATTACHMENTS_DIR_ENV = "FI_EXPERIMENT_ATTACHMENTS_DIR";
+let ownAttachmentsFile: string | undefined;
+let receivedDir: string | undefined;
+const receivedBytes = new Map<string, number>();
+
+function sendAttachment(key: string, data: ExperimentAttachment): void {
+  const dir = process.env[ATTACHMENTS_DIR_ENV];
+  if (!dir || dir === receivedDir) return;
+  ownAttachmentsFile ??= `${defaultRunId()}.jsonl`;
+  fs.appendFileSync(path.join(dir, ownAttachmentsFile), `${JSON.stringify([key, data])}\n`, { mode: 0o600 });
+}
+
+function openAttachmentsDir(): void {
+  if (receivedDir) return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "futureagi-experiments-"));
+  receivedDir = dir;
+  process.env[ATTACHMENTS_DIR_ENV] = dir;
+  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+}
+
+/** Take in what tests have recorded since the last call. */
+function receiveAttachments(): void {
+  if (!receivedDir) return;
+  for (const file of fs.readdirSync(receivedDir)) {
+    const written = fs.readFileSync(path.join(receivedDir, file));
+    const from = receivedBytes.get(file) ?? 0;
+    const end = written.lastIndexOf("\n") + 1;
+    receivedBytes.set(file, end);
+    for (const line of written.subarray(from, end).toString("utf8").split("\n")) {
+      if (line) mergeAttachment(...(JSON.parse(line) as [string, ExperimentAttachment]));
+    }
+  }
+}
+
+/** Jest joins suite and test names with a space, Vitest with " > ". */
+const plainName = (name: string): string => name.replace(/ > /g, " ");
+
+/** What was recorded for a test: under its id, under `file::name` (any trailing part of the file's path), or its name. */
+function attachmentFor(testId: string, name = testId, file?: string): ExperimentAttachment | undefined {
+  receiveAttachments();
+  const byId = getExperimentAttachment(testId);
+  if (byId) return byId;
+  const location = file === undefined ? undefined : `/${file.replace(/\\/g, "/")}`;
+  let byName: ExperimentAttachment | undefined;
+  for (const [key, data] of attachmentStore()) {
+    const at = key.indexOf("::");
+    if (plainName(at < 0 ? key : key.slice(at + 2)) !== plainName(name)) continue;
+    if (at < 0) byName = data;
+    else if (location?.endsWith(`/${key.slice(0, at)}`)) return data;
+  }
+  return byName;
 }
 
 export function clearExperimentAttachments(testId?: string): void {
@@ -240,8 +302,8 @@ export class ExperimentTestReporter {
     if (!testId) {
       throw new Error("ExperimentTestReporter.record requires a non-empty testId.");
     }
-    const attachment =
-      getExperimentAttachment(testId) ?? (input.name ? getExperimentAttachment(input.name) : undefined);
+    const attachment = attachmentFor(testId, input.name, input.file);
+    this._lastReport = undefined;
 
     const mergedInputs: Record<string, unknown> = {
       ...(attachment?.inputs ?? {}),
@@ -394,6 +456,22 @@ export class ExperimentTestReporter {
     }));
   }
 
+  /**
+   * The items the server can store: each belongs to a dataset row. A skipped test without a row is left out; any other
+   * is refused here, since an upload the server refuses half-way leaves an unused dataset version behind.
+   */
+  private _uploadableItems(): Record<string, unknown>[] {
+    const hasRow = (r: ExperimentTestRecord) => UUID_RE.test((r.rowId ?? "").trim());
+    const missing = this._records.filter((r) => !hasRow(r) && r.status !== "skipped");
+    if (missing.length > 0) {
+      throw new Error(
+        `${missing.length} of ${this._records.length} tests have no platform row UUID (first: ${missing[0].name}). ` +
+          "Uploaded results are attached to platform dataset rows: record each test's `rowId`, or report without `upload`.",
+      );
+    }
+    return this.toUploadItems().filter((_item, index) => hasRow(this._records[index]));
+  }
+
   writeReport(filePath?: string): string {
     const target = filePath ?? this.options.outputFile;
     if (!target) {
@@ -419,10 +497,13 @@ export class ExperimentTestReporter {
         item_count: report.results.length,
       };
     } else if (this.options.upload) {
+      if (this.options.outputFile) {
+        this.writeReport(this.options.outputFile); // kept when the upload fails
+      }
       if (!this.options.client || !this.options.datasetId) {
         throw new Error("ExperimentTestReporter upload requires both `client` and `datasetId`.");
       }
-      report.uploadResult = await this.options.client.experiments.uploadResults(this.toUploadItems(), {
+      report.uploadResult = await this.options.client.experiments.uploadResults(this._uploadableItems(), {
         datasetId: this.options.datasetId,
         name: this.name,
       });
@@ -471,8 +552,10 @@ export interface VitestTestCaseLike {
 
 export class VitestExperimentReporter {
   readonly reporter: ExperimentTestReporter;
+  private _endedRun?: Promise<ExperimentReport>;
 
   constructor(options: ExperimentReporterOptions = {}) {
+    openAttachmentsDir();
     this.reporter = new ExperimentTestReporter({
       ...options,
       framework: options.framework ?? "vitest",
@@ -577,7 +660,13 @@ export class VitestExperimentReporter {
     });
   }
 
+  /** Vitest 1 and 2 end a run with this call. Vitest 3 makes it after `onTestRunEnd`, for the same run. */
   async onFinished(files: ReadonlyArray<VitestTaskLike> = []): Promise<ExperimentReport> {
+    const ended = this._endedRun;
+    if (ended) {
+      this._endedRun = undefined;
+      return ended;
+    }
     for (const fileTask of files) {
       this._collectTask(fileTask, fileTask.file?.filepath ?? fileTask.name);
     }
@@ -585,7 +674,8 @@ export class VitestExperimentReporter {
   }
 
   async onTestRunEnd(): Promise<ExperimentReport> {
-    return this.reporter.finalize();
+    this._endedRun = this.reporter.finalize();
+    return this._endedRun;
   }
 
   getReport(): ExperimentReport {
@@ -612,6 +702,7 @@ export class JestExperimentReporter {
   readonly reporter: ExperimentTestReporter;
 
   constructor(optionsOrGlobalConfig?: ExperimentReporterOptions | Record<string, unknown>, reporterOptions?: ExperimentReporterOptions) {
+    openAttachmentsDir();
     // Jest invokes `new CustomReporter(globalConfig, reporterOptions)` while direct callers pass `new JestExperimentReporter(options)`.
     const opts = reporterOptions ?? (optionsOrGlobalConfig as ExperimentReporterOptions | undefined) ?? {};
     this.reporter = new ExperimentTestReporter({
