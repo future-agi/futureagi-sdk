@@ -428,7 +428,7 @@ class APIKeyManager(APIKeyAuth):
         missing_keys = [
             provider.value
             for provider in required_providers
-            if provider not in self._api_keys
+            if not self._api_keys.get(provider)
         ]
 
         if missing_keys:
