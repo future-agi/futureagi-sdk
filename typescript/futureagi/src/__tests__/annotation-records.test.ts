@@ -41,10 +41,11 @@ test.each([
   expect(sent().find((config) => config.url.includes("get-annotation-labels")).params).toEqual({
     project_id: `id of ${expected}`,
   });
+  expect(warn).toHaveBeenCalledTimes(expected === "Support Bot" ? 1 : 0);
 });
 
 test.each([
-  ["no project", [], "Project 'support' not found"],
+  ["no project",[], "Project 'support' not found"],
   ["several projects", ["support-old", "support-new"], "Multiple projects found for 'support'"],
   ["several projects in other cases", ["Support", "SUPPORT"], "Multiple projects found for 'support'"],
 ])("a name that fits %s is refused", async (_which, projects, message) => {

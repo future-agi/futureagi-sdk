@@ -327,6 +327,9 @@ export class Annotation extends APIKeyAuth {
       const projectList = projects.map(p => `${p.name} (id: ${p.id})`).join(', ');
       throw new SDKException(`Multiple projects found for '${projectName}': ${projectList}`);
     }
+    if (anyCase.length === 0) {
+      console.warn(`No project is named '${projectName}'; the labels of '${projects[0].name}' are used.`);
+    }
     return projects[0].id;
   }
 
