@@ -79,7 +79,9 @@ describe("runExperiment rows and gates", () => {
 
   test.each(["concurrency", "failUnder", "maxErrorRate"])("%s that is not a number is refused before any task", async (name) => {
     const task = jest.fn();
-    await expect(runExperiment({ dataset: [{}], task, [name]: Number("x") })).rejects.toThrow(`\`${name}\` must be a number`);
+    for (const value of [Number("x"), "x", "", " "]) {
+      await expect(runExperiment({ dataset: [{}], task, [name]: value })).rejects.toThrow(`\`${name}\` must be a number`);
+    }
     expect(task).not.toHaveBeenCalled();
   });
 

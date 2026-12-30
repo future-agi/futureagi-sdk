@@ -274,6 +274,54 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
     }
   });
 
+  test.each([
+    ["1", { filepath: "/repo/qa.spec.ts" }, { name: "" }],
+    ["2", { filepath: "/repo/qa.spec.ts", name: "qa.spec.ts" }, undefined],
+  ])("the tasks of Vitest %s have the names of all their suites, and tests that did not run are skipped", async (_version, file, root) => {
+    const pass = { state: "pass", duration: 1 };
+    const names = ["top", "a > b > deep", "a > one"];
+    for (const name of names) recordExperimentResult(`qa.spec.ts::${name}`, { output: `from ${name}`, scores: { s: 1 } });
+    const of = (id: string, name: string, more: object) => ({ id, name, type: "test", file, suite: root, ...more });
+    const report = await createVitestExperimentReporter().onFinished([
+      {
+        name: "qa.spec.ts",
+        type: "suite",
+        file,
+        tasks: [
+          of("1", "top", { mode: "run", result: pass }),
+          of("2", "off", { mode: "skip" }),
+          of("3", "later", { mode: "todo" }),
+          of("4", "skips itself", { mode: "skip", result: { state: "skip" } }),
+          of("5", "a", {
+            type: "suite",
+            mode: "run",
+            result: pass,
+            tasks: [
+              of("6", "one", { mode: "run", suite: { name: "a" }, result: pass }),
+              of("7", "b", { type: "suite", suite: { name: "a" }, tasks: [of("8", "deep", { suite: { name: "b" }, result: pass })] }),
+            ],
+          }),
+          of("9", "broken", {
+            type: "suite",
+            result: { state: "fail" },
+            tasks: [of("10", "after a failed beforeAll", { mode: "run", suite: { name: "broken" } })],
+          }),
+        ],
+      },
+    ]);
+    expect(report.results.map((r) => [r.name, r.status, r.output, r.provenance.suite])).toEqual([
+      ["top", "passed", "from top", undefined],
+      ["off", "skipped", undefined, undefined],
+      ["later", "skipped", undefined, undefined],
+      ["skips itself", "skipped", undefined, undefined],
+      ["a > one", "passed", "from a > one", "a"],
+      ["a > b > deep", "passed", "from a > b > deep", "b"],
+      ["broken > after a failed beforeAll", "skipped", undefined, "broken"],
+    ]);
+    expect(report.results.every((r) => r.provenance.file === "/repo/qa.spec.ts")).toBe(true);
+    expect(report.summary).toMatchObject({ total: 7, passed: 3, skipped: 4, failed: 0, meanScore: 1 });
+  });
+
   test("VitestExperimentReporter supports Vitest v3 onTestCaseResult + onTestRunEnd", async () => {
     const reporter = createVitestExperimentReporter({ name: "vitest-v3" });
     reporter.onTestCaseResult({

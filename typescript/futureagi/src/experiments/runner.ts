@@ -149,12 +149,12 @@ function normalizeScore(raw: number | boolean | EvaluatorOutput): {
 
 function assertNumber(name: string, value: number | undefined): void {
   // A number as text, for example from an environment variable, works as a number.
-  if (value !== undefined && Number.isNaN(Number(value))) {
+  if (value !== undefined && (Number.isNaN(Number(value)) || String(value).trim() === "")) {
     throw new Error(`runExperiment \`${name}\` must be a number, got ${String(value)}`);
   }
 }
 
-export const UUID_RE =/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);

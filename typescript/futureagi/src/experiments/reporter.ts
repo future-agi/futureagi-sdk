@@ -648,12 +648,13 @@ export class VitestExperimentReporter {
     };
   }
 
-  private _collectTask(task: VitestTaskLike, filePath?: string, suiteName?: string): void {
+  /** `suites` are the names of the suites around the task, from the outermost to the nearest, without the file. */
+  private _collectTask(task: VitestTaskLike, filePath: string | undefined, suites: ReadonlyArray<string>): void {
     if (Array.isArray(task.tasks) && task.tasks.length > 0) {
-      const nextSuite = task.type === "suite" ? task.name : suiteName;
+      const nextSuites = task.type === "suite" ? [...suites, task.name] : suites;
       const nextFile = task.file?.filepath ?? task.file?.name ?? filePath;
       for (const child of task.tasks) {
-        this._collectTask(child, nextFile, nextSuite);
+        this._collectTask(child, nextFile, nextSuites);
       }
       return;
     }
@@ -661,8 +662,9 @@ export class VitestExperimentReporter {
       return;
     }
     const resolvedFile = task.file?.filepath ?? task.file?.name ?? filePath;
-    const resolvedSuite = task.suite?.name ?? suiteName;
-    const fullName = task.fullName ?? (resolvedSuite ? `${resolvedSuite} > ${task.name}` : task.name);
+    const resolvedSuite = suites[suites.length - 1] ?? (task.suite?.name || undefined);
+    const outer = suites.length > 0 || resolvedSuite === undefined ? suites : [resolvedSuite];
+    const fullName = task.fullName ?? [...outer, task.name].join(" > ");
     const testId = task.id ?? (resolvedFile ? `${resolvedFile}::${fullName}` : fullName);
     const meta = this._ingestMeta(task.meta);
     const errText = task.result?.errors
@@ -676,7 +678,8 @@ export class VitestExperimentReporter {
       suite: resolvedSuite,
       file: resolvedFile,
       line: task.location?.line,
-      status: normalizeStatus(task.result?.state),
+      // A test that did not run has no state: skipped, to do, left out by a filter, or after a failed `beforeAll`.
+      status: normalizeStatus(task.result?.state ?? "skipped"),
       durationMs: task.result?.duration ?? 0,
       ...(errText ? { error: errText } : {}),
       ...meta,
@@ -717,7 +720,8 @@ export class VitestExperimentReporter {
       return ended;
     }
     for (const fileTask of files) {
-      this._collectTask(fileTask, fileTask.file?.filepath ?? fileTask.name);
+      const file = fileTask.file?.filepath ?? fileTask.name;
+      for (const task of fileTask.tasks ?? [fileTask]) this._collectTask(task, file, []);
     }
     return this.reporter.finalize();
   }
