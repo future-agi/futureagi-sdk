@@ -80,6 +80,12 @@ def test_another_model_with_a_similar_name_is_unknown(name: str) -> None:
     assert gateway.completion_cost(name, 1000, 1000) is None
 
 
+def test_features_the_catalogue_leaves_open_or_states_otherwise() -> None:
+    assert all(gateway.supports_function_calling(name) for name in ("o1-preview", "gpt-4-32k", "gpt-3.5-turbo-16k-0613"))
+    assert not gateway.supports_vision("o1-mini")
+    assert gateway.get_max_output_tokens("gpt-4") == 8192
+
+
 def test_trim_keeps_a_history_that_fits_a_large_window() -> None:
     history = [{"role": "user", "content": "word " * 1000} for _ in range(20)]
     assert gateway.trim_messages(history, "gpt-4.1-mini") == history
