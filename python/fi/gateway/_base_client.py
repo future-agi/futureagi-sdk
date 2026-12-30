@@ -585,6 +585,8 @@ class SyncBaseClient(BaseClient):
 
     _client: httpx.Client | None
     _owns_client: bool
+    # The base client whose pool this one uses, for a client made by ``with_options()``.
+    _shared_from: SyncBaseClient | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -597,14 +599,18 @@ class SyncBaseClient(BaseClient):
 
     def _ensure_client(self) -> httpx.Client:
         # The connections of a client made before a fork are the parent's, and both would read from them.
+        # The pid is set last: until then every other thread makes a client too, and none uses the parent's.
         if self._client is None or (self._owns_client and self._pid != os.getpid()):
-            self._pid = os.getpid()
             self._client = httpx.Client(
                 mounts=_guard.direct_mounts(self._limits()),
                 timeout=self._timeout,
                 limits=self._limits(),
             )
             self._owns_client = True
+            self._pid = os.getpid()
+        elif self._shared_from is not None and self._pid != os.getpid():
+            self._client = self._shared_from._ensure_client()
+            self._pid = os.getpid()
         return self._client
 
     def _request_with_response(

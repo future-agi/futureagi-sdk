@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import math
+import os
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -151,11 +152,14 @@ class AgentCC:
 
         return SessionContext(self, session_id=session_id, name=name, metadata=metadata)
 
+    # For a client made by ``with_options()``: the base client whose pool it uses, and the process it was made in.
+    _shared_from: tuple[Any, int] | None = None
+
     def _get_base_client(self) -> Any:
         if self._base_client is None:
             from fi.gateway._base_client import SyncBaseClient
 
-            self._base_client = SyncBaseClient(
+            base_client = SyncBaseClient(
                 api_key=self._api_key,
                 base_url=self._base_url,
                 timeout=self._timeout,
@@ -170,7 +174,10 @@ class AgentCC:
                 retry_policy=self._retry_policy,
                 allow_insecure_http=self._allow_insecure_http,
             )
-            self._base_client._owner = self  # lets responses update the active session
+            base_client._owner = self  # lets responses update the active session
+            if self._shared_from is not None:
+                base_client._shared_from, base_client._pid = self._shared_from
+            self._base_client = base_client
         return self._base_client
 
     @property
@@ -354,8 +361,10 @@ class AgentCC:
         new._base_url = self._base_url
         # Share the connection pool only: timeout, retries, headers, session and metadata
         # live on the base client, so the new client needs its own.
+        new._shared_from = self._shared_from
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
+            new._shared_from = (self._base_client, os.getpid())
         new._user_copied = True
         return new
 
