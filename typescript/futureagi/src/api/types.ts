@@ -12,6 +12,11 @@ interface RequestConfig {
     url: string;
     headers?: Record<string, string>;
     params?: Record<string, any>;
+    /**
+     * Sent as a multipart form, together with `data`. A value is a File, a Blob, bytes (a Buffer, a typed array or an
+     * ArrayBuffer), a stream (of Node or of the web), a list of these, or text. A stream can be read only once, so
+     * a form with one is not sent again after a failure.
+     */
     files?: Record<string, any>;
     data?: Record<string, any>;
     json?: Record<string, any>;

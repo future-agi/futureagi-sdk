@@ -1,10 +1,11 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosRequestConfig, AxiosError, AxiosAdapter, AxiosHeaders, CanceledError, InternalAxiosRequestConfig } from 'axios';
 import FormDataNode from 'form-data';
-import { PassThrough, pipeline } from 'node:stream';
+import { PassThrough, pipeline, Readable } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import { randomUUID } from 'node:crypto';
 import { BoundedExecutor } from '../utils/executor';
 import { 
     MissingAuthError, 
@@ -150,6 +151,149 @@ function bodyConsumed(data: unknown): boolean {
     return !!(data.readableEnded || data.readableDidRead || data.destroyed || data.errored || data._released === true || partialBodies.has(data as object) || readSources.has(data as object));
 }
 
+// The values of an upload are told apart by their shape. The classes are not compared: jsdom has its own Blob and File
+// and no ReadableStream, and a polyfill has its own classes too.
+
+/** Whether `value` is a Blob or a File of any class. */
+function isBlob(value: any): value is Blob & { name?: string } {
+    return typeof value?.slice === 'function' && typeof value.size === 'number' && typeof value.type === 'string';
+}
+
+/** A web stream of any class as a Node stream (`Readable.fromWeb` takes only Node's own class). */
+function nodeStream(source: any): Readable {
+    const reader = source.getReader();
+    return new Readable({
+        read() {
+            reader.read().then(
+                ({ done, value }: any) => this.push(done ? null : typeof value === 'string' ? value : uploadValue(value)),
+            ).catch((error: Error) => this.destroy(error));
+        },
+        destroy(error, callback) {
+            reader.cancel(error).then(() => callback(error), () => callback(error));
+        },
+    });
+}
+
+/** The content of a Blob. The Blob of an older jsdom can be read only with a FileReader. */
+async function blobBytes(blob: Blob): Promise<Buffer> {
+    if (typeof blob.arrayBuffer === 'function') {
+        return uploadValue(await blob.arrayBuffer());
+    }
+    return new Promise((resolve, reject) => {
+        const reader = new (globalThis as any).FileReader();
+        reader.onload = () => resolve(uploadValue(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(blob);
+    });
+}
+
+async function streamBytes(stream: any): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+        chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+}
+
+/** A value of an upload with all kinds of bytes as a Buffer and all kinds of streams as a Node stream. */
+function uploadValue(value: any): any {
+    if (typeof value?.getReader === 'function') {
+        return nodeStream(value);
+    }
+    const kind = (object: unknown) => Object.prototype.toString.call(object).slice(8, -1);
+    if (['ArrayBuffer', 'SharedArrayBuffer'].includes(kind(value))) {
+        return uploadValue(new Uint8Array(value));
+    }
+    if (!ArrayBuffer.isView(value)) {
+        return value;
+    }
+    const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    // Shared memory is copied: Node 18 can end the process when it is handed on.
+    return kind(value.buffer) === 'SharedArrayBuffer' ? Buffer.from(bytes) : bytes;
+}
+
+/** The parts of a form: one for each field. A list of files is one part for each file, under the same name. */
+function uploadParts(fields: Array<[string, any]>): Array<[string, any]> {
+    return fields.flatMap(([key, value]) => {
+        const items: any[] = (Array.isArray(value) ? value : [value]).map(uploadValue);
+        const list = Array.isArray(value) && !items.some((item) => isStream(item) || Buffer.isBuffer(item) || isBlob(item));
+        return list ? [[key, value]] : items.map((item): [string, any] => [key, item]);
+    });
+}
+
+/** The line breaks of a form, as FormData sends them. */
+const formText = (value: unknown): string => String(value).replace(/\r?\n|\r/g, '\r\n');
+
+/** The platform's own FormData with these parts, or `undefined` when it cannot hold one of them. */
+function platformForm(parts: Array<[string, any]>): FormData | undefined {
+    const form = new FormData();
+    for (const [key, value] of parts) {
+        // Bytes would need a Blob, and outside Node a form sends a file name with that (empty or "blob").
+        if (Buffer.isBuffer(value)) {
+            return undefined;
+        }
+        form.append(key, value);
+    }
+    // A Blob of a class that is not the platform's is held as the text "[object Blob]".
+    const held = Array.from((form as any).values());
+    return parts.some(([, value], index) => isBlob(value) && typeof held[index] === 'string') ? undefined : form;
+}
+
+/** `body` that a logger writes as its size, not as its content: the error of a failed request holds it in its config. */
+function loggedAsSize<T extends object>(body: T, size?: number): T {
+    const value = () => `[request body${size === undefined ? '' : `, ${size} bytes`}]`;
+    return Object.defineProperties(body, { toJSON: { value }, [Symbol.for('nodejs.util.inspect.custom')]: { value } });
+}
+
+/** A form in memory, in the format of the platform's FormData. */
+async function encodedForm(parts: Array<[string, any]>): Promise<{ body: Buffer; headers: Record<string, string> }> {
+    const boundary = `----futureagi-${randomUUID()}`;
+    const quoted = (text: unknown) => `"${String(text).replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')}"`;
+    const chunks: Buffer[] = [];
+    for (const [key, value] of parts) {
+        const file = isBlob(value) ? `; filename=${quoted(value.name ?? 'blob')}` : '';
+        const bytes = isBlob(value) ? await blobBytes(value) : isStream(value) ? await streamBytes(value) : Buffer.isBuffer(value) ? value : undefined;
+        const type = bytes ? `\r\nContent-Type: ${String((isBlob(value) && value.type) ||'application/octet-stream').replace(/[\r\n]/g, '')}` : '';
+        chunks.push(
+            Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name=${quoted(key)}${file}${type}\r\n\r\n`),
+            bytes ?? Buffer.from(formText(value)),
+            Buffer.from('\r\n'),
+        );
+    }
+    const body = Buffer.concat([...chunks, Buffer.from(`--${boundary}--\r\n`)]);
+    return { body: loggedAsSize(body, body.length), headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` } };
+}
+
+/**
+ * The multipart body of an upload, with its headers. A form without a stream can be sent again on a retry and after a
+ * redirect: it is the platform's own FormData, or a Buffer when that cannot hold the values. A stream can be read only
+ * once: a form with one is built with `form-data`. In a bundle for a worker or a browser `form-data` is the platform's
+ * FormData, which cannot hold a stream: the stream is read into memory there.
+ */
+async function multipartBody(fields: Array<[string, any]>): Promise<{ body: unknown; headers: Record<string, string> }> {
+    const parts = uploadParts(fields);
+    const streams = parts.some(([, value]) => isStream(value));
+    if (!streams || typeof FormDataNode.prototype.getHeaders !== 'function') {
+        const body = streams ? undefined : platformForm(parts);
+        return body ? { body, headers: { 'Content-Type': 'multipart/form-data' } } : encodedForm(parts);
+    }
+    const form = loggedAsSize(new FormDataNode());
+    for (const [key, value] of parts) {
+        if (isStream(value) || Buffer.isBuffer(value)) {
+            form.append(key, value);
+        } else if (isBlob(value)) {
+            form.append(key, typeof value.stream === 'function' ? nodeStream(value.stream()) : await blobBytes(value), {
+                filename: value.name ?? 'blob',
+                contentType: value.type || 'application/octet-stream',
+                knownLength: value.size,
+            });
+        } else {
+            form.append(key, formText(value));
+        }
+    }
+    return { body: form, headers: form.getHeaders() };
+}
+
 /** The error axios gives for a canceled request (its CanceledError takes the message and then the config). */
 function canceled(config: InternalAxiosRequestConfig): Error {
     return new (CanceledError as unknown as new (message: string | undefined, config: unknown) => Error)(undefined, config);
@@ -202,7 +346,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
             // Over the copy limit: the rest of the body is passed on as it arrives, with no copy.
             cleanup();
             stream.pause?.();
-            const rest = new PassThrough();
+            const rest = loggedAsSize(new PassThrough());
             for (const held of chunks) {
                 rest.write(held);
             }
@@ -214,7 +358,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
         };
         const onEnd = () => {
             cleanup();
-            resolve(Buffer.concat(chunks));
+            resolve(loggedAsSize(Buffer.concat(chunks), size));
         };
         const onError = (error: unknown) => {
             cleanup();
@@ -929,21 +1073,13 @@ export class HttpClient {
             ...(config.responseType ? { responseType: config.responseType } : {}),
         };
 
-        // Handle file uploads using `form-data` so Node ReadStreams stream actual bytes with boundary headers
+        // Handle file uploads
         if (config.files && Object.keys(config.files).length > 0) {
-            const formData = new FormDataNode();
-            Object.entries(config.files).forEach(([key, file]) => {
-                formData.append(key, file);
-            });
-            if (config.data) {
-                Object.entries(config.data).forEach(([key, value]) => {
-                    formData.append(key, value);
-                });
-            }
-            requestConfig.data = formData;
+            const multipart = await multipartBody([...Object.entries(config.files), ...Object.entries(config.data || {})]);
+            requestConfig.data = multipart.body;
             requestConfig.headers = {
                 ...requestConfig.headers,
-                ...formData.getHeaders(),
+                ...multipart.headers,
             };
         }
 
