@@ -25,6 +25,7 @@ from fi.utils.constants import (
     DEFAULT_MAX_QUEUE,
     DEFAULT_MAX_WORKERS,
     DEFAULT_TIMEOUT,
+    MAX_CONNECT_TIMEOUT,
     SECRET_KEY_ENVVAR_NAME,
 )
 from fi.utils.errors import MissingAuthError
@@ -48,6 +49,20 @@ def _refuse_unusable_header(exc: Exception, headers) -> None:
     text = _unusable_header_text(exc, headers) if isinstance(exc, ValueError) else None
     if text is not None:
         raise _requests.exceptions.InvalidHeader(text) from None
+
+
+def _limit_connect(timeout, client_timeout):
+    """``timeout`` as ``requests`` takes it, with opening the connection limited to ``MAX_CONNECT_TIMEOUT`` seconds.
+    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept. When the client has one of these as its
+    ``client_timeout``, its connect limit also holds for a request with a number of its own. Only for a request
+    without a body: ``urllib3`` keeps the connect limit on the socket until the whole body is written."""
+    if not isinstance(timeout, (int, float)):
+        return timeout
+    if isinstance(client_timeout, (int, float)):
+        limit = MAX_CONNECT_TIMEOUT
+    else:
+        limit = client_timeout[0] if isinstance(client_timeout, (tuple, list)) else None
+    return (timeout if limit is None else min(timeout, limit), timeout)
 
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
@@ -267,7 +282,7 @@ class HttpClient:
                 json=json,
                 data=data,
                 files=files,
-                timeout=timeout,
+                timeout=timeout if json or data or files else _limit_connect(timeout, self._default_timeout),
                 **kwargs,
             ).result()
         except Exception as exc:

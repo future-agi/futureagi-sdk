@@ -784,6 +784,8 @@ class Dataset(APIKeyAuth):
                 print(f"Found {len(eval_template_ids)} evaluations that use column '{prompt_column_name}'")
 
             except Exception as e:
+                if isinstance(e, (ConnectionError, Timeout)):  # no answer does not mean that there are no evaluations
+                    raise
                 print(f"Warning: Could not get evaluation stats ({e})")
 
         if not eval_template_ids:

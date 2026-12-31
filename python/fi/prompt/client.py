@@ -13,8 +13,9 @@ import requests as _requests
 
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
-from fi.api.types import HttpMethod, RequestConfig
+from fi.api.types import HttpMethod, RequestConfig, Timeout
 from fi.prompt.types import ModelConfig, PromptTemplate
+from fi.utils.constants import DEFAULT_TIMEOUT
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
 from fi.utils.errors import PromptLabelAssignmentFailed, TemplateNotFound
 from fi.utils.logging import logger
@@ -602,6 +603,7 @@ def _template_refresh(
     api_key = client._fi_api_key
     secret_key = client._fi_secret_key
     base_url = client._base_url
+    timeout = client._default_timeout
 
     def refresh() -> Optional[PromptTemplate]:
         own = APIKeyAuth(
@@ -609,6 +611,7 @@ def _template_refresh(
             fi_secret_key=secret_key,
             fi_base_url=base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
         )
         request_scope = _PromptRequestScope(own)
         try:
@@ -741,6 +744,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         *,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Return the raw JSON payload from GET /model-hub/prompt-templates/.
         """
@@ -750,6 +754,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
 
@@ -1042,6 +1047,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         *,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> bool:
         """Delete a template by its exact name, preserving cache on HTTP failure.
         """
@@ -1051,6 +1057,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
 
@@ -1197,6 +1204,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fallback: Optional[PromptTemplate] = None,
         allow_default_fallback: bool = False,
         ttl_sec: Optional[int] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> "Prompt":
         """
         Retrieve a prompt template by its exact name.
@@ -1231,6 +1239,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         it always fetches in the foreground, does not return a copy another call cached (fresh or stale, even
         when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server
         refuses the template or answers that it is gone.
+
+        ``timeout`` is a number of seconds or a ``(connect, read)`` pair, for this call and for the ``Prompt`` it
+        returns. With a number, opening a connection takes at most 10 seconds.
         """
         if fallback is not None and not isinstance(fallback, PromptTemplate):
             raise TypeError("fallback must be a PromptTemplate")
@@ -1244,6 +1255,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
         cache = prompt_cache
@@ -1265,6 +1277,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 fi_secret_key=fi_secret_key,
                 fi_base_url=fi_base_url,
                 allow_insecure_http=allow_insecure_http,
+                timeout=timeout,
             )
             instance._resolved_label = label
             return instance
@@ -1361,6 +1374,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                         fi_secret_key=fi_secret_key,
                         fi_base_url=fi_base_url,
                         allow_insecure_http=allow_insecure_http,
+                        timeout=timeout,
                     )
                     prompt.template = fallback.model_copy(deep=True)
                     return prompt
