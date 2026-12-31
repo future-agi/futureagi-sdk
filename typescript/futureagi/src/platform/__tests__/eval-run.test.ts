@@ -104,6 +104,35 @@ test.each([
   expect(result).toMatchObject({ status: "failed", rows: [], error });
 });
 
+test("an attached evaluation is not run in place of another evaluator that has its name", async () => {
+  const check = { ...attached, id: "attached-2", name: "check" };
+  const text =
+    "The evaluation 'check' attached to this dataset uses the evaluator 'check_v1', not the evaluator named 'check'. Nothing was run or changed. " +
+    "To run the evaluator named 'check', attach it to the dataset under another name (client.datasets.evals.add) and pass that name. " +
+    "To run the attached evaluation, start it by its ID 'attached-2' (client.datasets.evals.run).";
+  const other = [{ id: "t", name: "check_v1" }, { items: [{ id: "other", name: "check", owner: "user" }] }];
+
+  const alone = fixture([{ evals: [check] }, ...other]);
+  await expect(alone.client.evals.run({ dataset, evalTemplates: "check", mapping: { output: "c" }, wait: false })).rejects.toThrow(text);
+  expect(alone.calls).toHaveLength(3);
+  expect(alone.calls[2].body).toMatchObject({ filters: { names: ["check"] } });
+
+  // The evaluation before it in the list is not run or changed either.
+  const second = fixture([{ evals: [attached, check] }, { id: "t", name: "quality" }, ...other]);
+  await expect(second.client.evals.run({ dataset, evalTemplates: ["quality", "check"], wait: false })).rejects.toThrow(text);
+  expect(second.calls).toHaveLength(4);
+});
+
+test("an attached evaluation is chosen by its own name when no evaluator has that name, and without a search when its evaluator has it", async () => {
+  const own = fixture([{ evals: [attached] }, { id: "t", name: "check_v1" }, { items: [{ id: "t", name: "check_v1" }, { id: "x", name: "quality-2" }] }, "started"]);
+  expect(await own.client.evals.run({ dataset, evalTemplates: "quality", wait: false })).toMatchObject({ userEvalIds: ["attached"] });
+  expect(own.calls).toHaveLength(4);
+
+  const same = fixture([{ evals: [attached] }, { id: "t", name: "quality" }, "started"]);
+  expect(await same.client.evals.run({ dataset, evalTemplates: "quality", wait: false })).toMatchObject({ userEvalIds: ["attached"] });
+  expect(same.calls).toHaveLength(3);
+});
+
 test("a run that has not ended in time, or is no longer attached, says so", async () => {
   const run = (evals: unknown[]) => fixture([{ evals: [attached] }, { id: "t" }, "started", { evals }]).client.evals.run({ dataset, evalTemplates: "quality", timeoutMs: 2 });
   expect(await run([{ ...attached, status: "Running" }])).toMatchObject({

@@ -502,16 +502,28 @@ export async function runDatasetEvals(
   for (const name of evalNames) {
     const matches = existing.filter(m => m.name === name);
     if (matches.length > 1) throw new EvalRunError("Ambiguous attached evaluation: " + name);
-    let id = matches[0]?.template_id;
-    if (!id) {
+    const metric = matches[0];
+    const evaluatorsNamed = async () => {
       const result = await evals.templates.list({ search: name, page_size: 100, owner_filter: "all", filters: { names: [name] } }, options);
-      const templates = result.items?.filter(t => t?.name === name && t.id) ?? [];
+      return result.items?.filter(t => t?.name === name && t.id) ?? [];
+    };
+    let id = metric?.template_id;
+    if (!id) {
+      const templates = await evaluatorsNamed();
       const selected = templates.find(t => t?.owner === "user") ?? templates[0];
       if (!selected?.id) throw new EvalRunError("Eval template not found: " + name);
       id = selected.id;
     }
     const template = await evals.templates.get(id, options);
-    const metric = matches[0];
+    // The evaluator was renamed, or the evaluation got another name than its evaluator, and the name is that of another one now.
+    if (metric && template.name && template.name !== name && (await evaluatorsNamed()).some(t => t?.id !== metric.template_id)) {
+      throw new EvalRunError(
+        `The evaluation '${name}' attached to this dataset uses the evaluator '${template.name}', not the evaluator named '${name}'. ` +
+          `Nothing was run or changed. To run the evaluator named '${name}', attach it to the dataset under another name ` +
+          "(client.datasets.evals.add) and pass that name. " +
+          `To run the attached evaluation, start it by its ID '${metric.id}' (client.datasets.evals.run).`,
+      );
+    }
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
     if (code && (template.owner === "system" || template.template_type === "composite" || (template.eval_type ?? "code") !== "code")) {
