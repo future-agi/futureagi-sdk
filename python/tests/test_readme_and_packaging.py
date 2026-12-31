@@ -71,6 +71,23 @@ def test_root_and_python_readmes_share_canonical_examples_and_guidance():
     assert "python3 -m venv" in py_text
 
 
+def test_the_prompt_example_shows_the_result_that_compile_gives():
+    from fi.prompt import Prompt, PromptTemplate
+
+    for path in (ROOT_README, PY_README):
+        (snippet,) = [f for f in _extract_python_fences(path.read_text(encoding="utf-8")) if "print(compiled)" in f]
+        (messages,) = [
+            ast.literal_eval(node.value)
+            for node in ast.parse(snippet).body
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "client.template.messages"
+        ]
+        shown = snippet.split("print(compiled)\n# ")[1].splitlines()[0]
+        # With an id the template is used as given, and nothing is fetched.
+        template = PromptTemplate(id="00000000-0000-4000-8000-000000000001", name="customer_support", messages=messages)
+        client = Prompt(template, fi_api_key="example-key", fi_secret_key="example-secret")
+        assert str(client.compile(customer_name="Bob", issue_type="refund")) == shown
+
+
 def test_root_readme_toc_anchors_exist():
     text = ROOT_README.read_text(encoding="utf-8").replace("\r\n", "\n")
     headings = re.findall(r"^#{1,6}\s+(.+)$", text, re.MULTILINE)
@@ -115,6 +132,7 @@ def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
         "Node.js >= 14",
         "Node 14+",
     ]
+    assert "Preview source build only" not in root_text + py_text
     for name, content in (
         ("README.md", root_text),
         ("python/README.md", py_text),
@@ -129,6 +147,7 @@ def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
         "https://docs.futureagi.com/docs/sdk",
         "https://docs.futureagi.com/docs/dataset/guides/create-a-dataset",
         "https://docs.futureagi.com/docs/prompt/reference/sdk-api",
+        "[Changelog](https://github.com/future-agi/futureagi-sdk/releases)",
     ):
         assert expected_url in root_text
         assert expected_url in py_text
@@ -150,6 +169,7 @@ def test_license_and_metadata_across_python_and_typescript_packages():
     assert "license = \"Apache-2.0\"" in pyproj
     assert "[tool.poetry.urls]" in pyproj
     assert "Documentation =" in pyproj
+    assert 'Changelog = "https://github.com/future-agi/futureagi-sdk/releases"' in pyproj
 
     pkg = json.loads(TS_PACKAGE_JSON.read_text(encoding="utf-8"))
     assert pkg.get("license") == "Apache-2.0"

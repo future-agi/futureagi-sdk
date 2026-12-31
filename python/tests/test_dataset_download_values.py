@@ -1,6 +1,7 @@
 """Datetimes, text and structured cells keep their value in every download format."""
 
 import json
+import warnings
 from datetime import date, datetime
 
 import pandas as pd
@@ -119,6 +120,109 @@ def test_numbers_with_missing_cells_load_as_numbers(monkeypatch, workdir, mark):
     assert score.mean() == 0.5 and score.isna().tolist() == [False, False, True]
     _served(monkeypatch, *served).download("out.json")
     assert [row["score"] for row in json.loads((workdir[0] / "out.json").read_text())] == ["1", "0", mark]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+def test_pandas_download_uses_nothing_that_pandas_will_remove(monkeypatch, workdir, fmt):  # noqa: F811
+    """A program may turn warnings into errors, and an argument that pandas removes would end each download."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = {
+        "score": kinds.FLOAT, "whole": kinds.FLOAT, "timestamp": kinds.INTEGER, "text": kinds.TEXT, "digits": kinds.TEXT,
+        "flag": kinds.BOOLEAN, "created_at": kinds.DATETIME, "tags": kinds.ARRAY,
+    }
+    rows = [
+        ("0.12345678901234568", "1", "1767225600", "a", "7", "true", "2026-03-02T10:00:05", "[1]"),
+        ("2.5", "2", "1767225601", None, "8", None, None, None),
+    ]
+    dataset = _served(monkeypatch, types, rows)
+    where = {"file_path": "out.xlsx"} if fmt == "xlsx" else {"format": fmt}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = dataset.download(load_to_pandas=True, parse_json=True, **where)
+
+    # Excel keeps 15 digits.
+    assert frame["score"].tolist() == [0.1234567890123457 if fmt == "xlsx" else 0.12345678901234568, 2.5]
+    assert frame["whole"].tolist() == [1, 2]
+    for name, values in {"timestamp": [1767225600, 1767225601], "digits": [7, 8]}.items():
+        assert (frame[name].dtype, frame[name].tolist()) == ("int64", values)
+    assert frame["text"][0] == "a" and pd.isna(frame["text"][1])
+    assert frame["flag"].dtype == "boolean" and bool(frame["flag"][0]) and frame["flag"][1] is pd.NA
+    assert frame["created_at"][0] in (pd.Timestamp("2026-03-02T10:00:05"), "2026-03-02 10:00:05")
+    assert frame["tags"].tolist() == [[1], None]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("names", [("1", "1.0"), ("0.5", "0.50"), ("1", "01")], ids=str)
+def test_names_that_are_the_same_number_keep_their_columns(monkeypatch, workdir, names, fmt):  # noqa: F811
+    """read_json reads such names as one number, so the frame has two columns of one name."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    types = dict(zip(names, (DataTypeChoices.INTEGER, DataTypeChoices.FLOAT)))
+
+    frame = _served(monkeypatch, types, [("5", "0.5"), ("6", None)]).download(f"out.{fmt}", load_to_pandas=True)
+
+    assert frame.shape == (2, 2)
+    assert frame.iloc[:, 0].tolist() == [5, 6]
+    assert frame.iloc[0, 1] == 0.5 and pd.isna(frame.iloc[1, 1])
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("parse_json", [False, True])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("2024-01-01", "2024-01-01 00:00", "2024-01-02", "2024-01-03"),
+        ("2024-01", "2024-02", "2024-03", "2024-04"),
+        ("2024-01", "2024-01-15", "2024", "2024-02"),
+        ("1", "2", "3", "4"),
+        ("1", "1.0", "01", "0.5"),
+    ],
+    ids=str,
+)
+def test_names_that_are_not_text_for_pandas_keep_their_columns(monkeypatch, workdir, names, parse_json, fmt):  # noqa: F811
+    """read_json reads such names as numbers or dates: "1" is not found, and "2024-01" finds every day of the month."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = dict(zip(names, (kinds.TEXT, kinds.BOOLEAN, kinds.DATETIME, kinds.ARRAY)))
+    rows = [("007", "true", "2026-03-02T10:00:05", "[1]"), ("8", None, None, "[2]")]
+
+    frame = _served(monkeypatch, types, rows).download(f"out.{fmt}", load_to_pandas=True, parse_json=parse_json)
+
+    assert frame.shape == (2, 4)
+    assert frame.iloc[:, 0].tolist() == ["007", "8"]
+    assert frame.iloc[:, 1].dtype == "boolean" and bool(frame.iloc[0, 1]) and frame.iloc[1, 1] is pd.NA
+    assert str(frame.iloc[0, 2]).replace("T", " ") == "2026-03-02 10:00:05" and pd.isna(frame.iloc[1, 2])
+    parsed = parse_json or fmt.startswith("json")
+    assert frame.iloc[:, 3].tolist() == ([[1], [2]] if parsed else ["[1]", "[2]"])
+    # The names stay as pandas reads them.
+    assert any(isinstance(name, str) for name in frame.columns) != fmt.startswith("json")
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("parse_json", [False, True])
+@pytest.mark.parametrize("filled", [(0,), (1,), (3,), (0, 3), ()], ids=str)
+def test_empty_rows_stay_in_the_frame(monkeypatch, workdir, filled, parse_json, fmt):  # noqa: F811
+    """read_excel leaves out the empty rows at the end of a sheet."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = {"text": kinds.TEXT, "count": kinds.INTEGER, "tags": kinds.ARRAY, "meta": kinds.JSON}
+    rows = [("007", "5", "[1]", '{"a": 1}') if i in filled else (None,) * 4 for i in range(4)]
+
+    frame = _served(monkeypatch, types, rows).download(f"out.{fmt}", load_to_pandas=True, parse_json=parse_json)
+
+    assert list(frame.columns) == list(types) and frame.index.tolist() == [0, 1, 2, 3]
+    for name in types:
+        assert frame[name].notna().tolist() == [i in filled for i in range(4)]
+    assert frame["text"].dropna().tolist() == ["007"] * len(filled)
+    assert frame["count"].dropna().tolist() == [5] * len(filled)
+    if parse_json:
+        assert frame["tags"].tolist() == [[1] if i in filled else None for i in range(4)]
+        assert frame["meta"].tolist() == [{"a": 1} if i in filled else None for i in range(4)]
 
 
 def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811

@@ -78,6 +78,29 @@ DEFAULT_API_TIMEOUT = 30  # seconds
 IMPORT_TIMEOUT = 120  # seconds to wait for the server to import an uploaded file
 IMPORT_POLL_INTERVAL = 1  # seconds
 
+# From 3.1 on, pandas reads every digit of a CSV file by itself, and warns about float_precision and convert_dates.
+_PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
+_CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
+
+
+def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
+    """The dtype ``read_json`` gives a column by default: numbers for text that is a number in every cell, and
+    integers for numbers that are all whole."""
+    numbers = cells
+    if pd.api.types.is_string_dtype(cells.dtype):
+        try:
+            numbers = cells.astype("float64")
+        except (TypeError, ValueError):
+            pass
+    if len(cells) and numbers.dtype in ("float64", "object"):
+        try:
+            integers = cells.astype("int64")
+            if (integers == numbers).all():
+                return integers
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return numbers
+
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
     """A ``DatasetError`` for ``message`` raised in place of ``cause``. It keeps the plain http refusal code
@@ -1160,12 +1183,14 @@ class Dataset(APIKeyAuth):
         elif not file_path:
             safe_name = os.path.basename(str(name or "").strip())
             if not safe_name or safe_name in (".", "..") or safe_name != str(name or "").strip():
-                raise DatasetError(f"Unsafe dataset name for default output filename: {name!r}")
+                raise DatasetError(
+                    f"Unsafe dataset name for default output filename: {name!r}. Pass file_path to name the file yourself."
+                )
             file_path = f"{safe_name}{extension or '.csv'}"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
-            self._write_dataset_pages(
+            row_count = self._write_dataset_pages(
                 file_path,
                 format=format,
                 structured_cells=structured_cells,
@@ -1174,14 +1199,26 @@ class Dataset(APIKeyAuth):
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
+                suffix = extension or os.path.splitext(file_path)[1].lower()
+                if suffix == ".xlsx" and len(frame) < row_count:
+                    frame = frame.reindex(range(row_count))  # read_excel leaves out empty rows at the end
+                labels = frame.columns
+                # read_json reads names that are all numbers or all dates as such. Then "1" is not found, "2024-01" stands
+                # for each day of the month, and two names can be one, so the cells are put back under the dataset's names.
+                renamed = len(labels) == len(column_types) and not all(isinstance(label, str) for label in labels)
+                if renamed:
+                    frame.columns = list(column_types)
                 for column_name, values in (structured_cells or {}).items():
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
                     )
                 frame = self._restore_text_cells(frame, text_cells or {})
-                if (extension or os.path.splitext(file_path)[1].lower()) != ".csv":
+                if suffix != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
-                return self._restore_missing_cells(frame, column_types)
+                frame = self._restore_missing_cells(frame, column_types)
+                if renamed:
+                    frame.columns = labels
+                return frame
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -1194,8 +1231,8 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None,
         text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
-    ) -> None:
-        """Write every page of the dataset to ``file_path``.
+    ) -> int:
+        """Write every page of the dataset to ``file_path`` and return the number of rows.
 
         The pages are staged in a private temporary file (mode 0600, removed on
         every path), and ``file_path`` is opened only after the last page has
@@ -1369,6 +1406,7 @@ class Dataset(APIKeyAuth):
                 _write_excel(rows, staged)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
                 shutil.copyfileobj(source, target)
+            return row_count
         finally:
             if os.path.exists(staged):
                 os.remove(staged)
@@ -1471,21 +1509,22 @@ class Dataset(APIKeyAuth):
     def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
         """Read a file of rows with every digit of its numbers."""
         try:
-            # Dates are read by column type: convert_dates goes by names such as "timestamp".
-            return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+            # Dates are read by column type: read_json itself goes by names such as "timestamp".
+            if not _PANDAS_3_1:
+                return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+            frame = pd.read_json(file_path, lines=lines, dtype=False, precise_float=True)
         except ValueError as error:
             if "Range error" not in str(error):
                 raise
-        # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
-        with open(file_path, encoding="utf-8") as file:
-            frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
-        for name in frame.columns:
-            # As read_json does: a column of text where every cell is a number.
-            texts = frame[name].dropna()
-            if len(texts) and all(isinstance(text, str) for text in texts):
-                numbers = pd.to_numeric(frame[name], errors="coerce")
-                if numbers.notna().sum() == len(texts):
-                    frame[name] = numbers
+            # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
+            with open(file_path, encoding="utf-8") as file:
+                frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
+        # By position: read_json reads names such as "1" and "1.0" as one number, which gives two columns of one name.
+        for position in range(frame.shape[1]):
+            cells = frame.iloc[:, position]
+            if cells.dtype == object:
+                cells = cells.where(cells.notna(), None)  # dtype=False gives NaN for a missing cell next to objects
+            frame.isetitem(position, _numbers_as_read_json(cells))
         return frame
 
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
@@ -1500,7 +1539,7 @@ class Dataset(APIKeyAuth):
         )
         if extension == ".csv":
             try:
-                return pd.read_csv(file_path, float_precision="round_trip")
+                return pd.read_csv(file_path, **_CSV_EXACT)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 from .snapshot import (
@@ -15,6 +16,8 @@ from .snapshot import (
 )
 
 if TYPE_CHECKING:
+    from . import client as client
+    from . import source as source
     from .client import AsyncContextClient as AsyncContextClient
     from .client import AsyncContextSnapshot as AsyncContextSnapshot
     from .client import ContextClient as ContextClient
@@ -28,9 +31,12 @@ _CLIENT_EXPORTS = frozenset(
         "ContextSnapshot",
     }
 )
+_LAZY_SUBMODULES = frozenset({"_receipt", "client", "source"})
 
 
 def __getattr__(name: str) -> Any:
+    if name in _LAZY_SUBMODULES:
+        return importlib.import_module(f"{__name__}.{name}")
     if name in _CLIENT_EXPORTS:
         from . import client
 
@@ -41,7 +47,7 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | _LAZY_SUBMODULES | set(__all__))
 
 
 __all__ = [
