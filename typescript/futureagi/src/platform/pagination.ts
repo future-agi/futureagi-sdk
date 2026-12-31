@@ -1,5 +1,7 @@
 // Auto-pagination over the backend's several page styles; see the Python `_pagination.py`.
 
+import { FutureAGIError } from "./errors";
+
 export interface Pagination {
   page_param: string;
   size_param: string;
@@ -55,6 +57,7 @@ export class Pager<T> implements AsyncIterable<T> {
       }
       page += 1;
     }
+    throw new FutureAGIError(`Pagination truncated after ${MAX_PAGES} pages: more items are available.`);
   }
 
   /** The first `limit` items (every item when omitted). `toArray(0)` fetches nothing. */

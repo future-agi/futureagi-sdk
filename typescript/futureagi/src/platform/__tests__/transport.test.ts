@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
+import { Pager } from "../pagination";
 import { OP_DATASETS_CREATE } from "../_operations";
 import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
@@ -584,6 +585,12 @@ describe("pagination", () => {
     const { fetch, calls } = fake(json(200, { results: [{ id: 1 }], next: null }));
     expect(await client(fetch).prompts.list().toArray(0)).toEqual([]);
     expect(calls).toHaveLength(0);
+  });
+
+  test("a list that does not end within the page limit is an error, not a shorter list", async () => {
+    const pager = new Pager<number>(async (page) => ({ results: [page], next: "more" }), { page_param: "page", size_param: "limit", first_page: 1, items: "results", next: "next" });
+    await expect(pager.toArray()).rejects.toThrow(/truncated after 10000 pages/);
+    expect(await pager.toArray(10_000)).toHaveLength(10_000);
   });
 
   test("a page without its items list is an error, never an empty result", async () => {
