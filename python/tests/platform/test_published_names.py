@@ -33,14 +33,14 @@ GROUP = {"id": ID, "name": "G", "description": None}
 MEMBER = {"eval_template_id": ID, "name": "toxicity"}
 EVIDENCE = {"path": "a.py", "line": 3}
 ERROR = {"error": "no", "source_id": ID, "code": "not_found"}
+ADDED = {"added": 1, "duplicates": 0, "queue_status": "active", "total_matching": 2, "has_more": False}
 
 
 def _group():
     return _client(_result({"eval_group": GROUP, "members": [MEMBER], "models": [], "required_keys": []})).evals.groups.get(ID)
 
 
-def _added(error: Any):
-    answer = {"added": 0, "duplicates": 0, "errors": [error], "queue_status": "active", "total_matching": 1, "has_more": False}
+def _added(answer: dict):
     return _client(_result(answer)).annotation_queues.items.add(ID, items=[{"source_type": "trace", "source_id": ID}])
 
 
@@ -59,7 +59,8 @@ READS = {
     ),
     "evals.groups.get group": (GROUP, lambda sent: _group().eval_group),
     "evals.groups.get member": (MEMBER, lambda sent: _group().members[0]),
-    "items.add error": (ERROR, lambda sent: _added(sent).errors[0]),
+    "items.add": (ADDED, _added),
+    "items.add error": (ERROR, lambda sent: _added({**ADDED, "errors": [sent]})["errors"][0]),
     "blocking_input": (
         {"title": "T", "kind": "question", "options": [{"id": 1}]},
         lambda sent: models.HarnessConversationRead.model_validate({"blocking_input": sent}).blocking_input,

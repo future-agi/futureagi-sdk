@@ -104,6 +104,7 @@ READ_AS_DICT = {  # answers, and parts of answers, that were plain dicts
     "HarnessConversationBlockingInputEvidence",
     "ModelListEntry",
     "QueueAddItemsError",
+    "QueueAddItemsResult",  # with refused items: 0.9.0 expected texts there and gave the JSON as it was
     "QueueArchiveResult",
 }
 KEPT_FIELD_TYPES = {("HarnessEnvironmentSettings", "seed"): "int"}  # sent as decimal text; int loses no digit

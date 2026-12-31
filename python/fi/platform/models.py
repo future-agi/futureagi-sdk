@@ -6426,7 +6426,7 @@ class QueueAddItemsError(_DictModel):
     code: Optional[str] = Field(default=None)
 
 
-class QueueAddItemsResult(_Model):
+class QueueAddItemsResult(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'duplicates', 'errors', 'queue_status'])
     added: Optional[int] = Field(default=None)
     duplicates: Optional[int] = Field(default=None)
