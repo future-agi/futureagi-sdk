@@ -19,10 +19,10 @@ describeIf(areEnvVarsSet)('Dataset Integration Tests', () => {
         name: datasetName,
     };
 
-    beforeAll(() => {
-        // Increase timeout for integration tests
-        jest.setTimeout(30000); // 30 seconds
+    // For the tests below: inside a hook it would come too late for them.
+    jest.setTimeout(30000); // 30 seconds
 
+    beforeAll(() => {
         dataset = new Dataset({
             fiApiKey: process.env.FI_API_KEY,
             fiSecretKey: process.env.FI_SECRET_KEY,
@@ -84,9 +84,9 @@ describeIf(areEnvVarsSet)('Dataset Integration Tests', () => {
 
     test('should download the dataset to a file', async () => {
         const filePath = path.join(__dirname, `${datasetName}.csv`);
-        const resultPath = await dataset.download(filePath, false);
+        const downloaded = await dataset.download(filePath, false);
 
-        expect(resultPath).toBe(filePath);
+        expect(downloaded).toBe(dataset); // for chaining; the path is the caller's own
         expect(fs.existsSync(filePath)).toBe(true);
 
         // Verify content
@@ -116,8 +116,12 @@ describeIf(areEnvVarsSet)('Dataset Integration Tests', () => {
         fs.writeFileSync(tempFilePath, 'header1,header2\nvalue1,value2');
 
         try {
-            // Create dataset from file
             await fileDataset.create(tempFilePath);
+        } finally {
+            fs.unlinkSync(tempFilePath);
+        }
+
+        try {
             const createdConfig = fileDataset.getConfig();
             expect(createdConfig.id).toBeDefined();
 
@@ -129,7 +133,6 @@ describeIf(areEnvVarsSet)('Dataset Integration Tests', () => {
         } finally {
             // Clean up
             await fileDataset.delete();
-            fs.unlinkSync(tempFilePath);
         }
     });
 }); 
