@@ -15,7 +15,7 @@ from .. import _operations as _ops
 from .. import models
 from .._pagination import AsyncPager, SyncPager
 from .._resource import Resource
-from .._stability import _stability
+from .._stability import _stability, _unused_arguments
 from .._transport import (
     NOT_GIVEN,
     AsyncTransport,
@@ -1670,11 +1670,12 @@ class EvalsTasksResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
+    def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, start_time: str | None | NotGiven = NOT_GIVEN, end_time: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
         """Create an online evaluation task.
 
         POST /tracer/eval-task/
         """
+        _unused_arguments('evals.tasks.create', 'To limit a task in time, pass filters={"date_range": [start, end]}.', start_time=start_time, end_time=end_time)
         path = None
         query = {**(extra_query or {})}
         body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
@@ -5836,11 +5837,12 @@ class AsyncEvalsTasksResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
+    async def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, start_time: str | None | NotGiven = NOT_GIVEN, end_time: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
         """Create an online evaluation task.
 
         POST /tracer/eval-task/
         """
+        _unused_arguments('evals.tasks.create', 'To limit a task in time, pass filters={"date_range": [start, end]}.', start_time=start_time, end_time=end_time)
         path = None
         query = {**(extra_query or {})}
         body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
