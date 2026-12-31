@@ -1094,9 +1094,9 @@ def test_sync_full_lifecycle_real_http_and_sse(
         assert forked.source_run_id == run.id
         assert forked.up_to_message_id == "m2"
 
-        rewound = client.rewind(run.id, step=2, idempotency_key="idem-rewind-1")
+        rewound = client.rewind(run.id, up_to_message_id="m1", idempotency_key="idem-rewind-1")
         assert isinstance(rewound, FleetForkResult)
-        assert rewound.step == 2
+        assert rewound.up_to_message_id == "m1"
 
         # Approvals: list, approve with edited arguments, reject with reason.
         pending = client.approvals(conversation_id="run_seed")
@@ -1296,8 +1296,8 @@ async def test_async_full_lifecycle_real_http_and_sse(
 
         forked = await client.fork(run.id, up_to_message_id="m1")
         assert forked.source_run_id == run.id
-        rewound = await client.rewind(run.id, step=1)
-        assert rewound.step == 1
+        rewound = await client.rewind(run.id, up_to_message_id="m1")
+        assert rewound.up_to_message_id == "m1"
 
         pending = await client.approvals()
         assert len(pending) == 2
@@ -1348,6 +1348,14 @@ async def test_async_full_lifecycle_real_http_and_sse(
 def _studio_mock_handler(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     method = request.method
+    if method == "GET" and path == "/studio/v1/runs/srun_1":
+        run = {
+            "id": "srun_1",
+            "status": "succeeded",
+            "steps": [{"nodeId": "greeter", "kind": "agent", "status": "succeeded"}],
+            "checkpoints": [{"id": "cp_1", "phase": "after_superstep", "superstep": 0}],
+        }
+        return httpx.Response(200, json=run)
     if method == "GET" and path == "/studio/v1/entries":
         return httpx.Response(200, json={"entries": [{"id": "greet", "name": "greet"}]})
     if method == "GET" and path == "/studio/v1/entries/greet":
@@ -1375,7 +1383,8 @@ def _studio_mock_handler(request: httpx.Request) -> httpx.Response:
             content=sse.encode("utf-8"),
         )
     if method == "POST" and path == "/studio/v1/runs/srun_1/fork":
-        return httpx.Response(201, json={"id": "srun_fork", "sourceRunId": "srun_1"})
+        plan = {"checkpointId": json.loads(request.content)["checkpointId"], "step": 1}
+        return httpx.Response(202, json={"run": {"id": "srun_fork", "status": "running"}, "plan": plan})
     if method == "GET" and path == "/studio/v1/approvals":
         return httpx.Response(200, json={"approvals": [{"interruptId": "int_1", "status": "pending"}]})
     if method == "POST" and path == "/studio/v1/approvals/int_1/decide":
