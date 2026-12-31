@@ -212,6 +212,29 @@ def test_a_redirect_is_not_followed(client_class: Any, own_http_client: bool, st
 
 
 @pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
+def test_a_redirect_of_the_events_alone_is_not_followed(client_class: Any) -> None:
+    hosts: List[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.path.endswith("/events"):
+            return httpx.Response(307, headers={"Location": "http://localhost:4100/events"})
+        return httpx.Response(201, json={"run": {"id": "r1", "status": "running"}})
+
+    http_class = httpx.Client if client_class is FleetClient else httpx.AsyncClient
+    http_client = http_class(transport=httpx.MockTransport(answer), follow_redirects=True)
+    fleet = client_class("http://127.0.0.1:4100", "k", mode="console", http_client=http_client)
+
+    async def read() -> None:
+        events = fleet.stream("a", "hi")
+        [event async for event in events] if hasattr(events, "__aiter__") else list(events)
+
+    with pytest.raises(FleetError, match="a redirect"):
+        asyncio.run(read())
+    assert hosts == ["127.0.0.1", "127.0.0.1"]
+
+
+@pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
 def test_a_server_that_does_not_answer_is_named(client_class: Any) -> None:
     def refuse(request: httpx.Request) -> Any:
         raise httpx.ConnectError("Connection refused")
