@@ -61,6 +61,8 @@ class EvalInputs:
     # The code compares these with None, so it expects that they can be missing. They are in ``unsure`` too.
     may_be_none: FrozenSet[str] = frozenset()
     readable: bool = True
+    # The platform does not wait for an ``async def``. It scores the coroutine, which counts as true.
+    is_async: bool = False
     # A JavaScript function takes its own default for a setting without a value. The runner gives Python code None.
     own_defaults: bool = False
 
@@ -102,11 +104,23 @@ class EvalInputs:
     def former_settings(self, params: Mapping[str, Any], evaluator_settings: Mapping[str, Any], *chosen: Iterable[str]) -> List[str]:
         """The inputs that were settings in another version, and that the platform would still give the default of that
         time: from ``params``, or because it still lists them in ``evaluator_settings``."""
+        read = [key for key, has_default in (self.others or {}).items() if not has_default]
         return [
-            key for key in self.names
+            key for key in (*self.names, *read)
             if (key in params or key in evaluator_settings) and not any(key in names for names in chosen)
             and (params.get(key) is None or any(same_value(params[key], old) for old in self.other_defaults.get(key, ())))
         ]
+
+    def former_defaults(self, params: Mapping[str, Any], *chosen: Iterable[str]) -> Mapping[str, Any]:
+        """The defaults of another version in ``params`` that the code may read from ``**kwargs``, where it has a default of
+        its own, or where nothing tells which names it reads."""
+        may_read = self.other_defaults.keys() - {*self.names, *self.settings} if self.others is None else [
+            key for key, has_default in self.others.items() if has_default]
+        return {
+            key: params[key] for key in sorted(may_read)
+            if params.get(key) is not None and not any(key in names for names in chosen)
+            and any(same_value(params[key], old) for old in self.other_defaults.get(key, ()))
+        }
 
     def unlisted(self, keys: Iterable[str]) -> List[str]:
         return [key for key in keys if key not in {*self.names, *self.settings, *_NOT_INPUTS, *(self.others or ())}]
@@ -253,7 +267,7 @@ def _python_inputs(code: str) -> EvalInputs:
     contexts.update(name for name in map(_text_of, ast.walk(tree)) if name in _CONTEXTS and name != "context")
     return EvalInputs(
         tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), settings=settings,
-        with_default=with_default, accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
+        is_async=isinstance(entry, ast.AsyncFunctionDef), with_default=with_default, accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
         **_beyond(others, contexts),
     )
 
@@ -414,7 +428,8 @@ def with_other_defaults(
         known.append({key: _mapping(setting).get("default") for key, setting in schema.items()})
         if not schema and not re.search(r"\bevaluate\b", str(saved.get("code"))):
             known.append(version_inputs(version, "", language).settings)
-    names = (*inputs.names, *inputs.settings)
+    # Code that does not say which names it reads may read each of them.
+    names = {*inputs.names, *inputs.settings, *(inputs.others if inputs.others is not None else (key for some in known for key in some))}
     return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in names})
 
 

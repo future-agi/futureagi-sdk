@@ -259,6 +259,7 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
     ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": None}, "limit=None"),
     ("def evaluate(output, limit=None): ...", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
+    ("def evaluate(output, **kwargs): return kwargs.get('limit')", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": 9}, "limit=9, which does not come from this call"),
     ("def evaluate(output, limit=5): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9}, None),
     # The same call again: the platform has filled in the other setting.

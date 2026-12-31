@@ -326,6 +326,9 @@ def _value_notes(
             notes.append(f"Eval template {name!r} has a default for {quoted(keys)}, and there is a column of the dataset for it. "
                          f"It is not in the mapping, so the default is used. {advice}")
 
+    if inputs.is_async:
+        notes.append(f"The function of eval template {name!r} is an 'async def'. The platform does not wait for it and scores every "
+                     "row 1.0. Write it as 'def'.")
     accepted = inputs.accepted
     if whole_row and accepted is not None and accepted.isdisjoint(
             ("row_context",) if columns is not None else ("span_context", "trace_context", "session_context")):
@@ -427,6 +430,10 @@ def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Opt
     if as_none:
         notes.append(f"The code of eval template {name!r} runs with None for {quoted(as_none)}, because the platform has no value "
                      f"for it. {advice or 'Make a new version of the evaluator with this code, or write the value into the code.'}")
+    former = inputs.former_defaults(params, mapping, asked)
+    if former:
+        notes.append(f"Eval template {name!r} runs with {_settings_text(former)}, the default of an earlier version of the evaluator, "
+                     "and not with the default in the code. " + (advice or 'Give the value in config={"params": {...}} to choose it.'))
     kept = inputs.kept_settings(params, mapping, asked, every_value=every_value)
     if kept:
         notes.append(f"Eval template {name!r} runs with {_settings_text(kept)}, which does not come from this call. The default in "
@@ -752,7 +759,9 @@ class _ConfigWant:
                 advice = f"Config {self.name!r} has the settings of the time when it was made."
             notes += _value_notes(
                 name, inputs, self.mapping, params, asked, self.evaluator_settings, None, self.has_mapping, self.whole_span)
-            old = {key: params[key] for key in inputs.names if params.get(key) is not None and key not in {*self.mapping, *asked}}
+            read = [key for key, has_default in (inputs.others or {}).items() if not has_default]
+            old = {key: params[key] for key in (*inputs.names, *read)
+                   if params.get(key) is not None and key not in {*self.mapping, *asked}}
             if old:
                 notes.append(f"Eval template {name!r} runs with {_settings_text(old)}, which does not come from this call. {advice}")
             notes += _setting_notes(name, inputs, self.mapping, params, asked, advice, found is not None)

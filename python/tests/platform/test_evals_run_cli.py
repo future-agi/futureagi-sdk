@@ -1135,6 +1135,39 @@ def test_the_default_of_a_setting_that_is_an_input_now_does_not_count(own, is_as
     assert run(none, old, config={"params": {"limit": 5}}) in (None, (ONLY_OUTPUT["mapping"], {"limit": 5}))
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("attached", [None, {**ONLY_OUTPUT, "params": {"limit": 5}}])
+@pytest.mark.parametrize("code,language,sent,said", [
+    # Without a default in the code it is as an input that has no value.
+    ("def evaluate(output, **kwargs):\n    return kwargs.get('limit')\n", "python", None, "runs without a value for 'limit'"),
+    ("function evaluate({ output, ...rest }) { return rest.limit; }", "javascript", None, "runs without a value for 'limit'"),
+    # With one, the code runs with the older default, and so may code that does not say which names it reads.
+    ("def evaluate(output, **kwargs):\n    return kwargs.get('limit', 10)\n", "python", 5, "runs with limit=5, the default of an earlier version of the evaluator"),
+    ("function evaluate({ output, ...rest }) { return rest.limit ?? 10; }", "javascript", 5, "runs with limit=5, the default of an earlier version"),
+    ("def evaluate(output, **kwargs):\n    return score(**kwargs)\n", "python", 5, "runs with limit=5, the default of an earlier version"),
+    ("evaluate = lambda output, limit=10: limit\n", "python", 5, "runs with limit=5, the default of an earlier version"),
+])
+def test_the_default_of_a_former_setting_in_kwargs_is_not_silent(code, language, sent, said, attached, is_async, recwarn) -> None:
+    def server():
+        return _CodeEvalServer(code, columns=("output",), language=language, attached=attached, template=FORMER)
+
+    for call in ({}, {"mapping": {"output": "output"}}):
+        with pytest.warns(UserWarning) as caught:
+            config = server().run(is_async, **call)
+        assert sent is not None or config["params"] == {"limit": None}
+        assert said in " ".join(str(w.message) for w in caught)
+    # A value of the call is the answer.
+    recwarn.clear()
+    server().run(is_async, mapping={"output": "output"}, config={"params": {"limit": 5}})
+    assert not recwarn.list, [str(w.message) for w in recwarn.list]
+
+
+def test_an_async_function_is_named() -> None:
+    with pytest.warns(UserWarning, match="is an 'async def'. The platform does not wait for it and scores every row 1.0") as caught:
+        _CodeEvalServer("async def evaluate(output):\n    return 0.0\n").run()
+    assert len(caught) == 1
+
+
 @pytest.mark.parametrize("config,wrong,right", [
     ({"strict": False}, 'config["strict"]', {"params": {"strict": False}}),
     ({"run_config": {"strict": False, "threshold": 0.9}}, 'config["run_config"]["strict"], config["run_config"]["threshold"]',
