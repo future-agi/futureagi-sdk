@@ -476,7 +476,18 @@ class FleetBudgetCap(_FleetModel):
 
 
 class FleetBudgetSnapshot(_FleetModel):
-    """Authoritative cost-cap snapshot returned by ``/workspace/cost-caps``."""
+    """Authoritative cost-cap snapshot returned by ``/workspace/cost-caps``.
+
+    ``revision`` is what the next ``budgets.set`` passes as ``expected_revision``.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_answer(cls, data: Any) -> Any:
+        """The server puts the snapshot under ``costCaps``."""
+        if isinstance(data, dict) and isinstance(data.get("costCaps"), dict):
+            return data["costCaps"]
+        return data
 
     subject: Optional[Dict[str, Any]] = None
     selection: Optional[Dict[str, Any]] = None
