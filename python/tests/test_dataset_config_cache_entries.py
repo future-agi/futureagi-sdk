@@ -1,11 +1,9 @@
-"""Entries of the ``Dataset.get_dataset_config`` cache hold dataset configs, not clients.
+"""Nothing of a ``Dataset.get_dataset_config`` call reaches a later call: no client, no keys and no base URL.
 
-Each entry is keyed by the dataset name, the exclusions, the base URL, the effective plain http opt-in and a
-digest of the keys, and holds the dataset config of the lookup, so a later call that computes the same key sends
-with its own keys and to its own base URL. These cases change the
-environment while a lookup is in flight (the listener does it on its first request, the way another thread
-could), plant an entry whose client differs from its key, and build clients of another tenant on other threads
-while lookups run, then read what reached the loopback listeners and what the cache holds.
+A later call sends with its own keys and to its own base URL. These cases change the environment while a
+lookup is in flight (the listener does it on its first request, the way another thread could), plant a client
+of another tenant in the store that earlier versions read, and build clients of another tenant on other threads
+while lookups run, then read what reached the loopback listeners and that the store stays empty.
 """
 
 from __future__ import annotations
@@ -46,13 +44,9 @@ class SwitchingSink(DatasetSink):
 
 
 def _mismatched_entries() -> list:
-    """Entries that hold anything other than a dataset config: a client kept in the cache would carry the keys,
-    base URL, opt-in and session it was built with to a later call."""
-    return [
-        (key[0], key[2:], type(value).__name__)
-        for key, value in list(Dataset._dataset_instance_cache.cache.items())
-        if not isinstance(value, DatasetConfig)
-    ]
+    """What a call stored: a client kept there would carry the keys, base URL, opt-in and session it was built with
+    to a later call, and a dataset config the id of a dataset that may have another name by then."""
+    return list(Dataset._dataset_instance_cache.cache)
 
 
 def _deletes(sink: DatasetSink) -> list:
@@ -81,7 +75,8 @@ def test_environment_keys_changed_during_a_lookup_do_not_reach_a_later_call(net,
         )
         Dataset.delete_dataset(NAME, fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True)
 
-        assert (sink.connections, sink.key_bytes(KEY_B, SECRET_B)) == (2, 0), sink.sent
+        # Three lookups and the delete.
+        assert (sink.connections, sink.key_bytes(KEY_B, SECRET_B)) == (4, 0), sink.sent
         assert _deletes(sink) == [((KEY, SECRET), _body(id_a))]
         assert (net.proxy.connections, net.proxy.marker_bytes()) == (0, 0)
         assert later._default_headers == {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -112,13 +107,19 @@ def test_environment_base_url_changed_during_a_lookup_does_not_redirect_a_later_
         other.close()
 
 
-def test_entry_whose_client_differs_from_its_key_is_not_served(net, monkeypatch):
+class _AnyKey(LRUCache):
+    """A store that has the same entry under every key."""
+
+    def get(self, key):
+        return self.entry
+
+
+def test_a_stored_client_is_not_served(net, monkeypatch):
     use_proxy(monkeypatch, net)
     id_a, id_b = uuid.uuid4(), uuid.uuid4()
     sink = DatasetSink(ids={(KEY, SECRET): id_a})
     try:
         base = f"http://api.futureagi.com:{sink.port}"
-        tenant_a = Dataset(fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True)
         planted = Dataset(
             dataset_config=DatasetConfig(id=id_b, name=NAME, model_type="GenerativeLLM"),
             fi_api_key=KEY_B,
@@ -126,7 +127,9 @@ def test_entry_whose_client_differs_from_its_key_is_not_served(net, monkeypatch)
             fi_base_url=base,
             allow_insecure_http=True,
         )
-        Dataset._dataset_instance_cache.put(Dataset._config_cache_key(tenant_a, NAME, None), planted)
+        store = _AnyKey()
+        store.entry = planted.dataset_config
+        monkeypatch.setattr(Dataset, "_dataset_instance_cache", store)
 
         got = Dataset.get_dataset_config(
             NAME, fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True
@@ -135,7 +138,7 @@ def test_entry_whose_client_differs_from_its_key_is_not_served(net, monkeypatch)
         Dataset.delete_dataset(NAME, fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True)
 
         assert sink.key_bytes(KEY_B, SECRET_B) == 0, sink.sent
-        assert (sink.names_requests, sink.key_bytes(KEY, SECRET) > 0) == (1, True), sink.sent
+        assert (sink.names_requests, sink.key_bytes(KEY, SECRET) > 0) == (2, True), sink.sent
         assert _deletes(sink) == [((KEY, SECRET), _body(id_a))]
         assert (net.proxy.connections, net.proxy.marker_bytes()) == (0, 0)
         assert got is not planted and got_id == id_a
@@ -145,8 +148,8 @@ def test_entry_whose_client_differs_from_its_key_is_not_served(net, monkeypatch)
 
 
 def test_entries_built_while_another_tenant_builds_clients_match_their_keys(net, monkeypatch):
-    """Smoke case: tenant B builds clients on other threads while tenant A's lookups run. Every entry matches its
-    own key, and tenant A's later calls with its own keys carry only those keys."""
+    """Smoke case: tenant B builds clients on other threads while tenant A's lookups run. Nothing is stored, and
+    tenant A's later calls with its own keys carry only those keys."""
     use_proxy(monkeypatch, net)
     monkeypatch.setenv("FI_API_KEY", KEY)
     monkeypatch.setenv("FI_SECRET_KEY", SECRET)
@@ -168,7 +171,7 @@ def test_entries_built_while_another_tenant_builds_clients_match_their_keys(net,
         for name in names:
             try:
                 Dataset.get_dataset_config(name, fi_base_url=base, allow_insecure_http=True)
-            except Exception:  # a lookup sent with mixed keys may fail; what the cache keeps is what is read
+            except Exception:  # a lookup sent with mixed keys may fail; what is stored is what is read
                 pass
     finally:
         stop.set()

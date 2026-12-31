@@ -1,7 +1,6 @@
-"""The dataset-config cache of ``Dataset.get_dataset_config`` and the keyed requests sent after it.
+"""The lookups of ``Dataset.get_dataset_config`` and the keyed requests sent after them.
 
-``Dataset.get_dataset_config`` keeps the dataset config it looks up, so a later call for the same dataset name
-with the same keys, base URL and plain http opt-in can reuse it; each call gets a ``Dataset`` built from its own
+``Dataset.get_dataset_config`` asks the server on every call; each call gets a ``Dataset`` built from its own
 arguments and environment. These cases read what reached loopback listeners, through the lookup shim of
 ``test_plain_http_key_guards`` (``api.futureagi.com`` and ``plain.example.test`` resolve to the loopback
 interface), to check that:
@@ -10,7 +9,7 @@ interface), to check that:
   for the same dataset;
 * a call with other keys sends its own request with its own keys and gets its own config;
 * a call with another base URL sends its own request to its own base URL;
-* a repeated call with the same keys, base URL and opt-in is still served without a new request.
+* a repeated call with the same keys, base URL and opt-in sends a new lookup with its own keys.
 """
 
 from __future__ import annotations
@@ -285,26 +284,27 @@ def test_call_with_other_base_url_sends_to_its_own_base_url(net, two, operation)
 
 
 # ---------------------------------------------------------------------------------------------
-# controls: the cache still serves a repeated call with the same keys, base URL and opt-in
+# a repeated call with the same keys, base URL and opt-in
 # ---------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("excluded", [None, ["other"]], ids=["no-exclusions", "with-exclusions"])
-def test_repeated_call_with_same_client_settings_is_served_from_the_cache(net, one, excluded):
+def test_repeated_call_with_same_client_settings_asks_the_server_again(net, one, excluded):
     base = _base("api.futureagi.com", one)
     a, error = _attempt(lambda: Dataset.get_dataset_config(
         NAME, excluded, fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True,
     ))
     assert error is None, repr(error)
-    before = _counts(one, net.proxy)
+    one.default_id = uuid.uuid4()  # another dataset has the name now
 
     b, error = _attempt(lambda: Dataset.get_dataset_config(
         NAME, excluded, fi_api_key=KEY, fi_secret_key=SECRET, fi_base_url=base, allow_insecure_http=True,
     ))
 
     assert error is None, repr(error)
-    assert b is not a and b.dataset_config == a.dataset_config
-    assert _counts(one, net.proxy) == before, _report(one, net.proxy)
+    assert b is not a and b.dataset_config.id == one.default_id
+    assert one.names_requests == 2, _report(one, net.proxy)
+    assert (net.proxy.connections, net.proxy.marker_bytes()) == (0, 0), _report(one, net.proxy)
 
 
 @pytest.mark.parametrize("excluded", [None, ["other"]], ids=["no-exclusions", "with-exclusions"])

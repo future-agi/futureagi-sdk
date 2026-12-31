@@ -322,6 +322,11 @@ _EMPTY_IS_MISSING = frozenset(
     }
 )
 
+# Columns with the results of evaluations. Those with their reasons keep the text of a failed one: it says why.
+_RESULT_SOURCES = (
+    SourceChoices.EVALUATION, SourceChoices.EXPERIMENT_EVALUATION, SourceChoices.OPTIMISATION_EVALUATION
+)
+
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
 _PLAIN_INTEGER = re.compile(r"0|-?[1-9][0-9]{0,19}")  # no plus sign and no zero in front
 _CODE = re.compile(r"\+\d+$|[+-]?0\d")  # +1415 and 02134 are codes: a number drops their start
@@ -830,12 +835,17 @@ class DatasetTable(BaseModel):
                 if col is None:
                     raise ValueError(f"Column not found for cell {cell.column_id}")
                 value = cell.value
-                if col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
-                    # An evaluation that failed has the text "error" and no value.
-                    failed = value == "error" and (
-                        cell.status not in (None, "pass") or "evaluation" in (col.source or "")
-                    )
-                    if failed or not value.strip():
+                has_failed = (cell.status or "pass").strip().lower() != "pass"
+                if col.source in _RESULT_SOURCES and has_failed:
+                    # An evaluation that failed, was stopped or runs has a sentence there, or the result of an earlier run.
+                    value = None
+                elif col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
+                    text = value.strip()
+                    if text == "error":
+                        is_missing = has_failed or "evaluation" in (col.source or "")
+                    else:  # an evaluation that was skipped has "N/A"
+                        is_missing = not text or (text == "N/A" and col.source in _RESULT_SOURCES)
+                    if is_missing:
                         value = None
                 values[col.name] = value
             for name, value in values.items():

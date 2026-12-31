@@ -1,4 +1,3 @@
-import hashlib as _hashlib
 import json
 import os
 import re
@@ -181,11 +180,13 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         if not datasets:
             raise DatasetNotFoundError("No dataset found matching the criteria.")
         requested_name = parse_qs(urlparse(response.url).query).get("search_text", [None])[0]
-        if requested_name is not None:
-            exact = [d for d in datasets if str(cls._get(d, "name")) == requested_name]
-            if not exact:
-                raise DatasetNotFoundError(f"No dataset named '{requested_name}' found.")
-            datasets = exact
+        if requested_name is None:
+            # Without a name the server lists every dataset, and the only one is not the one that was meant.
+            raise DatasetError("The dataset was looked up without a name. Please specify a dataset name.")
+        exact = [d for d in datasets if str(cls._get(d, "name")) == requested_name]
+        if not exact:
+            raise DatasetNotFoundError(f"No dataset named '{requested_name}' found.")
+        datasets = exact
         if len(datasets) > 1:
             raise ValueError("Multiple datasets found. Please specify a dataset name.")
         dataset = datasets[0]
@@ -348,6 +349,7 @@ class Dataset(APIKeyAuth):
         client.create().download("output.csv").delete()
     """
 
+    # Not used any more: a call by name asks the server each time. Kept for code that clears it.
     _dataset_instance_cache = LRUCache(capacity=100)
     __static_attributes__ = ["get_dataset_config"]
 
@@ -437,25 +439,9 @@ class Dataset(APIKeyAuth):
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset ID must be configured to delete.")
         self._delete()
-        self._drop_served_config()
         original_name = self.dataset_config.name # type: ignore
         original_model_type = self.dataset_config.model_type # type: ignore
         self.dataset_config = None
-
-    def _drop_served_config(self) -> None:
-        """Remove the ``get_dataset_config`` cache entries that hold this client's dataset, whichever client
-        stored them, so a later call by name looks the dataset up again."""
-        config = getattr(self, "dataset_config", None)
-        if config is None or config.id is None:
-            return
-        cache = type(self)._dataset_instance_cache
-        for key, cached in list(cache.cache.items()):
-            if isinstance(cached, DatasetConfig) and cached.id == config.id:
-                cache.cache.pop(key, None)
-                try:
-                    cache.access_order.remove(key)
-                except ValueError:
-                    pass
 
     def get_config(self) -> DatasetConfig:
         """Get the current dataset configuration"""
@@ -1660,9 +1646,6 @@ class Dataset(APIKeyAuth):
                 return self.request(config=config, response_handler=response_handler)
             except ChangedWriteError as e:
                 raise _wrapped_error(str(e), e)
-            except DatasetNotFoundError:
-                self._drop_served_config()
-                raise
             except (ConnectionError, Timeout) as e:
                 # Transport-level only. 5xx/parse errors must not re-send a
                 # non-idempotent POST (would duplicate server-side writes).
@@ -1735,22 +1718,6 @@ class Dataset(APIKeyAuth):
         instance = cls.get_dataset_config(dataset_name, **kwargs)
         instance.delete()
 
-    @staticmethod
-    def _config_cache_key(
-        client: "Dataset", dataset_name: str, excluded_datasets: Optional[List[str]]
-    ) -> tuple:
-        """Cache key of a dataset config lookup: the lookup itself plus the client's base URL, its effective
-        plain http opt-in and a digest of its keys (the raw keys are not kept in the cache)."""
-        headers = client._default_headers
-        keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
-        return (
-            dataset_name,
-            str(excluded_datasets),
-            client._base_url,
-            _guard.insecure_http_allowed(client._allow_insecure_http),
-            _hashlib.sha256(keys.encode("utf-8")).hexdigest(),
-        )
-
     @classmethod
     def get_dataset_config(
         cls,
@@ -1758,18 +1725,13 @@ class Dataset(APIKeyAuth):
         excluded_datasets: Optional[List[str]] = None,
         **kwargs,
     ) -> "Dataset":
-        """Get dataset configuration with caching.
+        """The dataset that has this name now, as a ``Dataset`` with the settings of this call.
 
-        A cached result is only served to a call with the same keys, base URL and plain http opt-in. The cache
-        keeps the dataset config, not a client: each call gets a ``Dataset`` built from its own arguments and
-        environment (keys, base URL, plain http opt-in, session), which holds a copy of the config."""
+        Every call asks the server: a dataset can be renamed at any time, and another one can get its name.
+        An empty name is refused."""
+        if dataset_name is None or not str(dataset_name).strip():
+            raise DatasetValidationError("Dataset name must be provided.")
         request_instance = cls._get_instance(**kwargs)
-        cache_key = cls._config_cache_key(request_instance, dataset_name, excluded_datasets)
-
-        cached_config = cls._dataset_instance_cache.get(cache_key)
-        if isinstance(cached_config, DatasetConfig) and cached_config.id:
-            request_instance._set_dataset_config(cached_config.model_copy(deep=True))
-            return request_instance
 
         params = {"search_text": dataset_name}
         if excluded_datasets:
@@ -1795,11 +1757,9 @@ class Dataset(APIKeyAuth):
         if not isinstance(fetched_dataset_config, DatasetConfig):
             raise DatasetError(f"API did not return a valid DatasetConfig for '{dataset_name}'. Got: {type(fetched_dataset_config)}")
 
-        # The client whose keys, base URL and opt-in sent the lookup (and made the cache key) holds the result;
-        # building a second client would read the environment again. The cache keeps a copy of the config only.
+        # The client whose keys, base URL and opt-in sent the lookup holds the result;
+        # building a second client would read the environment again.
         request_instance._set_dataset_config(fetched_dataset_config)
-        if cls._config_cache_key(request_instance, dataset_name, excluded_datasets) == cache_key:
-            cls._dataset_instance_cache.put(cache_key, fetched_dataset_config.model_copy(deep=True))
         return request_instance
 
     @classmethod
