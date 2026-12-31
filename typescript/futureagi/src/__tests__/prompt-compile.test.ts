@@ -15,12 +15,44 @@ describe("Prompt.compile variables", () => {
     expect(compile(`{{${name}}}/{{ ${name} }}`, { [name]: "$& v" })).toBe("$& v/$& v");
   });
 
-  it("leaves a variable without a value as it is written", () => {
-    expect(compile("{{ a }} {{b}} {{constructor}}", { b: "" })).toBe("{{ a }}  {{constructor}}");
+  it("keeps a variable without a value, a plain name without the spaces around it", () => {
+    expect(compile("{{ a }} {{b}} {{constructor}} {{ a.b }} {{ first name }}", { b: "" })).toBe("{{a}}  {{constructor}} {{ a.b }} {{ first name }}");
   });
 });
 
-describe("Prompt.compile content normalization", () => {
+describe("Prompt.compile", () => {
+  it("keeps every message and its text parts, also those in a placeholder", () => {
+    const text = (value: string) => [{ type: "text", text: value }];
+    const messages = [
+      { role: "system", content: text("") },
+      { type: "placeholder", name: "history" },
+      { role: "user", content: [...text("Hi {{n}}"), ...text(", {{ missing }}")] },
+      { role: "user", content: "Bye {{n}}" },
+      { role: "assistant", content: [] },
+      { role: "assistant", content: null },
+    ];
+    const history = [{ role: "system", content: "" }, { role: "user", content: text("I am {{n}}") }];
+    const prompt = new Prompt({ name: "p", messages } as unknown as PromptTemplate, AUTH_OPTS);
+    expect(prompt.compile({ n: "Ann", history } as never)).toEqual([
+      { role: "system", content: text("") },
+      { role: "system", content: "" },
+      { role: "user", content: text("I am Ann") },
+      { role: "user", content: [...text("Hi Ann"), ...text(", {{missing}}")] },
+      { role: "user", content: "Bye Ann" },
+      { role: "assistant", content: [] },
+      { role: "assistant", content: "" },
+    ]);
+    expect(prompt.compile({ n: "Ann", history } as never, { plainText: true })).toEqual([
+      { role: "user", content: "I am Ann" },
+      { role: "user", content: "Hi Ann, {{missing}}" },
+      { role: "user", content: "Bye Ann" },
+      { role: "assistant", content: "" },
+      { role: "assistant", content: "" },
+    ]);
+  });
+});
+
+describe("Prompt.compile with plainText", () => {
   it("matches pre-fetch and post-fetch compiled messages without empty system message", () => {
     const userText = "V1: What\x27s the capital of {{country}}? Answer with one word.";
 
@@ -44,8 +76,8 @@ describe("Prompt.compile content normalization", () => {
       AUTH_OPTS,
     );
 
-    const before = localPrompt.compile({ country: "Japan" });
-    const after = fetchedPrompt.compile({ country: "Japan" });
+    const before = localPrompt.compile({ country: "Japan" }, { plainText: true });
+    const after = fetchedPrompt.compile({ country: "Japan" }, { plainText: true });
 
     expect(before).toEqual([
       { role: "user", content: "V1: What\x27s the capital of Japan? Answer with one word." },
@@ -69,7 +101,7 @@ describe("Prompt.compile content normalization", () => {
       AUTH_OPTS,
     );
 
-    expect(prompt.compile({ persona: "reviewer", subject: "this diagram" })).toEqual([
+    expect(prompt.compile({ persona: "reviewer", subject: "this diagram" }, { plainText: true })).toEqual([
       { role: "system", content: "Act as reviewer." },
       {
         role: "user",
@@ -99,7 +131,7 @@ describe("Prompt.compile content normalization", () => {
       AUTH_OPTS,
     );
 
-    expect(prompt.compile({ name: "Ada" })).toEqual([
+    expect(prompt.compile({ name: "Ada" }, { plainText: true })).toEqual([
       {
         role: "user",
         content: [
