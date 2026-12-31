@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import random
+import re
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
@@ -82,6 +83,8 @@ class RequestOptions:
     timeout: httpx.Timeout | None = None
     max_retries: int | None = None
     idempotent: bool = True  # False: resent only when the server did not act on it
+    may_answer_html: bool = False  # True: a web page can be the answer itself, such as a stored file
+    answers_json: bool = False  # True for a raw call whose answer, if it has one, is JSON
 
 
 def _callback_response(
@@ -277,6 +280,40 @@ def _is_pre_dispatch_error(
         has_response_hooks = bool(getattr(client, "event_hooks", {}).get("response"))
         return not (has_response_hooks and not _raised_in_transport(exc))
     return False
+
+
+# A body that starts with "<", after white space, in UTF-8 or in UTF-16 of either byte order, with or without a mark.
+_WEB_PAGE = re.compile(rb"(?:\xef\xbb\xbf)?\s*<|(?:\xff\xfe)?(?:\s\x00)*<\x00|(?:\xfe\xff)?(?:\x00\s)*\x00<")
+
+
+def _is_json(content: bytes) -> bool:
+    try:
+        json.loads(content)
+    except ValueError:
+        return False
+    return True
+
+
+def _refuse_web_page(response: httpx.Response, options: RequestOptions) -> None:
+    """Raise when the answer to a call for raw bytes is a web page, such as a proxy's sign-in page. Sound that only
+    has that label is returned. A call that is answered with JSON or nothing also raises for any other text with
+    that label."""
+    content_type = response.headers.get("content-type", "")
+    if options.may_answer_html or not content_type.lower().startswith("text/html"):
+        return
+    content = response.content
+    if _WEB_PAGE.match(content):
+        found = "is a web page"
+    elif options.answers_json and content.strip() and not _is_json(content):
+        found = "is not JSON"
+    else:
+        return
+    raise APIStatusError(
+        f"The answer {found} ({content_type}). Check that base_url is the address of the gateway.",
+        status_code=response.status_code,
+        response=response,
+        request_id=response.headers.get("x-agentcc-request-id"),
+    )
 
 
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
@@ -809,6 +846,9 @@ class SyncBaseClient(BaseClient):
         if response.status_code == 246:
             self._process_guardrail_warning(response)
 
+        if response.status_code < 300:
+            _refuse_web_page(response, options)
+
         if response.status_code >= 300:
             self._process_error(response)
 
@@ -1203,6 +1243,9 @@ class AsyncBaseClient(BaseClient):
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
+
+        if response.status_code < 300:
+            _refuse_web_page(response, options)
 
         if response.status_code >= 300:
             self._process_error(response)

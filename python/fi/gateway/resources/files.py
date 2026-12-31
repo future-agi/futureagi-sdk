@@ -123,6 +123,7 @@ class Files:
         opts = RequestOptions(
             method="GET",
             url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
+            may_answer_html=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -241,6 +242,7 @@ class AsyncFiles:
         opts = RequestOptions(
             method="GET",
             url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
+            may_answer_html=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )

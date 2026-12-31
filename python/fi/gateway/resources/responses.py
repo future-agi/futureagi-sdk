@@ -160,6 +160,7 @@ class Responses:
         opts = RequestOptions(
             method="DELETE",
             url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
+            answers_json=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -271,6 +272,7 @@ class AsyncResponses:
         opts = RequestOptions(
             method="DELETE",
             url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
+            answers_json=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
