@@ -71,6 +71,8 @@ export interface EvalRunResult {
   status: TraceScoreStatus;
   rows: EvalRowScore[];
   summary: EvalRunSummary;
+  /** Why there are no rows: the run failed, or it had not ended when the time was over. Else null. */
+  error: string | null;
 }
 
 export class EvalRunError extends Error {
@@ -408,6 +410,21 @@ function sameMapping(a: Record<string, string>, b: Record<string, string>): bool
   return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key]);
 }
 
+/** The text of the platform in the first errored cell of each metric, or undefined. */
+async function failureReasons(datasets: DatasetsResource, datasetId: string, metrics: Metric[], options?: RequestOptions): Promise<(string | undefined)[]> {
+  try {
+    const { table } = await datasets.get(datasetId, { page_size: 100, current_page_index: 0 }, options);
+    return metrics.map(metric => {
+      const cells = (table ?? []).map(row => (row as Record<string, unknown> | null)?.[metric.column_id ?? ""]).filter(isRecord);
+      const infos = cells.find(cell => cell.status === "error")?.value_infos;
+      const reason = isRecord(infos) ? infos.reason : undefined;
+      return typeof reason === "string" && reason.trim() ? reason.trim() : undefined;
+    });
+  } catch {
+    return []; // The state is told without it.
+  }
+}
+
 function parseCell(cell: unknown, limit: number) {
   if (!isRecord(cell) || (cell.status != null && cell.status !== "pass")) {
     return { score: null, result: null, passed: false, error: "Missing or errored evaluation cell" };
@@ -686,32 +703,41 @@ export async function runDatasetEvals(
   const userEvalIds = checks.map(c => c.metric.id);
   await datasets.evals.run(datasetId, { user_eval_ids: userEvalIds }, options);
   const rows: EvalRowScore[] = [];
-  const result = (status: TraceScoreStatus): EvalRunResult => ({
-    datasetId, datasetName, evalNames, userEvalIds, status, rows, summary: summarize(rows, evalNames),
+  const result = (status: TraceScoreStatus, error: string | null = null): EvalRunResult => ({
+    datasetId, datasetName, evalNames, userEvalIds, status, rows, summary: summarize(rows, evalNames), error,
   });
   if (params.wait === false) return result("pending");
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const metrics = new Map((await attached()).map(m => [m.id, m]));
-    let pending = false;
+    const pending: string[] = [];
     const stopped: Metric[] = [];
     for (const check of checks) {
       const metric = metrics.get(check.metric.id);
-      if (!metric || metric.template_id !== check.id) return result("failed");
-      if (RUNNING.has(metric.status)) pending = true;
+      if (!metric || metric.template_id !== check.id) return result("failed", `The run failed: '${check.name}' is no longer attached`);
+      if (RUNNING.has(metric.status)) pending.push(`'${metric.name}' is ${metric.status}`);
       else if (metric.status !== "Completed") stopped.push(metric);
       check.metric = metric;
     }
     if (stopped.length) {
       // After a failed run, the list says "Failed" until the next run has ended. The table has the state of that run.
       const table = (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? [];
-      const states = stopped.map(metric => table.find(col => col?.id && col.id === metric.column_id)?.status ?? "");
-      if (!states.every(state => RUNNING.has(state) || state === "Completed")) return result("failed");
-      pending = true;
+      const stateOf = (metric: Metric) => table.find(col => col?.id && col.id === metric.column_id)?.status ?? "";
+      const failed = stopped.filter(metric => !RUNNING.has(stateOf(metric)) && stateOf(metric) !== "Completed");
+      if (failed.length) {
+        const reasons = await failureReasons(datasets, datasetId, failed, options);
+        const states = failed.map((metric, i) => `'${metric.name}' is ${stateOf(metric) || metric.status}${reasons[i] ? ` (${reasons[i]})` : ""}`);
+        return result("failed", `The run failed: ${states.join(", ")}`);
+      }
+      // For one that has just ended, the list follows at the next look.
+      pending.push(...stopped.map(metric => `'${metric.name}' is ${RUNNING.has(stateOf(metric)) ? stateOf(metric) : "Running"}`));
     }
-    if (!pending) break;
+    if (!pending.length) break;
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return result("pending");
+    if (remaining <= 0) {
+      return result("pending", `No result after ${timeoutMs / 1000} seconds: ${pending.join(", ")}. The platform may still finish the run; ` +
+        "its scores are then in the dataset. Pass a longer timeoutMs to wait for them.");
+    }
     await new Promise(resolve => setTimeout(resolve, Math.min(remaining, pollIntervalMs)));
   }
   const scored = [];

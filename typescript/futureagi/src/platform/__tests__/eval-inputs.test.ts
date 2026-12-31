@@ -784,7 +784,8 @@ describe("evals.run", () => {
     const { run, looks } = server(POSITIONAL, { attached: { mapping: { output: "output-id", expected: "answer-id" } }, states: { list, table } });
     const result = await run({ wait: true, pollIntervalMs: 1, timeoutMs: 1000 }, true);
     expect(result).toMatchObject({ status, rows: status === "completed" ? [{ scores: { quality: 0.6 } }] : [] });
-    expect(looks).toEqual({ list: list.length, table: table.length || 1 });
+    // A failed run is followed by one more look, at the reason in its cells.
+    expect(looks).toEqual({ list: list.length, table: (table.length || 1) + Number(status === "failed") });
   });
 
   describe("a parameter with a text, number or boolean default", () => {

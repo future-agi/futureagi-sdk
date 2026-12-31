@@ -54,6 +54,8 @@ The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) 
 
 A run that completes can still have scored something else than you meant. Each time an input or a setting that the code reads did not get a value, or not the value in the code, there is one warning that names it and says what to pass. Python uses `warnings.warn`, TypeScript `console.warn`. Read them before you use the scores.
 
+A run of `client.evals.run` that fails, or does not end in time, has no rows. `error` in its result says why.
+
 ## Known Limits
 
 The inputs are read from the text of the code; the code is not run for it. A score can be wrong without a warning in these cases:

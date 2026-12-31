@@ -54,6 +54,7 @@ test("combine an existing binding with a new one, then score a complete cursor s
   expect(calls[12].url.searchParams.get("current_page_index")).toBe("1");
   expect(result.datasetId).toBe(dataset);
   expect(result.status).toBe("completed");
+  expect(result.error).toBeNull();
   expect(result.rows[0].passed).toEqual({ quality: true, groundedness: true });
   expect(result.rows[1].scores).toEqual({ quality: 0.7, groundedness: null });
   expect(result.summary).toMatchObject({ totalRows: 2, passed: 1, failed: 1, passRate: 0.5 });
@@ -89,6 +90,27 @@ test.each(["Failed", "Cancelled", "Queued"])("no stale score on failure or timeo
   const result = await client.evals.run({ dataset, evalTemplates: "quality", timeoutMs: 2 });
   expect(result.status).toBe(status === "Queued" ? "pending" : "failed");
   expect(result.rows).toEqual([]);
+});
+
+test.each([
+  [[{ row_id: "a", q: { status: "pass", cell_value: "1" } }, { row_id: "b", q: { status: "error", cell_value: "error", value_infos: { reason: "Rate limit reached." } } }], "The run failed: 'quality' is Failed (Rate limit reached.)"],
+  [[{ row_id: "a", q: { status: "error", cell_value: "error" } }], "The run failed: 'quality' is Failed"],
+  [undefined, "The run failed: 'quality' is Failed"],
+])("a failed run says why: %j", async (table, error) => {
+  const { client } = fixture([
+    { evals: [attached] }, { id: "t" }, "started", { evals: [{ ...attached, status: "Failed" }] }, { column_config: [{ id: "q", status: "Failed" }] }, { table },
+  ]);
+  const result = await client.evals.run({ dataset, evalTemplates: "quality" });
+  expect(result).toMatchObject({ status: "failed", rows: [], error });
+});
+
+test("a run that has not ended in time, or is no longer attached, says so", async () => {
+  const run = (evals: unknown[]) => fixture([{ evals: [attached] }, { id: "t" }, "started", { evals }]).client.evals.run({ dataset, evalTemplates: "quality", timeoutMs: 2 });
+  expect(await run([{ ...attached, status: "Running" }])).toMatchObject({
+    status: "pending", rows: [],
+    error: "No result after 0.002 seconds: 'quality' is Running. The platform may still finish the run; its scores are then in the dataset. Pass a longer timeoutMs to wait for them.",
+  });
+  expect(await run([])).toMatchObject({ status: "failed", rows: [], error: "The run failed: 'quality' is no longer attached" });
 });
 
 test("a no-wait submission returns attachment IDs without inspecting previous scores", async () => {
