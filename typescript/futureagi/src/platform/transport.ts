@@ -104,6 +104,22 @@ function replayKey(options: RequestOptions | undefined): string | undefined {
   return options !== null && typeof options === "object" ? replayKeys.get(options) : undefined;
 }
 
+/** The time after which a call is not tried again. `reached` tells that it kept a failed call from another try. */
+export interface RetryLimit {
+  readonly until: number;
+  reached: boolean;
+}
+
+// Known by the options object, as a replay key is, so that no caller can set it.
+const retryLimits = new WeakMap<object, RetryLimit>();
+
+/** Options for one call whose retries end with `limit`. A request under way then is not cut off. */
+export function withRetryLimit(limit: RetryLimit): RequestOptions {
+  const options: RequestOptions = {};
+  retryLimits.set(options, limit);
+  return options;
+}
+
 /**
  * The call's options with an `Idempotency-Key` header: the key given, else one already in the headers, else a new
  * one. Set once per call, so every retry of it sends the same key. Generated code calls this only for operations the
@@ -248,10 +264,7 @@ async function completedBatchBody(response: Response): Promise<string | undefine
 
 /** `replaySafe` (a generated, server-deduped Idempotency-Key is on the request, or the request is now a GET after a
  * redirect) widens the 429 case only. */
-function canRetry(op: Operation, status: number | null, attempt: number, maxRetries: number, replaySafe = false): boolean {
-  if (attempt >= maxRetries) {
-    return false;
-  }
+function canRetry(op: Operation, status: number | null, replaySafe = false): boolean {
   if (status === null) {
     return IDEMPOTENT_METHODS.has(op.method); // transport error: the request may have reached the server
   }
@@ -285,6 +298,20 @@ function backoffMs(attempt: number, retryAfter: string | null): number {
     return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
+}
+
+/** Milliseconds until the next try of a call that may be tried again, or undefined when there is none. */
+function retryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
+  if (retryAfterExceedsBudget(retryAfter)) {
+    return undefined;
+  }
+  const left = limit ? limit.until - Date.now() : Infinity;
+  if (left <= 0) {
+    limit!.reached = true;
+    return undefined;
+  }
+  // A timer can end a moment early.
+  return attempt < maxRetries ? Math.min(backoffMs(attempt, retryAfter), left + 1) : undefined;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -670,6 +697,7 @@ export class Transport {
     let method = op.method;
     const timeout = timerDelay(options?.timeout ?? this.config.timeout);
     const maxRetries = options?.maxRetries ?? this.config.maxRetries;
+    const limit = options ? retryLimits.get(options) : undefined;
     const generatedKey = replayKey(options);
     let pinnedIdentity: Record<string, string> | undefined;
     let replaySafe = false;
@@ -721,16 +749,16 @@ export class Transport {
         // A 429 that reports finished batch items is returned to the caller, not resent.
         let batchText: string | undefined;
         // A write re-issued as a GET after a redirect (the only method change followRedirect makes) repeats only that GET.
-        if (
-          canRetry(op, response.status, attempt, maxRetries, replaySafe || IDEMPOTENT_METHODS.has(method)) &&
-          !retryAfterExceedsBudget(response.headers.get("retry-after"))
-        ) {
+        const delay = canRetry(op, response.status, replaySafe || IDEMPOTENT_METHODS.has(method))
+          ? retryDelay(attempt, maxRetries, response.headers.get("retry-after"), limit)
+          : undefined;
+        if (delay !== undefined) {
           if (response.status === 429) {
             batchText = await completedBatchBody(response);
           }
           if (batchText === undefined) {
             discard(response); // release the connection before waiting, not after
-            await sleep(backoffMs(attempt, response.headers.get("retry-after")));
+            await sleep(delay);
             attempt++;
             continue;
           }
@@ -747,8 +775,9 @@ export class Transport {
         if (error instanceof APIConnectionError || (error as { code?: unknown } | null)?.code === INSECURE_HTTP_CODE) {
           throw error; // a refused redirect or address: a decision, not a transport failure
         }
-        if (canRetry(op, null, attempt, maxRetries)) {
-          await sleep(backoffMs(attempt, null));
+        const delay = canRetry(op, null) ? retryDelay(attempt, maxRetries, null, limit) : undefined;
+        if (delay !== undefined) {
+          await sleep(delay);
           attempt++;
           continue;
         }

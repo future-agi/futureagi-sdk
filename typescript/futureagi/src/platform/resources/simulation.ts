@@ -11,11 +11,14 @@
 //   const run = await client.simulation.waitForRun(started.job_id!, { testExecutionId: started.test_execution_id });
 //
 // Each returns the last thing it read; none of them treats a failed outcome as an error (read
-// `status.state` or the returned status). A wait that runs out of time throws `WaitTimeoutError`.
+// `status.state` or the returned status). A wait that runs out of time throws `WaitTimeoutError`. It asks for the last
+// time at the limit. A request under way then is not cut off: it may take as long as the client's own `timeout`, and its
+// answer is returned when it says "finished". It is not tried again; when it fails, the `WaitTimeoutError` is also the
+// client's own error.
 
-import { NotFoundError } from "../errors";
+import { APIConnectionError, APIError, NotFoundError } from "../errors";
 import type * as models from "../models";
-import { pathSegment, type RequestOptions, type Transport } from "../transport";
+import { pathSegment, type RequestOptions, type Transport, withRetryLimit } from "../transport";
 import {
   SimulationResource,
   SimulationRlEvaluationsResource,
@@ -39,12 +42,32 @@ export interface WaitOptions {
   pollIntervalMs?: number;
 }
 
-/** A wait helper ran out of time; the operation may still finish on the server. */
+/** The client's errors for a last request that failed when the time of a wait was over. */
+const lateFailures = new WeakSet<object>();
+
+/**
+ * A wait helper ran out of time; the operation may still finish on the server. When its last request failed, the error
+ * is the client's own (`APIConnectionError`, `InternalServerError`, ...), and also an instance of this class.
+ */
 export class WaitTimeoutError extends Error {
   constructor(what: string, timeoutMs: number) {
     super(`${what} did not finish within ${timeoutMs}ms`);
     this.name = "WaitTimeoutError";
   }
+
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return Function.prototype[Symbol.hasInstance].call(this, value) || (this === WaitTimeoutError && lateFailures.has(value as object));
+  }
+}
+
+/** The error of a wait whose last request failed at the limit: of the same class as `error`, and a WaitTimeoutError. */
+function lateFailure(expired: string, error: unknown): Error {
+  const late = error instanceof APIError
+    ? new (error.constructor as typeof APIError)(`${expired}; the last answer was ${error.message}`, error.status, error.body, error.requestId)
+    : new APIConnectionError(`${expired}; the server did not answer the last request`);
+  Object.defineProperty(late, "cause", { value: error, configurable: true, writable: true });
+  lateFailures.add(late);
+  return late;
 }
 
 type Json = Record<string, unknown>;
@@ -106,22 +129,50 @@ function jobSettled(job: unknown): boolean {
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function poll<T>(read: () => Promise<T>, done: (value: T) => boolean, what: string, opts: WaitOptions | undefined, defaultTimeoutMs: number): Promise<T> {
-  const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
-  const every = opts?.pollIntervalMs ?? 5000;
-  if (!(timeoutMs > 0) || !(every > 0)) {
-    throw new RangeError("timeoutMs and pollIntervalMs must be positive");
+const HOUR_MS = 3_600_000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The time limit of one wait, shared by all its reads. It decides when the wait stops asking. A request under way then
+ * still ends the way the client ends it, so an answer that says "finished" is never dropped.
+ */
+class Wait {
+  private readonly timeoutMs: number;
+  private readonly every: number;
+  private readonly deadline: number;
+
+  constructor(opts: WaitOptions | undefined, defaultTimeoutMs = HOUR_MS) {
+    this.timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs;
+    this.every = opts?.pollIntervalMs ?? 5000;
+    if (!(this.timeoutMs > 0) || !(this.every > 0)) {
+      throw new RangeError("timeoutMs and pollIntervalMs must be positive");
+    }
+    this.deadline = Date.now() + this.timeoutMs;
   }
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await read();
-    if (done(value)) {
-      return value;
+
+  async until<T>(done: (value: T) => boolean, what: string, read: (options: RequestOptions) => Promise<T>): Promise<T> {
+    for (;;) {
+      const value = await this.read(what, read);
+      if (done(value)) {
+        return value;
+      }
+      const left = this.deadline - Date.now();
+      if (left <= 0) {
+        throw new WaitTimeoutError(what, this.timeoutMs);
+      }
+      // A timer can end a moment early.
+      await sleep(Math.min(this.every, left + 1, MAX_TIMER_MS));
     }
-    if (Date.now() + every > deadline) {
-      throw new WaitTimeoutError(what, timeoutMs);
+  }
+
+  /** One read. The client tries it again as it does any other, but not after the limit. */
+  private async read<T>(what: string, read: (options: RequestOptions) => Promise<T>): Promise<T> {
+    const limit = { until: this.deadline, reached: false };
+    try {
+      return await read(withRetryLimit(limit));
+    } catch (error) {
+      throw limit.reached ? lateFailure(new WaitTimeoutError(what, this.timeoutMs).message, error) : error;
     }
-    await sleep(every);
   }
 }
 
@@ -203,14 +254,12 @@ export class Simulation extends SimulationResource {
    * canceled and its builder chat is idle (see `conversationBusy`), or until the builder asks a
    * question (see `openQuestion`). Resolves to the job.
    */
-  waitForJob(jobId: string, opts?: WaitOptions): Promise<Json> {
-    return poll(
-      async () => (await this.jobs.get(jobId)) as Json,
-      jobSettled,
-      `job ${jobId}`,
-      opts,
-      3_600_000,
-    );
+  async waitForJob(jobId: string, opts?: WaitOptions): Promise<Json> {
+    return this._settledJob(new Wait(opts), jobId);
+  }
+
+  private _settledJob(wait: Wait, jobId: string): Promise<Json> {
+    return wait.until(jobSettled, `job ${jobId}`, async (options) => (await this.jobs.get(jobId, {}, options)) as Json);
   }
 
   /**
@@ -220,26 +269,22 @@ export class Simulation extends SimulationResource {
    * `job.test_execution_id`; `executionStatus` is null when the run has no execution to read.
    */
   async waitForRun(jobId: string, opts?: WaitOptions & { testExecutionId?: string | null }): Promise<{ job: Json; executionStatus: string | null }> {
-    const started = Date.now();
-    const timeoutMs = opts?.timeoutMs ?? 3_600_000;
-    const job = await this.waitForJob(jobId, opts);
+    const wait = new Wait(opts);
+    const job = await this._settledJob(wait, jobId);
     const fromJob = field(job, "job.test_execution_id");
     const executionId = opts?.testExecutionId || (typeof fromJob === "string" ? fromJob : "");
     if (!executionId) {
       return { job, executionStatus: null };
     }
     const executionPath = `/simulate/test-executions/${pathSegment("simulation.waitForRun", "testExecutionId", executionId)}/`;
-    const every = opts?.pollIntervalMs ?? 5000;
-    const status = await poll(
-      async () => {
-        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }), "status");
+    const status = await wait.until(
+      // An execution without a status cannot be waited on (the CLI's pollRun returns then too).
+      (value: string) => value === "" || EXECUTION_TERMINAL.has(value),
+      `test execution ${executionId}`,
+      async (options) => {
+        const value = field(await this._t.raw("GET", executionPath, { query: { limit: 1 } }, options), "status");
         return typeof value === "string" ? value : "";
       },
-      // An execution without a status cannot be waited on (the CLI's pollRun returns then too).
-      (value) => value === "" || EXECUTION_TERMINAL.has(value),
-      `test execution ${executionId}`,
-      { pollIntervalMs: every, timeoutMs: Math.max(timeoutMs - (Date.now() - started), every) },
-      timeoutMs,
     );
     return { job, executionStatus: status || null };
   }
@@ -248,31 +293,27 @@ export class Simulation extends SimulationResource {
    * Poll an environment's agent version until its connection check leaves `pending`
    * (`preflight_status`), after `versions.createAgent`, `versions.retryAgent` or `jobs.setSecretValues`.
    */
-  waitForAgentVersion(environmentId: string, versionId: string, opts?: WaitOptions): Promise<models.HarnessVersion & { preflight_status?: string }> {
-    return poll(
-      async () => {
-        const versions = await this.environments.versions.list(environmentId);
+  async waitForAgentVersion(environmentId: string, versionId: string, opts?: WaitOptions): Promise<models.HarnessVersion & { preflight_status?: string }> {
+    return new Wait(opts).until(
+      (version) => version.preflight_status !== "pending",
+      `agent version ${versionId}`,
+      async (options) => {
+        const versions = await this.environments.versions.list(environmentId, options);
         const version = (versions.agent ?? []).find((v) => v?.id === versionId);
         if (!version) {
           throw new Error(`agent version ${versionId} is no longer listed for environment ${environmentId}`);
         }
         return version as models.HarnessVersion & { preflight_status?: string };
       },
-      (version) => version.preflight_status !== "pending",
-      `agent version ${versionId}`,
-      opts,
-      3_600_000,
     );
   }
 
   /** Poll a run's Insights (after `executions.insights.start`) until completed or failed. */
-  waitForInsights(testExecutionId: string, opts?: WaitOptions): Promise<models.TestExecutionDebugAnalysisResponse> {
-    return poll(
-      () => this.executions.insights.get(testExecutionId),
+  async waitForInsights(testExecutionId: string, opts?: WaitOptions): Promise<models.TestExecutionDebugAnalysisResponse> {
+    return new Wait(opts, HOUR_MS / 2).until(
       (analysis) => INSIGHTS_TERMINAL.has(String(analysis.status)),
       `insights of ${testExecutionId}`,
-      opts,
-      1_800_000,
+      (options) => this.executions.insights.get(testExecutionId, options),
     );
   }
 }
