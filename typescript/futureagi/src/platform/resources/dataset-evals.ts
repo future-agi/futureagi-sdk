@@ -586,7 +586,7 @@ export async function runDatasetEvals(
       // Mapping and params are final. The settings of a built-in evaluator are not read from its code.
       const read = template.owner === "system" ? { ...inputs, settings: new Map() } : inputs;
       // The row comes as `row_context`, so it is of no use to code that reads only other names.
-      const canUseRow = (!code && declaredInputs(template)) || inputs.readsRow || (inputs.anyName && !inputs.areOthersKnown);
+      const canUseRow = (!code && declaredInputs(template)) || inputs.readsRow || (inputs.anyName && !inputs.areOthersKnown && !inputs.otherNames?.length);
       const notes = valueWarnings(name, read, {
         mapping, params: isRecord(settings.params) ? settings.params : {}, asked, given: valuesOf(settings), defaults, isStoredDefault,
         // A built-in evaluator does not get new inputs, so what a kept mapping leaves out was meant.

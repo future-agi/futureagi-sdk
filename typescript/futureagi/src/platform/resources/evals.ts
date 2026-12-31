@@ -216,6 +216,13 @@ interface ConfigWant {
 
 const paramsOf = (config: unknown): Record<string, unknown> => (isRecord(config) && isRecord(config.params) ? config.params : {});
 
+/** Says what the settings of the evaluator lack in the config of `want`, which has the params `stored` or is new. */
+function warnOfSettings(want: ConfigWant, stored?: Record<string, unknown>): void {
+  for (const note of want.settingNotes?.(stored) ?? []) {
+    console.warn(`${note} The scoring config "${want.name}" exists and stays as it is, so pass configName too.`);
+  }
+}
+
 /** The default mapping for a template's required keys. */
 function defaultMapping(template: string, requiredKeys: unknown[]): Record<string, string> {
   const mapping: Record<string, string> = {};
@@ -550,9 +557,7 @@ export class Evals extends EvalsResource {
       if (differs) {
         throw new ScoreTracesError(`config "${want.name}" exists in project ${want.projectId} with a different ${differs}; pass configName to use another config`);
       }
-      for (const note of want.settingNotes?.(paramsOf(row.config)) ?? []) {
-        console.warn(`${note} The scoring config "${want.name}" exists already and is not changed, so pass configName too.`);
-      }
+      warnOfSettings(want, paramsOf(row.config));
       return row.id;
     }
     return null;
@@ -577,7 +582,7 @@ export class Evals extends EvalsResource {
     if (!nonEmpty(created?.id)) {
       throw new ScoreTracesError(`config "${want.name}" was created without an id`);
     }
-    for (const note of want.settingNotes?.() ?? []) console.warn(note);
+    warnOfSettings(want);
     return created.id;
   }
 

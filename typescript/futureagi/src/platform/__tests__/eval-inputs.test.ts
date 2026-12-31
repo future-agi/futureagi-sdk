@@ -798,8 +798,9 @@ describe("evals.run", () => {
     expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("runs without a value for 'expected'.")));
     warn.mockClear();
     await server("def evaluate(**kwargs): return kwargs.get('truth')").run({ config: WHOLE_ROW });
+    await server("def evaluate(**kwargs): return kwargs.get('truth') in list(kwargs)").run({ config: WHOLE_ROW });
     await server("def evaluate(output, expected=None, row_context=None): return bool(row_context)").run({ config: WHOLE_ROW });
-    expect(warnings()).toEqual([expect.stringContaining("may read 'truth', which has no value")]);
+    expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("may read 'truth', which has no value")));
   });
 
   test.each([
@@ -1005,7 +1006,7 @@ describe("evals.scoreTraces", () => {
     expect(warnings()).toEqual([]);
     const { error, mapping } = await score(code, {}, 200, config({ limit: 5 }));
     expect([error, mapping]).toEqual([undefined, undefined]);
-    const keeps = 'The scoring config "quality" exists already and is not changed, so pass configName too.';
+    const keeps = 'The scoring config "quality" exists and stays as it is, so pass configName too.';
     expect(warnings()).toEqual([
       expect.stringMatching(new RegExp(`runs with None for 'strict', .*Pass config: { params: { strict: true } }\\. ${keeps}`)),
       expect.stringMatching(new RegExp(`runs with { limit: 5 }, .*pass config: { params: { limit: 3 } }\\. ${keeps}`)),
