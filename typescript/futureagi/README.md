@@ -258,6 +258,10 @@ package root and under the `constants` and `errors` namespaces.
 See the [SDK reference](https://github.com/future-agi/futureagi-sdk/tree/main/docs/sdk-reference) for every
 operation of the platform client.
 
+[Scoring with code evaluators](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)
+says where `client.evals.run` and `client.evals.scoreTraces` take each value from, what their
+warnings mean, and what the known limits are.
+
 ## Keys over plain http
 
 A request that carries your key (`X-Api-Key`, `X-Secret-Key`, `Authorization` and the other credential headers) is

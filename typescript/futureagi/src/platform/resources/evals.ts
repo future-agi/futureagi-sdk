@@ -20,7 +20,11 @@ import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions, Transport } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
-import { type EvalRunParams, type EvalRunResult, runDatasetEvals } from "./dataset-evals";
+import {
+  declaredInputs, defaultSettings, evaluatorSettings, getsWholeRow, givenTwice, inputsWithoutDefault, inputsWithValue, inputWarnings, misplacedConfig, quoted,
+  settingsWithSource, settingWarnings, spanContexts, written,
+} from "../eval-inputs";
+import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
 
 /** What `client.evals.scoreTraces` takes. */
 export interface ScoreTracesParams {
@@ -32,8 +36,10 @@ export interface ScoreTracesParams {
   project: string;
   /**
    * Template input -> span field path, e.g. `{ text: "output.value" }`. Default: built from the template's
-   * required keys (`text`, `output`, `response`, `answer`, `actual_output` read `output.value`; `input`,
-   * `query`, `question`, `prompt` read `input.value`); any other required key needs an explicit mapping.
+   * required keys, or the parameters of a code evaluator (`text`, `output`, `response`, `answer`, `actual_output`
+   * read `output.value`; `input`, `query`, `question`, `prompt` read `input.value`); any other one that the template
+   * needs must be mapped. A parameter of your own evaluator with one of these names and a text default, e.g.
+   * `text = ""`, reads the span too, with a warning. One with a number or boolean default keeps the default.
    */
   mapping?: Record<string, string>;
   /** Template runtime config. Default `{}`. */
@@ -197,7 +203,11 @@ function sameMapping(stored: unknown, wanted: Record<string, string>): boolean {
 /** Every runtime setting the caller gave has the same value in the stored config (the server may add defaults). */
 function sameConfig(stored: unknown, wanted: Record<string, unknown>): boolean {
   const have = isRecord(stored) ? stored : {};
-  return Object.entries(wanted).every(([key, value]) => JSON.stringify(have[key]) === JSON.stringify(value));
+  const isSame = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+  const params = paramsOf(stored);
+  return Object.entries(wanted).every(([key, value]) =>
+    // The server adds the defaults of the other settings to params.
+    key === "params" && isRecord(value) ? Object.entries(value).every(([name, asked]) => isSame(params[name], asked)) : isSame(have[key], value));
 }
 
 /** The config `scoreTraces` reuses or creates; `config` and `model` are checked on reuse only when the caller gave them. */
@@ -208,7 +218,24 @@ interface ConfigWant {
   mapping: Record<string, string>;
   config?: Record<string, unknown>;
   model?: string | null;
+  /** The warnings about what the code does not get, for the config that is `stored` already, or for a new one. */
+  notes?: (stored?: unknown) => string[];
+  /** The params that a new config has as null, so that the platform does not fill in an old default. */
+  nulls?: readonly string[];
 }
+
+const paramsOf = (config: unknown): Record<string, unknown> => (isRecord(config) && isRecord(config.params) ? config.params : {});
+
+/** Says what the code does not get with the config of `want`, which is `stored` already or is new. */
+function warnOfConfig(want: ConfigWant, stored?: unknown): void {
+  for (const note of want.notes?.(stored) ?? []) {
+    console.warn(`${note} The scoring config "${want.name}" exists now and stays as it is, so pass a new configName with any change.`);
+  }
+}
+
+/** The mapping to paste when `missing` have no value. */
+const mappingWith = (mapping: Record<string, string>, missing: readonly string[]): string =>
+  `Pass mapping: ${written({ ...mapping, ...Object.fromEntries(missing.map((key) => [key, "<span attribute>"])) })}, for example with "input.value".`;
 
 /** The default mapping for a template's required keys. */
 function defaultMapping(template: string, requiredKeys: unknown[]): Record<string, string> {
@@ -222,7 +249,7 @@ function defaultMapping(template: string, requiredKeys: unknown[]): Record<strin
   }
   if (unknown.length > 0) {
     throw new ScoreTracesError(
-      `eval template "${template}" needs inputs ${unknown.join(", ")}; pass mapping, e.g. { ${JSON.stringify(unknown[0])}: "output.value" }`,
+      `eval template "${template}" needs inputs ${unknown.join(", ")}. ${mappingWith(mapping, unknown)}`,
     );
   }
   return mapping;
@@ -584,9 +611,9 @@ export class Evals extends EvalsResource {
     const traces = new TracesResource(this._t);
     const projectId = await this.scoringProject(params.project, options);
     const templateId = await this.scoringTemplate(params.evalTemplate, options);
-    const mapping = params.mapping ?? defaultMapping(params.evalTemplate, (await this.templates.get(templateId, options))?.required_keys ?? []);
+    const checked = await this.scoringMapping(params, templateId, options);
     const evalName = params.configName ?? params.evalTemplate;
-    const want: ConfigWant = { projectId, templateId, name: evalName, mapping, config: params.config, model: params.model };
+    const want: ConfigWant = { ...checked, projectId, templateId, name: evalName, config: params.config, model: params.model };
     const configId = (await this.findScoringConfig(want, options)) ?? (await this.createScoringConfig(want, options));
 
     const spanIds: string[] = [];
@@ -670,6 +697,67 @@ export class Evals extends EvalsResource {
     return String(pick.id);
   }
 
+  /** The mapping to score spans with. An input without a value is an error, or a warning when it may not be needed. */
+  private async scoringMapping(
+    { evalTemplate: name, mapping, config }: ScoreTracesParams,
+    templateId: string,
+    options: RequestOptions | undefined,
+  ): Promise<Pick<ConfigWant, "mapping" | "notes" | "nulls">> {
+    try {
+      const template = (await this.templates.get(templateId, options)) ?? {};
+      const inputs = await templateInputs(this._t, templateId, undefined, template, options);
+      const defaults = evaluatorSettings(template);
+      const isSystem = template.owner === "system";
+      const isDeclared = declaredInputs(template) !== undefined;
+      const isCode = !isDeclared && !isSystem;
+      const listed = isCode && inputs ? [...inputs.names, ...inputs.settings.keys(), ...(inputs.otherNames ?? [])] : [];
+      const misplaced = misplacedConfig(name, config ?? {}, { values: new Set([...defaults.keys(), ...listed]), isSystem, isForSpans: true });
+      if (!inputs) return { mapping: mapping ?? {}, notes: () => misplaced };
+      if (!mapping && isDeclared) return { mapping: defaultMapping(name, [...inputs.names]), notes: () => misplaced };
+
+      const isInSpan = (key: string) => OUTPUT_KEYS.has(key) || INPUT_KEYS.has(key);
+      const asked = paramsOf(config);
+      const given = inputsWithValue(template, config);
+      let complete = mapping ?? defaultMapping(name, inputs.names.filter((key) => isInSpan(key) && !given.has(key)));
+      const spanNotes: string[] = [];
+      if (!getsWholeRow(template.config, config)) {
+        const settings = defaultSettings(inputs, template, complete, config).filter(isInSpan);
+        if (settings.length > 0) {
+          const taken = settings.filter((key) => !mapping && inputs.settings.get(key)?.isText);
+          spanNotes.push(settingsWithSource(name, taken, settings.filter((key) => !taken.includes(key)), "span field", inputs));
+          complete = { ...complete, ...defaultMapping(name, taken) };
+        }
+        const missing = inputs.names.filter((key) => !Object.hasOwn(complete, key) && inputs.required.has(key) && !inputs.optional.has(key) && !given.has(key));
+        if (missing.length > 0) {
+          throw new ScoreTracesError(`eval template "${name}" needs a value for ${quoted(missing)}. ${mappingWith(complete, missing)}`);
+        }
+      }
+
+      // The platform fills in the default of a setting that is an input now. A null takes it away in a new config.
+      const nulls = isCode ? inputsWithoutDefault(inputs).filter((key) => defaults.get(key) != null && !Object.hasOwn(asked, key)) : [];
+      const notes = (stored?: unknown) => {
+        const held = stored ?? config;
+        return [
+          ...spanNotes, ...misplaced, ...(isSystem ? [] : givenTwice(complete, asked)),
+          ...inputWarnings(name, inputs, {
+            mapping: complete, given: inputsWithValue(template, held), isMappedByCall: mapping !== undefined, isDeclared, isForSpans: true,
+            isRowGiven: getsWholeRow(template.config, held), spanContexts: spanContexts(template.config, held),
+            canPass: (key: string) => isCode && (!defaults.size || defaults.has(key)),
+          }),
+          ...(isSystem ? [] : settingWarnings(name, inputs, {
+            mapping: complete, params: paramsOf(held), asked, defaults, areDefaultsFilled: stored === undefined, isStoredDefault: () => true, isForSpans: true,
+            hasOldVersions: (template.version_count ?? 0) > 1,
+          })),
+        ];
+      };
+      return { mapping: complete, notes, nulls };
+    } catch (error) {
+      if (!mapping || !(error instanceof APIError || error instanceof EvalRunError)) throw error;
+      console.warn(`The mapping for '${name}' could not be checked: ${error.message}`);
+      return { mapping };
+    }
+  }
+
   /** The id of this project's config with this name and template, or null; the same name with another mapping is an error. */
   private async findScoringConfig(
     want: ConfigWant,
@@ -688,6 +776,7 @@ export class Evals extends EvalsResource {
       if (differs) {
         throw new ScoreTracesError(`config "${want.name}" exists in project ${want.projectId} with a different ${differs}; pass configName to use another config`);
       }
+      warnOfConfig(want, row.config ?? {});
       return row.id;
     }
     return null;
@@ -699,9 +788,11 @@ export class Evals extends EvalsResource {
     options: RequestOptions | undefined,
   ): Promise<string> {
     let created: models.EvalsConfigsCreateResult;
+    const nulls = Object.fromEntries((want.nulls ?? []).map((key) => [key, null]));
+    const config = want.nulls?.length ? { ...want.config, params: { ...paramsOf(want.config), ...nulls } } : want.config ?? {};
     try {
       created = await this.configs.create(
-        { eval_template: want.templateId, project: want.projectId, name: want.name, mapping: want.mapping, config: want.config ?? {}, model: want.model ?? null },
+        { eval_template: want.templateId, project: want.projectId, name: want.name, mapping: want.mapping, config, model: want.model ?? null },
         options,
       );
     } catch (error) {
@@ -712,6 +803,7 @@ export class Evals extends EvalsResource {
     if (!nonEmpty(created?.id)) {
       throw new ScoreTracesError(`config "${want.name}" was created without an id`);
     }
+    warnOfConfig(want);
     return created.id;
   }
 
