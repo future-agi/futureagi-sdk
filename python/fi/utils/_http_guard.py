@@ -397,7 +397,8 @@ def requests_redirect_check(
                 f"The redirect to {address} was not followed: API keys are not sent across origins on redirect. If that "
                 "is your server, use this address as the base URL.",
             )
-        if response.url and _is_upgrade_to_https(response.url, target) and _changes_write(response):
+        schemes = (_url_origin(response.url or "")[0], _url_origin(target)[0])
+        if schemes == ("http", "https") and _changes_write(response):
             from fi.utils.errors import ChangedWriteError
 
             address = redirect_origin_or_unreadable(target)
