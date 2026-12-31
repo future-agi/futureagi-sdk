@@ -33,6 +33,7 @@ describe('AnnotationQueue', () => {
 
             const result = await client.create({
                 name: 'Test Queue',
+                labelIds: ['l1'],
                 description: 'A test queue',
                 instructions: 'Rate quality',
                 assignmentStrategy: 'round_robin',
@@ -54,10 +55,16 @@ describe('AnnotationQueue', () => {
         it('should create a queue with minimal config', async () => {
             mockRequest.mockResolvedValueOnce({ id: 'q2', name: 'Min' });
 
-            await client.create({ name: 'Min' });
+            await client.create({ name: 'Min', labelIds: ['l1'] });
 
             const config = mockRequest.mock.calls[0][0];
-            expect(config.json).toEqual({ name: 'Min' });
+            expect(config.json).toEqual({ name: 'Min', label_ids: ['l1'] });
+        });
+
+        it('should leave a queue without labels to the server', async () => {
+            mockRequest.mockResolvedValueOnce({ id: 'q3', name: 'None' });
+            await client.create({ name: 'None' });
+            expect(mockRequest.mock.calls[0][0].json).toEqual({ name: 'None' });
         });
 
         it('should throw on invalid assignmentStrategy', async () => {
@@ -213,6 +220,30 @@ describe('AnnotationQueue', () => {
             expect(config.method).toBe('GET');
             expect(config.url).toContain('annotations-labels');
             expect(result).toHaveLength(2);
+        });
+
+        it('should read every page', async () => {
+            mockRequest
+                .mockResolvedValueOnce({ results: [{ id: 'lbl1', name: 'A' }], next: 'http://localhost:8000/?page=2' })
+                .mockResolvedValueOnce({ results: [{ id: 'lbl2', name: 'B' }], next: null });
+
+            expect((await client.listLabels()).map((label) => label.id)).toEqual(['lbl1', 'lbl2']);
+            expect(mockRequest.mock.calls.map(([config]) => config.params.page)).toEqual([1, 2]);
+        });
+
+        it('should return a label once, and end when the pages repeat or never end', async () => {
+            const page = (...ids: string[]) => ({ results: ids.map((id) => ({ id, name: id })), next: 'more' });
+            mockRequest
+                .mockResolvedValueOnce(page('a', 'b'))
+                .mockResolvedValueOnce(page('b', 'c')) // 'b' moved here while the pages were read
+                .mockResolvedValue(page('b', 'c'));
+            expect((await client.listLabels()).map((label) => label.id)).toEqual(['a', 'b', 'c']);
+            expect(mockRequest).toHaveBeenCalledTimes(3);
+
+            let id = 0;
+            mockRequest.mockReset();
+            mockRequest.mockImplementation(async () => page(String(id++)));
+            await expect(client.listLabels()).rejects.toThrow('more than 1000 pages');
         });
 
         it('should filter by projectId', async () => {
