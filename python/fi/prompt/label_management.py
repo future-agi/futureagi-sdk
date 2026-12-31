@@ -1,6 +1,7 @@
 import threading
 from typing import Dict, List, Optional
 
+from fi.api._server_errors import RequestRefused
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig, Timeout
@@ -14,6 +15,27 @@ from fi.prompt.types import PromptTemplate
 _MAX_PAGES = 1000
 
 _NEW_TEMPLATES = threading.Lock()  # for ``_new_template_labels``: threads can share a client
+
+
+class LookupRefused(SDKException, RequestRefused):
+    """The server refused to look up a template or one of its versions by name."""
+
+    def __init__(self, message: Optional[str] = None, response=None) -> None:
+        SDKException.__init__(self, message)
+        self.response = response
+        self.request = getattr(response, "request", None)
+
+    __reduce__ = RequestRefused.__reduce__  # as in InvalidAuthHTTPError
+
+
+def _look_up(lookup, *args: str):
+    """``lookup(*args)``, where a refusal of the server is also an ``SDKException``, which released callers catch."""
+    try:
+        return lookup(*args)
+    except RequestRefused as exc:
+        if isinstance(exc, SDKException):
+            raise
+        raise LookupRefused(str(exc), exc.response) from None
 
 
 class LabelManagementMixin:
@@ -379,10 +401,10 @@ class LabelManagementMixin:
         """Internal: assign label to template/version using only names."""
         
         # 1) Resolve template_id
-        template_id = self._resolve_template_id_by_name(template_name)
+        template_id = _look_up(self._resolve_template_id_by_name, template_name)
 
         # 2) Ensure version exists and is not draft
-        matched = self._find_version_entry(template_id, version)
+        matched = _look_up(self._find_version_entry, template_id, version)
         if not matched:
             raise PromptLabelNotFound(
                 "version", version, f"No version '{version}' found for template '{template_name}'"
@@ -413,10 +435,10 @@ class LabelManagementMixin:
         """Internal: remove label from template/version using only names."""
         
         # 1) Resolve template_id
-        template_id = self._resolve_template_id_by_name(template_name)
+        template_id = _look_up(self._resolve_template_id_by_name, template_name)
 
         # 2) Resolve version_id
-        entry = self._find_version_entry(template_id, version)
+        entry = _look_up(self._find_version_entry, template_id, version)
         version_id = self._entry_version_id(entry) if entry else None
         if not version_id:
             raise PromptLabelNotFound(
