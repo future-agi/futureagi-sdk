@@ -385,14 +385,15 @@ prompt = Prompt.get_template_by_name("customer_support", label="production", ttl
 ```
 
 - Within the TTL, a call is answered from the cache without a request.
-- During one more TTL after that, a call returns the cached copy at once and fetches the template again in the background; calls after that fetch completes get the result.
-- When that background fetch is refused (401/403), rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A network failure, timeout, 429 or 5xx keeps the cached copy.
-- A call made later than that (the copy expired more than one TTL ago) fetches the template itself, and so does any call after the TTL when no background worker runs in the process (for example in a process forked after `fi.prompt` was imported). Such a call returns the cached copy only when its fetch gets no answer.
+- After the TTL, the next call fetches the template again and returns the result.
+- When that fetch gets no answer (network failure, timeout, 429 or 5xx), the call returns the cached copy, however old it is, and logs a warning.
+- Every other error of that fetch is raised. An answer that the keys are refused (401/403) or that the template, label or version is gone also drops the cached copy.
+- With `refresh_in_background=True`, a call during one more TTL does not wait for that fetch: it returns the cached copy at once and fetches the template again in the background, for the calls after it. When that background fetch is refused, rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A call made later than that, or in a process without a background worker (for example one forked after `fi.prompt` was imported), fetches the template itself.
 - With `ttl_sec=0`, that call neither uses nor stores a cached copy: it always fetches in the foreground, never returns a copy another call cached (fresh or stale, even when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server refuses the template or answers that it is gone.
 - A background fetch that finishes after another call dropped the cached copy (for example because the server answered that the template is gone), or after another call stored a template it fetched itself, does not store its result.
 - Each call returns a template of its own: a deep copy of the cached template (fresh, served while it is fetched again, or returned when a fetch gets no answer) or of your `fallback`, and a template a call fetches is cached as a deep copy. Changing the returned `prompt.template`, down to its messages and metadata, or through the `Prompt`'s methods, does not change the cached template or what other calls in the process get.
 
-A label moved to another version (a promotion or a rollback) therefore reaches a process within twice the TTL the cached copy was stored with (the TTL plus the one TTL in which an expired copy is still served while it is fetched again): while the server answers, no call returns a copy fetched longer ago than that. With the default TTL, that is 10 minutes. The one exception is a call whose fetch gets no answer (network failure, timeout, 429 or 5xx), which may return an older cached copy.
+A label moved to another version (a promotion or a rollback) therefore reaches a process when the TTL of the cached copy is over: with the default TTL, after 5 minutes at the latest. With `refresh_in_background=True` it takes up to twice the TTL. The one exception is a call whose fetch gets no answer, which returns the cached copy.
 
 ### 📚 Knowledge Base (RAG)
 

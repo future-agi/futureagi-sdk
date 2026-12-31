@@ -3,9 +3,10 @@
 Without a version or label the version labelled 'production' is fetched. When no version has that label,
 the server chooses one, unless ``allow_default_fallback=False`` is passed, and one warning per prompt name says which.
 A ``fallback`` template given by the caller is returned, with a warning, only when the server answers that the
-template does not exist. During one more TTL after the cache TTL a call answers with the cached copy at once, and
-a cache worker fetches the template again with the caller's keys, through a client of its own that it closes; a
-call made later than that fetches in the foreground. Each call returns a deep copy of a cached template, and a
+template does not exist. The first call after the cache TTL fetches the template again. With
+``refresh_in_background=True`` a call during one more TTL answers with the cached copy at once, and a cache worker
+fetches the template again with the caller's keys, through a client of its own that it closes; a call made later
+than that fetches in the foreground. Each call returns a deep copy of a cached template, and a
 template a call fetches is cached as a deep copy, so changing a returned template changes nothing another call gets.
 """
 
@@ -108,6 +109,10 @@ def warnings(monkeypatch):
 
 def fetch(**options):
     return Prompt.get_template_by_name("support", **options, **KEYS)
+
+
+def fetch_with_refresh(**options):
+    return fetch(refresh_in_background=True, **options)
 
 
 def expire_cache(cache=prompt_cache, past_window=False):
@@ -295,7 +300,23 @@ def test_a_call_that_refuses_the_servers_choice_is_not_served_one_that_another_c
 # --------------------------------------------------- TTL and background refresh
 
 
-def test_after_the_ttl_a_call_returns_the_cached_copy_and_refreshes_in_the_background(server, monkeypatch):
+def test_the_first_call_after_the_ttl_returns_the_version_the_server_has_now(server, warnings):
+    assert fetch().template.version == "v2"
+    server.production = "v3"  # the label moves to another version
+    assert fetch().template.version == "v2"  # within the TTL
+    expire_cache()
+    before = len(server.calls)
+
+    assert fetch().template.version == "v3"
+
+    assert server.routes()[before:] == [("label", "production")]
+    assert prompt_cache._refreshing_keys == set()
+    assert warnings == []
+    assert fetch().template.version == "v3"
+    assert len(server.calls) == before + 1  # answered from the cache again
+
+
+def test_after_the_ttl_a_call_may_return_the_cached_copy_and_refresh_in_the_background(server, monkeypatch):
     assert fetch().template.version == "v2"
     expire_cache()
     server.production = "v3"
@@ -306,7 +327,7 @@ def test_after_the_ttl_a_call_returns_the_cached_copy_and_refreshes_in_the_backg
     before = len(server.calls)
 
     # The refresh waits on the gate, so a call that fetched in the foreground would answer v3, after the wait.
-    assert fetch().template.version == "v2"
+    assert fetch_with_refresh().template.version == "v2"
 
     server.gate.set()
     wait_for_refreshes()
@@ -330,7 +351,7 @@ def test_the_ttl_argument_applies_to_the_fetch_and_to_the_refresh(server):
 
     expire_cache()
     server.production = "v3"
-    assert fetch(ttl_sec=3600).template.version == "v2"
+    assert fetch_with_refresh(ttl_sec=3600).template.version == "v2"
     wait_for_refreshes()
 
     (item,) = prompt_cache._store.values()
@@ -353,7 +374,8 @@ def test_the_refresh_sends_the_keys_the_caller_used(server, monkeypatch):
 
     Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"])
     expire_cache()
-    assert Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"]).template.version == "v2"
+    served = Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"], refresh_in_background=True)
+    assert served.template.version == "v2"
 
     # Other keys in the environment by the time the refresh runs.
     monkeypatch.setenv("FI_API_KEY", "key-b")
@@ -376,7 +398,7 @@ def test_a_refresh_whose_plain_http_opt_in_changed_sends_nothing(server, monkeyp
 
     fetch()
     expire_cache()
-    assert fetch().template.version == "v2"
+    assert fetch_with_refresh().template.version == "v2"
 
     # The opt-in is part of the cache key; a refresh sent without it would store under a key it does not match.
     monkeypatch.delenv("FI_ALLOW_INSECURE_HTTP")
@@ -397,13 +419,13 @@ def test_without_a_cache_worker_a_call_after_the_ttl_fetches_itself(server, monk
 
     expire_cache(cache)
     server.production = "v3"
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
 
     # A fetch that gets no answer still returns the cached copy, with a warning.
     expire_cache(cache)
     server.production = lambda: requests.ConnectionError("connection reset")
     before = len(warnings)
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert cache._refreshing_keys == set()
     stale_warnings = [message for message in warnings[before:] if "stale cached template" in message]
     assert len(stale_warnings) == 1, warnings
@@ -416,7 +438,7 @@ def test_a_copy_expired_for_longer_than_its_ttl_is_fetched_in_the_foreground(ser
     before = len(server.calls)
 
     # Within one TTL past expiry the cached v2 would be returned; past it, the call fetches v3 itself.
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert len(server.calls) == before + 1
     assert prompt_cache._refreshing_keys == set()
     (item,) = prompt_cache._store.values()
@@ -426,7 +448,7 @@ def test_a_copy_expired_for_longer_than_its_ttl_is_fetched_in_the_foreground(ser
     expire_cache(past_window=True)
     server.production = lambda: requests.ConnectionError("connection reset")
     before = len(warnings)
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     stale_warnings = [message for message in warnings[before:] if "stale cached template" in message]
     assert len(stale_warnings) == 1, warnings
 
@@ -491,7 +513,7 @@ def test_calls_during_a_refresh_in_flight_start_no_other_refresh(server, monkeyp
 
     # Each call after expiry answers with the cached copy; only the first one schedules a refresh.
     for _ in range(3):
-        assert fetch().template.version == "v2"
+        assert fetch_with_refresh().template.version == "v2"
     assert len(tasks) == 1
 
     server.production = "v3"
@@ -505,7 +527,7 @@ def test_a_refresh_does_not_restore_a_template_a_later_call_found_gone(server, m
     assert fetch().template.version == "v2"
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
-    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    assert fetch_with_refresh().template.version == "v2"  # schedules a refresh, held until the test runs it
     (task,) = tasks
 
     # Past the stale window, the next call fetches in the foreground and learns that the template is gone.
@@ -530,7 +552,7 @@ def test_a_refresh_does_not_replace_a_template_a_later_call_fetched_and_stored(s
     assert fetch().template.version == "v2"
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
-    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    assert fetch_with_refresh().template.version == "v2"  # schedules a refresh, held until the test runs it
     (task,) = tasks
 
     # Past the stale window, the next call fetches v3 in the foreground and stores it.
@@ -551,7 +573,7 @@ def test_a_refresh_does_not_replace_a_template_a_later_call_fetched_and_stored(s
     # A refresh started after that store still stores what it fetches.
     expire_cache()
     server.production = "v4"
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert len(tasks) == 2
     tasks[1]()
     (item,) = prompt_cache._store.values()
@@ -640,12 +662,12 @@ def test_the_cached_copy_served_while_it_is_fetched_again_is_a_copy_of_its_own(s
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
 
-    served = fetch().template
+    served = fetch_with_refresh().template
     assert len(tasks) == 1
     change(served)
 
     # A call while that fetch is still running is served the cached template again, as it was stored.
-    again = fetch().template
+    again = fetch_with_refresh().template
     assert len(tasks) == 1
     assert again is not served
     assert_as_served(again)
