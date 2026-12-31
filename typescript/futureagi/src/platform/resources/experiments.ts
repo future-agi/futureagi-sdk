@@ -8,6 +8,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { ExperimentsResource } from "./base";
 import { RequestOptions } from "../transport";
+import { asList, oneList } from "../../utils/lists";
 
 export type ExperimentType = "llm" | "tts" | "stt" | "image";
 
@@ -293,9 +294,9 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     if (source.name) out.name = source.name;
     return out;
   }
-  if ("messages" in source && Array.isArray(source.messages)) {
+  if ("messages" in source && typeof source.messages === "object" && source.messages !== null) {
     const out: Record<string, unknown> = {
-      messages: source.messages,
+      messages: asList<unknown>(source.messages),
       model: source.model,
       model_params: source.modelParams ?? source.model_params ?? {},
       configuration: source.configuration ?? {},
@@ -321,8 +322,8 @@ function serializeSource(source: ExperimentSource): Record<string, unknown> {
     if (skillId !== undefined) a2a.skill_id = skillId;
     const textColumn = raw.textColumn ?? raw.text_column;
     if (textColumn !== undefined) a2a.text_column = textColumn;
-    const dataColumns = raw.dataColumns ?? raw.data_columns;
-    if (Array.isArray(dataColumns)) a2a.data_columns = [...dataColumns];
+    const dataColumns = oneList<unknown>({ dataColumns: raw.dataColumns, data_columns: raw.data_columns });
+    if (dataColumns !== undefined) a2a.data_columns = dataColumns;
     const contextColumn = raw.contextColumn ?? raw.context_column;
     if (contextColumn !== undefined) a2a.context_column = contextColumn;
     if (raw.auth !== undefined) a2a.auth = raw.auth;
@@ -817,33 +818,41 @@ function buildLiveSnapshotItems(
 function normalizeRerunCellsList(
   cells?: ReadonlyArray<Record<string, unknown>> | Record<string, ReadonlyArray<string>>,
 ): Record<string, unknown>[] | undefined {
-  if (cells === undefined) return undefined;
-  if (Array.isArray(cells)) {
-    return cells.map((item) => ({ ...item }));
+  if (cells === undefined || cells === null) return undefined;
+  if (typeof cells !== "object") {
+    throw new TypeError("cells must be a list of { column_id, row_id } or an object of row ids by column id.");
   }
-  if (isRecord(cells)) {
-    const out: Record<string, unknown>[] = [];
-    for (const [colId, rids] of Object.entries(cells)) {
-      if (Array.isArray(rids)) {
-        for (const rid of rids) {
-          out.push({ column_id: String(colId), row_id: String(rid) });
-        }
-      }
-    }
-    return out;
+  // One cell on its own, not an object of row ids by column id.
+  if (Symbol.iterator in cells || "column_id" in cells) {
+    return asList(cells as ReadonlyArray<Record<string, unknown>>).map((item) => ({ ...item }));
   }
-  return undefined;
+  return Object.entries(cells as Record<string, ReadonlyArray<string>>).flatMap(([colId, rids]) =>
+    asList(rids).map((rid) => ({ column_id: colId, row_id: String(rid) })),
+  );
+}
+
+/** The one source that a call can use. More are refused, because only the first would be sent. */
+function onlySource(
+  method: string,
+  sources: ReadonlyArray<ExperimentSource> | undefined,
+): Record<string, unknown> | undefined {
+  const given = asList(sources ?? []);
+  if (given.length > 1) throw new Error(`${method}() takes one source, not ${given.length}.`);
+  return given.length === 0 ? undefined : serializeSource(given[0]!);
 }
 
 function normalizeQuickTestConfig(
   config: Record<string, unknown> | undefined,
-  sources: ReadonlyArray<ExperimentSource>,
+  sources: ReadonlyArray<ExperimentSource> | undefined,
 ): Record<string, unknown> {
-  if (config !== undefined) return { ...config };
-  if (!sources || sources.length === 0) {
+  const first = onlySource("quickTest", sources);
+  if (config !== undefined) {
+    if (first !== undefined) throw new Error("Give quickTest() either config or sources, not both.");
+    return { ...config };
+  }
+  if (first === undefined) {
     throw new Error("Provide config or at least one source for quickTest.");
   }
-  const first = serializeSource(sources[0]!);
   if (first.target_type === "http") {
     return {
       kind: "http",
@@ -930,10 +939,10 @@ function buildExternalExpectedItems(
   rows: ReadonlyArray<Record<string, unknown>>,
   expectedItems?: number | ReadonlyArray<Record<string, unknown>>,
 ): Record<string, unknown>[] {
-  if (Array.isArray(expectedItems)) {
+  if (typeof expectedItems === "object" && expectedItems !== null) {
     const identities: Record<string, unknown>[] = [];
     const seen = new Set<string>();
-    for (const entry of expectedItems) {
+    for (const entry of asList(expectedItems)) {
       const exId = String(entry.example_id ?? entry.row_id ?? "").trim();
       const trial = Math.trunc(Number(entry.trial_number ?? 1));
       if (!exId) throw new Error("Each expectedItems entry requires example_id.");
@@ -963,6 +972,29 @@ function buildExternalExpectedItems(
   return identities;
 }
 
+/** The filters and evaluator ids of a trace run. `evaluations` is another way to give the ids. */
+function traceRunLists(params: {
+  readonly filters?: ReadonlyArray<Record<string, unknown>>;
+  readonly evaluatorMetricIds?: ReadonlyArray<string>;
+  readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
+}): { filters?: Record<string, unknown>[]; evaluatorMetricIds: string[] } {
+  const metricIds = asList(params.evaluatorMetricIds ?? []);
+  const evaluations = asList(params.evaluations ?? []);
+  if (metricIds.length > 0 && evaluations.length > 0) {
+    throw new Error("Give only one of evaluatorMetricIds and evaluations.");
+  }
+  for (const ev of evaluations) {
+    const metric: Record<string, unknown> = typeof ev === "string" ? { id: ev } : serializeEval(ev);
+    const id = metric.evaluator_metric_id ?? metric.id ?? metric.template_id;
+    if (!id) throw new Error("Each evaluation of a trace run needs the id of a saved evaluator.");
+    metricIds.push(String(id));
+  }
+  return {
+    filters: params.filters === undefined ? undefined : asList(params.filters).map((f) => ({ ...f })),
+    evaluatorMetricIds: metricIds,
+  };
+}
+
 function buildIterateBody(params: {
   readonly parentRunId?: string;
   readonly kind?: string;
@@ -984,12 +1016,15 @@ function buildIterateBody(params: {
   }
   if (body.trials === undefined) body.trials = Math.trunc(params.trials ?? 1);
   if (body.carry_over === undefined) body.carry_over = Boolean(params.carryOver ?? true);
+  const first = onlySource("createRun", params.sources);
+  if (first !== undefined && (params.changes !== undefined || body.changes !== undefined)) {
+    throw new Error("Give createRun() either changes or sources, not both.");
+  }
   if (params.changes !== undefined) {
-    body.changes = params.changes.map((c) => ({ ...c }));
+    body.changes = asList(params.changes).map((c) => ({ ...c }));
   } else if (body.changes === undefined) {
     const derived: Record<string, unknown>[] = [];
-    if (params.sources && params.sources.length > 0) {
-      const first = serializeSource(params.sources[0]!);
+    if (first !== undefined) {
       const model = first.model;
       if (typeof model === "string" && model.trim()) {
         derived.push({ axis: "model", field: "id", value: model });
@@ -1306,7 +1341,6 @@ function buildTraceRunPreview(
     readonly preview?: boolean;
     readonly dryRun?: boolean;
     readonly noUpload?: boolean;
-    readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
     readonly name?: string;
     readonly traceIds?: ReadonlyArray<string>;
     readonly extra?: Record<string, unknown>;
@@ -1321,17 +1355,6 @@ function buildTraceRunPreview(
   if (params.window !== undefined) body.window = { ...params.window };
   if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
   const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
-  if (metricIds.length === 0 && params.evaluations?.length) {
-    for (const ev of params.evaluations) {
-      if (typeof ev === "string") {
-        metricIds.push(ev);
-      } else {
-        const serialized = serializeEval(ev);
-        const mid = serialized.evaluator_metric_id ?? serialized.id ?? serialized.template_id;
-        if (mid) metricIds.push(String(mid));
-      }
-    }
-  }
   if (metricIds.length > 0) body.evaluator_metric_ids = metricIds;
   if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
   if (params.runId !== undefined) body.run_id = params.runId;
@@ -1379,23 +1402,25 @@ export class Experiments extends ExperimentsResource {
   }
 
   async run(params: ExperimentRunParams): Promise<ExperimentRun> {
-    if (!params.sources || params.sources.length === 0) {
+    const sources = asList(params.sources ?? []);
+    if (sources.length === 0) {
       throw new Error("At least one experiment source is required.");
     }
-    if (!params.evaluations || params.evaluations.length === 0) {
+    const evaluations = asList(params.evaluations ?? []);
+    if (evaluations.length === 0) {
       throw new Error("At least one evaluation metric is required.");
     }
     const body: Record<string, unknown> = {
       name: params.name,
       dataset_id: params.datasetId,
       experiment_type: params.experimentType ?? "llm",
-      prompt_config: params.sources.map(serializeSource),
-      user_eval_metrics: params.evaluations.map(serializeEval),
+      prompt_config: sources.map(serializeSource),
+      user_eval_metrics: evaluations.map(serializeEval),
     };
     if (params.description !== undefined) body.description = params.description;
     if (params.columnId !== undefined) body.column_id = params.columnId;
-    if (params.rowIds !== undefined) body.row_ids = [...params.rowIds];
-    if (params.splitIds !== undefined) body.split_ids = [...params.splitIds];
+    if (params.rowIds !== undefined) body.row_ids = asList(params.rowIds);
+    if (params.splitIds !== undefined) body.split_ids = asList(params.splitIds);
     if (params.sample !== undefined) body.sample = params.sample;
     if (params.trials !== undefined) body.trials = params.trials;
     if (params.maxConcurrency !== undefined) body.max_concurrency = Math.trunc(params.maxConcurrency);
@@ -1586,7 +1611,7 @@ export class Experiments extends ExperimentsResource {
     const res = await this._raw(
       "DELETE",
       "/model-hub/experiments/v2/delete/",
-      { body: { experiment_ids: [...experimentIds] } },
+      { body: { experiment_ids: asList(experimentIds) } },
       options,
     );
     const data = extractResult(res);
@@ -1613,7 +1638,7 @@ export class Experiments extends ExperimentsResource {
     delete restExtra.experiment_id;
     delete restExtra.name;
     const body: Record<string, unknown> = {
-      experiment_ids: params.experimentIds ? [...params.experimentIds] : [experimentId],
+      experiment_ids: asList(params.experimentIds ?? experimentId),
       ...restExtra,
     };
     if (params.useTemporal !== undefined) body.use_temporal = Boolean(params.useTemporal);
@@ -1654,10 +1679,10 @@ export class Experiments extends ExperimentsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = {};
-    if (params.sourceIds !== undefined) body.source_ids = [...params.sourceIds];
+    if (params.sourceIds !== undefined) body.source_ids = asList(params.sourceIds);
     const normalizedCells = normalizeRerunCellsList(params.cells);
     if (normalizedCells !== undefined) body.cells = normalizedCells;
-    if (params.userEvalMetricIds !== undefined) body.user_eval_metric_ids = [...params.userEvalMetricIds];
+    if (params.userEvalMetricIds !== undefined) body.user_eval_metric_ids = asList(params.userEvalMetricIds);
     if (params.evaluatorVersionIds !== undefined) {
       body.evaluator_version_ids = { ...params.evaluatorVersionIds };
     }
@@ -1684,8 +1709,11 @@ export class Experiments extends ExperimentsResource {
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    if (params.compareExperimentIds !== undefined && params.compareExperimentIds !== null) {
+      throw new Error("compare() cannot send 'compareExperimentIds': the server does not take it.");
+    }
     const body: Record<string, unknown> = { ...(params.extra ?? {}) };
-    if (params.evalTemplateIds !== undefined) body.eval_template_ids = [...params.evalTemplateIds];
+    if (params.evalTemplateIds !== undefined) body.eval_template_ids = asList(params.evalTemplateIds);
     if (params.weights !== undefined) body.weights = { ...params.weights };
     const res = await this._raw(
       "POST",
@@ -1719,13 +1747,12 @@ export class Experiments extends ExperimentsResource {
       | { readonly evalTemplateIds?: ReadonlyArray<string>; readonly evaluationIds?: ReadonlyArray<string> },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const resolvedIds = Array.isArray(evalIdsOrParams)
-      ? evalIdsOrParams
-      : evalIdsOrParams && isRecord(evalIdsOrParams)
-        ? (evalIdsOrParams.evalTemplateIds ?? evalIdsOrParams.evaluationIds)
-        : undefined;
+    const named = isRecord(evalIdsOrParams) && !(Symbol.iterator in evalIdsOrParams) ? evalIdsOrParams : undefined;
+    const resolvedIds = oneList<unknown>(
+      named ? { evalTemplateIds: named.evalTemplateIds, evaluationIds: named.evaluationIds } : { evalIdsOrParams },
+    );
     const body: Record<string, unknown> = {};
-    if (resolvedIds !== undefined) body.eval_template_ids = [...resolvedIds];
+    if (resolvedIds !== undefined) body.eval_template_ids = resolvedIds;
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/${encodeURIComponent(experimentId)}/run-evaluations/`,
@@ -1780,7 +1807,7 @@ export class Experiments extends ExperimentsResource {
   ): Promise<Record<string, unknown>> {
     refuseArguments("createTraceRun", TRACE_RUN_REFUSED, { traceIds: params.traceIds });
     if (params.preview || params.dryRun || params.noUpload) {
-      return buildTraceRunPreview(datasetId, params);
+      return buildTraceRunPreview(datasetId, { ...params, ...traceRunLists(params) });
     }
     const resolvedVerId =
       params.datasetVersionId ?? (await this._resolveLatestDatasetVersionId(datasetId, options));
@@ -1791,20 +1818,9 @@ export class Experiments extends ExperimentsResource {
     if (params.projectId !== undefined) body.project_id = params.projectId;
     body.match_key = params.matchKey ?? "example_id";
     if (params.window !== undefined) body.window = { ...params.window };
-    if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
-    const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
-    if (metricIds.length === 0 && params.evaluations?.length) {
-      for (const ev of params.evaluations) {
-        if (typeof ev === "string") {
-          metricIds.push(ev);
-        } else {
-          const serialized = serializeEval(ev);
-          const mid = serialized.evaluator_metric_id ?? serialized.id ?? serialized.template_id;
-          if (mid) metricIds.push(String(mid));
-        }
-      }
-    }
-    if (metricIds.length > 0) body.evaluator_metric_ids = metricIds;
+    const { filters, evaluatorMetricIds } = traceRunLists(params);
+    if (filters !== undefined) body.filters = filters;
+    if (evaluatorMetricIds.length > 0) body.evaluator_metric_ids = evaluatorMetricIds;
     if (params.experimentId !== undefined) body.experiment_id = params.experimentId;
     if (params.runId !== undefined) body.run_id = params.runId;
     if (params.preview !== undefined) body.preview = Boolean(params.preview);
@@ -1831,12 +1847,15 @@ export class Experiments extends ExperimentsResource {
     },
     options?: RequestOptions,
   ): Promise<ExperimentRun> {
+    if (params.evaluations !== undefined && params.evaluations !== null) {
+      throw new Error("quickTest() cannot send 'evaluations': the server does not take it.");
+    }
     const extraClean: Record<string, unknown> = { ...(params.extra ?? {}) };
     delete extraClean.prompt_config;
     delete extraClean.user_eval_metrics;
     const body: Record<string, unknown> = {
       trials: Math.trunc(params.trials ?? 1),
-      config: normalizeQuickTestConfig(params.config, params.sources ?? []),
+      config: normalizeQuickTestConfig(params.config, params.sources),
       ...extraClean,
     };
     if (params.rowId !== undefined) body.row_id = params.rowId;
@@ -1871,8 +1890,8 @@ export class Experiments extends ExperimentsResource {
         body: {
           carry_over_from_experiment_id: resolvedCarryOver,
           dataset_id: params.datasetId,
-          prompt_config: params.sources.map(serializeSource),
-          user_eval_metrics: (params.evaluations ?? []).map(serializeEval),
+          prompt_config: asList(params.sources).map(serializeSource),
+          user_eval_metrics: asList(params.evaluations ?? []).map(serializeEval),
           ...(params.extra ?? {}),
         },
       },
@@ -1898,12 +1917,13 @@ export class Experiments extends ExperimentsResource {
     options?: RequestOptions,
   ): Promise<Record<string, unknown> | ExperimentRun> {
     const body: Record<string, unknown> = {
-      prompt_config: params.sources.map(serializeSource),
+      prompt_config: asList(params.sources).map(serializeSource),
       ...(params.extra ?? {}),
     };
     // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
     body.append_only = params.appendOnly ?? true;
-    if (params.evaluations?.length) body.user_eval_metrics = params.evaluations.map(serializeEval);
+    const evaluations = asList(params.evaluations ?? []);
+    if (evaluations.length > 0) body.user_eval_metrics = evaluations.map(serializeEval);
     const res = await this._raw(
       "PUT",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/`,
@@ -2087,7 +2107,7 @@ export class Experiments extends ExperimentsResource {
       }
       body.threshold = params.threshold;
     }
-    if (params.notificationEmails !== undefined) body.notification_emails = [...params.notificationEmails];
+    if (params.notificationEmails !== undefined) body.notification_emails = asList(params.notificationEmails);
     if (params.webhookUrl !== undefined) body.webhook_url = params.webhookUrl;
     const res = await this._raw(
       "PUT",
@@ -2147,7 +2167,7 @@ export class Experiments extends ExperimentsResource {
       evaluator_metric_id: params.evaluatorMetricId,
     };
     if (params.evaluatorVersionId !== undefined) body.evaluator_version_id = params.evaluatorVersionId;
-    if (params.itemIds !== undefined) body.item_ids = [...params.itemIds];
+    if (params.itemIds !== undefined) body.item_ids = asList(params.itemIds);
     if (params.mapping !== undefined) body.mapping = { ...params.mapping };
     const res = await this._raw(
       "POST",
@@ -2224,6 +2244,7 @@ export class Experiments extends ExperimentsResource {
     if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
       throw new Error("batchSize must be an integer between 1 and 100");
     }
+    const results = asList(items);
     const explicitRunId = (params.runId ?? "").trim();
     const shouldCreate =
       params.create !== undefined
@@ -2240,7 +2261,7 @@ export class Experiments extends ExperimentsResource {
           "datasetVersionId or datasetId is required when creating a new experiment run.",
         );
       }
-      const plannedItems = buildExternalExpectedItems(items, params.expectedItems);
+      const plannedItems = buildExternalExpectedItems(results, params.expectedItems);
       const createBody: Record<string, unknown> = {
         run_id: targetRunId,
         expected_items: plannedItems,
@@ -2251,7 +2272,7 @@ export class Experiments extends ExperimentsResource {
         createBody.dataset_id = params.datasetId;
       }
       if (params.evaluatorMetricIds !== undefined) {
-        createBody.evaluator_metric_ids = [...params.evaluatorMetricIds];
+        createBody.evaluator_metric_ids = asList(params.evaluatorMetricIds);
       }
       if (params.experimentId !== undefined) createBody.experiment_id = params.experimentId;
       if (params.modelConfig !== undefined) createBody.model_config = { ...params.modelConfig };
@@ -2297,7 +2318,7 @@ export class Experiments extends ExperimentsResource {
       }
     }
 
-    const normalizedRows = items.map((row) => normalizeExternalRunResultItem(targetRunId, row));
+    const normalizedRows = results.map((row) => normalizeExternalRunResultItem(targetRunId, row));
     let batchCount = 0;
     for (let i = 0; i < normalizedRows.length; i += batchSize) {
       const batch = normalizedRows.slice(i, i + batchSize);
@@ -2576,6 +2597,10 @@ export class Experiments extends ExperimentsResource {
       queueId,
       ...rest
     } = params;
+    const reviewers = oneList<unknown>({ reviewerIds: rest.reviewerIds, reviewer_ids: rest.reviewer_ids });
+    if (reviewers !== undefined) {
+      throw new Error("startReview() cannot send reviewer ids: the server does not take them.");
+    }
     const body: Record<string, unknown> = { ...rest, name, mode };
     delete body.experiment_id;
     delete body.experimentId;
@@ -2583,9 +2608,15 @@ export class Experiments extends ExperimentsResource {
     delete body.reviewer_ids;
     delete body.reviewerIds;
     if (runId !== undefined) body.run_id = runId;
-    const resolvedExamples = exampleIds ?? rowIds;
-    if (resolvedExamples !== undefined) body.example_ids = [...resolvedExamples];
-    if (labelIds !== undefined) body.label_ids = [...labelIds];
+    const resolvedExamples = oneList<unknown>({
+      exampleIds,
+      rowIds,
+      example_ids: rest.example_ids,
+      row_ids: rest.row_ids,
+    });
+    if (resolvedExamples !== undefined) body.example_ids = resolvedExamples;
+    const labels = oneList<unknown>({ labelIds, label_ids: rest.label_ids });
+    if (labels !== undefined) body.label_ids = labels;
     if (instructions !== undefined) body.instructions = instructions;
     if (runBId !== undefined) body.run_b_id = runBId;
     if (blind !== undefined) body.blind = Boolean(blind);

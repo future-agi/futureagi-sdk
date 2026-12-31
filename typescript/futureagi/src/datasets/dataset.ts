@@ -8,6 +8,7 @@ import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { DEFAULT_SETTINGS } from '../utils/constants';
+import { asList } from '../utils/lists';
 import {
     DatasetError,
     DatasetNotFoundError,
@@ -870,9 +871,9 @@ export class Dataset extends APIKeyAuth {
             );
         }
 
-        let evalTemplateIds: string[] = Array.isArray(userEvalTemplateIds)
-            ? userEvalTemplateIds.filter((id): id is string => Boolean(id)).map(String)
-            : [];
+        let evalTemplateIds = asList(userEvalTemplateIds ?? [])
+            .filter((id): id is string => Boolean(id))
+            .map(String);
 
         if (evalTemplateIds.length === 0) {
             const metricsUrl = `${this._baseUrl}/model-hub/metrics/by-column/`;

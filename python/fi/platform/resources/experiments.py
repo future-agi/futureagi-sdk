@@ -37,6 +37,7 @@ from urllib.parse import quote, urlparse
 
 from fi.utils._json_values import refuse, to_json_value
 
+from ...utils._lists import as_list, one_list
 from .._errors import NotFoundError
 from .._transport import RequestOptions
 from .base import AsyncExperimentsResource, ExperimentsResource
@@ -115,7 +116,7 @@ class InlineMessagesSource:
 
     def to_payload(self) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
-            "messages": [dict(m) for m in self.messages],
+            "messages": [dict(m) for m in as_list(self.messages)],
             "model": self.model,
             "model_params": dict(self.model_params),
             "configuration": dict(self.configuration),
@@ -257,7 +258,7 @@ class A2ASource:
         if self.text_column is not None:
             a2a_cfg["text_column"] = self.text_column
         if self.data_columns is not None:
-            a2a_cfg["data_columns"] = list(self.data_columns)
+            a2a_cfg["data_columns"] = as_list(self.data_columns)
         if self.context_column is not None:
             a2a_cfg["context_column"] = self.context_column
         if self.auth is not None:
@@ -378,9 +379,9 @@ def _serialize_source(source: ExperimentSource) -> Dict[str, Any]:
             text_col = source.get("text_column") if "text_column" in source else source.get("textColumn")
             if text_col is not None:
                 a2a_cfg["text_column"] = text_col
-            data_cols = source.get("data_columns") if "data_columns" in source else source.get("dataColumns")
+            data_cols = one_list(data_columns=source.get("data_columns"), dataColumns=source.get("dataColumns"))
             if data_cols is not None:
-                a2a_cfg["data_columns"] = list(data_cols)
+                a2a_cfg["data_columns"] = data_cols
             ctx_col = source.get("context_column") if "context_column" in source else source.get("contextColumn")
             if ctx_col is not None:
                 a2a_cfg["context_column"] = ctx_col
@@ -390,7 +391,10 @@ def _serialize_source(source: ExperimentSource) -> Dict[str, Any]:
             if source.get("name"):
                 out["name"] = source["name"]
             return out
-        return dict(source)
+        payload = dict(source)
+        if isinstance(payload.get("messages"), Mapping):
+            payload["messages"] = [payload["messages"]]
+        return payload
     raise TypeError(f"Unsupported experiment source type: {type(source).__name__}")
 
 
@@ -1254,17 +1258,17 @@ def _build_create_body(
         "name": name,
         "dataset_id": dataset_id,
         "experiment_type": experiment_type,
-        "prompt_config": [_serialize_source(s) for s in sources],
-        "user_eval_metrics": [_serialize_eval(e) for e in evaluations],
+        "prompt_config": [_serialize_source(s) for s in as_list(sources)],
+        "user_eval_metrics": [_serialize_eval(e) for e in as_list(evaluations)],
     }
     if description is not None:
         body["description"] = description
     if column_id is not None:
         body["column_id"] = column_id
     if row_ids is not None:
-        body["row_ids"] = list(row_ids)
+        body["row_ids"] = as_list(row_ids)
     if split_ids is not None:
-        body["split_ids"] = list(split_ids)
+        body["split_ids"] = as_list(split_ids)
     if sample is not None:
         body["sample"] = dict(sample) if isinstance(sample, Mapping) else sample
     if trials is not None:
@@ -1501,24 +1505,40 @@ def _normalize_rerun_cells_list(
 ) -> Optional[List[Dict[str, Any]]]:
     if cells is None:
         return None
-    if isinstance(cells, Mapping):
+    # A mapping is row ids by column id, unless it is one cell on its own.
+    if isinstance(cells, Mapping) and "column_id" not in cells:
         out: List[Dict[str, Any]] = []
         for col_id, rids in cells.items():
-            for rid in rids:
+            for rid in as_list(rids):
                 out.append({"column_id": str(col_id), "row_id": str(rid)})
         return out
-    return [dict(item) for item in cells]
+    return [dict(item) for item in as_list(cells)]
+
+
+def _refuse_compare_experiment_ids(value: Any) -> None:
+    if value is not None:
+        raise ValueError("compare() cannot send 'compare_experiment_ids': the server does not take it.")
+
+
+def _only_source(method: str, sources: Optional[Sequence[ExperimentSource]]) -> Optional[Dict[str, Any]]:
+    """The one source that a call can use. More raise, because only the first would be sent."""
+    given = [] if sources is None else as_list(sources)
+    if len(given) > 1:
+        raise ValueError(f"{method}() takes one source, not {len(given)}.")
+    return _serialize_source(given[0]) if given else None
 
 
 def _normalize_quick_test_config(
     config: Optional[Mapping[str, Any]],
     sources: Sequence[ExperimentSource],
 ) -> Dict[str, Any]:
+    first = _only_source("quick_test", sources)
     if config is not None:
+        if first is not None:
+            raise ValueError("Give quick_test() either config or sources, not both.")
         return dict(config)
-    if not sources:
+    if first is None:
         raise ValueError("Provide config or at least one source for quick_test.")
-    first = _serialize_source(sources[0])
     target_type = first.get("target_type")
     if target_type == "http":
         return {
@@ -1600,7 +1620,7 @@ def _build_external_expected_items(
     if expected_items is not None and not isinstance(expected_items, (int, float)):
         identities: List[Dict[str, Any]] = []
         seen = set()
-        for entry in expected_items:
+        for entry in as_list(expected_items):
             ex_id = str(entry.get("row_id") or entry.get("example_id") or "").strip()
             trial = int(entry.get("trial_number") or 1)
             if not ex_id:
@@ -1627,6 +1647,24 @@ def _build_external_expected_items(
     return identities
 
 
+def _trace_run_metric_ids(
+    evaluator_metric_ids: Optional[Sequence[str]],
+    evaluations: Optional[Sequence[Union[ExperimentEvalInput, str]]],
+) -> List[str]:
+    """The evaluator ids of a trace run. ``evaluations`` is another way to give them."""
+    metric_ids = as_list(evaluator_metric_ids or [])
+    given = as_list(evaluations or [])
+    if metric_ids and given:
+        raise ValueError("Give only one of evaluator_metric_ids and evaluations.")
+    for e in given:
+        metric = {"id": e} if isinstance(e, str) else _serialize_eval(e)
+        metric_id = metric.get("evaluator_metric_id") or metric.get("id") or metric.get("template_id")
+        if not metric_id:
+            raise ValueError("Each evaluation of a trace run needs the id of a saved evaluator.")
+        metric_ids.append(str(metric_id))
+    return metric_ids
+
+
 def _build_iterate_body(
     *,
     parent_run_id: Optional[str],
@@ -1650,12 +1688,14 @@ def _build_iterate_body(
     body.setdefault("trials", int(trials))
     if "carry_over" not in body:
         body["carry_over"] = bool(carry_over)
+    first = _only_source("create_run", sources)
+    if first is not None and (changes is not None or "changes" in body):
+        raise ValueError("Give create_run() either changes or sources, not both.")
     if changes is not None:
-        body["changes"] = [dict(c) for c in changes]
+        body["changes"] = [dict(c) for c in as_list(changes)]
     elif "changes" not in body:
         derived: List[Dict[str, Any]] = []
-        if sources:
-            first = _serialize_source(sources[0])
+        if first is not None:
             model = first.get("model")
             if isinstance(model, str) and model.strip():
                 derived.append({"axis": "model", "field": "id", "value": model})
@@ -1718,15 +1758,17 @@ def _build_review_body(
         for k, v in extra.items()
         if k not in ("experiment_id", "row_ids", "reviewer_ids")
     }
+    if extra.get("reviewer_ids") is not None:
+        raise ValueError("start_review() cannot send 'reviewer_ids': the server does not take it.")
     body["name"] = name
     body.setdefault("mode", mode)
     if run_id is not None:
         body["run_id"] = run_id
-    resolved_examples = example_ids if example_ids is not None else row_ids
+    resolved_examples = one_list(example_ids=example_ids, row_ids=row_ids)
     if resolved_examples is not None:
-        body["example_ids"] = list(resolved_examples)
+        body["example_ids"] = resolved_examples
     if label_ids is not None:
-        body["label_ids"] = list(label_ids)
+        body["label_ids"] = as_list(label_ids)
     if instructions is not None:
         body["instructions"] = instructions
     if run_b_id is not None:
@@ -1967,7 +2009,7 @@ class Experiments(ExperimentsResource):
         if dataset_version_id is not None:
             upload_kwargs["dataset_version_id"] = dataset_version_id
         if evaluators is not None:
-            upload_kwargs["evaluator_metric_ids"] = list(evaluators)
+            upload_kwargs["evaluator_metric_ids"] = as_list(evaluators)
         return self.upload_results(
             result_items,
             dataset_id=dataset_id,
@@ -2100,7 +2142,7 @@ class Experiments(ExperimentsResource):
         res = self._t.raw(
             "DELETE",
             "/model-hub/experiments/v2/delete/",
-            body={"experiment_ids": list(experiment_ids)},
+            body={"experiment_ids": as_list(experiment_ids)},
             unwrap=None,
             options=options,
         )
@@ -2125,7 +2167,7 @@ class Experiments(ExperimentsResource):
     ) -> Any:
         del name  # Rerun endpoint rejects unknown fields (400).
         body: Dict[str, Any] = {
-            "experiment_ids": list(experiment_ids) if experiment_ids is not None else [experiment_id],
+            "experiment_ids": as_list(experiment_ids if experiment_ids is not None else experiment_id),
             **{k: v for k, v in extra.items() if k not in ("experiment_id", "name")},
         }
         if use_temporal is not None:
@@ -2169,12 +2211,12 @@ class Experiments(ExperimentsResource):
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {}
         if source_ids is not None:
-            body["source_ids"] = list(source_ids)
+            body["source_ids"] = as_list(source_ids)
         normalized_cells = _normalize_rerun_cells_list(cells)
         if normalized_cells is not None:
             body["cells"] = normalized_cells
         if user_eval_metric_ids is not None:
-            body["user_eval_metric_ids"] = list(user_eval_metric_ids)
+            body["user_eval_metric_ids"] = as_list(user_eval_metric_ids)
         if evaluator_version_ids is not None:
             body["evaluator_version_ids"] = dict(evaluator_version_ids)
         if acknowledge_http_side_effects is not None:
@@ -2199,10 +2241,10 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
-        del compare_experiment_ids  # V2 compare weights/evaluators on snapshot; unknown fields return 400.
+        _refuse_compare_experiment_ids(compare_experiment_ids)
         body: Dict[str, Any] = {**extra}
         if eval_template_ids is not None:
-            body["eval_template_ids"] = list(eval_template_ids)
+            body["eval_template_ids"] = as_list(eval_template_ids)
         if weights is not None:
             body["weights"] = dict(weights)
         res = self._t.raw(
@@ -2240,10 +2282,10 @@ class Experiments(ExperimentsResource):
         evaluation_ids: Optional[Sequence[str]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        resolved_ids = eval_template_ids if eval_template_ids is not None else evaluation_ids
+        resolved_ids = one_list(eval_template_ids=eval_template_ids, evaluation_ids=evaluation_ids)
         body: Dict[str, Any] = {}
         if resolved_ids is not None:
-            body["eval_template_ids"] = list(resolved_ids)
+            body["eval_template_ids"] = resolved_ids
         res = self._t.raw(
             "POST",
             f"/model-hub/experiments/{quote(experiment_id, safe='')}/run-evaluations/",
@@ -2319,17 +2361,8 @@ class Experiments(ExperimentsResource):
         if window is not None:
             body["window"] = dict(window)
         if filters is not None:
-            body["filters"] = [dict(f) for f in filters]
-        metric_ids = list(evaluator_metric_ids or [])
-        if not metric_ids and evaluations:
-            for e in evaluations:
-                if isinstance(e, str):
-                    metric_ids.append(e)
-                else:
-                    serialized = _serialize_eval(e)
-                    mid = serialized.get("evaluator_metric_id") or serialized.get("id") or serialized.get("template_id")
-                    if mid:
-                        metric_ids.append(str(mid))
+            body["filters"] = [dict(f) for f in as_list(filters)]
+        metric_ids = _trace_run_metric_ids(evaluator_metric_ids, evaluations)
         if metric_ids:
             body["evaluator_metric_ids"] = metric_ids
         if experiment_id is not None:
@@ -2394,8 +2427,8 @@ class Experiments(ExperimentsResource):
         body: Dict[str, Any] = {
             "carry_over_from_experiment_id": resolved_carry_over,
             "dataset_id": dataset_id,
-            "prompt_config": [_serialize_source(s) for s in sources],
-            "user_eval_metrics": [_serialize_eval(e) for e in evaluations],
+            "prompt_config": [_serialize_source(s) for s in as_list(sources)],
+            "user_eval_metrics": [_serialize_eval(e) for e in as_list(evaluations)],
             **extra,
         }
         res = self._t.raw(
@@ -2429,12 +2462,12 @@ class Experiments(ExperimentsResource):
         experiment's sources with ``sources`` and removes any source not listed.
         """
         body: Dict[str, Any] = {
-            "prompt_config": [_serialize_source(s) for s in sources],
+            "prompt_config": [_serialize_source(s) for s in as_list(sources)],
             **extra,
         }
         body["append_only"] = bool(append_only)
         if evaluations:
-            body["user_eval_metrics"] = [_serialize_eval(e) for e in evaluations]
+            body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
         res = self._t.raw(
             "PUT",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/",
@@ -2601,7 +2634,7 @@ class Experiments(ExperimentsResource):
         if threshold is not None:
             body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
-            body["notification_emails"] = list(notification_emails)
+            body["notification_emails"] = as_list(notification_emails)
         if webhook_url is not None:
             body["webhook_url"] = webhook_url
         res = self._t.raw(
@@ -2679,7 +2712,7 @@ class Experiments(ExperimentsResource):
         if evaluator_version_id is not None:
             body["evaluator_version_id"] = evaluator_version_id
         if item_ids is not None:
-            body["item_ids"] = list(item_ids)
+            body["item_ids"] = as_list(item_ids)
         if mapping is not None:
             body["mapping"] = dict(mapping)
         res = self._t.raw(
@@ -2761,7 +2794,7 @@ class Experiments(ExperimentsResource):
         """Upload per-row experiment run results with strict schema & <=100 batching."""
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
-        rows = [dict(r) for r in items]
+        rows = [dict(r) for r in as_list(items)]
         explicit_run_id = (run_id or "").strip()
         should_create = (
             bool(create)
@@ -2787,7 +2820,7 @@ class Experiments(ExperimentsResource):
             elif dataset_id:
                 create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
-                create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
+                create_body["evaluator_metric_ids"] = as_list(evaluator_metric_ids)
             if experiment_id is not None:
                 create_body["experiment_id"] = experiment_id
             if model_config is not None:
@@ -3340,7 +3373,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         res = await self._t.raw(
             "DELETE",
             "/model-hub/experiments/v2/delete/",
-            body={"experiment_ids": list(experiment_ids)},
+            body={"experiment_ids": as_list(experiment_ids)},
             unwrap=None,
             options=options,
         )
@@ -3365,7 +3398,7 @@ class AsyncExperiments(AsyncExperimentsResource):
     ) -> Any:
         del name  # Rerun endpoint rejects unknown fields (400).
         body: Dict[str, Any] = {
-            "experiment_ids": list(experiment_ids) if experiment_ids is not None else [experiment_id],
+            "experiment_ids": as_list(experiment_ids if experiment_ids is not None else experiment_id),
             **{k: v for k, v in extra.items() if k not in ("experiment_id", "name")},
         }
         if use_temporal is not None:
@@ -3409,12 +3442,12 @@ class AsyncExperiments(AsyncExperimentsResource):
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {}
         if source_ids is not None:
-            body["source_ids"] = list(source_ids)
+            body["source_ids"] = as_list(source_ids)
         normalized_cells = _normalize_rerun_cells_list(cells)
         if normalized_cells is not None:
             body["cells"] = normalized_cells
         if user_eval_metric_ids is not None:
-            body["user_eval_metric_ids"] = list(user_eval_metric_ids)
+            body["user_eval_metric_ids"] = as_list(user_eval_metric_ids)
         if evaluator_version_ids is not None:
             body["evaluator_version_ids"] = dict(evaluator_version_ids)
         if acknowledge_http_side_effects is not None:
@@ -3439,10 +3472,10 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         **extra: Any,
     ) -> Dict[str, Any]:
-        del compare_experiment_ids
+        _refuse_compare_experiment_ids(compare_experiment_ids)
         body: Dict[str, Any] = {**extra}
         if eval_template_ids is not None:
-            body["eval_template_ids"] = list(eval_template_ids)
+            body["eval_template_ids"] = as_list(eval_template_ids)
         if weights is not None:
             body["weights"] = dict(weights)
         res = await self._t.raw(
@@ -3480,10 +3513,10 @@ class AsyncExperiments(AsyncExperimentsResource):
         evaluation_ids: Optional[Sequence[str]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        resolved_ids = eval_template_ids if eval_template_ids is not None else evaluation_ids
+        resolved_ids = one_list(eval_template_ids=eval_template_ids, evaluation_ids=evaluation_ids)
         body: Dict[str, Any] = {}
         if resolved_ids is not None:
-            body["eval_template_ids"] = list(resolved_ids)
+            body["eval_template_ids"] = resolved_ids
         res = await self._t.raw(
             "POST",
             f"/model-hub/experiments/{quote(experiment_id, safe='')}/run-evaluations/",
@@ -3556,17 +3589,8 @@ class AsyncExperiments(AsyncExperimentsResource):
         if window is not None:
             body["window"] = dict(window)
         if filters is not None:
-            body["filters"] = [dict(f) for f in filters]
-        metric_ids = list(evaluator_metric_ids or [])
-        if not metric_ids and evaluations:
-            for e in evaluations:
-                if isinstance(e, str):
-                    metric_ids.append(e)
-                else:
-                    serialized = _serialize_eval(e)
-                    mid = serialized.get("evaluator_metric_id") or serialized.get("id") or serialized.get("template_id")
-                    if mid:
-                        metric_ids.append(str(mid))
+            body["filters"] = [dict(f) for f in as_list(filters)]
+        metric_ids = _trace_run_metric_ids(evaluator_metric_ids, evaluations)
         if metric_ids:
             body["evaluator_metric_ids"] = metric_ids
         if experiment_id is not None:
@@ -3629,8 +3653,8 @@ class AsyncExperiments(AsyncExperimentsResource):
         body: Dict[str, Any] = {
             "carry_over_from_experiment_id": resolved_carry_over,
             "dataset_id": dataset_id,
-            "prompt_config": [_serialize_source(s) for s in sources],
-            "user_eval_metrics": [_serialize_eval(e) for e in evaluations],
+            "prompt_config": [_serialize_source(s) for s in as_list(sources)],
+            "user_eval_metrics": [_serialize_eval(e) for e in as_list(evaluations)],
             **extra,
         }
         res = await self._t.raw(
@@ -3659,12 +3683,12 @@ class AsyncExperiments(AsyncExperimentsResource):
         **extra: Any,
     ) -> Any:
         body: Dict[str, Any] = {
-            "prompt_config": [_serialize_source(s) for s in sources],
+            "prompt_config": [_serialize_source(s) for s in as_list(sources)],
             **extra,
         }
         body["append_only"] = bool(append_only)
         if evaluations:
-            body["user_eval_metrics"] = [_serialize_eval(e) for e in evaluations]
+            body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
         res = await self._t.raw(
             "PUT",
             f"/model-hub/experiments/v2/{quote(experiment_id, safe='')}/",
@@ -3825,7 +3849,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if threshold is not None:
             body["threshold"] = _validate_schedule_threshold(threshold)
         if notification_emails is not None:
-            body["notification_emails"] = list(notification_emails)
+            body["notification_emails"] = as_list(notification_emails)
         if webhook_url is not None:
             body["webhook_url"] = webhook_url
         res = await self._t.raw(
@@ -3901,7 +3925,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if evaluator_version_id is not None:
             body["evaluator_version_id"] = evaluator_version_id
         if item_ids is not None:
-            body["item_ids"] = list(item_ids)
+            body["item_ids"] = as_list(item_ids)
         if mapping is not None:
             body["mapping"] = dict(mapping)
         res = await self._t.raw(
@@ -3982,7 +4006,7 @@ class AsyncExperiments(AsyncExperimentsResource):
     ) -> Dict[str, Any]:
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
-        rows = [dict(r) for r in items]
+        rows = [dict(r) for r in as_list(items)]
         explicit_run_id = (run_id or "").strip()
         should_create = (
             bool(create)
@@ -4008,7 +4032,7 @@ class AsyncExperiments(AsyncExperimentsResource):
             elif dataset_id:
                 create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
-                create_body["evaluator_metric_ids"] = list(evaluator_metric_ids)
+                create_body["evaluator_metric_ids"] = as_list(evaluator_metric_ids)
             if experiment_id is not None:
                 create_body["experiment_id"] = experiment_id
             if model_config is not None:

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
 import type { Datasets } from "../platform/resources/datasets";
+import { asList } from "../utils/lists";
 
 export type ExperimentDatasetRow = Record<string, unknown>;
 
@@ -28,7 +29,7 @@ export type ExperimentEvaluator<TOutput = unknown> =
   | Record<string, EvaluatorFn<TOutput>>;
 
 export interface RunExperimentParams<TOutput = unknown> {
-  /** In-memory dataset rows or path to a local JSON/JSONL file. */
+  /** In-memory dataset rows or path to a local JSON/JSONL file. Without any row the run is an error. */
   dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
   /** Task function invoked once per row. */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
@@ -100,7 +101,7 @@ export interface LocalExperimentResult<TOutput = unknown> {
 
 function loadDatasetRows(dataset: ReadonlyArray<ExperimentDatasetRow> | string): ExperimentDatasetRow[] {
   if (typeof dataset !== "string") {
-    return Array.from(dataset);
+    return asList(dataset);
   }
   const abs = path.resolve(dataset);
   const raw = fs.readFileSync(abs, "utf8").trim();
@@ -129,7 +130,10 @@ function normalizeEvaluators<TOutput>(
   evaluators?: ReadonlyArray<NamedEvaluator<TOutput>> | Record<string, EvaluatorFn<TOutput>>,
 ): NamedEvaluator<TOutput>[] {
   if (!evaluators) return [];
-  if (Array.isArray(evaluators)) return Array.from(evaluators);
+  // One named evaluator on its own is told from an object of functions by its name, a text.
+  if (Symbol.iterator in evaluators || typeof evaluators.name === "string") {
+    return asList(evaluators as Iterable<NamedEvaluator<TOutput>>);
+  }
   return Object.entries(evaluators).map(([name, evaluate]) => ({ name, evaluate }));
 }
 
@@ -223,6 +227,9 @@ export async function runExperiment<TOutput = unknown>(
     });
   } else {
     throw new Error("runExperiment requires `dataset`, or `datasetId` with a client that provides datasets.getExamples");
+  }
+  if (rows.length === 0) {
+    throw new Error("runExperiment has nothing to run: the dataset has no rows");
   }
   const evaluators = normalizeEvaluators(params.evaluators);
   const rowIds = rows.map(

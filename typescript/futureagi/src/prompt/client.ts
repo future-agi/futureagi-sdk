@@ -19,6 +19,7 @@ import {
   TemplateNotFound,
 } from '../utils/errors';
 import { insecureHttpCause } from '../utils/plain-http';
+import { asList } from '../utils/lists';
 
 /** The error code of the server's refusal to create a template under a name it already has. */
 const TEMPLATE_EXISTS_CODE = 'TEMPLATE_ALREADY_EXIST';
@@ -342,9 +343,8 @@ function buildSelectorChain(options: TemplateLookupOptions): {
   selectors: NormalizedSelector[];
   hasCustomChain: boolean;
 } {
-  const hasExplicitChain =
-    Boolean(options.fallbackSelector) ||
-    Boolean(options.fallbackChain && options.fallbackChain.length > 0);
+  const fallbackChain = asList(options.fallbackChain || []);
+  const hasExplicitChain = Boolean(options.fallbackSelector) || fallbackChain.length > 0;
   const primaryLabel = options.label?.trim() || options.environment?.trim() || undefined;
   const primaryVersion = options.version?.trim() || undefined;
 
@@ -357,9 +357,7 @@ function buildSelectorChain(options: TemplateLookupOptions): {
   if (options.fallbackSelector) {
     rawList.push(options.fallbackSelector);
   }
-  if (options.fallbackChain) {
-    rawList.push(...options.fallbackChain);
-  }
+  rawList.push(...fallbackChain);
   if (options.allowDefaultFallback) {
     rawList.push({ default: true });
   }
@@ -668,6 +666,9 @@ export class Prompt extends APIKeyAuth {
     // If template already has an ID it's already created – just return the client.
     if (this.template.id) {
       return this;
+    }
+    if (options.fallbackChain) {
+      options = { ...options, fallbackChain: asList(options.fallbackChain) };
     }
 
     // Look the name up first. Only a definite "not found" lets the create go ahead. A name the server holds more than

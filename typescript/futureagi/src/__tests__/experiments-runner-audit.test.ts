@@ -159,7 +159,7 @@ describe("runExperiment rows and gates", () => {
   });
 
   test("a datasetId in upper case with spaces around it is sent as the server takes it", async () => {
-    const getExamples = jest.fn(async () => ({ examples: [], total: 0, has_more: false }));
+    const getExamples = jest.fn(async () => ({ examples: [{ row_id: ROW_1, values: {} }], total: 1, has_more: false }));
     await runExperiment({ datasetId: ` ${DATASET_ID.toUpperCase()} `, task: () => "x", client: { datasets: { getExamples } } });
     expect(getExamples).toHaveBeenCalledWith(DATASET_ID);
   });
