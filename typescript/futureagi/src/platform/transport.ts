@@ -4,6 +4,7 @@
 import { APIConnectionError, APIError, RedirectNotFollowedError, connectionError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
+import { refuseBlankBaseUrl } from "../utils/blank-base-url";
 import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
 
 /** What generated code passes in for each call (emitted from the catalog). */
@@ -182,7 +183,7 @@ export interface ResolvedConfig {
 const RETRY_RATE_LIMITED = new Set([429]);
 const RETRY_IDEMPOTENT = new Set([408, 500, 502, 503, 504]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
-const BODY_RESENDING_METHODS = new Set(["POST", "PATCH"]);
+const BODY_METHODS = new Set(["POST", "PATCH"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 const REDIRECT_NOT_FOLLOWED = "A redirect answer was not followed.";
@@ -230,11 +231,7 @@ function followRedirect(baseUrl: string, from: string, status: number, location:
     throw new APIConnectionError(`${status} redirect to ${target} was not followed: it leaves ${baseUrl} and the API keys would go with it`);
   }
   const asGet = status === 303 || ((status === 301 || status === 302) && method === "POST"); // the way browsers re-issue these
-  const nextMethod = asGet ? "GET" : method;
-  if (BODY_RESENDING_METHODS.has(nextMethod)) {
-    throw new APIConnectionError(`${status} redirect to ${target} was not followed: it would re-send the ${nextMethod} request body`);
-  }
-  return { url: target, method: nextMethod };
+  return { url: target, method: asGet ? "GET" : method };
 }
 
 /** Release a response we will not read, so its connection is free for the next attempt. Not awaited:
@@ -351,6 +348,7 @@ function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, opti
   for (const [name, value] of Object.entries(args.path ?? {})) {
     path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
+  refuseBlankBaseUrl(config.baseUrl);
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
     for (const item of Array.isArray(value) ? value : [value]) {
@@ -621,6 +619,7 @@ export class Transport {
     if (config.auth !== undefined) {
       validateAuth(config.auth);
       if (config.apiKey !== undefined || config.secretKey !== undefined) throw new Error("auth cannot be combined with apiKey or secretKey");
+      refuseBlankBaseUrl(config.baseUrl);
       const url = new URL(config.baseUrl);
       if (url.username || url.password) throw new Error("explicit auth does not allow URL credentials");
       const copy = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
@@ -695,6 +694,16 @@ export class Transport {
     return merged;
   }
 
+  private loggedRedirectedWrite = false;
+
+  /** One line for each client: its writes work, but each of them takes a second request. */
+  private logRedirectedWrite(status: number, method: string, target: string): void {
+    if (!BODY_METHODS.has(method) || this.loggedRedirectedWrite) return;
+    this.loggedRedirectedWrite = true;
+    const { origin, pathname } = new URL(target);
+    console.warn(`[futureagi] ${status} redirect: ${method} was sent again to ${origin}${pathname}. Check that FI_BASE_URL is the final address of your server.`);
+  }
+
   /** One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Resolves to decoded JSON. */
   async request(op: Operation, args: RequestArgs = {}, options?: RequestOptions): Promise<unknown> {
     // A typed strict read must not change mode while its HTTP request is pending.
@@ -750,6 +759,7 @@ export class Transport {
             throw new APIConnectionError(`${op.id}: more than ${MAX_REDIRECTS} redirects`);
           }
           ({ url, method } = followRedirect(this.config.baseUrl, url, response.status, location, method));
+          this.logRedirectedWrite(response.status, method, url);
           continue;
         }
         // A 429 that reports finished batch items is returned to the caller, not resent.

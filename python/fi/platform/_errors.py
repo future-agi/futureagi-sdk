@@ -36,7 +36,10 @@ class ResponseValidationError(FutureAGIError):
 
 
 class ResponseShapeWarning(UserWarning):
-    """The response did not match the contract; the raw JSON was returned instead of a model."""
+    """The response did not match the contract; the raw JSON was returned instead of a model.
+
+    With `strict_responses=True`: a field that servers of an older release do not send is missing.
+    """
 
 
 def _detach_response(response: Any) -> Any:

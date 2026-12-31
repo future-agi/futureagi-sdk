@@ -28,7 +28,7 @@ from fi.utils.constants import (
     MAX_CONNECT_TIMEOUT,
     SECRET_KEY_ENVVAR_NAME,
 )
-from fi.utils.errors import MissingAuthError
+from fi.utils.errors import EmptyBaseURLError as _EmptyBaseURLError, MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
 from fi.utils._header_values import trimmed as _trimmed, unusable_header_text as _unusable_header_text
@@ -63,6 +63,18 @@ def _limit_connect(timeout, client_timeout):
     else:
         limit = client_timeout[0] if isinstance(client_timeout, (tuple, list)) else None
     return (timeout if limit is None else min(timeout, limit), timeout)
+
+
+class EmptyBaseURLError(_EmptyBaseURLError, _requests.exceptions.MissingSchema):
+    """``fi.utils.errors.EmptyBaseURLError`` from the clients that send with ``requests``. It is also the error that
+    0.9.0 raised here, so ``except requests.exceptions.RequestException`` and ``except OSError`` still catch it. It
+    is not in ``fi.utils.errors``, because ``fi.Client`` imports that module and does not load ``requests``."""
+
+
+def _explain_missing_address(exc: Exception, url: str) -> None:
+    """Raise ``EmptyBaseURLError`` when ``exc`` says that ``url`` is only a path: the base URL in front of it is blank."""
+    if isinstance(exc, _requests.exceptions.MissingSchema) and url.startswith("/"):
+        raise EmptyBaseURLError() from None
 
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
@@ -289,6 +301,7 @@ class HttpClient:
             if judging is not None and judging.answered:
                 _mark_answered(exc)
             _refuse_unusable_header(exc, headers)
+            _explain_missing_address(exc, url)
             raise
 
     def request(
@@ -348,6 +361,7 @@ class HttpClient:
             except Exception as exc:
                 if (
                     getattr(exc, "code", None) == _guard.ERROR_CODE
+                    or isinstance(exc, EmptyBaseURLError)
                     or attempt == config.retry_attempts - 1
                     or not _may_resend(config.method.value, exc, url, params)
                 ):
@@ -486,6 +500,9 @@ def _prepare(session: _requests.Session, request: _requests.Request, allow_insec
         raise
     except _requests.exceptions.InvalidHeader as exc:
         _refuse_unusable_header(exc, request.headers or {})
+        raise
+    except _requests.exceptions.MissingSchema as exc:
+        _explain_missing_address(exc, request.url)
         raise
 
 

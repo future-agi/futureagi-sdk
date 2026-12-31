@@ -201,17 +201,48 @@ describe("redirects", () => {
     ["PATCH", 307],
     ["PATCH", 308],
   ] as const) {
-    test(`refuses ${status} redirect that would re-send ${method} body`, async () => {
-      const { fetch, calls } = fake(new Response(null, { status, headers: { location: "/redirected/" } }));
-      const error = await client(fetch)
-        .request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 })
-        .catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(APIConnectionError);
-      if (!(error instanceof APIConnectionError)) throw error;
-      expect(error.message).toMatch(new RegExp(`${status} redirect.*re-send.*${method}`));
-      expect(calls).toHaveLength(1);
+    test(`${method} follows a ${status} redirect on the same server with its body`, async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fetch, calls } = fake(
+        new Response(null, { status, headers: { location: "/redirected/?token=t" } }),
+        json(200, { status: true, result: { ok: true } }),
+      );
+      try {
+        const result = await client(fetch).request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 });
+        expect(result).toEqual({ ok: true });
+        expect(warn.mock.calls).toEqual([
+          [`[futureagi] ${status} redirect: ${method} was sent again to ${BASE}/redirected/. Check that FI_BASE_URL is the final address of your server.`],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(calls.map((c) => [c.method, c.url, c.body, c.headers["Idempotency-Key"]])).toEqual([
+        [method, `${BASE}/x/`, '{"a":1}', "k-1"],
+        [method, `${BASE}/redirected/?token=t`, '{"a":1}', "k-1"],
+      ]);
     });
   }
+
+  test.each(["http://backend.test/x/", "https://backend.test:444/x/", "https://other.test/x/"])("a POST never follows a redirect to %s", async (location) => {
+    const { fetch, calls } = fake(new Response(null, { status: 307, headers: { location } }));
+    await expect(client(fetch).request("POST", "/x/", { body: { a: 1 } })).rejects.toThrow(/was not followed: it leaves/);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("redirected writes are logged once for each client, and an upload is sent again with its file", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { fetch, calls } = fake((seen) => (seen.url.includes("/new/") ? dataset() : new Response(null, { status: 308, headers: { location: `/new${new URL(seen.url).pathname}` } })));
+    try {
+      const c = client(fetch);
+      await c.request("POST", "/x/", { body: { a: 1 } });
+      await c.datasets.createFromFile({ file: { name: "a.csv", data: "q\n1\n" }, new_dataset_name: "x", model_type: "t" });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+    const files = await Promise.all(calls.slice(2).map((c) => ((c.body as FormData).get("file") as Blob).text()));
+    expect(files).toEqual(["q\n1\n", "q\n1\n"]);
+  });
 
   for (const status of [301, 302, 303] as const) {
     test(`follows ${status} redirect on POST as GET without body`, async () => {

@@ -910,11 +910,14 @@ def test_cli_maps_platform_refusals_to_error_codes(tmp_path, capsys, monkeypatch
     assert report["error"]["code"] == expected
 
 
-def test_empty_base_url_means_the_default(monkeypatch):
-    from fi.utils.constants import get_base_url
-
+def test_blank_base_url_is_reported_and_does_not_matter_for_a_local_run(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("FI_BASE_URL", "")
-    assert get_base_url() == "https://api.futureagi.com"
+    monkeypatch.setenv("FI_API_KEY", "k")
+    monkeypatch.setenv("FI_SECRET_KEY", "s")
+    code, report = _run(tmp_path, capsys, _ECHO, None, "--dataset-id", ROW_1)
+    assert code == 2 and "FI_BASE_URL is empty" in report["error"]["message"]
+    code, _ = _run(tmp_path, capsys, _ECHO, [{"row_id": ROW_1}], "--no-upload")
+    assert code == 0
 
 
 _LOCAL_SCORES_NOTE = (

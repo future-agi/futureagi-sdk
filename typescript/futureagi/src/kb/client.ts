@@ -22,6 +22,7 @@ import {
 import { AxiosResponse } from 'axios';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isBlankBaseUrlError } from '../utils/blank-base-url';
 import { insecureHttpCause } from '../utils/plain-http';
 
 class KnowledgeBaseNotFoundError extends SDKException {}
@@ -59,12 +60,16 @@ function checkUploadCount(ids: string[] | undefined, expected: number): void {
 
 /**
  * Throws the refused keyed plain-http request (code insecure_http_origin) found in `error` or its chain of causes, so
- * the caller receives that refusal itself rather than an error that wraps it.
+ * the caller receives that refusal itself rather than an error that wraps it. A blank FI_BASE_URL is an SDKException
+ * like the other errors of a request, and keeps the text that names the variable.
  */
 function rethrowRefusal(error: unknown): void {
     const refusal = insecureHttpCause(error);
     if (refusal) {
         throw refusal;
+    }
+    if (isBlankBaseUrlError(error)) {
+        throw new SDKException(error.message, error);
     }
 }
 

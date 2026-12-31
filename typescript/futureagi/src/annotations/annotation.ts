@@ -3,6 +3,7 @@ import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { SDKException, InvalidAuthError } from '../utils/errors';
+import { isBlankBaseUrlError } from '../utils/blank-base-url';
 import { insecureHttpCause } from '../utils/plain-http';
 import {
   AnnotationLabel,
@@ -340,6 +341,9 @@ export class Annotation extends APIKeyAuth {
     fallbackMessage: string,
     useResponseMessage = false
   ): never {
+    if (isBlankBaseUrlError(error)) {
+      throw new SDKException(error.message, error);
+    }
     const refusal = insecureHttpCause(error); // keeps its code
     if (refusal) {
       throw refusal;
