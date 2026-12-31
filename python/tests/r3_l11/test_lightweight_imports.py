@@ -8,6 +8,8 @@ import pickle
 import subprocess
 import sys
 
+import pytest
+
 
 def _imported_modules(snippet: str) -> set[str]:
     script = (
@@ -44,6 +46,89 @@ def test_import_fi_stays_lightweight():
         "fi.platform.resources",
     }
     assert not (loaded & forbidden), f"Unexpected eager imports: {sorted(loaded & forbidden)}"
+
+
+@pytest.mark.parametrize(
+    "imported, reached",
+    [
+        ("fi", "fi.queues.AnnotationQueue"),
+        ("fi", "fi.annotations.types"),
+        ("fi", "fi.api.auth"),
+        ("fi", "fi.utils._http_guard"),
+        ("fi", "fi.utils.constants"),
+        ("fi", "fi.utils.errors"),
+        ("fi", "fi.utils.executor"),
+        ("fi", "fi.utils.logging"),
+        ("fi", "fi.utils.routes"),
+        ("fi", "fi.utils.types.ModelTypes"),
+        ("fi", "fi.utils.utils"),
+        ("fi.platform", "fi.platform.resources.datasets.Datasets"),
+        ("fi.platform", "fi.platform._client.Client"),
+        ("fi.platform", "fi.platform._operations"),
+        ("fi.platform", "fi.platform._pagination"),
+        ("fi.platform", "fi.platform._transport"),
+        ("fi.platform", "fi.platform._wire"),
+        ("fi.context", "fi.context.client.ContextClient"),
+        ("fi.context", "fi.context.source"),
+        ("fi.context", "fi.context._receipt"),
+        ("fi.context", "fi.platform.models"),
+    ],
+)
+def test_submodules_are_reachable_after_importing_only_the_package(imported, reached):
+    _imported_modules(f"import {imported}\n{reached}")
+
+
+@pytest.mark.parametrize(
+    "package, first, second",
+    [
+        ("fi.annotations", "fi.annotations.Annotation", "fi.queues.AnnotationQueue"),
+        ("fi.annotations", "fi.Annotation", "fi.AnnotationQueue"),
+        (
+            "fi.annotations",
+            "from fi.annotations import Annotation",
+            "from fi.queues import AnnotationQueue",
+        ),
+        ("fi.platform.resources", "fi.platform.resources.Evals", "fi.platform.EvalRunResult"),
+    ],
+)
+def test_names_can_be_used_first_from_two_threads(package, first, second):
+    # The second thread starts while the first one is about to load the package.
+    _imported_modules(
+        "import time\n"
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "from importlib.machinery import SourceFileLoader\n"
+        "import fi\n"
+        "started = []\n"
+        "def create_module(loader, spec):\n"
+        f"    if spec.name == {package!r}:\n"
+        f"        started.append(pool.submit(exec, {second!r}, {{'fi': fi}}))\n"
+        "        time.sleep(1)\n"
+        "SourceFileLoader.create_module = create_module\n"
+        "with ThreadPoolExecutor(1) as pool:\n"
+        f"    {first}\n"
+        "    started[0].result()"
+    )
+
+
+def test_star_import_of_utils_brings_its_submodules_and_nothing_else():
+    names = "{name for name in dir() if not name.startswith('__')}"
+    expected = {"constants", "errors", "executor", "logging", "routes", "types", "utils"}
+    _imported_modules(
+        "from fi.utils import *\n"
+        f"assert {names} == {expected!r}, dir()\n"
+        "types.ModelTypes.GENERATIVE_LLM"
+    )
+
+
+def test_submodules_are_listed_by_dir():
+    import fi.context
+    import fi.platform
+    import fi.utils
+
+    assert {"annotations", "api", "queues", "utils"} <= set(dir(fi))
+    assert "resources" in dir(fi.platform)
+    assert "client" in dir(fi.context)
+    assert "types" in dir(fi.utils)
 
 
 def test_offline_context_cli_and_exporter_avoid_heavy_imports():

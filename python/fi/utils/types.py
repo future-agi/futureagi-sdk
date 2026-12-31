@@ -8,7 +8,8 @@ from fi.utils.constants import (
     MAX_RAW_DATA_CHARACTERS,
     MAX_RAW_DATA_CHARACTERS_TRUNCATION,
 )
-from fi.utils.errors import Environments, ModelTypes  # Re-export the public enum classes.
+from fi.utils.errors import Environments as Environments  # Public here too.
+from fi.utils.errors import ModelTypes as ModelTypes
 from fi.utils.logging import get_truncation_warning_message, logger
 
 

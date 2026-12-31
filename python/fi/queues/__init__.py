@@ -1,4 +1,6 @@
-from fi.annotations.types import AnnotationLabel
+from fi.annotations import AnnotationLabel
+from fi.queues import client as client
+from fi.queues import types as types
 from fi.queues.client import AnnotationQueue
 from fi.queues.types import (
     QueueDetail,
