@@ -27,7 +27,7 @@ from fi.utils.constants import (
     DEFAULT_TIMEOUT,
     SECRET_KEY_ENVVAR_NAME,
 )
-from fi.utils.errors import EmptyBaseURLError, MissingAuthError
+from fi.utils.errors import EmptyBaseURLError as _EmptyBaseURLError, MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
 from fi.utils._header_values import trimmed as _trimmed, unusable_header_text as _unusable_header_text
@@ -45,6 +45,12 @@ def _refuse_unusable_header(exc: Exception, headers) -> None:
     text = _unusable_header_text(exc, headers) if isinstance(exc, ValueError) else None
     if text is not None:
         raise _requests.exceptions.InvalidHeader(text) from None
+
+
+class EmptyBaseURLError(_EmptyBaseURLError, _requests.exceptions.MissingSchema):
+    """``fi.utils.errors.EmptyBaseURLError`` from the clients that send with ``requests``. It is also the error that
+    0.9.0 raised here, so ``except requests.exceptions.RequestException`` and ``except OSError`` still catch it. It
+    is not in ``fi.utils.errors``, because ``fi.Client`` imports that module and does not load ``requests``."""
 
 
 def _explain_missing_address(exc: Exception, url: str) -> None:

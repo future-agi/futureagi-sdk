@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import pickle
 import socket
 
 import httpx
 import pytest
-from fi import AsyncClient, Client
+import requests
+from fi import AsyncClient, Client, Sandboxes
+from fi.annotations import Annotation
 from fi.kb import KnowledgeBase
-from fi.platform import APIConnectionError
+from fi.platform import APIConnectionError, FutureAGIError
 from fi.prompt import Prompt, PromptTemplate, UserMessage
 from fi.queues import AnnotationQueue
 from fi.utils.errors import EmptyBaseURLError, SDKException
@@ -39,20 +42,46 @@ async def _list_datasets_async():
         await client.datasets.list().to_list()
 
 
+# What an `except` line caught in 0.9.0, for a request of `fi.Client` (httpx) and of the older clients (requests).
+HTTPX_ERRORS = (APIConnectionError, FutureAGIError, SDKException)
+REQUESTS_ERRORS = (requests.exceptions.MissingSchema, requests.exceptions.RequestException, OSError, ValueError)
+
+
 @pytest.mark.parametrize(
-    ("call", "error"),
+    ("call", "caught"),
     [
-        (lambda: Client().datasets.list().to_list(), APIConnectionError),
-        (lambda: Client().datasets.create(new_dataset_name="x"), APIConnectionError),
-        (lambda: asyncio.run(_list_datasets_async()), APIConnectionError),
-        (lambda: AnnotationQueue().list_queues(), EmptyBaseURLError),
-        (lambda: KnowledgeBase().create_kb("x"), EmptyBaseURLError),
+        (lambda: Client().datasets.list().to_list(), HTTPX_ERRORS),
+        (lambda: Client().datasets.create(new_dataset_name="x"), HTTPX_ERRORS),
+        (lambda: Client().request("GET", "/x/"), HTTPX_ERRORS),
+        (lambda: Sandboxes().list(), HTTPX_ERRORS),
+        (lambda: asyncio.run(_list_datasets_async()), HTTPX_ERRORS),
+        (lambda: Prompt.get_template_by_name("x"), REQUESTS_ERRORS),
+        (lambda: AnnotationQueue().list_queues(), REQUESTS_ERRORS),
+        (lambda: Annotation().get_labels(), REQUESTS_ERRORS),
+        (lambda: KnowledgeBase().create_kb("x"), (SDKException,)),
     ],
 )
-def test_a_request_with_a_blank_base_url_names_the_variable_and_is_not_sent(blank, call, error):
-    with pytest.raises(error, match="^FI_BASE_URL is empty. Set it to the address of your server"):
+def test_a_request_with_a_blank_base_url_names_the_variable_and_is_not_sent(blank, call, caught):
+    with pytest.raises(caught[0], match="^FI_BASE_URL is empty. Set it to the address of your server") as raised:
         call()
-    assert issubclass(EmptyBaseURLError, SDKException) and issubclass(EmptyBaseURLError, ValueError)
+    assert [kind for kind in caught if not isinstance(raised.value, kind)] == []
+
+
+def test_a_program_with_its_own_prompt_text_goes_on_with_a_blank_base_url(blank):
+    try:
+        text = Prompt.get_template_by_name("greeting").compile(who="you")
+    except requests.exceptions.RequestException:
+        text = "own text"
+    assert text == "own text"
+
+
+def test_the_error_of_the_older_clients_is_an_sdk_error_and_can_be_pickled(blank):
+    with pytest.raises(EmptyBaseURLError) as raised:
+        AnnotationQueue().list_queues()
+    error = raised.value
+    assert isinstance(error, SDKException) and error.request is None and error.response is None
+    copy = pickle.loads(pickle.dumps(error))
+    assert (type(copy), str(copy), copy.get_error_code()) == (type(error), str(error), "EMPTY_BASE_URL")
 
 
 def test_what_needs_no_server_works_with_a_blank_base_url(blank):
