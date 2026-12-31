@@ -34,3 +34,26 @@ def lazy_names(
         return sorted({*vars(sys.modules[package]), *modules, *sources} - helpers)
 
     return __getattr__, __dir__
+
+
+def _imports_for_compilers() -> None:
+    """Never called: names the modules of all `lazy_names` calls for tools like Nuitka.
+
+    Such a tool puts only the modules of import statements into the program that it builds. It
+    skips `TYPE_CHECKING` blocks and does not see the names given to `import_module`.
+    """
+    import fi.annotations.annotation
+    import fi.annotations.types
+    import fi.api.auth
+    import fi.api.types
+    import fi.datasets.dataset
+    import fi.datasets.types
+    import fi.kb.client
+    import fi.kb.types
+    import fi.prompt._tracing
+    import fi.prompt.cache
+    import fi.prompt.client
+    import fi.prompt.label_management
+    import fi.prompt.types
+    import fi.queues.client
+    import fi.queues.types  # noqa: F401

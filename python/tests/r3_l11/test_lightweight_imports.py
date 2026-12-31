@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-import importlib
+import dis
+import importlib.util
+import inspect
 import json
 import os
 import pickle
 import subprocess
 import sys
+from pathlib import Path
 
+import fi
 import pytest
+
+PACKAGE = Path(fi.__file__).parent
 
 
 def _imported_modules(snippet: str) -> set[str]:
@@ -153,6 +159,37 @@ def test_a_client_package_loads_its_modules_on_first_use(package):
         assert getattr(module, name).__name__ == name
     with pytest.raises(AttributeError, match=f"module 'fi.{package}' has no attribute 'missing'"):
         module.missing
+
+
+def _import_statements(function) -> set[str]:
+    return {i.argval for i in dis.get_instructions(function) if i.opname == "IMPORT_NAME"}
+
+
+def test_compilers_see_every_module_that_loads_on_first_use():
+    # Nuitka packs the modules of import statements only, so a module missing here is missing in
+    # the compiled program.
+    import fi._lazy
+    import fi.platform
+
+    packages = [
+        ".".join(path.parent.relative_to(PACKAGE.parent).parts)
+        for path in PACKAGE.rglob("__init__.py")
+        if "lazy_names(" in path.read_text(encoding="utf-8")
+    ]
+    assert "fi.datasets" in packages
+    lazy = [
+        inspect.getclosurevars(importlib.import_module(package).__getattr__).nonlocals
+        for package in packages
+    ]
+    assert _import_statements(fi._lazy._imports_for_compilers) == {
+        module for names in lazy for part in ("modules", "sources") for module in names[part].values()
+    }
+
+    for package in (fi, fi.platform):
+        assert _import_statements(package._imports_for_compilers) == {
+            importlib.util.resolve_name(module, package.__name__)
+            for module, _ in package._LAZY_IMPORTS.values()
+        }
 
 
 def test_star_import_of_utils_brings_its_submodules_and_nothing_else():
