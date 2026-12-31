@@ -238,6 +238,24 @@ def _usage_of(chunk: Any) -> Usage | None:
         return None
 
 
+def _parse_json_answer(content: bytes) -> Any:
+    """The JSON answer to a stream request."""
+    try:
+        return _json.loads(content)
+    except ValueError as e:
+        from fi.gateway._transport_errors import stream_not_json_error
+
+        raise stream_not_json_error(e) from e
+
+
+def _final_message(completion: ChatCompletion) -> ChatCompletionMessage:
+    if not completion.choices:
+        from fi.gateway._transport_errors import EmptyStreamError
+
+        raise EmptyStreamError("The stream ended without a message")
+    return completion.choices[0].message
+
+
 # The Responses API's terminal event: once it has been handed out the request is finished, even
 # if the caller stops reading before the body ends. Chat and legacy completions streams have no
 # terminal event: a usage chunk may follow the chunk carrying finish_reason, so they are finished
@@ -339,7 +357,7 @@ class Stream:
         if "application/json" in content_type:
             self._is_cache_hit = True
             try:
-                body = _json.loads(response.read())
+                body = _parse_json_answer(response.read())
             except BaseException as e:  # noqa: BLE001 - an interrupt must also close the response and report the request
                 # An interrupt (KeyboardInterrupt) during the read is reported like a stream
                 # closed before its end, and still propagates.
@@ -642,7 +660,7 @@ class AsyncStream:
 
     async def _async_cache_hit_iterator(self) -> AsyncIterator[Any]:
         try:
-            body = _json.loads(await self._response.aread())
+            body = _parse_json_answer(await self._response.aread())
             chunk = self._note(self._cache_hit_chunk(body))
             self._completed = True  # the one chunk is the whole response, already read
             yield chunk
@@ -919,7 +937,7 @@ class StreamManager:
         return result
 
     def get_final_message(self) -> ChatCompletionMessage:
-        return self.get_final_completion().choices[0].message
+        return _final_message(self.get_final_completion())
 
     def get_final_text(self) -> str:
         return self.get_final_message().content or ""
@@ -993,8 +1011,7 @@ class AsyncStreamManager:
         return result
 
     async def get_final_message(self) -> ChatCompletionMessage:
-        comp = await self.get_final_completion()
-        return comp.choices[0].message
+        return _final_message(await self.get_final_completion())
 
     async def get_final_text(self) -> str:
         msg = await self.get_final_message()

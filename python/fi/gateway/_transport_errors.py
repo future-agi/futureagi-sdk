@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from fi.gateway._exceptions import AgentCCError, APIConnectionError, APIStatusError, APITimeoutError
+from fi.gateway._exceptions import AgentCCError, APIConnectionError, APIStatusError, APITimeoutError, StreamError
 from fi.gateway._utils import request_for_error, response_for_error
 
 
@@ -190,6 +190,32 @@ def not_json_error(
         response=response if content is None else response_for_error(response, content),
         request_id=response.headers.get("x-agentcc-request-id"),
     )
+    for name in _DETAILS.get(type(cause), ()):  # type: ignore[call-overload]
+        setattr(error, name, getattr(cause, name))
+    return error
+
+
+class StreamNotJSONError(StreamError, _JSONDecodeError):
+    pass
+
+
+class StreamNotTextError(StreamError, _UnicodeDecodeError):
+    """The answer is not JSON and not UTF-8 either."""
+
+    def __reduce__(self) -> Any:
+        make, args, state = super().__reduce__()
+        return make, args, {**state, **{name: getattr(self, name) for name in _DETAILS[UnicodeDecodeError]}}
+
+
+class EmptyStreamError(StreamError, IndexError):
+    pass
+
+
+def stream_not_json_error(cause: ValueError) -> StreamNotJSONError | StreamNotTextError:
+    """For a stream request that was answered with JSON, as from the gateway's cache, that cannot be read. ``cause`` is
+    the error of ``json.loads``."""
+    make = StreamNotTextError if isinstance(cause, UnicodeDecodeError) else StreamNotJSONError
+    error = make(f"The answer is not valid JSON: {cause}")
     for name in _DETAILS.get(type(cause), ()):  # type: ignore[call-overload]
         setattr(error, name, getattr(cause, name))
     return error
