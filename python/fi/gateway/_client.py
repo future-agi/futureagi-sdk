@@ -8,7 +8,7 @@ import os
 import threading
 import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 from fi.gateway._constants import (
     AGENTCC_PARAM_TO_HEADER,
@@ -357,7 +357,9 @@ class AgentCC:
         if extra_query:
             new_query.update(extra_query)
 
-        new = AgentCC(
+        new = _blank_copy(self)
+        AgentCC.__init__(
+            new,
             api_key=self._api_key,
             base_url=self._base_url,
             timeout=_timeout_of_a_copy(timeout, self._timeout),
@@ -725,7 +727,9 @@ class AsyncAgentCC:
         if extra_query:
             new_query.update(extra_query)
 
-        new = AsyncAgentCC(
+        new = _blank_copy(self)
+        AsyncAgentCC.__init__(
+            new,
             api_key=self._api_key,
             base_url=self._base_url,
             timeout=_timeout_of_a_copy(timeout, self._timeout),
@@ -766,3 +770,14 @@ class AsyncAgentCC:
 
     def __repr__(self) -> str:
         return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"
+
+
+_Client = TypeVar("_Client")
+
+
+def _blank_copy(client: _Client) -> _Client:
+    """An object of the client's class with its attributes, for `__init__` of the base class to set up. The
+    class's own `__init__` is not called: a subclass may take other arguments."""
+    copy = object.__new__(type(client))
+    copy.__dict__.update(client.__dict__)
+    return copy
