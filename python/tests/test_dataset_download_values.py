@@ -154,6 +154,52 @@ def test_pandas_download_uses_nothing_that_pandas_will_remove(monkeypatch, workd
     assert frame["tags"].tolist() == [[1], None]
 
 
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("names", [("1", "1.0"), ("0.5", "0.50"), ("1", "01")], ids=str)
+def test_names_that_are_the_same_number_keep_their_columns(monkeypatch, workdir, names, fmt):  # noqa: F811
+    """read_json reads such names as one number, so the frame has two columns of one name."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    types = dict(zip(names, (DataTypeChoices.INTEGER, DataTypeChoices.FLOAT)))
+
+    frame = _served(monkeypatch, types, [("5", "0.5"), ("6", None)]).download(f"out.{fmt}", load_to_pandas=True)
+
+    assert frame.shape == (2, 2)
+    assert frame.iloc[:, 0].tolist() == [5, 6]
+    assert frame.iloc[0, 1] == 0.5 and pd.isna(frame.iloc[1, 1])
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("parse_json", [False, True])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("2024-01-01", "2024-01-01 00:00", "2024-01-02", "2024-01-03"),
+        ("2024-01", "2024-02", "2024-03", "2024-04"),
+        ("2024-01", "2024-01-15", "2024", "2024-02"),
+    ],
+    ids=str,
+)
+def test_names_that_are_dates_keep_the_values_of_their_columns(monkeypatch, workdir, names, parse_json, fmt):  # noqa: F811
+    """read_json reads such names as dates: two can be the same, and "2024-01" finds every day of the month."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = dict(zip(names, (kinds.TEXT, kinds.BOOLEAN, kinds.DATETIME, kinds.ARRAY)))
+    rows = [("007", "true", "2026-03-02T10:00:05", "[1]"), ("8", None, None, "[2]")]
+
+    frame = _served(monkeypatch, types, rows).download(f"out.{fmt}", load_to_pandas=True, parse_json=parse_json)
+
+    assert frame.shape == (2, 4)
+    assert frame.iloc[:, 0].tolist() == ["007", "8"]
+    assert frame.iloc[:, 1].dtype == "boolean" and bool(frame.iloc[0, 1]) and frame.iloc[1, 1] is pd.NA
+    assert str(frame.iloc[0, 2]).replace("T", " ") == "2026-03-02 10:00:05" and pd.isna(frame.iloc[1, 2])
+    parsed = parse_json or fmt.startswith("json")
+    assert frame.iloc[:, 3].tolist() == ([[1], [2]] if parsed else ["[1]", "[2]"])
+    # The names stay as pandas reads them.
+    assert isinstance(frame.columns, pd.DatetimeIndex) == fmt.startswith("json")
+
+
 def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811
     types = {"numbers": DataTypeChoices.TEXT, "gaps": DataTypeChoices.TEXT}
     frame = _served(monkeypatch, types, [("1", "2"), ("3", None)]).download(load_to_pandas=True)

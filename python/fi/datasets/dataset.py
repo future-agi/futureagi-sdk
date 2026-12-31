@@ -1199,6 +1199,12 @@ class Dataset(APIKeyAuth):
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
+                labels = frame.columns
+                # read_json reads names that are all dates as dates. Then "2024-01" stands for each day of the month,
+                # and two names can be one date, so the cells are put back under the names of the dataset.
+                by_date = isinstance(labels, pd.DatetimeIndex) and len(labels) == len(column_types)
+                if by_date:
+                    frame.columns = list(column_types)
                 for column_name, values in (structured_cells or {}).items():
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
@@ -1206,7 +1212,10 @@ class Dataset(APIKeyAuth):
                 frame = self._restore_text_cells(frame, text_cells or {})
                 if (extension or os.path.splitext(file_path)[1].lower()) != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
-                return self._restore_missing_cells(frame, column_types)
+                frame = self._restore_missing_cells(frame, column_types)
+                if by_date:
+                    frame.columns = labels
+                return frame
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -1506,11 +1515,12 @@ class Dataset(APIKeyAuth):
             # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
             with open(file_path, encoding="utf-8") as file:
                 frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
-        for name in frame.columns:
-            cells = frame[name]
+        # By position: read_json reads names such as "1" and "1.0" as one number, which gives two columns of one name.
+        for position in range(frame.shape[1]):
+            cells = frame.iloc[:, position]
             if cells.dtype == object:
                 cells = cells.where(cells.notna(), None)  # dtype=False gives NaN for a missing cell next to objects
-            frame[name] = _numbers_as_read_json(cells)
+            frame.isetitem(position, _numbers_as_read_json(cells))
         return frame
 
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
