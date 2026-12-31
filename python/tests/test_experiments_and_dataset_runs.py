@@ -545,7 +545,7 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert create_body["row_ids"] == ["r-1"]
     assert create_body["start_from_experiment_id"] == "exp-prev"
 
-    assert exps.create_trace_run("ds-1", name="tr", trace_ids=["tr-a"])["trace_run_id"] == "tr-1"
+    assert exps.create_trace_run("ds-1", name="tr", project_id="proj-1")["trace_run_id"] == "tr-1"
 
     qt = exps.quick_test("ds-1", sources=[sources[0]], row_id="r-1")
     assert qt.experiment_id == "exp-qt" and qt.run_id == "run-qt"
@@ -562,7 +562,7 @@ def test_wait_preserves_distinct_run_id_and_all_typed_sources_and_matrix_routes(
     assert exps.control_run("run-distinct-777", action="pause")["action"] == "pause"
     assert exps.get_schedule("exp-99")["frequency"] == "daily"
     assert exps.set_schedule("exp-99", frequency="weekly", webhook_url="https://hooks.invalid/a")["frequency"] == "weekly"
-    assert exps.record_run("exp-99", "child-run-2", items=[{"row_id": "r-1"}], scores=[{"name": "acc", "score": 1.0}], status="completed")["recorded"] is True
+    assert exps.record_run("exp-99", "child-run-2")["recorded"] is True
 
     expr_waited = ds.run_expression_column("ds-1", name="len", expression="len(output)", wait=True, poll_interval=0.01, sleep_fn=lambda _: None)
     assert expr_waited["column_id"] == "expr-1"
