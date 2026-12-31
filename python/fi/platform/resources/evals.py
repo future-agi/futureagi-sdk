@@ -264,7 +264,7 @@ def _trace_mapping(evals, name, template_id, mapping, config, options):
         asked = _as_dict((config or {}).get("params"))
         sent = [key for key in mapping or () if key in complete]
         notes += _unlisted_note(name, inputs, [*sent, *given_params(config)], {*complete, *asked}, evaluator_settings)
-    misplaced = _misplaced_note(config, inputs, evaluator_settings, template.owner == "system")
+    misplaced = _misplaced_note(config, inputs, evaluator_settings, template.owner == "system", runs_code=False)
     notes += [misplaced] if misplaced else []
     return complete, {"notes": tuple(notes), "inputs": inputs, "evaluator_settings": evaluator_settings,
                       "has_mapping": mapping is not None, "whole_span": gets_whole_row(template.config, config)}
@@ -378,7 +378,7 @@ def _value_notes(
         elif "row_context" in around:
             notes.append(f"The code of eval template {name!r} reads 'row_context', which a span does not have. Use the inputs of the "
                          "mapping, or span_context.")
-        elif "context" in around and not whole_row:
+        elif "context" in around and "span_context" not in inputs.contexts:  # it has no span, whatever the config asks for
             alone = "which JavaScript code does not get" if inputs.own_defaults else 'and context["row"] has only the inputs of the mapping'
             notes.append(f"The code of eval template {name!r} reads 'context', {alone}. To read the span, take span_context in the "
                          'function instead and pass config={"run_config": {"data_injection": {"span_context": True}}}.')
@@ -397,6 +397,9 @@ def _value_notes(
         default_counts(texts, "Add it to mapping to use the column.")
         default_counts([key for key in open_settings if key not in texts],
                        'A cell comes as text, where "false" counts as true. Give its value in config={"params": {...}}.')
+    twice = [key for key in (*inputs.names, *inputs.settings, *(inputs.others or ())) if key in mapping and asked.get(key) is not None]
+    if twice:
+        notes.append(f"The call gives {quoted(twice)} in mapping and in params. The mapping counts: leave it out there to use the value.")
     as_text = [key for key, default in {**inputs.settings, **inputs.with_default}.items()
                if key in mapping and default is not None and not isinstance(default, str)]
     if as_text and columns is not None:  # also of a kept mapping, since the code may be newer
@@ -444,8 +447,14 @@ _CONFIG_NAMES = frozenset({
 })
 
 
-def _misplaced_note(config, inputs: Optional[EvalInputs], evaluator_settings, is_system: bool) -> Optional[str]:
-    """What the call gives in a place where nothing reads it, and the right place for it."""
+_NEAR_NAMES = {"param": "params", "parameters": "params", "mappings": "mapping"}
+
+
+def _misplaced_note(config, inputs: Optional[EvalInputs], evaluator_settings, is_system: bool, runs_code: bool = True) -> Optional[str]:
+    """What the call gives in a place where nothing reads it, and the right place for it.
+
+    ``runs_code`` tells whether the method runs code from the call.
+    """
     listed = {*evaluator_settings, *((*inputs.names, *inputs.settings, *(inputs.others or ())) if inputs else ())} - _CONFIG_NAMES
     config = config or {}
     own, run_config = _as_dict(config.get("config")), _as_dict(config.get("run_config"))
@@ -458,8 +467,10 @@ def _misplaced_note(config, inputs: Optional[EvalInputs], evaluator_settings, is
                 right.setdefault("params", {})[key] = value
             elif key in ("threshold", "passThreshold"):
                 right["pass_threshold"] = value
-            elif in_config and key in ("code", "language", "code_language"):
+            elif in_config and runs_code and key in ("code", "language", "code_language"):
                 right.setdefault("config", {})[key] = "..." if key == "code" else value
+            elif in_config and key in _NEAR_NAMES and isinstance(value, Mapping):
+                right[_NEAR_NAMES[key]] = {**right.get(_NEAR_NAMES[key], {}), **value}
             else:
                 continue
             wrong.append(f'{place}["{key}"]')
@@ -473,7 +484,10 @@ def _misplaced_note(config, inputs: Optional[EvalInputs], evaluator_settings, is
             if isinstance(values.get(key), Mapping) and values[key]:
                 right[key] = {**right.get(key, {}), **values[key]}
                 wrong.append(f'{place}["{key}"]')
-    return f"Nothing reads {', '.join(wrong)}. The right place is config={right!r}." if wrong else None
+    notes = [f"Nothing reads {', '.join(wrong)}. The right place is config={right!r}."] if wrong else []
+    if not runs_code and (config.get("code") or own.get("code")):
+        notes.append("score_traces runs the code of the evaluator, and not the code in config. Make a new version of the evaluator with it.")
+    return " ".join(notes) or None
 
 
 def _settings_text(settings: Mapping[str, Any]) -> str:

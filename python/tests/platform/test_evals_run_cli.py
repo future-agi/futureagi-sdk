@@ -1135,12 +1135,20 @@ def test_the_default_of_a_setting_that_is_an_input_now_does_not_count(own, is_as
      {"params": {"strict": False}, "pass_threshold": 0.9}),
     ({"config": {"params": {"strict": False}}}, 'config["config"]["params"]', {"params": {"strict": False}}),
     ({"code": "x"}, 'config["code"]', {"config": {"code": "..."}}),
+    ({"param": {"strict": False}}, 'config["param"]', {"params": {"strict": False}}),
+    ({"mappings": {"output": "output"}}, 'config["mappings"]', {"mapping": {"output": "output"}}),
 ])
 def test_what_nothing_reads_is_named_with_its_place(config, wrong, right) -> None:
     server = _CodeEvalServer("def evaluate(output, strict=True):\n    return strict\n", columns=("output",))
     with pytest.warns(UserWarning) as caught:
         server.run(config=config)
     assert [str(w.message) for w in caught] == [f"Nothing reads {wrong}. The right place is config={right!r}."]
+
+
+def test_a_name_in_mapping_and_params_is_named() -> None:
+    with pytest.warns(UserWarning, match="gives 'expected' in mapping and in params. The mapping counts") as caught:
+        _CodeEvalServer(POSITIONAL).run(mapping={"output": "output", "expected": "answer"}, config={"params": {"expected": "a"}})
+    assert len(caught) == 1
 
 
 def test_a_config_in_the_right_place_is_not_questioned(recwarn) -> None:
