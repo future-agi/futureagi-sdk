@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { ModelProvider } from '../api/types';
+import { DatasetValidationError } from '../utils/errors';
 
 // Data type choices for dataset columns
 export enum DataTypeChoices {
@@ -11,7 +11,11 @@ export enum DataTypeChoices {
     ARRAY = "array",
     IMAGE = "image",
     DATETIME = "datetime",
-    AUDIO = "audio"
+    AUDIO = "audio",
+    IMAGES = "images",
+    DOCUMENT = "document",
+    PERSONA = "persona",
+    OTHERS = "others"
 }
 
 // Source choices for dataset columns
@@ -34,6 +38,7 @@ export enum SourceChoices {
     PYTHON_CODE = "python_code",
     VECTOR_DB = "vector_db",
     CONDITIONAL = "conditional",
+    EVAL_PLAYGROUND = "eval_playground",
     OTHERS = "OTHERS"
 }
 
@@ -55,6 +60,10 @@ export const DataTypeUtils = {
             [DataTypeChoices.IMAGE]: 'string',
             [DataTypeChoices.AUDIO]: 'string',
             [DataTypeChoices.DATETIME]: 'string',
+            [DataTypeChoices.IMAGES]: 'object',
+            [DataTypeChoices.DOCUMENT]: 'string',
+            [DataTypeChoices.PERSONA]: 'object',
+            [DataTypeChoices.OTHERS]: 'string',
         };
         return typeMapping[data_type] || 'string';
     },
@@ -99,7 +108,10 @@ export interface Cell {
 
 // Row interface for dataset tables
 export interface Row {
+    /** Id a new row is sent with. A downloaded row has a new one here, so it can be added again as another row. */
     id: string;
+    /** The server's id of a downloaded row. */
+    row_id?: string;
     order?: number;
     cells: Cell[];
 }
@@ -143,10 +155,10 @@ export function createColumn(options: {
     order_index?: number;
 }): Column {
     if (!options.name?.trim()) {
-        throw new Error("Column name cannot be empty");
+        throw new DatasetValidationError("Column name cannot be empty");
     }
     if (options.name.length > 255) {
-        throw new Error("Column name too long (max 255 characters)");
+        throw new DatasetValidationError("Column name too long (max 255 characters)");
     }
 
     return {
@@ -175,8 +187,9 @@ export function createCell(options: {
     status?: string;
     failure_reason?: string;
 }): Cell {
-    if (options.value != null && String(options.value).length > 65535) {
-        throw new Error("Cell value too long (max 65535 characters)");
+    // The server stores objects and arrays of any size.
+    if (options.value != null && typeof options.value !== 'object' && String(options.value).length > 65535) {
+        throw new DatasetValidationError("Cell value too long (max 65535 characters)");
     }
 
     return {
@@ -197,10 +210,10 @@ export function createRow(options: {
     order?: number;
 }): Row {
     if (!options.cells || options.cells.length === 0) {
-        throw new Error("Row must have at least one cell");
+        throw new DatasetValidationError("Row must have at least one cell");
     }
     if (options.order != null && options.order < 0) {
-        throw new Error("Row order must be non-negative");
+        throw new DatasetValidationError("Row order must be non-negative");
     }
 
     const rowId = uuidv4();
@@ -251,6 +264,11 @@ function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string
     return value;
 }
 
+function csvField(value: any): string {
+    const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 // Dataset table utilities
 export const DatasetTableUtils = {
     /** Convert rows to plain objects keyed by column name. */
@@ -282,27 +300,15 @@ export const DatasetTableUtils = {
      * Convert dataset table to CSV format
      */
     toCsv(table: DatasetTable): string {
-        if (!table.columns.length || !table.rows.length) {
+        if (!table.columns.length) {
             return '';
         }
 
-        // Create header
-        const headers = table.columns.map(col => col.name);
-        const csvLines = [headers.join(',')];
-
-        // Add data rows
+        const csvLines = [table.columns.map(col => csvField(col.name)).join(',')];
         for (const row of table.rows) {
-            const rowData = table.columns.map(col => {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                const value = cell?.value ?? '';
-                // Escape CSV values
-                const stringValue = value !== null && typeof value === 'object'
-                    ? JSON.stringify(value)
-                    : String(value);
-                return stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')
-                    ? `"${stringValue.replace(/"/g, '""')}"`
-                    : stringValue;
-            });
+            const rowData = table.columns.map(col =>
+                csvField(row.cells.find(c => c.column_id === col.id)?.value ?? '')
+            );
             csvLines.push(rowData.join(','));
         }
 
@@ -321,9 +327,12 @@ export const DatasetTableUtils = {
                     if (typeof value === 'boolean') return value;
                     return String(value).toLowerCase() === 'true';
                 case DataTypeChoices.INTEGER:
-                    return parseInt(String(value), 10);
-                case DataTypeChoices.FLOAT:
-                    return parseFloat(String(value));
+                case DataTypeChoices.FLOAT: {
+                    const number = dataType === DataTypeChoices.INTEGER
+                        ? parseInt(String(value), 10)
+                        : parseFloat(String(value));
+                    return Number.isNaN(number) ? String(value) : number;
+                }
                 case DataTypeChoices.JSON:
                     return typeof value === 'string' ? JSON.parse(value) : value;
                 case DataTypeChoices.ARRAY:
