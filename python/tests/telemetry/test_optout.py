@@ -1,5 +1,5 @@
 import pytest
-from fi.telemetry import agent_scope, configure
+from fi.telemetry import agent_scope, configure, status
 from fi.telemetry._registry import registry
 
 
@@ -17,6 +17,48 @@ def test_off_controls(tracing, make_snapshot, monkeypatch, control):
         assert "fi.skills.count" not in span.attributes
     assert not [s for s in exporter.get_finished_spans() if s.name in ("skill.load", "context.load")]
     assert not registry._entries
+
+
+@pytest.mark.parametrize("value", ["OFF", "Off", " off ", "off\n", "false", "False", "0", "no", "NO"])
+def test_every_spelling_of_off_records_nothing(tracing, make_snapshot, monkeypatch, caplog, value):
+    tracer, exporter, _ = tracing
+    monkeypatch.setenv("FI_SKILLS_TRACING", value)
+    snapshot, _ = make_snapshot()
+    with tracer.start_as_current_span("request") as span:
+        snapshot.read_all()
+        assert "fi.skills.count" not in span.attributes
+    assert [s.name for s in exporter.get_finished_spans()] == ["request"]
+    assert status()["mode"] == "off"
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("value", ["enabled", "disabled"])
+def test_an_unknown_value_keeps_tracing_on_with_one_warning(tracing, make_snapshot, monkeypatch, caplog, value):
+    from fi.telemetry import _otel
+
+    tracer, exporter, _ = tracing
+    monkeypatch.setattr(_otel, "_unknown_mode_logged", False)
+    monkeypatch.setenv("FI_SKILLS_TRACING", value)
+    snapshot, _ = make_snapshot()
+    with tracer.start_as_current_span("request"):
+        snapshot.read_all()
+        snapshot.read_all()
+    assert "skill.load" in [s.name for s in exporter.get_finished_spans()]
+    assert status()["mode"] == "on"
+    (warning,) = [record for record in caplog.records if record.levelname == "WARNING"]
+    message = warning.getMessage()
+    assert "FI_SKILLS_TRACING" in message and "stays on" in message and "on, load_only or off" in message
+    assert value not in message
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("on", "on"), ("ON", "on"), ("true", "on"), ("1", "on"), ("yes", "on"), ("", "on"), ("  ", "on"),
+    ("load_only", "load_only"), (" LOAD_ONLY ", "load_only"),
+])
+def test_values_that_keep_tracing(tracing, monkeypatch, caplog, value, expected):
+    monkeypatch.setenv("FI_SKILLS_TRACING", value)
+    assert status()["mode"] == expected
+    assert not caplog.records
 
 
 def test_programmatic_wins(tracing, make_snapshot, monkeypatch):
