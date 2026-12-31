@@ -8,9 +8,11 @@ import hmac
 import json
 import os
 import random
+import re
 import struct
 import time
 import uuid
+from datetime import datetime
 from typing import (
     Any,
     AsyncIterator,
@@ -53,6 +55,7 @@ from .models import (
     FleetTrigger,
     FleetTriggerReceipt,
 )
+from ._times import time_of
 
 FleetMode = Literal["auto", "console", "workspace", "studio"]
 InvokeSurface = Literal["auto", "console", "workspace", "studio"]
@@ -438,48 +441,127 @@ def _parse_control_result(
     )
 
 
-def _parse_log_entries(
-    data: Any, *, since: Optional[Any] = None, limit: Optional[int] = None
+def _log_text(event: Mapping[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    """The level and the text of one event of a console run."""
+    step, message = event.get("step"), event.get("message")
+    if isinstance(step, dict):  # activity
+        level = "error" if step.get("status") == "error" else "info"
+        return level, f"{step.get('title')} ({step.get('status')})"
+    if isinstance(message, dict):  # message_complete
+        return "info", message.get("text")
+    if isinstance(message, str):
+        return ("error" if event.get("type") == "error" else "info"), message
+    if "chunk" in event:  # activity_output
+        return event.get("stream"), event["chunk"]
+    for key in ("approval", "artifact"):
+        if isinstance(event.get(key), dict):
+            return "info", event[key].get("title") or event[key].get("name")
+    return "info", event.get("decision") or event.get("status")
+
+
+def _log_after(since: Any) -> int | datetime | None:
+    """``since`` as the number of an entry or as a time."""
+    if since is None:
+        return None
+    if isinstance(since, int) or (isinstance(since, str) and re.fullmatch(r"\s*-?\d+\s*", since)):
+        after: int | datetime | None = int(since) if int(since) >= 0 else None
+    else:
+        after = time_of(since)
+    if after is None:
+        raise FleetValidationError(
+            400,
+            "validation",
+            f"`since` is the `seq` of an entry or a time such as '2026-12-31T08:00:00Z', not {since!r}.",
+        )
+    return after
+
+
+# The events so far in one answer that ends, instead of a stream that stays open. A run without new events makes the
+# server wait for one; a second is the shortest it takes.
+_LOG_QUERY = {"transport": "poll", "wait": "1000"}
+
+
+def _log_headers(after: int | datetime | None) -> Dict[str, str]:
+    headers = {"Accept": "text/event-stream"}
+    if isinstance(after, int):
+        headers["Last-Event-ID"] = str(after)
+    return headers
+
+
+def _console_log(
+    data: Any, *, after: int | datetime | None, limit: Optional[int]
 ) -> List[FleetLogEntry]:
-    raw_items: List[Any] = []
-    if isinstance(data, list):
-        raw_items = data
-    elif isinstance(data, dict):
-        for key in ("logs", "entries", "transcript", "calls", "steps", "events", "messages", "records", "items"):
-            candidate = data.get(key)
-            if isinstance(candidate, list) and candidate:
-                raw_items = candidate
-                break
-        if not raw_items and isinstance(data.get("conversation"), dict):
-            conv = data["conversation"]
-            for key in ("steps", "messages", "events", "logs"):
-                candidate = conv.get(key)
-                if isinstance(candidate, list) and candidate:
-                    raw_items = candidate
-                    break
-
+    """The entries in an answer of the events route of a run, which starts after the event number ``after``."""
     entries: List[FleetLogEntry] = []
-    for idx, item in enumerate(raw_items):
-        if isinstance(item, dict):
-            entry = FleetLogEntry.model_validate(item)
-            if entry.seq is None:
-                entry.seq = idx + 1
-            entries.append(entry)
-        elif isinstance(item, str):
-            entries.append(FleetLogEntry(seq=idx + 1, message=item))
+    seq = after if isinstance(after, int) else 0
+    text_of_events = data.get("raw") if isinstance(data, dict) else None
+    for line in str(text_of_events or "").split("\n"):
+        # Output of a running command comes without an id: it belongs to the event before it.
+        if line.startswith("id:") and line[len("id:"):].strip().isdigit():
+            seq = int(line[len("id:"):])
+        if not line.startswith("data:"):
+            continue
+        try:
+            event = json.loads(line[len("data:"):])
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        step = event.get("step")
+        level, text = _log_text(event)
+        entries.append(
+            FleetLogEntry(
+                id=event.get("id"),
+                seq=seq,
+                timestamp=event.get("at"),
+                level=level,
+                type=event.get("type"),
+                message=text if isinstance(text, str) else None,
+                step_id=step.get("id") if isinstance(step, dict) else event.get("stepId"),
+                data=event,
+            )
+        )
+    return _later_entries(entries, after, limit)
 
-    if since is not None:
-        if isinstance(since, int) or (isinstance(since, str) and since.isdigit()):
-            since_num = int(since)
-            entries = [e for e in entries if e.seq is None or e.seq > since_num]
-        elif isinstance(since, str):
-            entries = [
-                e for e in entries if e.timestamp is None or e.timestamp > since
-            ]
 
-    if limit is not None and limit >= 0:
-        entries = entries[:limit]
-    return entries
+def _studio_log(
+    run: Any, *, after: int | datetime | None, limit: Optional[int]
+) -> List[FleetLogEntry]:
+    """One entry for each step in the run of an agent server."""
+    entries: List[FleetLogEntry] = []
+    for number, step in enumerate(_extract_list(run, "steps"), start=1):
+        if not isinstance(step, dict):
+            continue
+        status, error, waiting = step.get("status"), step.get("error"), step.get("waiting")
+        why = error.get("message") if isinstance(error, dict) else error
+        if why is None and isinstance(waiting, dict):
+            why = waiting.get("reason")
+        entries.append(
+            FleetLogEntry(
+                seq=number,
+                timestamp=step.get("endedAt") or step.get("startedAt"),
+                level="error" if status == "failed" else "info",
+                type=step.get("kind"),
+                message=f"{step.get('nodeId')} ({status})" + (f": {why}" if why else ""),
+                step_id=step.get("nodeId"),
+                data=step,
+            )
+        )
+    return _later_entries(entries[after if isinstance(after, int) else 0 :], after, limit)
+
+
+def _later_entries(
+    entries: List[FleetLogEntry], after: int | datetime | None, limit: Optional[int]
+) -> List[FleetLogEntry]:
+    if isinstance(after, datetime):
+        later: List[FleetLogEntry] = []
+        moment: Optional[datetime] = None
+        for entry in entries:
+            moment = time_of(entry.timestamp) or moment  # an entry without a time belongs to the one before it
+            if moment is None or moment > after:
+                later.append(entry)
+        entries = later
+    return entries if limit is None else entries[: max(0, limit)]
 
 
 def _normalize_budget_patch(patch: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2020,41 +2102,38 @@ class FleetClient:
         since: Optional[str | int] = None,
         limit: Optional[int] = None,
     ) -> List[FleetLogEntry]:
-        mode = self._effective_mode()
+        """What a run did so far, oldest first: its events on the console, its steps on an agent server.
+
+        ``since`` is the ``seq`` of the last entry you have, or a time such as ``"2026-12-31T08:00:00Z"``, and
+        ``limit`` the most entries to return, so a run can be followed until it ends::
+
+            seen = 0
+            while True:
+                run = client.get_run(run.id)
+                for entry in client.logs(run.id, since=seen):
+                    print(entry.timestamp, entry.message)
+                    seen = entry.seq
+                if run.is_terminal:
+                    break
+                time.sleep(1)
+
+        A time may have an offset, such as ``+05:30``; without one it is UTC. ``data`` holds the whole event or step.
+        The console sends what a running command has printed so far again with each call, under the ``seq`` of the
+        event before it. An agent server lists an agent step when it is over: a tool call that waits for approval is
+        in ``approvals()``.
+        """
+        after = _log_after(since)
         rseg = _quote_seg(run_id)
-        params: Dict[str, Any] = {}
-        if since is not None:
-            params["since"] = since
-        if limit is not None:
-            params["limit"] = limit
-
-        if mode == "studio":
-            for path in (
-                f"/studio/v1/runs/{rseg}/calls",
-                f"/studio/v1/runs/{rseg}/trace",
-                f"/studio/v1/runs/{rseg}",
-            ):
-                try:
-                    data = self._request_json("GET", path, params=params or None)
-                    return _parse_log_entries(data, since=since, limit=limit)
-                except FleetError as exc:
-                    if not _is_route_missing_error(exc) or path.endswith(f"/{rseg}"):
-                        raise
-            return []
-
-        candidates = (
-            f"/workspace/conversations/{rseg}/transcript",
-            f"/workspace/conversations/{rseg}/logs",
-            f"/workspace/conversations/{rseg}",
+        if self._effective_mode() == "studio":
+            run = self._request_json("GET", f"/studio/v1/runs/{rseg}")
+            return _studio_log(run, after=after, limit=limit)
+        data = self._request_json(
+            "GET",
+            f"/workspace/conversations/{rseg}/events",
+            params=_LOG_QUERY,
+            headers=_log_headers(after),
         )
-        for idx, path in enumerate(candidates):
-            try:
-                data = self._request_json("GET", path, params=params or None)
-                return _parse_log_entries(data, since=since, limit=limit)
-            except FleetError as exc:
-                if not _is_route_missing_error(exc) or idx == len(candidates) - 1:
-                    raise
-        return []
+        return _console_log(data, after=after, limit=limit)
 
     def fork(
         self,
@@ -3084,41 +3163,19 @@ class AsyncFleetClient:
         since: Optional[str | int] = None,
         limit: Optional[int] = None,
     ) -> List[FleetLogEntry]:
-        mode = self._effective_mode()
+        """What a run did so far, oldest first. See :meth:`FleetClient.logs`."""
+        after = _log_after(since)
         rseg = _quote_seg(run_id)
-        params: Dict[str, Any] = {}
-        if since is not None:
-            params["since"] = since
-        if limit is not None:
-            params["limit"] = limit
-
-        if mode == "studio":
-            for path in (
-                f"/studio/v1/runs/{rseg}/calls",
-                f"/studio/v1/runs/{rseg}/trace",
-                f"/studio/v1/runs/{rseg}",
-            ):
-                try:
-                    data = await self._request_json("GET", path, params=params or None)
-                    return _parse_log_entries(data, since=since, limit=limit)
-                except FleetError as exc:
-                    if not _is_route_missing_error(exc) or path.endswith(f"/{rseg}"):
-                        raise
-            return []
-
-        candidates = (
-            f"/workspace/conversations/{rseg}/transcript",
-            f"/workspace/conversations/{rseg}/logs",
-            f"/workspace/conversations/{rseg}",
+        if self._effective_mode() == "studio":
+            run = await self._request_json("GET", f"/studio/v1/runs/{rseg}")
+            return _studio_log(run, after=after, limit=limit)
+        data = await self._request_json(
+            "GET",
+            f"/workspace/conversations/{rseg}/events",
+            params=_LOG_QUERY,
+            headers=_log_headers(after),
         )
-        for idx, path in enumerate(candidates):
-            try:
-                data = await self._request_json("GET", path, params=params or None)
-                return _parse_log_entries(data, since=since, limit=limit)
-            except FleetError as exc:
-                if not _is_route_missing_error(exc) or idx == len(candidates) - 1:
-                    raise
-        return []
+        return _console_log(data, after=after, limit=limit)
 
     async def fork(
         self,
