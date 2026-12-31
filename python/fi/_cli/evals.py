@@ -25,8 +25,8 @@ def _say(kind: str, text: str) -> None:
     """Write a message of the Python client to stderr, with the options of this command."""
     text = text.replace("timeout_s", "--timeout")
     if any(word in text for word in ("mapping", "params", "config=")):
-        text += (' In this command they stand in --config, as JSON: --config \'{"mapping": {"output": "<column>"}, '
-                 '"params": {"strict": false}}\'.')
+        text += (' In this command they stand in --config, as JSON: --config \'{"mapping": {"<input>": "<column>"}, '
+                 '"params": {"<setting>": "<value>"}}\'.')
     sys.stderr.write(f"{kind}: {text}\n")
 
 

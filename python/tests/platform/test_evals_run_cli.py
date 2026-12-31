@@ -1168,7 +1168,7 @@ def test_the_command_says_things_with_its_own_options(capsys) -> None:
             args._platform_client_factory = lambda: Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
             return args.handler(args), capsys.readouterr().err
 
-    in_config = "In this command they stand in --config, as JSON: --config '{\"mapping\": {\"output\": \"<column>\"}, "
+    in_config = "In this command they stand in --config, as JSON: --config '{\"mapping\": {\"<input>\": \"<column>\"}, "
     # The same warning comes in each call, without the path of this package.
     for _ in range(2):
         status, said = run(STARTER, "--no-wait")
