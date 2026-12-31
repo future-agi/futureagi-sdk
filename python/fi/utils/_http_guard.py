@@ -29,8 +29,8 @@ ERROR_CODE = "insecure_http_origin"
 _KEY_HEADERS = frozenset({"x-api-key", "x-secret-key"})
 _KEY_KIND = re.compile(r"(bearer|basic|context)\b", re.IGNORECASE)  # Context: the credential of fi.platform.ContextAuth
 _GATEWAY_KEY = "sk-agentcc-"
-_KEY_VARIABLES = ("FI_API_KEY", "FI_SECRET_KEY", "AGENTCC_API_KEY")
-_TOKEN_PARTS = re.compile(r"[\s,;=\"']+")
+_KEY_VARIABLES = ("FI_API_KEY", "FI_SECRET_KEY", "FI_GATEWAY_API_KEY", "AGENTCC_API_KEY", "OMEGA_API_KEY", "FUTUREAGI_OMEGA_API_KEY")
+_TOKEN_PARTS = re.compile(r"[\s,;:=|/.&\"']+")
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _CONTROL = re.compile(r"[\x00-\x20\x7f]")
 
@@ -53,11 +53,15 @@ def _items(headers: Any):
 
 def _authorization_holds_key(value: str) -> bool:
     """Whether ``value`` is a Bearer, Basic or Context value, or holds one of our keys in another form. A token of
-    another kind is one that the caller's own server asks for: it is sent, with a warning (:func:`warn_other_token`)."""
+    another kind is one that the caller's own server asks for: it is sent, with a warning (:func:`warn_other_token`).
+
+    Our keys are the values of ``_KEY_VARIABLES``. One with 16 or more characters counts wherever it stands. A shorter
+    one, which could be a part of another token by chance, counts when it stands between separators."""
     if _KEY_KIND.match(value) or _GATEWAY_KEY in value:
         return True
-    own_keys = {os.environ.get(name) for name in _KEY_VARIABLES} - {None, ""}
-    return not own_keys.isdisjoint(_TOKEN_PARTS.split(value))
+    own_keys = {os.environ.get(name, "").strip() for name in _KEY_VARIABLES} - {""}
+    parts = _TOKEN_PARTS.split(value)
+    return any(key in value if len(key) >= 16 else key in parts for key in own_keys)
 
 
 def carries_key(headers: Any) -> bool:
@@ -202,8 +206,8 @@ def warn_other_token(url: Any, headers: Any, allow_insecure_http: Any = None) ->
     if any(header_name(name) == "authorization" and _text(value).strip() for name, value in _items(headers)):
         _other_token_hosts.add(host)
         logging.getLogger("fi").warning(
-            "The Authorization header is sent to %s over plain http://, where others can read it. Use https:// where "
-            "you can, or set %s=1 to stop this warning.", host or "this host", INSECURE_HTTP_ENV,
+            "The Authorization header is sent to %s over plain http://, where others can read it. Use https:// where you can.",
+            host or "this host",
         )
 
 

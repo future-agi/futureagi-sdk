@@ -463,6 +463,40 @@ def test_which_authorization_values_are_keys(monkeypatch, value, keyed):
     assert carries_key({"Authorization": value, "X-Api-Key": "k"})
 
 
+KEY_VARIABLES = ["FI_API_KEY", "FI_SECRET_KEY", "FI_GATEWAY_API_KEY", "AGENTCC_API_KEY", "OMEGA_API_KEY", "FUTUREAGI_OMEGA_API_KEY"]
+
+
+@pytest.mark.parametrize("name", KEY_VARIABLES)
+@pytest.mark.parametrize("own", ["0123456789abcdef0123456789abcdef", "own-key"], ids=["long", "short"])
+@pytest.mark.parametrize("value", ["{}", "Token {}", "ApiKey {}:x", "ApiKey x:{}", "Token x|{}", "Token x/{}", "Token x.{}", "Token k={}&s=x"])
+def test_a_key_of_ours_is_recognised_wherever_it_stands(monkeypatch, name, own, value):
+    from fi.utils._http_guard import carries_key
+
+    for variable in KEY_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    assert not carries_key({"Authorization": value.format(own)})
+    monkeypatch.setenv(name, f" {own}\n")
+    assert carries_key({"Authorization": value.format(own)})
+    assert not carries_key({"Authorization": value.format("another-token")})
+
+
+def test_a_long_key_of_ours_is_recognised_without_separators(monkeypatch):
+    from fi.utils._http_guard import carries_key
+
+    monkeypatch.setenv("FI_SECRET_KEY", "0123456789abcdef")
+    assert carries_key({"Authorization": "Token v1-0123456789abcdef-x"})
+
+
+@pytest.mark.parametrize("token", ["ApiKey {key}:{secret}", "Token {key}|{secret}"])
+def test_a_pair_of_our_keys_is_refused(monkeypatch, net, token):
+    key, secret = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+    monkeypatch.setenv("FI_API_KEY", key)
+    monkeypatch.setenv("FI_SECRET_KEY", secret)
+    headers = {"Authorization": token.format(key=key, secret=secret)}
+    refused(legacy(f"http://plain.example.test:{net.target.port}", default_headers={}, headers=headers), ValueError)
+    net.nothing_sent()
+
+
 OTHER_TOKENS = {"token": f"Token {KEY}", "api-key": f"ApiKey {KEY}", "bare": KEY, "digest": f'Digest username="u", response="{KEY}"'}
 
 
@@ -482,6 +516,7 @@ def test_another_kind_of_token_is_sent_with_one_warning_for_each_host(net, caplo
     assert net.target.connections == 3 and net.target.raw.count(f"Authorization: {token}\r\n".encode()) == 3
     first, second = _warnings(caplog)
     assert "plain.example.test" in first and "api.futureagi.com" in second and KEY not in first + second
+    assert "FI_ALLOW_INSECURE_HTTP" not in first  # it would also let our own keys go to every host
 
 
 @pytest.mark.parametrize("allowed", ["loopback", "opted in", "no token"])
