@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List
 from unittest import mock
 
@@ -138,6 +139,7 @@ def test_the_platform_client_needs_the_address_of_a_console(client_class: Any, m
         errors = use(fleet)
         assert [error.code for error in errors] == ["missing_address"] * 3
         assert "Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address" in errors[0].message
+        assert errors[0].message.endswith("Then read `client.fleet` again.")
         assert platform.requests == []
         monkeypatch.setenv("OMEGA_CONSOLE_URL", console.url)
         use(client.fleet)
@@ -153,6 +155,17 @@ SETTINGS: Any = [
 ]
 
 
+def assert_that_tools_can_read(client: Any) -> None:
+    """Every attribute of the client can be read, and the first call says what is wrong with the settings of Fleet."""
+    inspect.getmembers(client)
+    mock.create_autospec(client)
+    mock.MagicMock(spec=client)
+    assert hasattr(client, "fleet")
+    with pytest.raises((FleetError, httpx.InvalidURL)):
+        found = client.fleet.approve("a")
+        asyncio.run(found) if inspect.iscoroutine(found) else found
+
+
 @pytest.mark.parametrize("settings", SETTINGS)
 @pytest.mark.parametrize("client_class", [Client, AsyncClient, FutureAGIClient, AsyncFutureAGIClient])
 def test_tools_that_read_every_attribute_of_a_client_work(
@@ -160,13 +173,49 @@ def test_tools_that_read_every_attribute_of_a_client_work(
 ) -> None:
     for name, value in settings.items():
         monkeypatch.setenv(name, value)
-    client = client_class()
-    inspect.getmembers(client)
-    mock.create_autospec(client)
-    mock.MagicMock(spec=client)
-    assert hasattr(client, "fleet")
-    with pytest.raises((FleetError, httpx.InvalidURL)):
-        found = client.fleet.approve("a")
+    assert_that_tools_can_read(client_class())
+
+
+# What the platform client was given, and the time limit of Fleet: the time to wait for an answer, or 45 without one.
+TIMEOUTS: Any = [
+    (5, 5),
+    (httpx.Timeout(30, connect=5), 30),
+    ((3, 20, 10, 10), 20),
+    (httpx.Timeout(None, connect=5), 45),
+    (None, 45),
+]
+
+
+@pytest.mark.parametrize("timeout, seconds", TIMEOUTS)
+@pytest.mark.parametrize("client_class", [Client, AsyncClient, FutureAGIClient, AsyncFutureAGIClient])
+def test_every_timeout_of_the_platform_client_works(
+    client_class: Any, timeout: Any, seconds: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = client_class(timeout=timeout)
+    assert_that_tools_can_read(client)
+    with Recorder() as console:
+        monkeypatch.setenv("OMEGA_CONSOLE_URL", console.url)
+        use(client.fleet)
+        assert len(console.requests) >= 3
+        assert client.fleet.timeout == seconds
+
+
+@pytest.mark.parametrize("name", ["ALL_PROXY", "SSL_CERT_FILE"])
+@pytest.mark.parametrize("client_class", [Client, AsyncClient, FutureAGIClient, AsyncFutureAGIClient])
+def test_a_platform_client_that_reads_no_proxy_or_certificate_settings_works(
+    client_class: Any, name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    certificates = tmp_path / "certificates.pem"
+    certificates.write_text("no certificate")
+    monkeypatch.setenv(name, {"ALL_PROXY": "unknown://127.0.0.1:1", "SSL_CERT_FILE": str(certificates)}[name])
+    with pytest.raises((ValueError, OSError)) as refused:  # httpx refuses it
+        httpx.Client()
+    http_class = httpx.AsyncClient if "Async" in client_class.__name__ else httpx.Client
+    client = client_class(http_client=http_class(trust_env=False))
+    assert_that_tools_can_read(client)
+    monkeypatch.setenv("OMEGA_CONSOLE_URL", "http://127.0.0.1:4100")
+    with pytest.raises(refused.type):
+        found = client.fleet.list()
         asyncio.run(found) if inspect.iscoroutine(found) else found
 
 

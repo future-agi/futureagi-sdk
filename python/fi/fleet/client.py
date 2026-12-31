@@ -144,18 +144,23 @@ def fleet_of(client: Any, fleet_class: Any) -> Any:
     fleet = client._fleet_client
     if fleet is None or fleet._refused is not None:
         cfg = client._transport.config
-        options = dict(timeout=cfg.timeout, max_retries=cfg.max_retries, allow_insecure_http=cfg.allow_insecure_http)
+        options: Dict[str, Any] = dict(max_retries=cfg.max_retries, allow_insecure_http=cfg.allow_insecure_http)
         try:
             if not _address_set():
                 raise FleetValidationError(
                     400,
                     "missing_address",
-                    f"The address of the Future AGI platform does not work with `fi.fleet` yet. {SET_BOTH}",
+                    "The address of the Future AGI platform does not work with `fi.fleet` yet. "
+                    f"{SET_BOTH} Then read `client.fleet` again.",
                 )
+            seconds = httpx.Timeout(cfg.timeout).read  # the platform client also takes None and an httpx.Timeout
+            if seconds is not None:
+                options["timeout"] = seconds
             fleet = fleet_class(**options)
-        except (FleetError, httpx.InvalidURL) as error:
-            # One that sends nothing. It is replaced when the settings are right.
-            fleet = fleet or fleet_class("http://missing.invalid", "", org_id="-", workspace_id="-", **options)
+        except Exception as error:  # also what httpx says about the proxy and certificate settings of the environment
+            # One that sends nothing and reads no settings. It is replaced when they are right.
+            nowhere = httpx.MockTransport(lambda request: httpx.Response(503))
+            fleet = fleet or fleet_class("http://missing.invalid", "", org_id="-", workspace_id="-", transport=nowhere)
             fleet._refused = error
         client._fleet_client = fleet
     return fleet
