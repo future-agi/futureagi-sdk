@@ -11,6 +11,7 @@ import asyncio
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +23,7 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway import AgentCCError, APIStatusError, AsyncGateway, Gateway
 from fi.gateway._utils import check_valid_key, health_check
 from fi.platform import Client
+from fi.utils import _http_guard
 from tests.test_plain_http_key_guards import CODE, KEY, PLAIN, SECRET, _attempt, _marker_forms, net, refused  # noqa: F401
 
 KEYED = {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -332,14 +334,14 @@ def test_redirect_of_a_request_keyed_by_session_authentication_is_refused(net):
     refused(exc, ValueError)
 
 
-def test_opted_in_redirect_from_https_to_plain_http_is_delivered_directly(net):
+def test_opted_in_redirect_from_https_to_plain_http_is_refused(net):
     adapter = RedirectingAdapter(f"http://{PLAIN}:{net.target.port}/x")
     session = FuturesSession()
     session.mount("https://", adapter)
     client = HttpClient(base_url="https://api.futureagi.com", default_headers=KEYED, session=session, allow_insecure_http=True)
     exc = _attempt(lambda: send(client, "https://api.futureagi.com/v1/ping"))
-    assert exc is None, repr(exc)
-    net.delivered_direct()
+    net.nothing_sent()
+    refused(exc, ValueError)
 
 
 def test_opted_in_redirect_from_https_that_an_environment_proxy_would_carry_is_refused(monkeypatch, net):
@@ -417,14 +419,85 @@ def test_loopback_redirect_to_a_named_plain_http_host_is_refused(net, sites, sta
     refused(exc, ValueError)
 
 
-def test_opted_in_redirect_is_followed_directly_past_environment_proxy(monkeypatch, net, sites):
+def test_opted_in_redirect_within_the_origin_is_followed_directly_past_environment_proxy(monkeypatch, net, sites):
     monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{net.proxy.port}")
     monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{net.proxy.port}")
     monkeypatch.setenv("NO_PROXY", "")
-    site = sites(lambda method, path: (302, {"Location": f"http://{PLAIN}:{net.target.port}/x"}, b""))
+    site = sites(lambda method, path: ok() if path == "/final" else (302, {"Location": "/final"}, b""))
+    base = f"http://{PLAIN}:{site.port}"
+    client = HttpClient(base_url=base, default_headers=KEYED, allow_insecure_http=True)
+    assert send(client, base + "/v1/ping").status_code == 200
+    assert site.requests == [("GET", "/v1/ping"), ("GET", "/final")]
+    assert net.proxy.connections == 0, net.report()
+
+
+@pytest.mark.parametrize("opt_in", ["argument", "environment"])
+@pytest.mark.parametrize("location", [
+    pytest.param("http://api.futureagi.com:{port}/x", id="other-host"),
+    pytest.param("https://api.futureagi.com:{port}/x", id="other-host-https"),
+    pytest.param("http://" + PLAIN + ":{port}/x", id="other-port"),
+    pytest.param("https://" + PLAIN + ".:{port}/x", id="same-host-with-a-dot-https"),
+    pytest.param("https://sub." + PLAIN + ":{port}/x", id="name-below-the-host-https"),
+    pytest.param("https://" + PLAIN + "@api.futureagi.com:{port}/x", id="other-host-after-userinfo-https"),
+])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
+    pytest.param(lambda base, **kwargs: _kb(base, **kwargs).create_kb(name="docs"), id="knowledge-base"),
+])
+def test_opted_in_redirect_to_another_origin_is_refused(monkeypatch, net, sites, call, location, opt_in):
+    kwargs = {}
+    if opt_in == "argument":
+        kwargs["allow_insecure_http"] = True
+    else:
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    site = sites(lambda method, path: (307, {"Location": location.format(port=net.target.port)}, b""))
+    exc = _attempt(lambda: call(f"http://{PLAIN}:{site.port}", **kwargs))
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, ValueError)
+
+
+@pytest.mark.parametrize("opt_in", ["argument", "environment"])
+@pytest.mark.parametrize("host", [PLAIN, PLAIN.upper()], ids=["as-written", "upper-case"])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
+    pytest.param(lambda base, **kwargs: _kb(base, **kwargs).create_kb(name="docs"), id="knowledge-base"),
+])
+def test_opted_in_redirect_to_https_on_the_same_host_is_followed(monkeypatch, net, sites, call, host, opt_in):
+    kwargs = {}
+    if opt_in == "argument":
+        kwargs["allow_insecure_http"] = True
+    else:
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    site = sites(lambda method, path: (307, {"Location": f"https://{host}:{net.target.port}/x"}, b""))
+    exc = _attempt(lambda: call(f"http://{PLAIN}:{site.port}", **kwargs))
+    # The listener speaks no TLS, so the handshake fails: the client connected, and sent no key in plain text.
+    assert net.target.connections >= 1, net.report()
+    assert net.target.marker_bytes() == 0
+    assert not isinstance(getattr(exc, "code", None), str)
+
+
+@pytest.mark.parametrize("location", [
+    pytest.param("http://" + PLAIN + "/final", id="back-to-http"),
+    pytest.param("https://api.futureagi.com/final", id="on-to-another-host"),
+    pytest.param("https://" + PLAIN + ":8443/final", id="on-to-another-port"),
+])
+def test_a_redirect_after_the_one_to_https_is_judged_from_there(location):
+    hook = _http_guard.requests_redirect_check(keyed=True, allow_insecure_http=True)
+    response = SimpleNamespace(
+        is_redirect=True, url=f"https://{PLAIN}/v1/ping", headers={"location": location}, request=SimpleNamespace(headers=KEYED)
+    )
+    with pytest.raises(ValueError, match="across origins"):
+        hook(response)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_loopback_redirect_to_a_name_under_localhost_is_refused(net, sites, scheme):
+    site = sites(lambda method, path: (302, {"Location": f"{scheme}://console.localhost:{net.target.port}/x"}, b""))
     client = HttpClient(base_url=site.base, default_headers=KEYED, allow_insecure_http=True)
-    _attempt(lambda: send(client, site.base + "/v1/ping"))
-    net.delivered_direct()
+    exc = _attempt(lambda: send(client, site.base + "/v1/ping"))
+    net.nothing_sent()
+    refused(exc, ValueError)
 
 
 def _kb(base: str, **kwargs):

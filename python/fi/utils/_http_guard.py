@@ -324,9 +324,16 @@ def _url_origin(url: str) -> tuple[str, str, int]:
 
 
 def _is_loopback_url(url: str) -> bool:
+    """Names under ``.localhost`` do not count: a resolver may map them to another machine."""
     from urllib.parse import urlsplit
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+    return (urlsplit(url).hostname or "").lower() in ("localhost", "127.0.0.1", "::1")
+
+
+def _is_upgrade_to_https(url: str, target: str) -> bool:
+    """Whether ``target`` is ``https://`` on the host name of the ``http://`` address ``url``, on any port."""
+    scheme, host, _ = _url_origin(url)
+    target_scheme, target_host, _ = _url_origin(target)
+    return (scheme, target_scheme) == ("http", "https") and bool(host) and host == target_host
 
 
 def requests_redirect_check(
@@ -336,7 +343,9 @@ def requests_redirect_check(
 ) -> Callable[..., Any]:
     """A ``requests`` response hook that refuses to follow a redirect of a keyed request to plain ``http://`` that
     may not be sent (see :func:`requires_direct`), through a proxy, through a custom adapter, or to a different origin
-    (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party)."""
+    (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party). With the opt-in, a
+    redirect from ``http://`` to ``https://`` on the same host name is followed; the opt-in allows no other change of
+    origin. A redirect from one loopback address to another is followed."""
 
     def check(response, *args, **kwargs):
         if not getattr(response, "is_redirect", False):
@@ -364,18 +373,17 @@ def requests_redirect_check(
                 "API keys are not sent to a redirect target whose Location is (unreadable).",
             ) from exc
         requires_direct(joined, True, allow_insecure_http, ValueError)
-        # Refuse cross-origin redirects for keyed requests unless insecure HTTP
-        # opt-in was explicitly set or both endpoints are loopback (matching
-        # existing loopback redirect-hop contracts).
         if (
-            not allow_insecure_http
-            and response.url
-            and _url_origin(response.url) != _url_origin(joined)
-            and not (_is_loopback_url(response.url) and _is_loopback_url(joined))
+            response.url
+            and _url_origin(response.url) != _url_origin(target)
+            and not (_is_loopback_url(response.url) and _is_loopback_url(target))
+            and not (insecure_http_allowed(allow_insecure_http) and _is_upgrade_to_https(response.url, target))
         ):
+            address = redirect_origin_or_unreadable(target)
             raise refuse(
                 ValueError,
-                "API keys are not sent across origins on redirect.",
+                f"The redirect to {address} was not followed: API keys are not sent across origins on redirect. If that "
+                "is your server, use this address as the base URL.",
             )
         if requires_direct(target, True, allow_insecure_http, ValueError) is None:
             return response
