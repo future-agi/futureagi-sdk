@@ -360,7 +360,7 @@ def test_a_page_instead_of_a_stream_is_reported_as_an_error() -> None:
         (lambda client: client.files.retrieve("100% a"), "/v1/files/100%25%20a"),
         (lambda client: client.files.retrieve(" a "), "/v1/files/%20a%20"),
         (lambda client: client.responses.retrieve("a/b"), "/v1/responses/a%2Fb"),
-        (lambda client: client.batches.cancel("../models"), "/-/batches/..%2Fmodels/cancel"),
+        (lambda client: client.batches.cancel("../models"), "/v1/batches/..%2Fmodels/cancel"),
         (lambda client: client.models.retrieve("openai/gpt-4o"), "/v1/models/openai/gpt-4o"),
     ],
 )
