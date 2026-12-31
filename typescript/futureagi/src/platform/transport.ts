@@ -314,19 +314,28 @@ function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, opti
   }
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
-    if (value === undefined || value === null) {
-      continue;
-    }
     for (const item of Array.isArray(value) ? value : [value]) {
-      url.searchParams.append(key, formValue(item));
+      if (item !== undefined && item !== null) {
+        url.searchParams.append(key, formValue(item));
+      }
     }
   }
   return url.toString();
 }
 
+const LONGEST_TIMER_MS = 2 ** 31 - 1; // a longer delay makes a timer fire at once
+
+/** `ms` as `AbortSignal.timeout` takes it: whole milliseconds, with Infinity as the longest timer there is. */
+function timerDelay(ms: number): number {
+  return Math.min(Math.ceil(ms), LONGEST_TIMER_MS);
+}
+
 function formValue(value: unknown): string {
   if (typeof value === "boolean") {
     return value ? "true" : "false"; // the way DRF parses them
+  }
+  if (value instanceof Date) {
+    return value.toISOString(); // JSON.stringify would put it in quotes
   }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
@@ -477,7 +486,7 @@ async function send(config: ResolvedConfig, url: string, init: RequestInit & { m
         proxy = { ...proxy, authorization: String(callerProxyAuth) };
       }
     }
-    const response = await sendDirect(url, { method: init.method, headers, body: init.body, signal: init.signal ?? undefined, timeout: config.timeout }, proxy);
+    const response = await sendDirect(url, { method: init.method, headers, body: init.body, signal: init.signal ?? undefined, timeout: timerDelay(config.timeout) }, proxy);
     if (response !== null) {
       return response;
     }
@@ -616,7 +625,7 @@ export class Transport {
     const strictResponse = this.config.strictResponses || options?.strictResponse === true;
     let url = buildUrl(this.config, op, args, options);
     let method = op.method;
-    const timeout = options?.timeout ?? this.config.timeout;
+    const timeout = timerDelay(options?.timeout ?? this.config.timeout);
     const maxRetries = options?.maxRetries ?? this.config.maxRetries;
     const generatedKey = replayKey(options);
     let pinnedIdentity: Record<string, string> | undefined;

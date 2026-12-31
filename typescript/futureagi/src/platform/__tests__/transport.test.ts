@@ -527,9 +527,30 @@ describe("retries", () => {
     await client(fetch, { timeout: 1234 }).datasets.create({ new_dataset_name: "x" });
     expect(calls[0].signal).toBeInstanceOf(AbortSignal);
   });
+
+  test.each([1500.5, 2 ** 31, Infinity])("a timeout of %d ms is accepted and does not end the call at once", async (timeout) => {
+    const { fetch, calls } = fake(dataset());
+    await client(fetch, { timeout }).datasets.create({ new_dataset_name: "x" });
+    await client(fetch).datasets.create({ new_dataset_name: "x" }, { timeout });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls.map((c) => c.signal?.aborted)).toEqual([false, false]);
+  });
 });
 
 describe("per-call options", () => {
+  test("null and undefined are left out of a query list, as they are alone", async () => {
+    const { fetch, calls } = fake(json(200, {}));
+    await client(fetch).request("GET", "/x/", { query: { ids: ["a", null, undefined, 0, false, ""], none: null } });
+    expect([...new URL(calls[0].url).searchParams]).toEqual([["ids", "a"], ["ids", "0"], ["ids", "false"], ["ids", ""]]);
+  });
+
+  test("a Date in the query is sent as ISO 8601 text, alone and in a list", async () => {
+    const { fetch, calls } = fake(json(200, {}));
+    const at = new Date("2026-12-30T10:00:00Z");
+    await client(fetch).request("GET", "/x/", { query: { at, days: [at] } });
+    expect([...new URL(calls[0].url).searchParams]).toEqual([["at", "2026-12-30T10:00:00.000Z"], ["days", "2026-12-30T10:00:00.000Z"]]);
+  });
+
   test("override headers, timeout and retries for one call only", async () => {
     const { fetch, calls } = fake(json(503, {}, { "retry-after": "0" }), json(200, { status: true, result: { datasets: [], total_pages: 1 } }), dataset());
     const c = client(fetch, { defaultHeaders: { "X-Team": "sdk", "User-Agent": "mine" } });
