@@ -59,8 +59,6 @@ pip install futureagi
 
 ### Skill and agent-context tracing (Python)
 
-Preview source build only. These APIs are not implied by the current published package version.
-
 Optional dependencies: `pip install 'futureagi[otel]'`. The application owns its
 OpenTelemetry provider, exporter, sampling, and service resource. The SDK never
 creates or registers a provider, installs a propagator, or exports spans itself.
@@ -315,6 +313,7 @@ client.assign_label("variant-b", version="v2")
 # Compile with variables
 compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
+# [{'role': 'system', 'content': 'You are a concise, empathetic customer support agent.'}, {'role': 'user', 'content': 'Help Bob resolve refund.'}]
 ```
 
 **A/B Testing Example:**
@@ -608,6 +607,7 @@ else:
 - **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
 - **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
+- **[Changelog](https://github.com/future-agi/futureagi-sdk/releases)**
 
 ---
 

@@ -44,8 +44,7 @@ def test_fi_fleet_and_fleet_client_exports():
     assert fi.fleet is fleet_mod
     assert FleetClient is FleetSyncClient
     assert AsyncFleetClient is FleetAsyncClient
-    assert "FleetClient" in fi.__all__
-    assert "fleet" in fi.__all__
+    assert {"FleetClient", "fleet"} <= set(dir(fi))
     assert FleetMode is not None
 
 

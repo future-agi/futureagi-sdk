@@ -1,6 +1,7 @@
 """Datetimes, text and structured cells keep their value in every download format."""
 
 import json
+import warnings
 from datetime import date, datetime
 
 import pandas as pd
@@ -119,6 +120,38 @@ def test_numbers_with_missing_cells_load_as_numbers(monkeypatch, workdir, mark):
     assert score.mean() == 0.5 and score.isna().tolist() == [False, False, True]
     _served(monkeypatch, *served).download("out.json")
     assert [row["score"] for row in json.loads((workdir[0] / "out.json").read_text())] == ["1", "0", mark]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+def test_pandas_download_uses_nothing_that_pandas_will_remove(monkeypatch, workdir, fmt):  # noqa: F811
+    """A program may turn warnings into errors, and an argument that pandas removes would end each download."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = {
+        "score": kinds.FLOAT, "whole": kinds.FLOAT, "timestamp": kinds.INTEGER, "text": kinds.TEXT, "digits": kinds.TEXT,
+        "flag": kinds.BOOLEAN, "created_at": kinds.DATETIME, "tags": kinds.ARRAY,
+    }
+    rows = [
+        ("0.12345678901234568", "1", "1767225600", "a", "7", "true", "2026-03-02T10:00:05", "[1]"),
+        ("2.5", "2", "1767225601", None, "8", None, None, None),
+    ]
+    dataset = _served(monkeypatch, types, rows)
+    where = {"file_path": "out.xlsx"} if fmt == "xlsx" else {"format": fmt}
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        frame = dataset.download(load_to_pandas=True, parse_json=True, **where)
+
+    # Excel keeps 15 digits.
+    assert frame["score"].tolist() == [0.1234567890123457 if fmt == "xlsx" else 0.12345678901234568, 2.5]
+    assert frame["whole"].tolist() == [1, 2]
+    for name, values in {"timestamp": [1767225600, 1767225601], "digits": [7, 8]}.items():
+        assert (frame[name].dtype, frame[name].tolist()) == ("int64", values)
+    assert frame["text"][0] == "a" and pd.isna(frame["text"][1])
+    assert frame["flag"].dtype == "boolean" and bool(frame["flag"][0]) and frame["flag"][1] is pd.NA
+    assert frame["created_at"][0] in (pd.Timestamp("2026-03-02T10:00:05"), "2026-03-02 10:00:05")
+    assert frame["tags"].tolist() == [[1], None]
 
 
 def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811

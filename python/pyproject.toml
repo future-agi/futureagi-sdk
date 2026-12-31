@@ -90,6 +90,7 @@ Homepage = "https://www.futureagi.com"
 Documentation = "https://docs.futureagi.com/docs/sdk"
 Repository = "https://github.com/future-agi/futureagi-sdk"
 Issues = "https://github.com/future-agi/futureagi-sdk/issues"
+Changelog = "https://github.com/future-agi/futureagi-sdk/releases"
 
 [tool.poetry.scripts]
 futureagi = "fi._cli.main:main"

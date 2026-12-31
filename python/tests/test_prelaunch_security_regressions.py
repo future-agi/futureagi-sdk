@@ -73,7 +73,7 @@ def test_dataset_download_rejects_traversal_name_and_bounds_pagination(tmp_path)
     ds_uuid = "11111111-1111-4111-8111-111111111111"
     ds.dataset_config = DatasetConfig(id=ds_uuid, name="../../evil", model_type="GenerativeLLM")
 
-    with pytest.raises(Exception, match="Unsafe dataset name"):
+    with pytest.raises(Exception, match="Unsafe dataset name .*evil.* Pass file_path"):
         ds._download_dataset(name="../../evil", file_path=None)
 
     # Test pagination terminates cleanly when total_pages is 0 or missing, and CSV has 1 header
