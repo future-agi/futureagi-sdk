@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Union
 
+from fi.experiments._verdict import read_score, read_verdict
 from fi.utils._json_values import to_builtin, to_json_value
 
 try:
@@ -21,23 +22,30 @@ try:
 except ImportError:  # pragma: no cover - pytest is an optional runtime dependency
     pytest = None  # type: ignore[assignment]
 
-ScoreInput = Union[int, float, bool, Mapping[str, Any]]  # noqa: UP007
+ScoreInput = Union[int, float, bool, str, None, Mapping[str, Any]]  # noqa: UP007
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()  # noqa: UP017
 
 
+def _finite(score: float | None) -> float | None:
+    return score if score is not None and math.isfinite(score) else None
+
+
 def _normalize_score(raw: ScoreInput) -> dict[str, Any]:
+    """The score, None for no result, and the verdict when there is one."""
     raw = to_builtin(raw)
-    if isinstance(raw, bool):
-        return {"score": 1.0 if raw else 0.0, "passed": raw}
+    if raw is None or isinstance(raw, (bool, str)):
+        verdict = read_verdict(raw)
+        return {"score": None} if verdict is None else {"score": float(verdict), "passed": verdict}
     if isinstance(raw, (int, float)):
-        return {"score": float(raw)}
+        return {"score": _finite(float(raw))}
     if isinstance(raw, Mapping):
-        out: dict[str, Any] = {"score": float(raw.get("score", 0.0))}
-        if "passed" in raw and raw["passed"] is not None:
-            out["passed"] = bool(raw["passed"])
+        out: dict[str, Any] = {"score": _finite(read_score(dict(raw)))}
+        passed = read_verdict(raw.get("passed"))
+        if passed is not None:
+            out["passed"] = passed
         if "reason" in raw and raw["reason"] is not None:
             out["reason"] = str(raw["reason"])
         if "metadata" in raw and isinstance(raw["metadata"], Mapping):
@@ -54,11 +62,17 @@ def _normalize_scores(
     return {str(name): _normalize_score(val) for name, val in scores.items()}
 
 
+# A test without a result did not pass and did not fail.
+_WITHOUT_RESULT = frozenset(
+    {"", "none", "null", "n/a", "pending", "queued", "notstarted", "not_started", "running", "processing"}
+)
+
+
 def _normalize_status(status: str | None) -> str:
-    lowered = (status or "passed").strip().lower()
+    lowered = str(status or "").strip().lower()
     if lowered in ("pass", "passed"):
         return "passed"
-    if lowered in ("skip", "skipped", "xfailed"):
+    if lowered in ("skip", "skipped", "xfailed") or lowered in _WITHOUT_RESULT:
         return "skipped"
     if lowered == "error":
         return "error"
@@ -322,9 +336,9 @@ class ExperimentTestReporter:
         all_scores: list[float] = []
         for rec in self._records:
             for eval_name, payload in rec.scores.items():
-                val = float(payload["score"])
+                val = payload["score"]
                 per_eval_vals.setdefault(eval_name, [])
-                if math.isfinite(val):  # one NaN would make every mean NaN
+                if val is not None:
                     per_eval_vals[eval_name].append(val)
                     all_scores.append(val)
 

@@ -32,6 +32,48 @@ def test_numpy_scores_count_and_a_nan_score_leaves_the_mean_alone() -> None:
     assert summary["mean_score"] == pytest.approx(5 / 3)
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("Passed", {"score": 1.0, "passed": True}),
+    ("Pass", {"score": 1.0, "passed": True}),
+    ("Failed", {"score": 0.0, "passed": False}),
+    ("fail", {"score": 0.0, "passed": False}),
+    ({"passed": True}, {"score": 1.0, "passed": True}),
+    ({"passed": "Failed", "reason": "too long"}, {"score": 0.0, "passed": False, "reason": "too long"}),
+    ({"score": 0.4, "passed": "Failed"}, {"score": 0.4, "passed": False}),
+    ({"score": 0.4, "passed": "N/A"}, {"score": 0.4}),
+    ({"passed": None, "reason": "judge did not answer"}, {"score": None, "reason": "judge did not answer"}),
+    ({"score": None}, {"score": None}),
+    ({"score": None, "passed": "Passed"}, {"score": 1.0, "passed": True}),
+    (float("nan"), {"score": None}),
+    ({"status": "running"}, {"score": None}),
+    ("N/A", {"score": None}),
+    ("running", {"score": None}),
+    (None, {"score": None}),
+    ({}, {"score": None}),
+])
+def test_a_score_without_a_result_is_no_pass_no_fail_and_not_in_the_mean(raw: Any, expected: dict) -> None:
+    reporter = ExperimentTestReporter(dry_run=True)
+    reporter.record("t-1", scores={"judge": 0.9})
+    reporter.record("t-2", scores={"judge": raw})
+
+    assert reporter.records[1].scores["judge"] == expected
+    counted = [0.9] + ([] if expected["score"] is None else [expected["score"]])
+    judge = reporter.finalize().summary["per_evaluator"]["judge"]
+    assert judge == {"mean_score": pytest.approx(sum(counted) / len(counted)), "count": len(counted)}
+
+
+@pytest.mark.parametrize("status,expected", [
+    ("Pass", "passed"), ("Passed", "passed"), ("Fail", "failed"), ("Failed", "failed"), ("error", "error"), ("other", "failed"),
+    ("running", "skipped"), ("Running", "skipped"), ("pending", "skipped"), ("NotStarted", "skipped"),
+    ("not_started", "skipped"), ("N/A", "skipped"),
+    (None, "skipped"), ("", "skipped"),
+])
+def test_a_test_that_still_runs_did_not_pass_and_did_not_fail(status: Any, expected: str) -> None:
+    reporter = ExperimentTestReporter(dry_run=True)
+    assert reporter.record("t-1", status=status).status == expected
+    assert reporter.record("t-2").status == "passed"
+
+
 def test_the_report_file_is_strict_json(tmp_path: Path) -> None:
     reporter = ExperimentTestReporter(dry_run=True, output_file=tmp_path / "report.json")
     reporter.record("t-1", output={"at": Path("a/b")}, scores={"judge": float("nan")})
