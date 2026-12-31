@@ -23,8 +23,79 @@ describe("Experiments uploadResults, external runs, pairwiseJudge, and result re
         [{ example_id: "row-1", [field]: false }],
         { runId: "run-1", create: false },
       ),
-    ).rejects.toThrow(/does not accept inline/);
+    ).rejects.toThrow(
+      /does not accept inline.*evaluatorMetricIds.*evaluateExternalRun\(\).*evaluatorVersionId.*mapping.*score_refs/,
+    );
     expect(transport.calls).toHaveLength(0);
+  });
+
+  it("does not replace all sources of an experiment by none", async () => {
+    const transport = new FakeTransport(() => ({ result: { appended: false } }));
+    const exps = new Experiments(transport as never);
+    const source = { prompt_id: "p-1", prompt_version: "v-1", model: "gpt-4o" };
+    for (const appendOnly of [false, true, undefined, null]) {
+      await expect(exps.addVariant("exp-1", { sources: [], appendOnly: appendOnly as never })).rejects.toThrow(
+        /sources is empty.*nothing was sent/,
+      );
+    }
+    for (const appendOnly of ["false", "0", "", "true", 0, 1, {}, []]) {
+      for (const sources of [[], [source as never]]) {
+        await expect(exps.addVariant("exp-1", { sources, appendOnly: appendOnly as never })).rejects.toThrow(
+          /appendOnly must be true or false.*Nothing was sent/,
+        );
+      }
+    }
+    expect(transport.calls).toHaveLength(0);
+    await exps.addVariant("exp-1", { sources: [source as never], appendOnly: false });
+    expect(transport.calls[0]!.body).toMatchObject({ append_only: false, prompt_config: [source] });
+  });
+
+  it.each([null, "abc", 7])("names the missing example_id for the row %p", async (row) => {
+    const transport = new FakeTransport(() => {
+      throw new Error("network should not be called");
+    });
+    await expect(
+      new Experiments(transport as never).uploadResults([row as never], { datasetId: "ds-1" }),
+    ).rejects.toThrow("Each uploaded result item requires example_id (or row_id).");
+    expect(transport.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+    ["empty", []],
+    ["filled", [{ role: "user", content: "hi" }]],
+  ])("sends a saved prompt whose messages are %s", async (_name, messages) => {
+    const transport = new FakeTransport(() => ({
+      status: true,
+      result: { experiment_id: "exp-1", run_id: "run-1", status: "started" },
+    }));
+    const source = { prompt_id: "p-1", prompt_version: "v-1", model: "m", messages };
+    await new Experiments(transport as never).run({
+      name: "saved-prompt",
+      datasetId: "ds-1",
+      sources: [source],
+      evaluations: [evalMetric({ templateId: "metric-1", name: "quality" })],
+    });
+    expect((transport.calls[0]!.body as Record<string, any>).prompt_config).toEqual([source]);
+  });
+
+  it.each(["tts", "image"] as const)("sends the messages of a %s source without its prompt_id", async (experimentType) => {
+    const transport = new FakeTransport(() => ({
+      status: true,
+      result: { experiment_id: "exp-1", run_id: "run-1", status: "started" },
+    }));
+    const messages = [{ role: "user", content: "hi" }];
+    await new Experiments(transport as never).run({
+      name: "messages",
+      datasetId: "ds-1",
+      experimentType,
+      sources: [{ prompt_id: "p-1", prompt_version: "v-1", model: "m", messages, modelParams: { speed: 1 } }],
+      evaluations: [evalMetric({ templateId: "metric-1", name: "quality" })],
+    });
+    const [sent] = (transport.calls[0]!.body as Record<string, any>).prompt_config;
+    expect(sent).toMatchObject({ messages, model: "m", model_params: { speed: 1 } });
+    expect(sent).not.toHaveProperty("prompt_id");
   });
 
   it("requires itemIds and mapping when evaluatorVersionId is omitted", async () => {

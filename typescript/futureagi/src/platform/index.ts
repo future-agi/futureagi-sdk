@@ -50,7 +50,7 @@ export {
 } from "./resources/usage";
 export { type EvalsTasksCreateParams } from "./resources/eval-tasks";
 export { Insights, type InsightListRunUnitsParams } from "./resources/insights";
-export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
+export { type EvalRunCounts, EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunStatus, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.
 export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
 // client.simulation's wait helpers: their options, timeout error and the open-question reader.

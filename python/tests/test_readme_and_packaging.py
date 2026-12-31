@@ -8,7 +8,10 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROOT_README = REPO_ROOT / "README.md"
@@ -16,6 +19,46 @@ PY_README = REPO_ROOT / "python" / "README.md"
 TS_README = REPO_ROOT / "typescript" / "futureagi" / "README.md"
 PYPROJECT = REPO_ROOT / "python" / "pyproject.toml"
 TS_PACKAGE_JSON = REPO_ROOT / "typescript" / "futureagi" / "package.json"
+
+
+@pytest.mark.parametrize("path", [ROOT_README, PY_README], ids=["root", "python"])
+def test_the_knowledge_base_example_updates_only_a_finished_one(monkeypatch, path):
+    """The platform refuses an update while it reads the files of the knowledge base."""
+    import fi.kb
+
+    waited, calls = [], []
+
+    class FakeKnowledgeBase:
+        def __init__(self, kb_name=None, fi_api_key=None, fi_secret_key=None):
+            assert fi_api_key and fi_secret_key
+            self.kb = SimpleNamespace(id="kb-1", name="product_docs", files=["a"], status=self.now())
+
+        @staticmethod
+        def now():
+            return "Completed" if len(waited) >= 3 else "Processing"
+
+        def create_kb(self, name, file_paths):
+            calls.append("create")
+            return self
+
+        def update_kb(self, kb_name, file_paths):
+            assert self.now() == "Completed"
+            calls.append("update")
+            return self
+
+        def delete_files_from_kb(self, **_):
+            calls.append("delete files")
+
+        def delete_kb(self, kb_ids):
+            calls.append("delete")
+
+    monkeypatch.setattr(fi.kb, "KnowledgeBase", FakeKnowledgeBase)
+    monkeypatch.setattr("time.sleep", waited.append)
+    example = next(f for f in _extract_python_fences(path.read_text(encoding="utf-8")) if "create_kb(" in f)
+
+    exec(compile(example, f"{path.name}#knowledge-base", "exec"), {})
+
+    assert calls == ["create", "update", "delete files", "delete"]
 
 
 def _extract_python_fences(markdown: str) -> list[str]:
@@ -183,8 +226,9 @@ def test_license_and_metadata_across_python_and_typescript_packages():
         assert not (REPO_ROOT / "python" / "fi" / alk_sub).exists()
 
 
-def test_first_dataset_example_runs_twice_idempotently_against_local_server(monkeypatch):
-    state = {"created": False, "columns": [], "rows": [], "evals": []}
+@pytest.mark.parametrize("refusals", [0, 1], ids=["", "evaluation-refused-in-the-first-run"])
+def test_first_dataset_example_runs_twice_idempotently_against_local_server(monkeypatch, refusals):
+    state = {"created": False, "columns": [], "rows": [], "evals": [], "refusals": refusals}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -216,7 +260,7 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
                         "dataType": c.get("dataType") or c.get("data_type", "text"),
                         "originType": c.get("originType", "OTHERS"), "isVisible": True,
                     }
-                    for i, c in enumerate(state["columns"], start=1)
+                    for i, c in enumerate([*state["columns"], *state["evals"]], start=1)
                 ]
                 self._send(200, {"status": True, "result": {"columnConfig": cols, "table": [], "totalPages": 1, "currentPage": 1}})
                 return
@@ -248,6 +292,10 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
                 self._send(200, {"status": True, "result": {"rows": state["rows"]}})
                 return
             if "add_user_eval" in self.path or "add-evaluation" in self.path or "add_evaluation" in self.path:
+                if state["refusals"]:
+                    state["refusals"] -= 1
+                    self._send(400, {"detail": "This deployment has no such model"})
+                    return
                 state["evals"].append(body)
                 self._send(200, {"status": True, "result": {"id": "ev_1", "status": "queued"}})
                 return
@@ -266,13 +314,18 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
         dataset_snippet = next(f for f in fences if "DatasetConfig(name=\"qa_dataset\"" in f)
 
         # Execute the exact README snippet twice in succession
-        exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
+        if refusals:
+            with pytest.raises(Exception, match="no such model"):
+                exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
+        else:
+            exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
         exec(compile(dataset_snippet, "README.md#dataset-run-2", "exec"), {})
 
+        # Each row and the evaluation are there once.
         assert state["created"] is True
         assert len(state["columns"]) == 3
-        assert len(state["rows"]) == 4
-        assert len(state["evals"]) == 1
+        assert len(state["rows"]) == 2
+        assert [evaluation["name"] for evaluation in state["evals"]] == ["factual_accuracy"]
     finally:
         server.shutdown()
         server.server_close()

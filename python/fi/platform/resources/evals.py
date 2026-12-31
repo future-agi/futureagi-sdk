@@ -106,14 +106,21 @@ class EvalRowScore:
 
 @dataclass(frozen=True)
 class EvalRunSummary:
-    """Pass/fail aggregate summary across all rows of a dataset eval run."""
+    """Pass/fail aggregate summary across all rows of a dataset eval run.
+
+    ``pass_rate`` is ``passed / (passed + failed)``, and None when nothing was judged. It leaves out the rows that say neither: ``no_result``, where an
+    evaluation broke, was stopped or gave no score between 0 and 1, and ``skipped``, where every evaluator answered
+    "N/A". A gate should look at ``no_result`` too.
+    """
 
     total_rows: int
     passed: int
     failed: int
     pending: int
-    pass_rate: float
+    pass_rate: Optional[float]
     per_eval: Dict[str, Dict[str, Any]]
+    no_result: int = 0
+    skipped: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -121,6 +128,8 @@ class EvalRunSummary:
             "passed": self.passed,
             "failed": self.failed,
             "pending": self.pending,
+            "no_result": self.no_result,
+            "skipped": self.skipped,
             "pass_rate": self.pass_rate,
             "per_eval": {k: dict(v) for k, v in self.per_eval.items()},
         }
@@ -134,10 +143,11 @@ class EvalRunResult:
     dataset_name: Optional[str]
     eval_names: List[str]
     user_eval_ids: List[str]
-    status: TraceScoreStatus
+    # "partial": the run ended, and only some rows have a result.
+    status: Literal["completed", "partial", "pending", "failed"]
     rows: List[EvalRowScore]
     summary: EvalRunSummary
-    # Why there are no rows: the run failed, or it had not ended when the time was over.
+    # Why rows are missing: the run failed as a whole or for some rows, or it had not ended when the time was over.
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -1340,12 +1350,15 @@ def _mapping_hint(columns, key: str) -> str:
 
 
 def _extract_cell_score(cell, threshold):
+    """The score, the result, the verdict and the error of a cell. A cell without a result has no verdict: it did not fail."""
     if not isinstance(cell, dict) or cell.get("status") not in (None, "pass"):
-        return None, None, False, "Missing or errored evaluation cell"
+        return None, None, None, "Missing or errored evaluation cell"
     result = cell.get("cell_value")
     value = result.get("score") if isinstance(result, dict) else result
     if isinstance(value, str):
         value = value.strip().lower()
+        if value == "n/a":  # the evaluator skipped the row
+            return None, result, None, None
         if value in ("passed", "pass", "true", "yes"):
             return 1.0, result, True, None
         if value in ("failed", "fail", "false", "no"):
@@ -1355,7 +1368,7 @@ def _extract_cell_score(cell, threshold):
         if choice:
             value = choice[1]
         if not re.fullmatch(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?", value):
-            return None, result, False, "Unscorable evaluation result"
+            return None, result, None, "Unscorable evaluation result"
     if isinstance(value, bool):
         return float(value), result, value, None
     try:
@@ -1363,18 +1376,15 @@ def _extract_cell_score(cell, threshold):
     except (TypeError, ValueError, OverflowError):
         score = math.nan
     if not 0 <= score <= 1:
-        return None, result, False, "Unscorable evaluation result"
+        given = f"The result is {value}, but evals.run needs a score between 0 and 1"
+        return None, result, None, "Unscorable evaluation result" if math.isnan(score) else given
     return score, result, score >= threshold, None
 
 
 def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
     rows_out: List[EvalRowScore] = []
-    per_eval_counts: Dict[str, Dict[str, Any]] = {
-        name: {"passed": 0, "failed": 0, "pending": 0, "scores": []} for name in eval_names
-    }
-    passed_rows = 0
-    failed_rows = 0
-    pending_rows = 0
+    per_eval: Dict[str, List[str]] = {name: [] for name in eval_names}
+    row_states: List[str] = []
 
     for idx, raw_row in enumerate(raw_rows):
         row_id = raw_row["row_id"]
@@ -1388,24 +1398,11 @@ def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
             results[name] = res
             passed[name] = ok
             errors[name] = err
-            stats = per_eval_counts[name]
-            if sc is not None:
-                stats["scores"].append(sc)
-            if ok is True:
-                stats["passed"] += 1
-            elif ok is False or err is not None:
-                stats["failed"] += 1
-            else:
-                stats["pending"] += 1
+            state = "no_result" if err is not None else "skipped" if ok is None else "passed" if ok else "failed"
+            per_eval[name].append(state)
 
-        row_has_fail = any(passed[n] is False or errors[n] is not None for n in eval_names)
-        row_has_pending = any(passed[n] is None and errors[n] is None for n in eval_names)
-        if row_has_fail:
-            failed_rows += 1
-        elif row_has_pending:
-            pending_rows += 1
-        else:
-            passed_rows += 1
+        states = [per_eval[name][-1] for name in eval_names]
+        row_states.append(next(state for state in ("failed", "no_result", "passed", "skipped") if state in states))
 
         rows_out.append(
             EvalRowScore(
@@ -1418,27 +1415,16 @@ def _parse_dataset_eval_rows(raw_rows, eval_names, columns, thresholds):
             )
         )
 
-    total = len(rows_out)
+    def counts(states: List[str]) -> Dict[str, Any]:
+        found = {state: states.count(state) for state in ("passed", "failed", "no_result", "skipped")}
+        judged = found["passed"] + found["failed"]
+        return {**found, "pending": 0, "pass_rate": round(found["passed"] / judged, 4) if judged else None}
+
     per_eval_summary: Dict[str, Dict[str, Any]] = {}
-    for name, st in per_eval_counts.items():
-        vals = st["scores"]
-        avg = (sum(vals) / len(vals)) if vals else None
-        per_eval_summary[name] = {
-            "passed": st["passed"],
-            "failed": st["failed"],
-            "pending": st["pending"],
-            "average_score": round(avg, 4) if avg is not None else None,
-            "pass_rate": round(st["passed"] / total, 4) if total > 0 else 0.0,
-        }
-    summary = EvalRunSummary(
-        total_rows=total,
-        passed=passed_rows,
-        failed=failed_rows,
-        pending=pending_rows,
-        pass_rate=round(passed_rows / total, 4) if total > 0 else 0.0,
-        per_eval=per_eval_summary,
-    )
-    return rows_out, summary
+    for name, states in per_eval.items():
+        values = [row.scores[name] for row in rows_out if row.scores[name] is not None]
+        per_eval_summary[name] = {**counts(states), "average_score": round(sum(values) / len(values), 4) if values else None}
+    return rows_out, EvalRunSummary(total_rows=len(rows_out), per_eval=per_eval_summary, **counts(row_states))
 
 
 _RUNNING = ("NotStarted", "Queued", "Running", "Processing")
@@ -1497,6 +1483,15 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
         metric = matches[0] if matches else None
         tid = metric["template_id"] if metric else (yield evals._scoring_template(name, options))
         details[name] = yield evals.templates.get(tid, options=options)
+        used = (metric.get("eval_template_name") or metric.get("template_name") or details[name].name) if metric else name
+        if used != name:
+            named = yield evals._find_template(name, options)
+            if named is not None and named != str(tid):
+                raise EvalRunError(
+                    f"The evaluation {name!r} attached to this dataset uses {f'the evaluator {used!r}' if used else 'another evaluator'}, "
+                    f"not the evaluator named {name!r}. Nothing was run or changed. To run the evaluator named {name!r}, attach it to "
+                    "the dataset under another name (client.datasets.evals.add) and pass that name. To run the attached "
+                    f"evaluation, start it by its ID {metric['id']!r} (client.datasets.evals.run).")
 
         # ``mapping`` is intentionally a first-class run argument.  A mapping in
         # ``config`` remains supported for compatibility, but both forms are
@@ -1666,7 +1661,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
     ids = [selected[name] for name in names]
     yield datasets.evals.run(dataset_id, user_eval_ids=ids, options=options)
     deadline = time.monotonic() + timeout_s
-    status, error = "pending", None
+    status, error, has_rows = "pending", None, False
     rows = []
     thresholds = {}
     score_columns = {}
@@ -1678,17 +1673,22 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # After a failed run the list says "Failed" until the next run has ended. The table has the state of that run.
             table = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
             current = {str(_column_value(c, "id")): _column_value(c, "status") for c in table if c}
+            partly = []
             for name in stopped:
                 state = current.get(str(metrics.get(selected[name], {}).get("column_id")))
                 if state in (*_RUNNING, "Completed"):  # the list follows at the next look
                     states[name] = state if state in _RUNNING else "Running"
-            stopped = [name for name in stopped if states[name] not in _RUNNING]
+                elif state == "PartialCompleted":  # the run has ended, and some rows have a result
+                    partly.append(name)
+            stopped = [name for name in stopped if states[name] not in _RUNNING and name not in partly]
+        else:
+            partly = []
         if stopped:
             status, error = "failed", f"The run failed: {_states(states, stopped)}"
             break
-        waiting = [name for name in names if states[name] != "Completed"]
+        waiting = [name for name in names if states[name] != "Completed" and name not in partly]
         if not waiting:
-            status = "completed"
+            status, has_rows = "completed", True
             break
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1697,8 +1697,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             break
         yield sleep(min(remaining, poll_interval_s))
 
-    # Never expose stale cells from a previous invocation on failure or timeout.
-    if status == "completed":
+    # Never expose stale cells from a previous invocation on failure or timeout. When only some rows broke, their
+    # cells have the status "error".
+    if has_rows:
         for name in names:
             metric = metrics[selected[name]]
             if metric.get("template_id") != details[name].id or not metric.get("column_id"):
@@ -1728,7 +1729,34 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             cursor, index = meta.next_cursor, index + 1
 
     scored, summary = _parse_dataset_eval_rows(rows, names, score_columns, thresholds)
+    if any(stats["no_result"] for stats in summary.per_eval.values()):
+        parts = []
+        for name in names:
+            missing = [row.row_id for row in scored if row.errors[name] is not None]
+            if missing:
+                more = f" and {len(missing) - 5} more" if len(missing) > 5 else ""
+                parts.append(f"{name!r} for {len(missing)} of {len(scored)} rows ({', '.join(missing[:5])}{more})")
+        if any(stats["passed"] + stats["failed"] for stats in summary.per_eval.values()):
+            status, error = "partial", f"Some rows have no result: {', '.join(parts)}. The others are in the result."
+        else:
+            status, error = "failed", f"No row has a result: {', '.join(parts)}."
     return EvalRunResult(dataset_id, dataset_name, names, ids, status, scored, summary, error)
+
+
+def _template_id(page: Any, name: str) -> Optional[str]:
+    """The ID of the evaluator with exactly this name on ``page``, an own one first."""
+    items = [_as_dict(i) for i in (_as_dict(page).get("items") or [])]
+    matches = [i for i in items if i.get("name") == name and _non_empty(i.get("id"))]
+    pick = next((i for i in matches if i.get("owner") == "user"), matches[0] if matches else None)
+    return None if pick is None else str(pick["id"])
+
+
+def _found_template(template_id: Optional[str], name: str) -> str:
+    if template_id is None:
+        raise ScoreTracesError(
+            f'eval template "{name}" not found; template names match exactly (see client.evals.templates.list)'
+        )
+    return template_id
 
 
 class Evals(EvalsResource):
@@ -1847,22 +1875,12 @@ class Evals(EvalsResource):
             raise ScoreTracesError(f'{len(ids)} projects are named "{project}"; pass the project id')
         return ids[0]
 
+    def _find_template(self, name: str, options: Optional[RequestOptions]) -> Optional[str]:
+        return _template_id(self.templates.list(
+            search=name, page_size=100, owner_filter="all", filters={"names": [name]}, options=options), name)
+
     def _scoring_template(self, name: str, options: Optional[RequestOptions]) -> str:
-        page = self.templates.list(
-            search=name,
-            page_size=100,
-            owner_filter="all",
-            filters={"names": [name]},
-            options=options,
-        )
-        items = [_as_dict(i) for i in (_as_dict(page).get("items") or [])]
-        matches = [i for i in items if i.get("name") == name and _non_empty(i.get("id"))]
-        pick = next((i for i in matches if i.get("owner") == "user"), matches[0] if matches else None)
-        if pick is None:
-            raise ScoreTracesError(
-                f'eval template "{name}" not found; template names match exactly (see client.evals.templates.list)'
-            )
-        return str(pick["id"])
+        return _found_template(self._find_template(name, options), name)
 
     def _find_scoring_config(self, want: _ConfigWant, options: Optional[RequestOptions]) -> Optional[str]:
         extra_query = {"project_id": want.project_id, "eval_template_id": want.template_id, "name": want.name}
@@ -2106,22 +2124,12 @@ class AsyncEvals(AsyncEvalsResource):
             raise ScoreTracesError(f'{len(ids)} projects are named "{project}"; pass the project id')
         return ids[0]
 
+    async def _find_template(self, name: str, options: Optional[RequestOptions]) -> Optional[str]:
+        return _template_id(await self.templates.list(
+            search=name, page_size=100, owner_filter="all", filters={"names": [name]}, options=options), name)
+
     async def _scoring_template(self, name: str, options: Optional[RequestOptions]) -> str:
-        page = await self.templates.list(
-            search=name,
-            page_size=100,
-            owner_filter="all",
-            filters={"names": [name]},
-            options=options,
-        )
-        items = [_as_dict(i) for i in (_as_dict(page).get("items") or [])]
-        matches = [i for i in items if i.get("name") == name and _non_empty(i.get("id"))]
-        pick = next((i for i in matches if i.get("owner") == "user"), matches[0] if matches else None)
-        if pick is None:
-            raise ScoreTracesError(
-                f'eval template "{name}" not found; template names match exactly (see client.evals.templates.list)'
-            )
-        return str(pick["id"])
+        return _found_template(await self._find_template(name, options), name)
 
     async def _find_scoring_config(self, want: _ConfigWant, options: Optional[RequestOptions]) -> Optional[str]:
         extra_query = {"project_id": want.project_id, "eval_template_id": want.template_id, "name": want.name}

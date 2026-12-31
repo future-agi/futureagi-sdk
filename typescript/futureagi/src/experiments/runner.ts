@@ -3,21 +3,27 @@ import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
 import type { Datasets } from "../platform/resources/datasets";
 import { asList } from "../utils/lists";
+import { readScore, type VerdictWord } from "./verdict";
 
 export type ExperimentDatasetRow = Record<string, unknown>;
 
+/** Needs a `score` or `passed`: without either there is no result, which counts as an error of the evaluator. */
 export interface EvaluatorOutput {
-  score: number;
-  passed?: boolean;
+  /** Without it, `passed` counts as 1 or 0. */
+  score?: number;
+  passed?: boolean | VerdictWord;
   reason?: string;
   metadata?: Record<string, unknown>;
 }
+
+/** A score, a verdict, or both. `Passed` and `Failed`, as `client.evals.test` answers, are 1 and 0. */
+export type EvaluatorResult = number | boolean | VerdictWord | EvaluatorOutput;
 
 export type EvaluatorFn<TOutput = unknown> = (ctx: {
   row: ExperimentDatasetRow;
   output: TOutput;
   index: number;
-}) => number | boolean | EvaluatorOutput | Promise<number | boolean | EvaluatorOutput>;
+}) => EvaluatorResult | Promise<EvaluatorResult>;
 
 export interface NamedEvaluator<TOutput = unknown> {
   name: string;
@@ -31,7 +37,14 @@ export type ExperimentEvaluator<TOutput = unknown> =
 export interface RunExperimentParams<TOutput = unknown> {
   /** In-memory dataset rows or path to a local JSON/JSONL file. Without any row the run is an error. */
   dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
-  /** Task function invoked once per row. */
+  /**
+   * Task function invoked once per row. What it returns is the output of the row. A row has failed when the task threw or
+   * returned an Error, and also when it returned an object with an `error` that is not empty, or with a `status` such as
+   * "failed", "timeout" or "in_progress" beside its `output`. With the status "completed" it has not failed, also with an
+   * `error`. There are no skipped rows: the status "skipped" is judged like every other answer. A `status` without `output`
+   * or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is given to the evaluators as usual. Do not
+   * return the `error` or `status` of the input row beside `output`: it would be read as the one of the result.
+   */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
   /** Evaluators applied to each task output. */
   evaluators?: ReadonlyArray<NamedEvaluator<TOutput>> | Record<string, EvaluatorFn<TOutput>>;
@@ -47,7 +60,9 @@ export interface RunExperimentParams<TOutput = unknown> {
     datasets?: Pick<Datasets, "getExamples">;
   };
   /**
-   * Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local).
+   * Upload task outputs and errors via client.experiments.uploadResults(). The scores of `evaluators` stay local.
+   * To score the rows on the platform, call uploadResults() yourself with `evaluatorMetricIds`, then evaluateExternalRun()
+   * with the `evaluatorVersionId` that getExternalRun() gives in `evaluator_bindings` and a `mapping`.
    * Every row needs its platform dataset row UUID in `row_id` (or `id`); omit `dataset` to run the platform rows.
    */
   upload?: boolean;
@@ -62,8 +77,8 @@ export interface RunExperimentParams<TOutput = unknown> {
   /** Minimum mean score required for `passed` to be true. Failed rows have no score; see `maxErrorRate`. */
   failUnder?: number;
   /**
-   * Maximum fraction of rows (0.0 to 1.0) whose task or an evaluator threw for `passed` to be true.
-   * Without it, any such row makes `passed` false.
+   * Maximum fraction of rows (0.0 to 1.0) whose task failed, or on which an evaluator threw or gave no score,
+   * for `passed` to be true. Without it, any such row makes `passed` false.
    */
   maxErrorRate?: number;
 }
@@ -73,6 +88,7 @@ export interface LocalExperimentRowResult<TOutput = unknown> {
   rowId?: string;
   input: ExperimentDatasetRow;
   output?: TOutput;
+  /** Why the row failed: what the task threw, or the error that it returned. No evaluator runs on such a row. */
   error?: string;
   scores: Record<string, { score: number; passed?: boolean; reason?: string }>;
   /** Message of each evaluator that threw, by evaluator name. The row keeps its `output`. */
@@ -89,7 +105,12 @@ export interface LocalExperimentSummary {
   evaluatorErrorRows: number;
   meanScore: number | null;
   perEvaluator: Record<string, { meanScore: number | null; count: number }>;
-  passed: boolean;
+  /**
+   * Whether the run meets `failUnder` and `maxErrorRate`. Null when neither is given: no gate was set, whatever the
+   * scores are. A failed row, or an evaluator that threw or gave no score, still
+   * makes it false then.
+   */
+  passed: boolean | null;
 }
 
 export interface LocalExperimentResult<TOutput = unknown> {
@@ -138,17 +159,17 @@ function normalizeEvaluators<TOutput>(
 }
 
 /** The result of an evaluator. Without a finite score it is an error: a mean that leaves the row out would pass the gate. */
-function normalizeScore(raw: number | boolean | EvaluatorOutput): {
+function normalizeScore(raw: EvaluatorResult): {
   score: number;
   passed?: boolean;
   reason?: string;
 } {
-  if (typeof raw === "boolean") return { score: raw ? 1 : 0, passed: raw };
-  const result = typeof raw === "object" && raw !== null ? raw : { score: raw };
-  if (!Number.isFinite(result.score)) {
-    throw new Error(`The evaluator returned no finite score, got ${String(result.score)}`);
+  const { score, passed } = readScore(raw);
+  const result = typeof raw === "object" && raw !== null ? raw : undefined;
+  if (score === null) {
+    throw new Error(`The evaluator returned no finite score, got ${String(result ? result.score ?? result.passed : raw)}`);
   }
-  return { score: result.score, passed: result.passed, reason: result.reason };
+  return { score, passed, ...(result ? { reason: result.reason } : {}) };
 }
 
 function assertNumber(name: string, value: number | undefined): void {
@@ -162,6 +183,59 @@ export const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * The states without an answer that a task returns beside its `output` or `error`, in lower case and without blanks, "_"
+ * and "-". Every other status, such as 200, and every status alone, is a part of its answer. The Python runners have the
+ * same words; both tests read python/tests/fixtures/returned_answers.json.
+ */
+const FAILED_STATUS = new Set([
+  "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "cancelling", "timeout",
+  "timedout", "aborted", "expired", "incomplete",
+  "running", "inprogress", "pending", "queued", "processing", "notstarted", "requiresaction",
+]);
+
+function isError(value: unknown): value is Error {
+  return value instanceof Error || Object.prototype.toString.call(value) === "[object Error]";
+}
+
+/** No error: null, undefined, false, 0, NaN, a blank text, an empty array or object, and a function, such as a method. */
+function isEmptyError(error: unknown): boolean {
+  if (!error || typeof error === "function") return true;
+  if (typeof error === "string") return error.trim() === "";
+  if (Array.isArray(error)) return error.length === 0;
+  if (typeof error !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(error);
+  const isPlain = prototype === null || Object.getPrototypeOf(prototype) === null;
+  return isPlain && !isError(error) && Object.keys(error).length === 0;
+}
+
+/** The text of an error that a task returned. */
+function returnedErrorText(error: unknown): string {
+  if (isError(error)) return [error.name || "Error", error.message].filter(Boolean).join(": ");
+  if (typeof error !== "object" || error === null) return String(error);
+  const { message } = error as { message?: unknown };
+  if (typeof message === "string" && message) return message;
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return String(error);
+  }
+}
+
+/**
+ * The error in what a task returned: an Error, its `error`, or a `status` such as "failed" beside `output`. Undefined
+ * for an answer, also for one with the status "completed" and an `error`.
+ */
+function returnedError(output: unknown): string | undefined {
+  if (isError(output)) return returnedErrorText(output);
+  if (typeof output !== "object" || output === null || Array.isArray(output)) return undefined;
+  const { error, status } = output as { error?: unknown; status?: unknown };
+  const word = typeof status === "string" ? status.toLowerCase().replace(/[\s_-]+/g, "") : "";
+  if (word === "completed") return undefined;
+  if (!isEmptyError(error)) return returnedErrorText(error);
+  return "output" in output && FAILED_STATUS.has(word) ? `The task returned the status ${JSON.stringify(status)}.` : undefined;
 }
 
 /**
@@ -272,6 +346,19 @@ export async function runExperiment<TOutput = unknown>(
       }
       // The task's own time: `latency_ms` of the uploaded result.
       const latencyMs = Date.now() - start;
+      let error: string | undefined;
+      let hasOutput = !isError(output);
+      try {
+        error = returnedError(output);
+      } catch (err) {
+        // A getter of the output threw: an error of this row and not of the run.
+        error = errorMessage(err);
+        hasOutput = false;
+      }
+      if (error !== undefined) {
+        results[idx] = { index: idx, rowId, input: row, ...(hasOutput ? { output } : {}), error, scores, latencyMs };
+        continue;
+      }
       const evaluatorErrors: Record<string, string> = {};
       for (const ev of evaluators) {
         try {
@@ -323,8 +410,9 @@ export async function runExperiment<TOutput = unknown>(
   const meanScore =
     allScores.length > 0 ? allScores.reduce((a, b) => a + b, 0) / allScores.length : null;
 
-  let passed = true;
-  if (params.failUnder !== undefined && (meanScore === null || meanScore < params.failUnder)) {
+  const hasGate = params.failUnder != null || params.maxErrorRate != null;
+  let passed: boolean | null = hasGate ? true : null;
+  if (params.failUnder != null && (meanScore === null || meanScore < params.failUnder)) {
     passed = false;
   }
   if (erroredRate > (params.maxErrorRate ?? 0)) {

@@ -24,6 +24,7 @@ def _mock_dataset_eval_api(
     existing_evals: List[Dict[str, Any]] | None = None,
     stats_sequence: List[Dict[str, Any]] | None = None,
     rows: List[Dict[str, Any]] | None = None,
+    templates: Dict[str, str] | None = None,
 ) -> tuple[Callable[[httpx.Request], httpx.Response], List[tuple[str, str]]]:
     calls: List[tuple[str, str]] = []
     existing = list(existing_evals or [])
@@ -48,8 +49,8 @@ def _mock_dataset_eval_api(
             return ok({"evals": existing})
         if path.endswith("/eval-templates/list/"):
             search = json.loads(request.content)["search"]
-            tid = TEMPLATE_JSON_ID if search == "is_json" else TEMPLATE_REL_ID
-            return ok({"items": [{"name": search, "id": tid, "owner": "system"}]})
+            found = {"is_json": TEMPLATE_JSON_ID, "relevance": TEMPLATE_REL_ID, **(templates or {})}
+            return ok({"items": [{"name": search, "id": found[search], "owner": "system"}] if search in found else []})
         if path.endswith("/detail/"):
             tid = path.split("/")[-3]
             return ok({"id": tid, "required_keys": ["output", "input"], "config": {"optional_keys": ["input"]},
@@ -87,7 +88,7 @@ def _mock_dataset_eval_api(
                 return ok({"column_config": [{"id": "result-id", "name": "output"}]})
             assert started and request.url.params["exact_snapshot"] == "true"
             index = int(request.url.params["current_page_index"])
-            assert request.url.params.get("cursor") == ("page2" if index else None)
+            assert request.url.params.get("cursor") == (f"page{index + 1}" if index else None)
             pages = rows if rows is not None else [
                 {"row_id": "row-1", "col-json": {"cell_value": "Passed", "status": "pass"},
                  "col-rel": {"cell_value": "0.9", "status": "pass"}},
@@ -95,7 +96,7 @@ def _mock_dataset_eval_api(
                  "col-rel": {"cell_value": "{'score': 0.85, 'choice': 'ok'}", "status": "pass"}},
             ]
             return ok({"metadata": {"is_exact": True, "total_rows": len(pages),
-                                    "has_more": index + 1 < len(pages), "next_cursor": "page2", "next_page_index": 1},
+                                    "has_more": index + 1 < len(pages), "next_cursor": f"page{index + 2}", "next_page_index": index + 1},
                        "table": pages[index:index + 1]})
         raise AssertionError(f"Unexpected request: {request.method} {path}")
 
@@ -1435,8 +1436,8 @@ def test_cli_does_not_pass_stale_rows_when_job_fails_or_times_out(status, expect
     (["Failed", "Completed"], ["Completed"], "completed", None),
     # The next run fails too: the list never changes.
     (["Failed"], ["NotStarted", "Running", "Failed"], "failed", "The run failed: 'is_json' is Failed"),
-    (["Failed"], ["Running", "PartialCompleted"], "failed", "The run failed: 'is_json' is Failed"),
     (["Failed"], [None], "failed", "The run failed: 'is_json' is Failed"),
+    (["PartialCompleted"], [None], "failed", "The run failed: 'is_json' is PartialCompleted"),
 ])
 def test_the_state_of_an_earlier_run_is_not_the_result(listed, table, expected, error, is_async) -> None:
     result = _run_after(listed, table, is_async, timeout_s=5)
@@ -1451,11 +1452,204 @@ def test_a_run_that_never_ends_says_what_happened(is_async) -> None:
     assert result.error.startswith("No result after 0.01 seconds: 'is_json' is NotStarted.")
 
 
-def _run_after(listed, table, is_async, **call):
+PARTLY_FAILED = [
+    {"row_id": "good", "col-json": {"cell_value": "0.8", "status": "pass"}},
+    {"row_id": "broken", "col-json": {"cell_value": "Evaluation failed. Please rerun the evaluation.", "status": "error"}},
+    {"row_id": "broken-old", "col-json": {"cell_value": "0.9", "status": "error"}},
+]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("listed,table", [
+    (["PartialCompleted"], ["PartialCompleted"]),
+    (["Running", "PartialCompleted"], ["PartialCompleted"]),
+    # The list still has the end of an earlier run.
+    (["Failed"], ["Running", "PartialCompleted"]),
+])
+def test_a_run_that_failed_for_some_rows_gives_the_others(listed, table, is_async) -> None:
+    result = _run_after(listed, table, is_async, timeout_s=5, rows=PARTLY_FAILED)
+    assert result.status == "partial"
+    assert result.error == ("Some rows have no result: 'is_json' for 2 of 3 rows (broken, broken-old). "
+                            "The others are in the result.")
+    assert [(row.scores["is_json"], row.passed["is_json"], bool(row.errors["is_json"])) for row in result.rows] == [
+        (0.8, True, False), (None, None, True), (None, None, True)]
+    summary = result.summary
+    assert (summary.total_rows, summary.passed, summary.failed, summary.no_result, summary.skipped) == (3, 1, 0, 2, 0)
+    assert (summary.pass_rate, summary.per_eval["is_json"]["average_score"]) == (1.0, 0.8)
+
+
+# The table of docs/evaluations.md: the cell, its status, and then the verdict, the score and what it counts as.
+CELLS = {
+    "passed": ("Passed", "pass", True, 1.0, "passed"),
+    "failed": ("Failed", "pass", False, 0.0, "failed"),
+    "a score that passes": ("0.8", "pass", True, 0.8, "passed"),
+    "a score that fails": ("0.2", "pass", False, 0.2, "failed"),
+    "skipped": ("N/A", "pass", None, None, "skipped"),
+    "broken": ("error", "error", None, None, "no_result"),
+    "stopped": ("Evaluation stopped by user", "error", None, None, "no_result"),
+    "stopped, with an old value": ("Passed", "error", None, None, "no_result"),
+    "running, with an old value": ("Passed", "running", None, None, "no_result"),
+    "empty": ("", "pass", None, None, "no_result"),
+    "not there": (None, None, None, None, "no_result"),
+    "a count": ("7", "pass", None, None, "no_result"),
+}
+
+
+@pytest.mark.parametrize("case", list(CELLS))
+def test_what_a_cell_counts_as(case, capsys) -> None:
+    value, status, passed, score, counts_as = CELLS[case]
+    cell = {} if status is None else {"col-json": {"cell_value": value, "status": status}}
+    rows = [{"row_id": "r", **cell}, {"row_id": "good", "col-json": {"cell_value": "Passed", "status": "pass"}}]
+    code, out, _ = _command(rows, "--json", "--fail-under", "0.6", capsys=capsys)
+    payload = json.loads(out)
+    row, summary = payload["rows"][0], payload["summary"]
+    assert (row["passed"]["is_json"], row["scores"]["is_json"]) == (passed, score)
+    assert (row["errors"]["is_json"] is not None) == (counts_as == "no_result")
+    expected = {key: int(key == counts_as) + int(key == "passed") for key in ("passed", "failed", "no_result", "skipped")}
+    for counts in (summary, summary["per_eval"]["is_json"]):
+        assert {key: counts[key] for key in expected} == expected
+        assert counts["pass_rate"] == (0.5 if counts_as == "failed" else 1.0)
+    assert payload["status"] == ("partial" if counts_as == "no_result" else "completed")
+    assert code == (0 if counts_as in ("passed", "skipped") else 1)
+
+
+def test_a_row_with_one_evaluation_without_a_result_makes_the_run_partial(capsys) -> None:
+    rows = [{"row_id": "r", "col-json": {"cell_value": "Passed", "status": "pass"}, "col-rel": {"cell_value": "0.9", "status": "running"}}]
+    payload = json.loads(_command(rows, "--eval", "relevance", "--json", capsys=capsys)[1])
+    assert (payload["status"], payload["summary"]["passed"], payload["summary"]["no_result"]) == ("partial", 0, 1)
+    assert payload["error"] == "Some rows have no result: 'relevance' for 1 of 1 rows (r). The others are in the result."
+
+
+def test_a_run_without_any_result_is_failed_and_has_no_pass_rate(capsys) -> None:
+    rows = [{"row_id": f"r{i}", "col-json": {"cell_value": "error", "status": "error"}} for i in range(7)] + [
+        {"row_id": "skipped", "col-json": SKIPPED}]
+    code, out, _ = _command(rows, "--json", "--fail-under", "0", capsys=capsys)
+    payload = json.loads(out)
+    assert (code, payload["status"], payload["summary"]["pass_rate"]) == (1, "failed", None)
+    assert payload["error"] == "No row has a result: 'is_json' for 7 of 8 rows (r0, r1, r2, r3, r4 and 2 more)."
+    assert "(pass_rate=-)" in _command(rows, capsys=capsys)[1]
+
+
+@pytest.mark.parametrize("options,code", [([], 1), (["--fail-under", "0.4"], 1), (["--fail-under", "0.3"], 0)])
+def test_rows_without_a_result_count_against_the_gate(options, code, capsys) -> None:
+    found, out, err = _command(PARTLY_FAILED, *options, capsys=capsys, status="PartialCompleted")
+    assert found == code
+    assert "Summary: 1/3 passed, 0 failed, 0 pending, 2 without a result (pass_rate=100.0%)" in out
+    assert "row[0] (good): is_json=0.8(PASS)" in out
+    assert "row[1] (broken): is_json=None(NO RESULT)" in out
+    assert "'is_json' for 2 of 3 rows (broken, broken-old)" in err
+    assert "rows without a result count as not passed: 1 of 3 rows passed (33.3%), and" in err
+
+
+SKIPPED = {"cell_value": "N/A", "status": "pass"}
+
+
+@pytest.mark.parametrize("cells,code,passed,failed,skipped,rate", [
+    (["Passed", "N/A"], 0, 1, 0, 1, 1.0),
+    (["Passed", "Failed", "N/A"], 1, 1, 1, 1, 0.5),
+    # Nothing was judged, so nothing shows that it is good.
+    (["N/A", "N/A"], 1, 0, 0, 2, None),
+])
+def test_a_row_that_the_evaluator_skipped_did_not_fail(cells, code, passed, failed, skipped, rate, capsys) -> None:
+    rows = [{"row_id": f"r{i}", "col-json": {"cell_value": cell, "status": "pass"}} for i, cell in enumerate(cells)]
+    assert _command(rows, "--json", capsys=capsys)[0] == code
+    assert _command(rows, "--json", "--fail-under", "0", capsys=capsys)[0] == (0 if passed else 1)
+    payload = json.loads(_command(rows, "--json", capsys=capsys)[1])
+    summary = payload["summary"]
+    assert (payload["status"], payload["error"]) == ("completed", None)
+    assert [summary[key] for key in ("passed", "failed", "no_result", "skipped", "pass_rate")] == [passed, failed, 0, skipped, rate]
+    assert {key: summary["per_eval"]["is_json"][key] for key in ("skipped", "pass_rate")} == {"skipped": skipped, "pass_rate": rate}
+    last = payload["rows"][-1]
+    assert (last["scores"], last["passed"], last["errors"], last["results"]) == (
+        {"is_json": None}, {"is_json": None}, {"is_json": None}, {"is_json": "N/A"})
+    out = _command(rows, capsys=capsys)[1]
+    assert f"{skipped} skipped (pass_rate={'-' if rate is None else format(rate, '.1%')})" in out and "is_json=N/A(SKIPPED)" in out
+
+
+def test_a_row_passes_when_one_evaluator_passed_it_and_another_skipped_it(capsys) -> None:
+    rows = [{"row_id": "r", "col-json": {"cell_value": "Passed", "status": "pass"}, "col-rel": SKIPPED}]
+    payload = json.loads(_command(rows, "--eval", "relevance", "--json", capsys=capsys)[1])
+    assert (payload["summary"]["passed"], payload["summary"]["skipped"]) == (1, 0)
+
+
+def _command(rows, *options, capsys, status="Completed"):
+    """``evals run`` for ``is_json`` with these rows as the result: the exit code, stdout and stderr."""
+    api, _ = _mock_dataset_eval_api(stats_sequence=[{"status": status}], rows=rows)
+
+    def handler(request):
+        response = api(request)
+        if request.url.path.endswith("/get-dataset-table/") and "column_config_only" in request.url.params:
+            columns = [{"id": "result-id", "name": "output"}, {"id": "col-json", "name": "is_json", "status": status}]
+            return httpx.Response(200, json={"status": True, "result": {"column_config": columns}})
+        return response
+
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        args = build_parser().parse_args(["evals", "run", "--dataset", DATASET_ID, "--eval", "is_json",
+                                          "--poll-interval", "0.001", *options])
+        args._platform_client_factory = lambda: client
+        code = args.handler(args)
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("used", ["check_v1", None])
+@pytest.mark.parametrize("call", [{}, {"mapping": {"output": "output"}}, {"config": {"params": {"strict": True}}}], ids=str)
+def test_an_attached_evaluation_that_uses_another_evaluator_is_not_taken_for_the_one_named(call, used, is_async) -> None:
+    """The evaluator "check" was renamed to "check_v1", and another one was made with the name "check"."""
+    named = "33333333-3333-3333-3333-333333333333"
+    api, calls = _mock_dataset_eval_api(
+        existing_evals=[{"id": USER_EVAL_1, "name": "check", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
+                         "config": {"mapping": {"output": "old-id"}}, **({"eval_template_name": used} if used else {})}],
+        templates={"check": named})
+    with pytest.raises(EvalRunError) as refused:
+        _call(api, is_async, eval_templates="check", wait=False, **call)
+    assert str(refused.value) == (
+        f"The evaluation 'check' attached to this dataset uses {'the evaluator ' + repr(used) if used else 'another evaluator'}, "
+        "not the evaluator named 'check'. Nothing was run or changed. To run the evaluator named 'check', attach it to the "
+        "dataset under another name (client.datasets.evals.add) and pass that name. To run the attached evaluation, start it "
+        f"by its ID '{USER_EVAL_1}' (client.datasets.evals.run).")
+    assert not [path for _, path in calls if path.endswith(("/start_evals_process/", "/add_user_eval/"))
+                or "/edit_and_run_user_eval/" in path]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("templates", [None, {"quality": TEMPLATE_JSON_ID}])
+def test_an_attached_evaluation_with_a_name_of_its_own_still_runs(templates, is_async) -> None:
+    api, calls = _mock_dataset_eval_api(
+        existing_evals=[{"id": USER_EVAL_1, "name": "quality", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
+                         "eval_template_name": "is_json"}], templates=templates)
+    assert _call(api, is_async, eval_templates="quality", wait=False).user_eval_ids == [USER_EVAL_1]
+
+
+def test_an_attached_evaluation_named_like_its_evaluator_needs_no_lookup() -> None:
+    api, calls = _mock_dataset_eval_api(
+        existing_evals=[{"id": USER_EVAL_1, "name": "is_json", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
+                         "eval_template_name": "is_json"}])
+    _call(api, False, eval_templates="is_json", wait=False)
+    assert not [path for _, path in calls if path.endswith("/eval-templates/list/")]
+
+
+def _call(api, is_async, **call):
+    keys = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call = {"dataset": DATASET_ID, "poll_interval_s": 0.001, **call}
+
+    async def run_async():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(api)) as http:
+            return await AsyncClient(**keys, http_client=http).evals.run(**call)
+
+    if is_async:
+        return asyncio.run(run_async())
+    with httpx.Client(transport=httpx.MockTransport(api)) as http:
+        return Client(**keys, http_client=http).evals.run(**call)
+
+
+def _run_after(listed, table, is_async, rows=None, **call):
     existing = [{"id": USER_EVAL_1, "name": "is_json", "template_id": TEMPLATE_JSON_ID, "column_id": "col-json",
                  "config": {"mapping": {"output": "result-id"}}, "status": "Failed"}]
     api, _ = _mock_dataset_eval_api(existing_evals=existing, stats_sequence=[{"status": status} for status in listed],
-                                    rows=[{"row_id": "r", "col-json": {"cell_value": "0.8", "status": "pass"}}])
+                                    rows=rows or [{"row_id": "r", "col-json": {"cell_value": "0.8", "status": "pass"}}])
     states = list(table)
 
     def handler(request):
@@ -1479,7 +1673,7 @@ def _run_after(listed, table, is_async, **call):
 
 
 @pytest.mark.parametrize("cell", [{"cell_value": 1, "status": "error"}, {"cell_value": "NaN"}, None])
-def test_unscorable_cell_fails_even_with_zero_threshold(cell):
+def test_unscorable_cell_does_not_pass_even_with_zero_threshold(cell):
     handler, _ = _mock_dataset_eval_api(
         stats_sequence=[{"status": "Completed"}],
         rows=[{"row_id": "r", "col-json": cell}],
@@ -1487,8 +1681,25 @@ def test_unscorable_cell_fails_even_with_zero_threshold(cell):
     with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
                 http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
         result = client.evals.run(dataset=DATASET_ID, eval_templates="is_json", pass_threshold=0)
-    assert result.rows[0].scores["is_json"] is None
-    assert result.summary.failed == 1
+    assert (result.rows[0].scores["is_json"], result.rows[0].passed["is_json"]) == (None, None)
+    assert (result.status, result.summary.passed, result.summary.failed, result.summary.no_result) == ("failed", 0, 0, 1)
+
+
+@pytest.mark.parametrize("value, text", [
+    ("85", "The result is 85, but evals.run needs a score between 0 and 1"),
+    (-1, "The result is -1, but evals.run needs a score between 0 and 1"),
+    ("{'score': 7, 'choice': 'good'}", "The result is 7, but evals.run needs a score between 0 and 1"),
+    ("excellent", "Unscorable evaluation result"),
+])
+def test_a_number_that_is_no_score_is_named_in_the_error(value, text):
+    handler, _ = _mock_dataset_eval_api(
+        stats_sequence=[{"status": "Completed"}], rows=[{"row_id": "r", "col-json": {"cell_value": value}}],
+    )
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        result = client.evals.run(dataset=DATASET_ID, eval_templates="is_json")
+    assert result.rows[0].errors == {"is_json": text}
+    assert result.summary.no_result == 1
 
 
 def test_no_wait_does_not_fetch_old_scores():

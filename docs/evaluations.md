@@ -32,6 +32,16 @@ const result = await client.evals.run({
 console.log(result.status);
 ```
 
+A check in CI must not pass because results are missing. This one counts a row without a result as not passed, and leaves out the rows that the evaluator skipped:
+
+```ts
+const { totalRows, passed, skipped } = result.summary;
+const rows = totalRows - skipped;
+console.log(`${passed} of ${rows} rows passed`);
+if (result.error) console.error(result.error); // names the rows without a result
+if (rows === 0 || passed / rows < 0.9) process.exitCode = 1;
+```
+
 ## Where a Value Comes From
 
 The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) function.
@@ -54,12 +64,43 @@ The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) 
 
 A run that completes can still have scored something else than you meant. Each time an input or a setting that the code reads did not get a value, or not the value in the code, there is one warning that names it and says what to pass. Python uses `warnings.warn`, TypeScript `console.warn`. Read them before you use the scores.
 
-A run of `client.evals.run` that fails, or does not end in time, has no rows. `error` in its result says why.
+## Rows without a Result
+
+A run of `client.evals.run` that breaks for every row, that somebody stops, or that does not end in time, has no rows. `error` in its result says why.
+
+When an evaluation broke for some rows, `status` is `partial`. The result has all rows, and `error` names those without a result. When no row has a verdict and at least one has no result, for example with an evaluator that gives choices without scores, `status` is `failed`; the rows and their `results` are there. A row without a result has not passed and has not failed: `passed` and the score are `None` (`null` in TypeScript).
+
+| Cell of the evaluation on the platform | `passed` | Score | Counts as |
+|---|---|---|---|
+| `Passed`, or a score from the pass threshold on | `True` | 1, or the score | `passed` |
+| `Failed`, or a score below the pass threshold | `False` | 0, or the score | `failed` |
+| `N/A`: the evaluator skipped the row | `None` | `None` | `skipped` |
+| Broken or stopped, also with the value of an earlier run | `None` | `None`, with a text in `errors` | `no_result` |
+| Still running, also with the value of an earlier run | `None` | `None`, with a text in `errors` | `no_result` |
+| Empty or not there | `None` | `None`, with a text in `errors` | `no_result` |
+| A number outside 0 to 1, or another text | `None` | `None`, with a text in `errors`; `results` has the value | `no_result` |
+
+A row with several evaluations failed when one of them failed. Else it has no result when one of them has none.
+
+| In the summary | Rows |
+|---|---|
+| `passed` | Passed every evaluation that judged them |
+| `failed` | Failed an evaluation |
+| `no_result` (`noResult`) | An evaluation broke, was stopped, or gave no score from 0 to 1 |
+| `skipped` | Every evaluator answered "N/A" |
+| `pass_rate` (`passRate`) | `passed / (passed + failed)`, or `None` (`null`) when nothing was judged |
+
+The pass rate does not show rows without a result, so a check of your own must look at `status` too. `futureagi-py evals run` counts them against `--fail-under`, and leaves out skipped rows.
+
+## One Name, Two Evaluators
+
+A name in `eval_templates` (`evalTemplates`) can be the one of an evaluation that is attached to the dataset, or of an evaluator. When the attached evaluation uses another evaluator than the one with exactly this name, for example after a rename, the call is refused before anything runs, and the error says how to run either.
 
 ## Known Limits
 
 The inputs are read from the text of the code; the code is not run for it. A score can be wrong without a warning in these cases:
 
+- **A score above 1 or below 0.** The platform stores a score above 1 as 1, which passes, and one below 0 as 0. An evaluator that returns 70 for 70 % passes every row: return 0.7.
 - **The mapping leaves something out on purpose, or by mistake.** When the call has a `mapping`, an input whose default is `None` or `null` counts as left out on purpose. The same holds for names that the code reads from `**kwargs` or `...rest` in a way that cannot be read, for example when it hands them on to another function. Map every input that the score needs.
 - **Several things change at once.** The evaluation was attached earlier, its evaluator has new code, that code cannot be read (for example `evaluate = score`, a lambda or a decorator), and a column that it needs is missing or not mapped. There is a warning that inputs may be missing, but it cannot name them. Pass `mapping` again after such a change.
 - **The code catches the missing value itself.** Code such as `kwargs.get("limit", 5)` or `rest.limit ?? 5` runs with its own default when nothing has that name. There is a warning when the dataset has a column with that name and the call has no `mapping`, and when an earlier version of the evaluator had a setting with that name, whose default the platform still hands over.

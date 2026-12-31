@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
+from fi.utils._result_cells import stored_result as _stored_result
 from fi.utils.errors import DatasetValidationError
 from fi.utils.types import ModelTypes
 
@@ -829,13 +830,11 @@ class DatasetTable(BaseModel):
                 col = columns_by_id.get(cell.column_id)
                 if col is None:
                     raise ValueError(f"Column not found for cell {cell.column_id}")
-                value = cell.value
+                value = _stored_result(cell.value, cell.status, col.source, col.data_type)
                 if col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
-                    # An evaluation that failed has the text "error" and no value.
-                    failed = value == "error" and (
-                        cell.status not in (None, "pass") or "evaluation" in (col.source or "")
-                    )
-                    if failed or not value.strip():
+                    text = value.strip()
+                    has_failed = (cell.status or "pass").strip().lower() != "pass"
+                    if not text or (text == "error" and (has_failed or "evaluation" in (col.source or ""))):
                         value = None
                 values[col.name] = value
             for name, value in values.items():

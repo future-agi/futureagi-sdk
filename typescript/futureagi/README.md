@@ -109,6 +109,8 @@ when creating resources, and supply any local files named by the example.
 queues, knowledge bases, gateways, dashboards, ...). It is generated from the API contract, so method
 names match the Python SDK and the MCP tools; see `sdkgen/README.md` in the repository.
 
+This example uploads `notes.txt`: create that file in your project directory first, with some text in it.
+
 ```ts
 import { Client } from '@future-agi/sdk';
 
@@ -119,7 +121,7 @@ await client.datasets.columns.add(ds.dataset_id!, { new_columns_data: [{ name: '
 for await (const d of client.datasets.list({ search_text: 'qa' })) console.log(d.name);   // walks every page
 await client.fileKnowledgeBases.create({ name: 'docs', file: ['./notes.txt'] });           // multipart upload
 await client.datasets.get(ds.dataset_id!, {}, { timeout: 5_000, headers: { 'X-Trace': 't1' } });  // per-call options
-await client.request('GET', '/some/new/endpoint/', { query: { page: 1 } });              // anything else, same auth/retries
+await client.request('GET', '/model-hub/develops/get-datasets/', { query: { page: 0 } });  // any endpoint by its path, same auth/retries
 ```
 
 Errors are typed (`platform.NotFoundError`, `platform.BadRequestError`, ...) and carry the backend's `type`,
@@ -211,9 +213,14 @@ which version is used. An uncommitted draft can change at any time, so commit an
 label the version your application should use, or ask for one:
 
 ```ts
+import { Prompt } from '@future-agi/sdk';
+
 await Prompt.assignLabelToTemplateVersion('translator', 'v1', 'production');
 const live = await Prompt.getTemplateByName('translator');
 const first = await Prompt.getTemplateByName('translator', { version: 'v1' });
+
+console.log(live.compile({ text: 'Good morning' }));                        // content as text parts
+console.log(first.compile({ text: 'Good morning' }, { plainText: true }));  // content as strings
 ```
 
 A `version` or `label` that you ask for and that does not exist throws an
@@ -269,6 +276,9 @@ not sent over plain http to a host that is not loopback (`localhost`, `127.0.0.0
 any connection is made with an `Error` whose `code` is `insecure_http_origin`, and the client does not retry it:
 
 ```ts
+import { KnowledgeBase } from '@future-agi/sdk';
+
+const kb = new KnowledgeBase();
 try {
   await kb.listKbs(); // any call of a client that sends your key
 } catch (err) {
@@ -353,11 +363,17 @@ The SDK does not install OpenTelemetry, a provider, an exporter, a context
 manager or a propagator. It probes the already-registered OTel API global on
 each read, so registering OTel after importing the SDK works. The API peer is
 optional and imports work without it. With a global provider, reads record
-loads without application changes. To name an agent, wrap its request:
+loads without application changes. To name an agent, wrap its request.
+
+`resolve` and `readFile` need a Context credential; an API key does not work for them. Create it in the app, on the page
+of the skill, as a read-only key for the label that your code names, and set it as `FI_CONTEXT_CREDENTIAL`:
 
 ```ts
-import { withAgentScope, declareSkill } from '@future-agi/sdk/telemetry';
+import { Client, SkillsClient } from '@future-agi/sdk';
+import { withAgentScope } from '@future-agi/sdk/telemetry';
 
+const credential = process.env.FI_CONTEXT_CREDENTIAL!;
+const skills = new SkillsClient(new Client({ auth: { type: 'context', credential } }));
 await withAgentScope({ agent: 'refund-agent' }, async () => {
   // Start the request's root span inside this callback.
   const skill = await skills.resolve('refund', { label: 'production' });
@@ -371,7 +387,7 @@ For **vanilla OTel JS**, also list `new FutureAGISkillsSpanProcessor()` from
 list, alongside the application's exporter processor. Do not replace that
 exporter. OTel JS 2.x cannot add processors after construction.
 
-With **traceAI** (`@traceai/fi-core`), skill and agent-context attribution is
+With **traceAI** (`npm install @traceai/fi-core`), skill and agent-context attribution is
 opt-in per provider. Pass `runtimeAttributes: true` to `register()` (or to the
 provider), or list traceAI's `FutureAGIRuntimeAttributesSpanProcessor` in
 `spanProcessors`; do not install both processors:
@@ -398,7 +414,7 @@ already-started span can be changed.
 
 ```ts
 import { configure, status } from '@future-agi/sdk/telemetry';
-configure({ skillsTracing: 'load_only', tracerProvider: applicationProvider });
+configure({ skillsTracing: 'load_only' });   // add `tracerProvider` for a provider that is not the global one
 // Modes: 'on' (default), 'load_only' (load spans only), 'off'.
 console.log(status());
 ```

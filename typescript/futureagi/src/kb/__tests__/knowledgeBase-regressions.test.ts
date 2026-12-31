@@ -52,6 +52,7 @@ describe("KnowledgeBase regression fixes", () => {
       expect(body.getAll("file").map((file) => (file as File).name)).toEqual(["notes.md"]);
 
       const missing = join(directory, "missing.md");
+      request.mockResolvedValueOnce({ result: { table_data: [{ id: "kb-1", name: "docs" }] } });
       await expect(client.updateKb({ kbName: "docs", filePaths: missing })).rejects.toThrow(missing);
     } finally {
       await rm(directory, { recursive: true, force: true });

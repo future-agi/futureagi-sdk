@@ -4,17 +4,25 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
 import { UUID_RE } from "./runner";
+import { readScore, type VerdictWord } from "./verdict";
 
 export type ExperimentTestStatus = "passed" | "failed" | "skipped" | "error";
 
 export interface ExperimentTestScore {
-  score: number;
+  /** Null when there is no result, for example of a judge that did not answer. It is not in the means of the report. */
+  score: number | null;
   passed?: boolean;
   reason?: string;
   metadata?: Record<string, unknown>;
 }
 
-export type ExperimentScoreInput = number | boolean | ExperimentTestScore;
+/** A score, a verdict, or an object with either. `Passed` and `Failed`, as `client.evals.test` answers, are 1 and 0. */
+export type ExperimentScoreInput =
+  | number
+  | boolean
+  | VerdictWord
+  | null
+  | (Omit<ExperimentTestScore, "score" | "passed"> & { score?: number | null; passed?: boolean | VerdictWord | null });
 
 export interface ExperimentTestProvenance {
   framework: string;
@@ -271,19 +279,11 @@ export function clearExperimentAttachments(testId?: string): void {
   }
 }
 
-function normalizeScoreValue(raw: ExperimentScoreInput | null | undefined): ExperimentTestScore {
-  if (raw === null || raw === undefined) {
-    return { score: 0.0 };
-  }
-  if (typeof raw === "boolean") {
-    return { score: raw ? 1.0 : 0.0, passed: raw };
-  }
-  if (typeof raw === "number") {
-    return { score: Number.isFinite(raw) ? raw : 0.0 };
-  }
+function normalizeScoreValue(raw: ExperimentScoreInput | undefined): ExperimentTestScore {
+  const read = readScore(raw);
+  if (typeof raw !== "object" || raw === null) return read;
   return {
-    score: Number.isFinite(raw.score) ? raw.score : 0.0,
-    ...(raw.passed !== undefined ? { passed: raw.passed } : {}),
+    ...read,
     ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
     ...(raw.metadata !== undefined ? { metadata: { ...raw.metadata } } : {}),
   };
@@ -300,12 +300,14 @@ function normalizeScores(
   return out;
 }
 
-function normalizeStatus(raw?: string): ExperimentTestStatus {
-  const lowered = (raw ?? "passed").toLowerCase();
+/** The states of a test without a result: it was left out, or it has not ended (`run` in Vitest). */
+const WITHOUT_RESULT = new Set(["skip", "skipped", "pending", "todo", "run", "running", "queued", "n/a", ""]);
+
+/** The status of a test. One whose state is missing has no result, so it counts neither as passed nor as failed. */
+function normalizeStatus(raw: string | null | undefined): ExperimentTestStatus {
+  const lowered = String(raw ?? "").trim().toLowerCase();
   if (lowered === "pass" || lowered === "passed") return "passed";
-  if (lowered === "skip" || lowered === "skipped" || lowered === "pending" || lowered === "todo") {
-    return "skipped";
-  }
+  if (WITHOUT_RESULT.has(lowered)) return "skipped";
   if (lowered === "error") return "error";
   return "failed";
 }
@@ -381,7 +383,7 @@ export class ExperimentTestReporter {
       testId,
       ...(input.rowId ?? attachment?.rowId ? { rowId: input.rowId ?? attachment?.rowId } : {}),
       name: input.name ?? testId,
-      status: normalizeStatus(input.status),
+      status: normalizeStatus(input.status === undefined ? "passed" : input.status),
       inputs: mergedInputs,
       ...(input.output !== undefined
         ? { output: input.output }
@@ -425,6 +427,7 @@ export class ExperimentTestReporter {
 
       for (const [evalName, evalScore] of Object.entries(r.scores)) {
         if (!perEvalValues[evalName]) perEvalValues[evalName] = [];
+        if (evalScore.score === null) continue;
         perEvalValues[evalName]!.push(evalScore.score);
         allScores.push(evalScore.score);
       }
@@ -678,7 +681,7 @@ export class VitestExperimentReporter {
       file: resolvedFile,
       line: task.location?.line,
       // A test that did not run has no state: skipped, to do, left out by a filter, or after a failed `beforeAll`.
-      status: normalizeStatus(task.result?.state ?? "skipped"),
+      status: normalizeStatus(task.result?.state),
       durationMs: task.result?.duration ?? 0,
       ...(errText ? { error: errText } : {}),
       ...meta,

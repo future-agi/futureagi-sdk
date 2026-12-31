@@ -1,4 +1,3 @@
-import hashlib as _hashlib
 import json
 import os
 import re
@@ -7,6 +6,7 @@ from dataclasses import replace as _replace
 from typing import Any, Collection, Dict, List, Optional, Tuple, Union
 import time
 import logging
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
@@ -71,6 +71,8 @@ from fi.utils._eval_inputs import (
     running_version,
     version_inputs,
 )
+from fi.utils._lists import as_list as _as_list
+from fi.utils._result_cells import is_result_column
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
@@ -81,6 +83,8 @@ IMPORT_POLL_INTERVAL = 1  # seconds
 # From 3.1 on, pandas reads every digit of a CSV file by itself, and warns about float_precision and convert_dates.
 _PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
 _CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_HEX_UUID = re.compile(r"[0-9a-f]{32}", re.IGNORECASE)
 
 
 def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
@@ -181,11 +185,13 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         if not datasets:
             raise DatasetNotFoundError("No dataset found matching the criteria.")
         requested_name = parse_qs(urlparse(response.url).query).get("search_text", [None])[0]
-        if requested_name is not None:
-            exact = [d for d in datasets if str(cls._get(d, "name")) == requested_name]
-            if not exact:
-                raise DatasetNotFoundError(f"No dataset named '{requested_name}' found.")
-            datasets = exact
+        if requested_name is None:
+            # Without a name the server lists every dataset, and the only one is not the one that was meant.
+            raise DatasetError("The dataset was looked up without a name. Please specify a dataset name.")
+        exact = [d for d in datasets if str(cls._get(d, "name")) == requested_name]
+        if not exact:
+            raise DatasetNotFoundError(f"No dataset named '{requested_name}' found.")
+        datasets = exact
         if len(datasets) > 1:
             raise ValueError("Multiple datasets found. Please specify a dataset name.")
         dataset = datasets[0]
@@ -348,6 +354,7 @@ class Dataset(APIKeyAuth):
         client.create().download("output.csv").delete()
     """
 
+    # Not used any more: a call by name asks the server each time. Kept for code that clears it.
     _dataset_instance_cache = LRUCache(capacity=100)
     __static_attributes__ = ["get_dataset_config"]
 
@@ -437,25 +444,9 @@ class Dataset(APIKeyAuth):
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset ID must be configured to delete.")
         self._delete()
-        self._drop_served_config()
         original_name = self.dataset_config.name # type: ignore
         original_model_type = self.dataset_config.model_type # type: ignore
         self.dataset_config = None
-
-    def _drop_served_config(self) -> None:
-        """Remove the ``get_dataset_config`` cache entries that hold this client's dataset, whichever client
-        stored them, so a later call by name looks the dataset up again."""
-        config = getattr(self, "dataset_config", None)
-        if config is None or config.id is None:
-            return
-        cache = type(self)._dataset_instance_cache
-        for key, cached in list(cache.cache.items()):
-            if isinstance(cached, DatasetConfig) and cached.id == config.id:
-                cache.cache.pop(key, None)
-                try:
-                    cache.access_order.remove(key)
-                except ValueError:
-                    pass
 
     def get_config(self) -> DatasetConfig:
         """Get the current dataset configuration"""
@@ -694,24 +685,27 @@ class Dataset(APIKeyAuth):
         if not model:
             raise DatasetValidationError("Model cannot be empty for evaluation.")
 
-        # Query backend for all evals and match by name (case-insensitive)
+        # Query backend for all evals and match by name: the exact one, else the only one without regard to case
         evals_url = f"{self._base_url}/sdk/api/v1/get-evals/"
         all_evals = self.request_with_retry(
             config=RequestConfig(method=HttpMethod.GET, url=evals_url, timeout=DEFAULT_API_TIMEOUT),
             response_handler=EvalInfoResponseHandler,
         )
-        eval_id = None
-        matched_eval = None
-        if isinstance(all_evals, list):
-            for ev in all_evals:
-                if ev.get("name", "").lower() == eval_template.lower():
-                    candidate_id = ev.get("eval_id")
-                    if candidate_id is not None:
-                        eval_id = candidate_id
-                        matched_eval = ev
-                        break
+        listed = all_evals if isinstance(all_evals, list) else []
+        usable = [ev for ev in listed if ev.get("eval_id") is not None]
+        matches = [ev for ev in usable if ev.get("name") == eval_template]
+        if not matches:
+            matches = [ev for ev in usable if (ev.get("name") or "").lower() == eval_template.lower()]
+            names = sorted({ev["name"] for ev in matches})
+            if len(names) > 1:
+                raise DatasetValidationError(
+                    f"Evaluation template '{eval_template}' fits more than one evaluator: {quoted(names)}. "
+                    "Nothing was added. Use the exact name."
+                )
+        matched_eval = matches[0] if matches else None
+        eval_id = matched_eval["eval_id"] if matched_eval else None
         if eval_id is None:
-            available = sorted({ev.get("name", "") for ev in all_evals}) if isinstance(all_evals, list) else []
+            available = sorted({ev.get("name") or "" for ev in listed})
             raise DatasetValidationError(
                 f"Unknown template: '{eval_template}'. Available: {available}"
             )
@@ -1172,6 +1166,7 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None
         text_cells: Optional[Dict[str, List[Any]]] = {} if load_to_pandas else None
         column_types: Dict[str, DataTypeChoices] = {}
+        result_columns: Dict[str, None] = {}
         if parse_json and load_to_pandas:
             structured_cells = {}
         if not file_path and load_to_pandas:
@@ -1196,6 +1191,7 @@ class Dataset(APIKeyAuth):
                 structured_cells=structured_cells,
                 text_cells=text_cells,
                 column_types=column_types,
+                result_columns=result_columns,
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
@@ -1216,6 +1212,7 @@ class Dataset(APIKeyAuth):
                 if suffix != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
                 frame = self._restore_missing_cells(frame, column_types)
+                self._warn_about_missing_results(frame, result_columns)
                 if renamed:
                     frame.columns = labels
                 return frame
@@ -1231,6 +1228,7 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None,
         text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
+        result_columns: Optional[Dict[str, None]] = None,
     ) -> int:
         """Write every page of the dataset to ``file_path`` and return the number of rows.
 
@@ -1253,6 +1251,7 @@ class Dataset(APIKeyAuth):
         type of every column by name. A column that stays text because a cell would lose
         something in its type counts as a text column in all three. Without
         ``structured_cells`` so do the JSON and array columns of a CSV file.
+        A ``result_columns`` dict gets the names of the columns with results of evaluations.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1312,6 +1311,10 @@ class Dataset(APIKeyAuth):
                         column_types.update(
                             (column.name, column.data_type)
                             for column in dataset_table.columns
+                        )
+                    if result_columns is not None:
+                        result_columns.update(
+                            (column.name, None) for column in dataset_table.columns if is_result_column(column.source)
                         )
                     if text_cells is not None:
                         for column in dataset_table.columns:
@@ -1505,6 +1508,17 @@ class Dataset(APIKeyAuth):
                 frame[column_name] = cells.where(cells.notna(), None)
         return frame
 
+    def _warn_about_missing_results(self, frame: pd.DataFrame, result_columns: Collection[str]) -> None:
+        """One warning for a DataFrame with evaluations that have no result in some rows."""
+        missing = {name: int(frame[name].isna().sum()) for name in result_columns if name in frame.columns}
+        found = [f"{name!r} in {count}" for name, count in missing.items() if count]
+        if found:
+            logging.warning(
+                "Dataset '%s': evaluations without a result, of %d rows: %s. These cells are empty (NaN or <NA>), and NaN "
+                "counts as true in an 'if'. Check .isna() before you use the values.",
+                self.dataset_config.name if self.dataset_config else "", len(frame), ", ".join(found),
+            )
+
     @staticmethod
     def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
         """Read a file of rows with every digit of its numbers."""
@@ -1660,9 +1674,6 @@ class Dataset(APIKeyAuth):
                 return self.request(config=config, response_handler=response_handler)
             except ChangedWriteError as e:
                 raise _wrapped_error(str(e), e)
-            except DatasetNotFoundError:
-                self._drop_served_config()
-                raise
             except (ConnectionError, Timeout) as e:
                 # Transport-level only. 5xx/parse errors must not re-send a
                 # non-idempotent POST (would duplicate server-side writes).
@@ -1735,22 +1746,6 @@ class Dataset(APIKeyAuth):
         instance = cls.get_dataset_config(dataset_name, **kwargs)
         instance.delete()
 
-    @staticmethod
-    def _config_cache_key(
-        client: "Dataset", dataset_name: str, excluded_datasets: Optional[List[str]]
-    ) -> tuple:
-        """Cache key of a dataset config lookup: the lookup itself plus the client's base URL, its effective
-        plain http opt-in and a digest of its keys (the raw keys are not kept in the cache)."""
-        headers = client._default_headers
-        keys = f"{headers.get('X-Api-Key') or ''}\0{headers.get('X-Secret-Key') or ''}"
-        return (
-            dataset_name,
-            str(excluded_datasets),
-            client._base_url,
-            _guard.insecure_http_allowed(client._allow_insecure_http),
-            _hashlib.sha256(keys.encode("utf-8")).hexdigest(),
-        )
-
     @classmethod
     def get_dataset_config(
         cls,
@@ -1758,22 +1753,29 @@ class Dataset(APIKeyAuth):
         excluded_datasets: Optional[List[str]] = None,
         **kwargs,
     ) -> "Dataset":
-        """Get dataset configuration with caching.
+        """The dataset that has this name now, as a ``Dataset`` with the settings of this call.
 
-        A cached result is only served to a call with the same keys, base URL and plain http opt-in. The cache
-        keeps the dataset config, not a client: each call gets a ``Dataset`` built from its own arguments and
-        environment (keys, base URL, plain http opt-in, session), which holds a copy of the config."""
+        Every call asks the server: a dataset can be renamed at any time, and another one can get its name.
+        An empty name is refused. ``excluded_datasets`` are the IDs or names of datasets that are never returned."""
+        if not isinstance(dataset_name, str) and hasattr(dataset_name, "__iter__"):
+            raise DatasetValidationError(f"Give one dataset name as text, not a {type(dataset_name).__name__}.")
+        if dataset_name is None or not str(dataset_name).strip():
+            raise DatasetValidationError("Dataset name must be provided.")
         request_instance = cls._get_instance(**kwargs)
-        cache_key = cls._config_cache_key(request_instance, dataset_name, excluded_datasets)
-
-        cached_config = cls._dataset_instance_cache.get(cache_key)
-        if isinstance(cached_config, DatasetConfig) and cached_config.id:
-            request_instance._set_dataset_config(cached_config.model_copy(deep=True))
-            return request_instance
 
         params = {"search_text": dataset_name}
-        if excluded_datasets:
-            params["excluded_datasets"] = excluded_datasets
+        given = _as_list(() if excluded_datasets is None else excluded_datasets)
+        for value in given:
+            if not isinstance(value, (str, uuid.UUID)):
+                raise DatasetValidationError(
+                    f"excluded_datasets takes IDs or names, not a {type(value).__name__}. The ID of a dataset is in its "
+                    "dataset_config.id."
+                )
+        excluded = {(value if isinstance(value, str) else str(value)).strip() for value in given}
+        # The server takes only IDs. A dataset that it leaves out is no second one with the same name.
+        excluded_ids = sorted({str(uuid.UUID(value)) for value in excluded if _UUID.fullmatch(value) or _HEX_UUID.fullmatch(value)})
+        if excluded_ids:
+            params["excluded_dataset"] = excluded_ids
 
         url = f"{request_instance._base_url}/{Routes.dataset_names.value}"
         
@@ -1787,6 +1789,10 @@ class Dataset(APIKeyAuth):
                 ),
                 response_handler=DatasetResponseHandler,
             )
+            if isinstance(fetched_dataset_config, DatasetConfig) and (
+                str(fetched_dataset_config.id) in excluded_ids or fetched_dataset_config.name in excluded
+            ):
+                raise DatasetNotFoundError("The dataset with this name is excluded.")
         except DatasetNotFoundError:
             raise DatasetNotFoundError(f"Dataset named '{dataset_name}' not found (excluded: {excluded_datasets}).")
         except Exception as e:
@@ -1795,11 +1801,9 @@ class Dataset(APIKeyAuth):
         if not isinstance(fetched_dataset_config, DatasetConfig):
             raise DatasetError(f"API did not return a valid DatasetConfig for '{dataset_name}'. Got: {type(fetched_dataset_config)}")
 
-        # The client whose keys, base URL and opt-in sent the lookup (and made the cache key) holds the result;
-        # building a second client would read the environment again. The cache keeps a copy of the config only.
+        # The client whose keys, base URL and opt-in sent the lookup holds the result;
+        # building a second client would read the environment again.
         request_instance._set_dataset_config(fetched_dataset_config)
-        if cls._config_cache_key(request_instance, dataset_name, excluded_datasets) == cache_key:
-            cls._dataset_instance_cache.put(cache_key, fetched_dataset_config.model_copy(deep=True))
         return request_instance
 
     @classmethod

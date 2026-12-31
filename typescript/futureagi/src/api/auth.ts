@@ -1199,6 +1199,14 @@ export class HttpClient {
     get defaultTimeout(): number {
         return this._defaultTimeout;
     }
+
+    /**
+     * The time limit of a call that can take long: `least`, or the limit of this client when that is longer.
+     */
+    protected _timeoutOfAtLeast(least: number): number {
+        // A timer holds no more than 31 bits.
+        return Math.min(Math.max(least, Number(this._defaultTimeout) || 0), 2 ** 31 - 1);
+    }
 }
 
 /**

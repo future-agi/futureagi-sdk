@@ -1,16 +1,16 @@
 """The client that ``Dataset.get_dataset_config`` returns sends with the settings of its own call.
 
-The cache of ``Dataset.get_dataset_config`` keeps the dataset config of a lookup. A call served from it gets a
-``Dataset`` built from its own arguments and environment: its own keys, base URL, plain http opt-in and session.
+Each call gets a ``Dataset`` built from its own arguments and environment: its own keys, base URL, plain http
+opt-in and session.
 These cases read what reached loopback listeners, through the lookup shim of ``test_plain_http_key_guards``
 (``api.futureagi.com`` resolves to the loopback interface), with an environment proxy pointed at the proxy
 listener, to check that:
 
-* a call that relies on ``FI_ALLOW_INSECURE_HTTP=1`` (argument absent or ``None``) and is served from an entry
-  made by a call with ``allow_insecure_http=True`` gets a client whose later keyed request is refused before a
+* a call that relies on ``FI_ALLOW_INSECURE_HTTP=1`` (argument absent or ``None``) and follows a call with
+  ``allow_insecure_http=True`` for the same dataset gets a client whose later keyed request is refused before a
   connection is made once the variable is unset, as a client built directly with the same arguments is;
 * the session given to one call (its headers and proxies) does not reach the client of a later call;
-* a repeated call is still served from the cache without a new lookup, and a deleted dataset is looked up again.
+* a repeated call looks the dataset up again, also after a delete.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ env_opt = pytest.mark.parametrize("opt", [{}, {"allow_insecure_http": None}], id
 
 
 @env_opt
-def test_client_served_from_an_opted_in_entry_follows_its_own_environment_opt_in(net, sink, monkeypatch, opt):
+def test_client_after_an_opted_in_call_follows_its_own_environment_opt_in(net, sink, monkeypatch, opt):
     base = _base(sink)
     first, error = _attempt(lambda: _get_config(base, allow_insecure_http=True))
     assert error is None and first.dataset_config.id == sink.default_id, (error, _report(sink, net.proxy))
@@ -92,8 +92,8 @@ def test_client_served_from_an_opted_in_entry_follows_its_own_environment_opt_in
     monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
     second, error = _attempt(lambda: _get_config(base, **opt))
     assert error is None and second.dataset_config.id == sink.default_id, (error, _report(sink, net.proxy))
-    assert sink.names_requests == 1, _report(sink, net.proxy)
-    before = _counts(sink, net.proxy)
+    assert sink.names_requests == 2, _report(sink, net.proxy)
+    before =_counts(sink, net.proxy)
 
     monkeypatch.delenv("FI_ALLOW_INSECURE_HTTP")
     _, error = _attempt(second.delete)
@@ -154,11 +154,11 @@ def test_session_of_one_call_does_not_reach_the_client_of_a_later_call(net, sink
 
 
 # ---------------------------------------------------------------------------------------------
-# controls: the cache still serves a repeated call, and a deleted dataset is looked up again
+# a repeated call looks the dataset up again, also after a delete
 # ---------------------------------------------------------------------------------------------
 
 
-def test_repeated_call_is_served_from_the_cache_with_a_client_of_its_own(net, sink):
+def test_repeated_call_looks_up_again_with_a_client_of_its_own(net, sink):
     base = _base(sink)
     first, error = _attempt(lambda: _get_config(base, allow_insecure_http=True))
     assert error is None, repr(error)
@@ -166,13 +166,13 @@ def test_repeated_call_is_served_from_the_cache_with_a_client_of_its_own(net, si
     second, error = _attempt(lambda: _get_config(base, allow_insecure_http=True))
 
     assert error is None, repr(error)
-    assert sink.names_requests == 1, _report(sink, net.proxy)
-    assert second.dataset_config == first.dataset_config
+    assert sink.names_requests == 2, _report(sink, net.proxy)
+    assert second is not first and second.dataset_config == first.dataset_config
     assert second._default_headers == {"X-Api-Key": KEY_A, "X-Secret-Key": SECRET_A}
     assert (net.proxy.connections, net.proxy.marker_bytes()) == (0, 0), _report(sink, net.proxy)
 
 
-def test_dataset_deleted_through_a_served_client_is_looked_up_again(net, sink):
+def test_a_deleted_dataset_is_looked_up_again(net, sink):
     base = _base(sink)
     first, error = _attempt(lambda: _get_config(base, allow_insecure_http=True))
     assert error is None, repr(error)

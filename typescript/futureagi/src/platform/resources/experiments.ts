@@ -201,14 +201,27 @@ export function inlineMessagesSource(input: InlineMessagesSourceInput): InlineMe
 function rejectInlineScores(items: ReadonlyArray<Record<string, unknown>>): void {
   const scoreKeys = ["score", "scores", "passed"] as const;
   items.forEach((item, index) => {
+    if (!isRecord(item)) throw new Error("Each uploaded result item requires example_id (or row_id).");
     const present = scoreKeys.filter((key) => key in item);
     if (present.length > 0) {
       throw new Error(
-        `uploadResults does not accept inline ${present.join(", ")} fields (row ${index + 1}); ` +
-          "use score_refs or evaluateExternalRun() to score uploaded results.",
+        `uploadResults does not accept inline ${present.join(", ")} fields (row ${index + 1}). To have scores on ` +
+          "the platform, create the run with evaluatorMetricIds and call evaluateExternalRun() with the " +
+          "evaluatorVersionId of the run and a mapping such as { output: \"output\" }, or send score_refs for these evaluators.",
       );
     }
   });
+}
+
+/** A source, as the server takes it, that names a saved prompt or a copy of one. */
+function namesPrompt(source: unknown): source is Record<string, unknown> {
+  return isRecord(source) && Boolean(source.prompt_id || source.copy_of);
+}
+
+/** A source that has messages and no saved prompt. */
+function hasOnlyMessages(source: Record<string, unknown>): boolean {
+  const { messages } = source;
+  return (Array.isArray(messages) ? messages.length > 0 : Boolean(messages)) && !namesPrompt(source);
 }
 
 function validateExternalEvaluationScope(
@@ -1447,8 +1460,10 @@ export class Experiments extends ExperimentsResource {
       throw new Error("At least one evaluation metric is required.");
     }
     const experimentType = params.experimentType ?? "llm";
-    const promptConfig = sources.map(serializeSource);
-    if (experimentType === "llm" && promptConfig.some((source) => "messages" in source)) {
+    const isLlm = experimentType === "llm";
+    // An llm source that names a saved prompt goes out as given: its messages, if any, are not inline messages.
+    const promptConfig = sources.map((source) => (isLlm && namesPrompt(source) ? { ...source } : serializeSource(source)));
+    if (isLlm && promptConfig.some(hasOnlyMessages)) {
       throw new Error(
         "inlineMessagesSource is not supported for llm experiments; use promptSource with promptId and promptVersion instead.",
       );
@@ -1964,7 +1979,18 @@ export class Experiments extends ExperimentsResource {
       ...(params.extra ?? {}),
     };
     // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
-    body.append_only = params.appendOnly ?? true;
+    const appendOnly: unknown = params.appendOnly ?? true;
+    if (typeof appendOnly !== "boolean") {
+      // The server reads a text such as "false" as false, and would replace the sources.
+      throw new TypeError(`appendOnly must be true or false, not ${JSON.stringify(appendOnly)}. Nothing was sent.`);
+    }
+    body.append_only = appendOnly;
+    if (asList(body.prompt_config).length === 0) {
+      throw new Error(
+        "sources is empty, so nothing was sent. List the sources to add, or, with appendOnly: false, which replaces " +
+          "all sources of the experiment, the sources to keep.",
+      );
+    }
     const evaluations = asList(params.evaluations ?? []);
     if (evaluations.length > 0) body.user_eval_metrics = evaluations.map(serializeEval);
     const res = await this._raw(
@@ -2194,6 +2220,14 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  /**
+   * Score an uploaded run with an evaluation of the dataset. `evaluatorMetricId` is its ID, as
+   * `datasets.evals.list(datasetId, { eval_type: "user" })` gives it.
+   *
+   * With `evaluatorVersionId` the evaluation must be bound to the run: name it in `evaluatorMetricIds` of
+   * `uploadResults`, and read its version from `evaluator_bindings` of `getExternalRun`. `mapping` names what the
+   * evaluator reads, for example `{ output: "output" }`. The scores are in a run of their own, which this call returns.
+   */
   async evaluateExternalRun(
     runId: string,
     params: {
@@ -2267,6 +2301,14 @@ export class Experiments extends ExperimentsResource {
     return extractCreatedVersionId(created);
   }
 
+  /**
+   * Upload the results of your own code, one item for each dataset row, in batches of up to 100.
+   *
+   * A row has no `score`, `scores` or `passed`. `evaluatorMetricIds` binds evaluations of the dataset to the run that
+   * this call creates; a run that exists already keeps its own. Only bound evaluations can score the run with
+   * `evaluateExternalRun` and a version, and only for these a row can bring its own `score_refs`; see
+   * `docs/experiments-reporter.md` in the repository.
+   */
   async uploadResults(
     items: ReadonlyArray<Record<string, unknown>>,
     params: {

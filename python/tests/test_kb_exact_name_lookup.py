@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -9,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fi.kb import KnowledgeBase
+from fi.kb.types import KnowledgeBaseConfig
 from fi.utils.errors import InvalidAuthError, SDKException
 
 KB_PATH = "/model-hub/knowledge-base/"
@@ -180,6 +182,27 @@ RECORDS = [
 ]
 
 
+class Name(str, enum.Enum):
+    OMEGA = "omega"
+    EMPTY = ""
+
+
+class Id(str, enum.Enum):
+    OMEGA = RECORDS[4]["id"]
+
+
+class Column(list):
+    """A column of names, whose == gives one result for each entry."""
+
+    def __eq__(self, other):
+        return Column([entry == other for entry in self])
+
+    def __bool__(self):
+        raise ValueError("The truth value of a Column is ambiguous.")
+
+    __hash__ = None
+
+
 @pytest.mark.parametrize("names", [["alpha", "gone", "omega", "beta"], ["gone", "beta", "alpha", "omega"]])
 def test_delete_kb_leaves_out_a_missing_name_with_a_warning(kb_server, caplog, names):
     client, _base_url, writes = kb_server(RECORDS)
@@ -201,6 +224,176 @@ def test_delete_kb_deletes_nothing_when_no_name_exists(kb_server, ids):
         client.delete_kb(kb_names=["gone", "beta"], kb_ids=ids)
     with pytest.raises(SDKException, match="'gone' not found"):
         client.delete_kb(kb_names=["gone"], kb_ids=ids)
+    assert writes == []
+
+
+@pytest.mark.parametrize("target", [
+    {"kb_ids": []}, {"kb_ids": ""}, {"kb_ids": " "}, {"kb_ids": [""]}, {"kb_ids": [None]}, {"kb_ids": [RECORDS[4]["id"], ""]},
+    {"kb_names": []}, {"kb_names": ()}, {"kb_names": ""}, {"kb_names": [""]}, {"kb_names": ["omega", " "]},
+    {"kb_ids": [], "kb_names": []}, {"kb_ids": "", "kb_names": None}, {"kb_ids": None, "kb_names": []},
+    {"kb_ids": None}, {"kb_names": None}, {"kb_ids": None, "kb_names": None},
+    {"kb_names": Name.EMPTY}, {"kb_names": [Name.EMPTY]}, {"kb_names": ["omega", float("nan")]},
+], ids=str)
+def test_delete_kb_with_an_empty_target_sends_nothing(kb_server, monkeypatch, target):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = opened = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    def no_request(*args, **kwargs):
+        raise AssertionError("a request was sent")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(client, "request", no_request)
+        with pytest.raises(SDKException, match="No Knowledge Base was given to delete.*Nothing was deleted"):
+            client.delete_kb(**target)
+    assert writes == []
+    assert client.kb is opened
+
+
+def test_delete_kb_without_an_argument_deletes_the_open_one(kb_server):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    client.delete_kb()
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"]]})]
+    assert client.kb is None
+
+
+@pytest.mark.parametrize("target", [
+    {"kb_names": "omega", "kb_ids": []}, {"kb_names": [], "kb_ids": RECORDS[4]["id"]},
+    {"kb_names": "omega", "kb_ids": None}, {"kb_names": None, "kb_ids": [RECORDS[4]["id"]]},
+], ids=str)
+def test_delete_kb_with_one_empty_target_deletes_only_the_other(kb_server, target):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = opened = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    client.delete_kb(**target)
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[4]["id"]]})]
+    assert client.kb is opened
+
+
+@pytest.mark.parametrize("target", [
+    {"kb_names": Name.OMEGA}, {"kb_names": [Name.OMEGA]}, {"kb_ids": Id.OMEGA}, {"kb_ids": [Id.OMEGA]},
+], ids=repr)
+def test_delete_kb_takes_the_value_of_a_text_enum(kb_server, target):
+    decoy = {"id": "00000000-0000-4000-8000-000000000099", "name": str(Name.OMEGA)}
+    client, _base_url, writes = kb_server([*RECORDS, decoy])
+    client.delete_kb(**target)
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[4]["id"]]})]
+
+
+@pytest.mark.parametrize("library, make", [
+    (None, lambda _, names: Column(names)),
+    ("numpy", lambda numpy, names: numpy.array(names)),
+    ("pandas", lambda pandas, names: pandas.Series(names)),
+    ("pandas", lambda pandas, names: pandas.Series(names).unique()),
+    ("pandas", lambda pandas, names: pandas.Index(names)),
+], ids=["no single bool", "array", "Series", "unique", "Index"])
+def test_delete_kb_takes_a_column_of_names(kb_server, library, make):
+    module = pytest.importorskip(library) if library else None
+    client, _base_url, writes = kb_server(RECORDS)
+    client.delete_kb(kb_names=make(module, ["alpha", "omega"]))
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"], RECORDS[4]["id"]]})]
+
+    with pytest.raises(SDKException, match="No Knowledge Base was given to delete"):
+        client.delete_kb(kb_names=make(module, []))
+    assert len(writes) == 1
+
+
+FAILING = {
+    "create_kb": lambda client: client.create_kb("temporary", ["/does/not/exist.txt"]),
+    "create_kb, refused by the server": lambda client: client.create_kb("temporary"),
+    "create_kb, the name of the open one": lambda client: client.create_kb("alpha"),
+    "update_kb": lambda client: client.update_kb("omega", file_paths=["/does/not/exist.txt"]),
+    "update_kb, no such name": lambda client: client.update_kb("gone", new_name="new"),
+    "delete_files_from_kb": lambda client: client.delete_files_from_kb([], kb_name="omega"),
+    "delete_files_from_kb, no such name": lambda client: client.delete_files_from_kb(["a.txt"], kb_name="gone"),
+}
+
+
+@pytest.mark.parametrize("call", FAILING)
+def test_delete_kb_without_an_argument_stops_after_a_failed_call_for_another_one(kb_server, call):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    with pytest.raises(SDKException):
+        FAILING[call](client)
+    is_open = client.kb
+    assert is_open is not None
+    for _ in range(2):
+        with pytest.raises(SDKException, match="Nothing was deleted.*Give the ID or the exact name.*open or create"):
+            client.delete_kb()
+    assert writes == []
+    assert client.kb is is_open
+
+    # The other calls go on with the open one, and do not decide what to delete.
+    client.delete_files_from_kb(["a.txt"])
+    assert writes.pop()[2] == {"file_names": ["a.txt"], "kb_id": str(is_open.id)}
+    with pytest.raises(SDKException, match="Nothing was deleted"):
+        client.delete_kb()
+
+    # A call that succeeds does.
+    client.update_kb("alpha", new_name="alpha")
+    writes.clear()
+    client.delete_kb()
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"]]})]
+
+
+@pytest.mark.parametrize("fail", [
+    lambda client: client.update_kb("alpha", file_paths=["/does/not/exist.txt"]),
+    lambda client: client.delete_files_from_kb([], kb_name="alpha"),
+    lambda client: client.delete_files_from_kb([]),
+], ids=["update_kb", "delete_files_from_kb", "delete_files_from_kb, the open one"])
+def test_delete_kb_without_an_argument_goes_on_after_a_failed_call_for_the_open_one(kb_server, fail):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+    with pytest.raises(SDKException):
+        fail(client)
+    client.delete_kb()
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"]]})]
+
+
+def test_a_failed_call_does_not_stop_a_delete_by_name_or_id(kb_server):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+    with pytest.raises(SDKException):
+        client.create_kb("temporary", ["/does/not/exist.txt"])
+    client.delete_kb(kb_ids=RECORDS[4]["id"])
+    client.delete_kb(kb_names="alpha")
+    assert [body for _, _, body in writes] == [{"kb_ids": [RECORDS[4]["id"]]}, {"kb_ids": [RECORDS[0]["id"]]}]
+
+
+def test_update_kb_writes_to_its_own_target_when_another_call_opens_one_meanwhile(kb_server, monkeypatch):
+    """One client in two threads: while the files for "alpha" are checked, the other thread updates "omega"."""
+    client, _base_url, writes = kb_server(RECORDS)
+
+    def check(file_paths):
+        client.update_kb("omega", new_name="omega-2")
+        return []
+
+    monkeypatch.setattr(client, "_check_file_paths", check)
+    client.update_kb("alpha", new_name="alpha-2", file_paths="a.txt")
+    assert [body for _, _, body in writes] == [
+        {"kb_id": RECORDS[4]["id"], "name": "omega-2"}, {"kb_id": RECORDS[0]["id"], "name": "alpha-2"},
+    ]
+
+
+def test_an_ambiguous_name_says_how_to_go_on_by_id(kb_server):
+    client, _base_url, writes = kb_server([{"id": "id-1", "name": "race"}, {"id": "id-2", "name": "race"}])
+    with pytest.raises(SDKException, match=r"Nothing was changed.*id-1, id-2.*delete_kb\(kb_ids=.*files\.delete\(kb_id="):
+        client.update_kb("race", new_name="other")
+    assert writes == []
+
+
+def test_a_name_is_looked_up_among_all_matches(kb_server):
+    """The server lists every match in one answer. A match far down counts as much as the first."""
+    rows = [{"id": f"00000000-0000-4000-8000-{i:012d}", "name": f"docs-{i}"} for i in range(250)]
+    client, _base_url, writes = kb_server([{**rows[0], "name": "docs"}, *rows[1:], {**rows[0], "name": "docs-last"}])
+    client.delete_kb(kb_names="docs-last")
+    assert len(writes) == 1
+
+    client, _base_url, writes = kb_server([{**rows[0], "name": "docs"}, *rows[1:-1], {**rows[-1], "name": "docs"}])
+    with pytest.raises(SDKException, match="Multiple Knowledge Bases found"):
+        client.delete_kb(kb_names="docs")
     assert writes == []
 
 

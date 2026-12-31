@@ -254,6 +254,55 @@ describe("Prompt.getTemplateByName() reads the template out of the label lookup'
     expect([template.status, template.result.status]).toEqual(["completed", "completed"]);
   });
 
+  test.each([{ version: "v2" }, { label: "staging" }, {}])("%j: the template compiles as a prompt does", async (selector) => {
+    const { options } = await setUp(labelLookup);
+    const template = await Prompt.getTemplateByName(NAME, { ...options, ...selector } as any);
+    expect(template.compile({ who: "world" })).toEqual(COMPILED);
+    expect(Object.keys(template)).not.toContain("compile");
+    // A template read from the platform holds its text in parts, and has a system message that can be empty.
+    template.messages = [
+      { role: "system", content: [{ type: "text", text: "" }] },
+      { role: "user", content: [{ type: "text", text: "Hello {{ who }}" }] },
+    ];
+    const prompt = new Prompt(template, options as any);
+    closers.push(() => prompt.close());
+    expect(template.compile({ who: "world" })).toEqual(prompt.compile({ who: "world" }));
+    expect(template.compile({ who: "world" }, { plainText: true })).toEqual([{ role: "user", content: "Hello world" }]);
+  });
+
+  test("a fallback template compiles too, and stays the object of the caller", async () => {
+    const { options } = await setUp(() => json(404, { result: "not here" }));
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const own = new PromptTemplate({ name: "own", messages: MESSAGES });
+      const template = await Prompt.getTemplateByName(NAME, { ...options, fallback: own } as any);
+      expect(template).toBe(own);
+      expect(template.compile({ who: "world" })).toEqual(COMPILED);
+      expect(Object.keys(template)).not.toContain("compile");
+      const frozen = await Prompt.getTemplateByName(NAME, { ...options, fallback: Object.freeze(new PromptTemplate({ messages: MESSAGES })) } as any);
+      expect(frozen.compile({ who: "world" })).toEqual(COMPILED);
+      const bare = await Prompt.getTemplateByName(NAME, { ...options, fallback: { name: "own" } } as any);
+      expect(bare.compile({ who: "world" })).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test.each([
+    ["404", json(404, { result: "not here" })],
+    ["400 with the words of the server", json(400, { status: false, result: "Failed to retrieve template: No PromptTemplate matches the given query." })],
+  ])("a name that does not exist is in the error: %s", async (_name, reply) => {
+    const { options } = await setUp(() => reply);
+    for (const call of [
+      () => Prompt.getTemplateByName("no such & prompt", { ...options, version: "v1" } as any),
+      () => Prompt.getTemplateByName("no such & prompt", { ...options, label: "staging" } as any),
+      () => Prompt.getTemplateByName("no such & prompt", options as any),
+      () => Prompt.deleteTemplateByName("no such & prompt", options as any),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ name: "TemplateNotFound", message: expect.stringContaining("'no such & prompt'") });
+    }
+  });
+
   test("control: when the production label has no version and allowDefaultFallback is set, the flat template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(fallbackLookup);
     const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);

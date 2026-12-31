@@ -96,6 +96,86 @@ def test_an_evaluation_that_errored_is_a_missing_value_and_not_a_fail(monkeypatc
         assert read.dropna().tolist() == values
 
 
+STOPPED = "Evaluation stopped by user"
+WITHOUT_A_RESULT = {
+    "broken": ("error", "error"),
+    "stopped": (STOPPED, "error"),
+    "stopped, with the value of an earlier run": (None, "error"),
+    "runs again, with the value of an earlier run": (None, "running"),
+    "runs again, in the words of a task": (None, "Running"),
+    "runs again after a stop": (STOPPED, "running"),
+    "skipped": ("N/A", "pass"),
+    "skipped, without a status": ("N/A", None),
+}
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}, EXCEL], ids=str)
+@pytest.mark.parametrize("origin", ["evaluation", "experiment_evaluation", "optimisation_evaluation"])
+@pytest.mark.parametrize("case", list(WITHOUT_A_RESULT))
+def test_one_evaluation_without_a_result_is_empty_and_the_column_keeps_its_type(monkeypatch, workdir, case, origin, kwargs):  # noqa: F811
+    text, status = WITHOUT_A_RESULT[case]
+    for data_type, good, bad, values in (("boolean", "Passed", "Failed", [True, False]), ("float", "0.9", "0.25", [0.9, 0.25])):
+        table = _table(data_type, (good, text or good, bad), origin=origin)
+        for row, state in zip(table["table"], ("pass", status, "pass")):
+            row[COLUMN]["status"] = state
+        dataset = _answer(monkeypatch, _dataset(ID_A, "a"), table)
+
+        read = dataset.download(load_to_pandas=True, **kwargs)["value"]
+        assert read.isna().tolist() == [False, True, False]
+        assert read.dropna().tolist() == values
+        assert pd.api.types.is_bool_dtype(read.dtype) if data_type == "boolean" else read.dtype == "float64"
+        if data_type == "boolean":
+            assert not read.all() and (read == False).sum() == 1  # noqa: E712
+
+        name = kwargs.get("file_path") or f"out.{kwargs.get('format', 'csv')}"
+        dataset.download(name)
+        assert [value if value is None else str(value) for value in _values(name)] == [str(values[0]), None, str(values[1])]
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"parse_json": True}, EXCEL], ids=str)
+@pytest.mark.parametrize("data_type,good", [("boolean", "Passed"), ("float", "0.9"), ("text", "good")])
+def test_a_table_with_evaluations_without_a_result_comes_with_one_warning(monkeypatch, workdir, caplog, data_type, good, kwargs):  # noqa: F811
+    """An empty cell of a row counts as true in an ``if`` with pandas 3."""
+    table = _table(data_type, (good, STOPPED, good, good), origin="evaluation")
+    for row, state in zip(table["table"], ("pass", "error", "running", "pass")):
+        row[COLUMN]["status"] = state
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), table)
+    dataset.download("out.csv")
+    assert caplog.records == []
+
+    dataset.download(load_to_pandas=True, **kwargs)
+    [record] = [record for record in caplog.records if "without a result" in record.getMessage()]
+    assert "evaluations without a result, of 4 rows: 'value' in 2." in record.getMessage()
+    assert "Check .isna() before you use the values." in record.getMessage()
+
+
+def test_a_table_without_a_missing_result_comes_without_a_warning(monkeypatch, workdir, caplog):  # noqa: F811
+    for origin, cells in (("evaluation", ("Passed", "Failed")), ("OTHERS", ("true", ""))):
+        _answer(monkeypatch, _dataset(ID_A, "a"), _table("boolean", cells, origin=origin)).download(load_to_pandas=True)
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("data_type", ["text", "array"])
+def test_a_choice_of_an_evaluation_that_was_stopped_is_empty(monkeypatch, workdir, data_type):  # noqa: F811
+    table = _table(data_type, ("good", STOPPED, "bad"), origin="evaluation")
+    for row, state in zip(table["table"], ("pass", "error", "running")):
+        row[COLUMN]["status"] = state
+    _answer(monkeypatch, _dataset(ID_A, "a"), table).download("out.json")
+    assert _values("out.json") == ["good", None, None]
+
+
+def test_a_reason_and_the_cells_of_other_columns_keep_what_the_server_has(monkeypatch, workdir):  # noqa: F811
+    for data_type, origin, text, status, value in (
+        ("text", "evaluation_reason", STOPPED, "error", STOPPED),
+        ("text", "evaluation", "N/A?", "pass", "N/A?"),
+        ("boolean", "OTHERS", "true", "error", True),
+        ("float", "run_prompt", "0.5", "error", 0.5),
+    ):
+        table = _table(data_type, (text,), origin=origin)
+        table["table"][0][COLUMN]["status"] = status
+        assert _answer(monkeypatch, _dataset(ID_A, "a"), table).download(load_to_pandas=True)["value"].tolist() == [value]
+
+
 def test_json_download_writes_integers_as_numbers(monkeypatch, workdir):  # noqa: F811
     work, _ = workdir
     cells = [("7",), ("",), ("9007199254740993",)]
@@ -735,7 +815,7 @@ def test_add_run_prompt_names_a_column_that_does_not_exist(monkeypatch):
         dataset.add_run_prompt(name="a", model="m", messages=[{"role": "user", "content": "{{missing}}"}])
 
 
-# ----------------------------------------------------------------- the cache of lookups by name
+# ----------------------------------------------------------------- lookups by name
 
 
 @pytest.fixture
@@ -777,6 +857,4 @@ def test_a_dataset_the_server_no_longer_has_is_looked_up_again(names, workdir): 
     Dataset.get_dataset_config("reviews", **KEYS)
     names["reviews"] = ID_B
 
-    with pytest.raises(DatasetNotFoundError):
-        Dataset.download_dataset("reviews", load_to_pandas=True, **KEYS)
     assert len(Dataset.download_dataset("reviews", load_to_pandas=True, **KEYS)) == 1

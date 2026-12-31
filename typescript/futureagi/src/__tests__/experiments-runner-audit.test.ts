@@ -63,7 +63,13 @@ describe("runExperiment rows and gates", () => {
   test.each([
     ["NaN", NaN],
     ["text", "0.2"],
-    ["an object without a score", { passed: true }],
+    ["N/A", "N/A"],
+    ["running", "running"],
+    ["null", null],
+    ["an object without a score", { reason: "the judge did not answer" }],
+    ["an object without a verdict", { passed: null }],
+    ["a verdict that is none", { passed: "N/A" }],
+    ["a score that is none, with a verdict", { score: NaN, passed: true }],
     ["nothing", undefined],
   ])("an evaluator that returns %s is an evaluator error, not a row left out of the mean", async (_name, result) => {
     const params: RunExperimentParams<number> = {
@@ -75,6 +81,22 @@ describe("runExperiment rows and gates", () => {
     const res = await runExperiment(params);
     expect(res.summary).toMatchObject({ evaluatorErrorRows: 1, meanScore: 1, passed: false });
     expect(res.rows[1]!.evaluatorErrors!.judge).toContain("no finite score");
+  });
+
+  test.each<[unknown, unknown]>([
+    ["Passed", { score: 1, passed: true }],
+    [" pass ", { score: 1, passed: true }],
+    ["Failed", { score: 0, passed: false }],
+    ["FAIL", { score: 0, passed: false }],
+    [{ passed: "Failed", reason: "r" }, { score: 0, passed: false, reason: "r" }],
+    [{ passed: true }, { score: 1, passed: true }],
+    [{ score: 0.7, passed: "Passed" }, { score: 0.7, passed: true }],
+    [{ score: 0.7, passed: "running" }, { score: 0.7 }],
+    [{ score: "Failed" }, { score: 0, passed: false }],
+  ])("the words of the platform are a verdict: %j", async (result, score) => {
+    const res = await runExperiment({ dataset: [{}], task: () => 1, evaluators: { judge: () => result as number }, failUnder: 0.5 });
+    expect(JSON.parse(JSON.stringify(res.rows[0]!.scores.judge))).toEqual(score);
+    expect(res.summary).toMatchObject({ evaluatorErrorRows: 0, passed: (score as { score: number }).score >= 0.5 });
   });
 
   test.each(["concurrency", "failUnder", "maxErrorRate"])("%s that is not a number is refused before any task", async (name) => {
@@ -120,6 +142,122 @@ describe("runExperiment rows and gates", () => {
     expect((await runExperiment(params)).summary).toMatchObject({ failedRows: 1, meanScore: 1, passed: false });
     expect((await runExperiment({ ...params, maxErrorRate: 0.5 })).summary.passed).toBe(true);
     expect((await runExperiment({ ...params, maxErrorRate: 0.4 })).summary.passed).toBe(false);
+  });
+
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  test.each<[unknown, string]>([
+    [{ output: null, error: "model is down" }, "model is down"],
+    [{ error: new Error("timed out") }, "Error: timed out"],
+    [{ error: new Error() }, "Error"],
+    [{ error: { code: 7 } }, '{"code":7}'],
+    [{ error: true }, "true"],
+    [{ error: circular }, "[object Object]"],
+    [{ status: 500, error: "server" }, "server"],
+    [{ status: "failed", error: "no answer" }, "no answer"],
+    [{ status: " Failed ", output: null }, 'The task returned the status " Failed ".'],
+    [{ status: "timeout", output: "half" }, 'The task returned the status "timeout".'],
+    [{ status: "running", output: undefined }, 'The task returned the status "running".'],
+  ])("a task that returns %p has failed", async (returned, error) => {
+    const { uploads, client } = recordingClient();
+    const judge = jest.fn(() => 1);
+    const params = { dataset: [{ row_id: ROW_1 }, { row_id: ROW_2 }], datasetId: DATASET_ID, evaluators: { judge }, upload: true, client };
+    const { rows, summary } = await runExperiment({ ...params, task: (_row, i) => (i === 0 ? returned : "answer"), maxErrorRate: 0 });
+    expect(rows[0]).toMatchObject({ error, scores: {} });
+    expect(rows[0]!.output).toBe(returned);
+    expect(summary).toMatchObject({ failedRows: 1, succeededRows: 1, errorRate: 0.5, meanScore: 1, passed: false });
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(uploads[0]![0]).toMatchObject({ row_id: ROW_1, error });
+    expect(uploads[0]![1]!.error).toBeUndefined();
+  });
+
+  test.each<[unknown]>([
+    [{ output: "x", error: null }],
+    [{ output: "x", error: undefined }],
+    [{ output: "x", error: "" }],
+    [{ output: "x", error: false }],
+    [{ status: "completed", error: "a warning" }],
+    [{ status: 200 }],
+    [{ status: "refunded" }],
+    [{ status: "skipped", output: "x" }],
+    [{ status: "pending", orderId: 5 }],
+    [{ status: "cancelled" }],
+    [{ status: "failed", reason: "card declined", error: null }],
+    [["error"]],
+    ["error"],
+    [null],
+  ])("a task that returns %p has an answer", async (returned) => {
+    const { rows, summary } = await runExperiment({ dataset: [{}], task: () => returned, evaluators: { judge: () => 1 }, maxErrorRate: 0 });
+    expect(rows[0]!.error).toBeUndefined();
+    expect(rows[0]!.output).toBe(returned);
+    expect(summary).toMatchObject({ failedRows: 0, meanScore: 1, passed: true });
+  });
+
+  // The same table as python/tests/test_experiments_run_local.py. A tag stands for what JSON cannot hold.
+  type Case = { returned: unknown; is: "answer" | "failed" | "skipped"; typescript?: "answer"; error?: string };
+  const { cases } = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../../../../python/tests/fixtures/returned_answers.json"), "utf8"),
+  ) as { cases: Case[] };
+  const untag = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+    const { $error, $value } = value as { $error?: [string, string]; $value?: string };
+    if ($error) return Object.assign(new Error($error[1]), { name: $error[0] });
+    if ($value) return $value === "NaN" ? NaN : undefined;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, untag(item)]));
+  };
+
+  test.each(cases.map((item) => [JSON.stringify(item.returned), item] as const))("reads what a task returned: %s", async (_name, item) => {
+    const { uploads, client } = recordingClient();
+    const returned = untag(item.returned);
+    const judge = jest.fn(() => 1);
+    const { rows } = await runExperiment({
+      dataset: [{ row_id: ROW_1 }], datasetId: DATASET_ID, client, upload: true, task: () => returned, evaluators: { judge },
+    });
+    const isAnswer = (item.typescript ?? item.is) === "answer";
+    expect(rows[0]!.error).toBe(isAnswer ? undefined : item.error);
+    expect(rows[0]!.output).toBe(returned instanceof Error ? undefined : returned);
+    expect(judge).toHaveBeenCalledTimes(isAnswer ? 1 : 0);
+    expect(uploads[0]![0]!.error).toBe(isAnswer ? undefined : item.error);
+  });
+
+  test("a method called error is no error, and a getter that throws fails only its row", async () => {
+    class Reply {
+      error() {
+        return "none";
+      }
+    }
+    class Broken {
+      get status(): string {
+        throw new Error("no status yet");
+      }
+    }
+    const returned = [new Reply(), new Broken(), "x"];
+    const { rows, summary } = await runExperiment({ dataset: [{}, {}, {}], task: (_row, i) => returned[i], evaluators: { judge: () => 1 } });
+    expect(rows.map((row) => row.error)).toEqual([undefined, "no status yet", undefined]);
+    expect("output" in rows[1]!).toBe(false);
+    expect(summary).toMatchObject({ failedRows: 1, succeededRows: 2 });
+  });
+
+  test("without a gate, a run whose rows all have a result has neither passed nor failed", async () => {
+    const run = (params: Partial<RunExperimentParams<string>>) =>
+      runExperiment({ dataset: [{}, {}], task: () => "answer", ...params } as RunExperimentParams<string>);
+    const isBad = { judge: () => "Failed" as const };
+    const isGood = { judge: () => "Passed" as const };
+    const breaks = () => {
+      throw new Error("down");
+    };
+    const failed = await run({ evaluators: isBad });
+    expect(failed.rows.map((row) => row.scores.judge!.passed)).toEqual([false, false]);
+    expect(failed.summary).toMatchObject({ meanScore: 0, evaluatorErrorRows: 0, passed: null });
+    expect((await run({ evaluators: isGood })).summary.passed).toBeNull();
+    expect((await run({})).summary.passed).toBeNull();
+    expect((await run({ evaluators: isGood, failUnder: undefined, maxErrorRate: undefined })).summary.passed).toBeNull();
+    // With a gate, and when something broke, there is an answer.
+    expect((await run({ evaluators: isBad, failUnder: 0.5 })).summary.passed).toBe(false);
+    expect((await run({ evaluators: isGood, failUnder: 0.5 })).summary.passed).toBe(true);
+    expect((await run({ evaluators: isGood, maxErrorRate: 0 })).summary.passed).toBe(true);
+    expect((await run({ evaluators: { judge: breaks } })).summary.passed).toBe(false);
+    expect((await run({ task: breaks })).summary.passed).toBe(false);
   });
 
   test.each([

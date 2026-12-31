@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 import requests
 
@@ -43,6 +43,44 @@ def _error_message(value, fallback: str = "") -> str:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
     except (TypeError, ValueError):
         return str(value)
+
+
+class _NotGiven:
+    """The default of an argument for which None is a value of its own."""
+
+    def __repr__(self) -> str:
+        return "<not given>"
+
+
+_NOT_GIVEN: Any = _NotGiven()
+
+_NO_DELETE_TARGET = (
+    "No Knowledge Base was given to delete: kb_ids or kb_names is None or empty, or has an empty entry. Nothing was "
+    "deleted. Give an ID or a name, or call delete_kb() without arguments to delete the open Knowledge Base. "
+    "Leave an argument out instead of passing None."
+)
+
+
+def _text(value: Any) -> str:
+    """``value`` as plain text. A member of a ``(str, Enum)`` class is its value, not the name of the member."""
+    return str.__str__(value) if isinstance(value, str) else str(value)
+
+
+def _is_blank(entry: Any) -> bool:
+    """Whether an entry of a list names nothing: None, a blank text or a missing value of numpy or pandas."""
+    missing = entry is None or (isinstance(entry, float) and entry != entry)
+    return missing or type(entry).__name__ in ("NAType", "NaTType") or not _text(entry).strip()
+
+
+def _delete_targets(values: Optional[Union[str, Sequence[str]]]) -> List[str]:
+    """The IDs or names given to a delete. An empty entry of a list names nothing, so it is an error."""
+    if values is _NOT_GIVEN or values is None or (isinstance(values, str) and _text(values) == ""):
+        return []
+    # A Series or an array of names is no text, and its == gives no single bool.
+    entries = [values] if isinstance(values, str) else list(values)
+    if any(_is_blank(entry) for entry in entries):
+        raise SDKException(_NO_DELETE_TARGET)
+    return [_text(entry) for entry in entries]
 
 
 class _KnowledgeBaseNotFound(SDKException):
@@ -96,6 +134,9 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
 
 
 class KnowledgeBase(APIKeyAuth):
+
+    # The create_kb, or the call for another Knowledge Base than the open one, that has not succeeded, for delete_kb().
+    _unfinished: Optional[str] = None
 
     def __init__(
         self,
@@ -151,7 +192,7 @@ class KnowledgeBase(APIKeyAuth):
         valid_file_paths = []
         # Resolve the explicit name again; a cached name may now target another KB.
         try:
-            self.kb = self._find_kb(kb_name)
+            kb = self._open_named("update_kb", kb_name, self._find_kb)
         except Exception as e:
             raise _lookup_error(kb_name, e)
 
@@ -170,8 +211,8 @@ class KnowledgeBase(APIKeyAuth):
             url = self._base_url + "/" + Routes.knowledge_base.value
             
             data = {
-                "kb_id": str(self.kb.id),
-                "name": self.kb.name if new_name is None else new_name,
+                "kb_id": str(kb.id),
+                "name": kb.name if new_name is None else new_name,
             }
             
             try:
@@ -207,15 +248,16 @@ class KnowledgeBase(APIKeyAuth):
                 
                 if parsed_result_data:
                     # Server may return updated info – refresh local cache
-                    self.kb.id = parsed_result_data.get("id", self.kb.id)
-                    self.kb.name = parsed_result_data.get("name", self.kb.name)
+                    kb.id = parsed_result_data.get("id", kb.id)
+                    kb.name = parsed_result_data.get("name", kb.name)
                     if "files" in parsed_result_data:
-                        self.kb.files = parsed_result_data["files"]
-                    self.kb.status = parsed_result_data.get("status") or self.kb.status
+                        kb.files = parsed_result_data["files"]
+                    kb.status = parsed_result_data.get("status") or kb.status
                 if files:
                     # The server processes the new files after it has replied.
-                    self.kb.status = StatusType.PROCESSING.value
+                    kb.status = StatusType.PROCESSING.value
 
+                self.kb, self._unfinished = kb, None
                 return self
             
             finally:
@@ -243,16 +285,19 @@ class KnowledgeBase(APIKeyAuth):
         
         Args:
             file_names List[str]: List of file names to be deleted
-        
+            kb_name Optional[str]: Exact name of the Knowledge Base. Left out or None, the files are deleted
+                from the open one.
+
         Returns:
             self for chaining
         """
         try:
             # If kb_name provided, resolve it; otherwise fallback to cached self.kb
+            kb = self.kb
             if kb_name is not None:
-                self.kb = self._get_kb_from_name(kb_name)
+                kb = self._open_named("delete_files_from_kb", kb_name, self._get_kb_from_name)
 
-            if not self.kb or not self.kb.id:
+            if not kb or not kb.id:
                 raise SDKException(
                     "No Knowledge Base targeted. Provide kb_name or have a current Knowledge Base configured."
                 )
@@ -265,9 +310,9 @@ class KnowledgeBase(APIKeyAuth):
             
             data = {
                 "file_names": file_names,
-                "kb_id": str(self.kb.id)
+                "kb_id": str(kb.id)
             }
-            
+
             response = self.request(
                 config=RequestConfig(
                     method=method,
@@ -278,6 +323,8 @@ class KnowledgeBase(APIKeyAuth):
                 response_handler=KBResponseHandler,
             )
 
+            if kb_name is not None:
+                self.kb, self._unfinished = kb, None
             return self
         
         except SDKException:
@@ -289,29 +336,38 @@ class KnowledgeBase(APIKeyAuth):
 
     def delete_kb(
         self,
-        kb_ids: Optional[Union[str, List[str]]] = None,
-        kb_names: Optional[Union[str, List[str]]] = None,
+        kb_ids: Optional[Union[str, List[str]]] = _NOT_GIVEN,
+        kb_names: Optional[Union[str, List[str]]] = _NOT_GIVEN,
     ):
         """
-        Delete a Knowledge Base and return the Knowledge Base client.
-        
+        Delete Knowledge Bases by ID or exact name, or the open one, and return the Knowledge Base client.
+
         Args:
-            kb_ids Optional[Union[str, List[str]]]: List of kb_ids to delete
-            kb_names Optional[Union[str, List[str]]]: Exact name or names of the Knowledge Bases to delete.
+            kb_ids Union[str, List[str]]: ID or IDs of the Knowledge Bases to delete
+            kb_names Union[str, List[str]]: Exact name or names of the Knowledge Bases to delete.
                 Of several names, one that does not exist is left out with a warning. Nothing is deleted when
                 none of them exists, or when a name cannot be looked up or belongs to more than one Knowledge Base.
 
+        Only delete_kb(), without any argument, deletes the open Knowledge Base. When what is given names none
+        (None, an empty text or an empty list), or a list has an empty entry, it is an error and nothing is deleted.
+
+        update_kb and delete_files_from_kb open the Knowledge Base that they name, and create_kb opens the new one.
+        After a create_kb that failed, also one with the name of the open Knowledge Base, or after one of the other
+        two failed for another Knowledge Base than the open one, delete_kb() without arguments is an error until such
+        a call succeeds. Calls without a name go on with the open one. For a clean-up, give the ID.
         """
         try:
+            has_argument = kb_ids is not _NOT_GIVEN or kb_names is not _NOT_GIVEN
+            if kb_ids is not _NOT_GIVEN and kb_ids is not None and not isinstance(kb_ids, (str, list)):
+                raise SDKException("kb_ids must be a string or a list of strings.")
+            ids_list, names_list = _delete_targets(kb_ids), _delete_targets(kb_names)
+            if has_argument and not ids_list and not names_list:
+                raise SDKException(_NO_DELETE_TARGET)
+
             # Resolve provided kb_names into ids (if any)
             resolved_ids: list[str] = []
 
-            if kb_names is not None:
-                names_list = (
-                    [kb_names]
-                    if isinstance(kb_names, str)
-                    else kb_names  # assume list
-                )
+            if names_list:
                 missing: List[SDKException] = []
                 for name in names_list:
                     try:
@@ -329,17 +385,18 @@ class KnowledgeBase(APIKeyAuth):
                     logging.warning("%s It is left out of this delete.", error)
 
             # Handle legacy kb_ids arg
-            if kb_ids is not None:
-                if isinstance(kb_ids, str):
-                    resolved_ids.append(kb_ids)
-                elif isinstance(kb_ids, list):
-                    resolved_ids.extend([str(kb_id) for kb_id in kb_ids])
-                else:
-                    raise SDKException("kb_ids must be a string or a list of strings.")
+            resolved_ids.extend(ids_list)
 
-            # Fallback to cached KB if nothing else provided
-            if not resolved_ids and self.kb and self.kb.id:
-                resolved_ids.append(str(self.kb.id))
+            # The open Knowledge Base, only for a call without any argument
+            kb = self.kb
+            if not has_argument and kb and kb.id:
+                if self._unfinished:
+                    raise SDKException(
+                        f"Nothing was deleted: {self._unfinished} has not succeeded, so it is not clear which Knowledge "
+                        f"Base to delete. '{kb.name}' is open. Give the ID or the exact name (kb_ids or kb_names), or "
+                        "open or create the right one first."
+                    )
+                resolved_ids.append(str(kb.id))
 
             if not resolved_ids:
                 raise SDKException(
@@ -361,7 +418,7 @@ class KnowledgeBase(APIKeyAuth):
             )
 
             if self.kb and self.kb.id and str(self.kb.id) in resolved_ids:
-                self.kb = None
+                self.kb, self._unfinished = None, None
             
             return self
         
@@ -386,6 +443,8 @@ class KnowledgeBase(APIKeyAuth):
             self for chaining
         """
         final_kb_name = name or "Unnamed KB"
+        if self.kb:
+            self._unfinished = f"create_kb for '{final_kb_name}'"
 
         try:
             data = {"name": final_kb_name}
@@ -431,6 +490,7 @@ class KnowledgeBase(APIKeyAuth):
                     name=parsed_result_data.get("kb_name"),
                     files=parsed_result_data.get("file_ids", []),
                 )
+                self._unfinished = None
                 return self
                 
             finally:
@@ -537,6 +597,18 @@ class KnowledgeBase(APIKeyAuth):
         }
         return content_types.get(file_ext, "application/octet-stream")
 
+    def _open_named(self, call: str, kb_name: str, find: Callable[[str], KnowledgeBaseConfig]) -> KnowledgeBaseConfig:
+        """Open the Knowledge Base that ``call`` names. When another one was open, delete_kb() without arguments
+        stops until a call succeeds."""
+        before, unfinished = self.kb, f"{call} for '{_text(kb_name)}'"
+        if before and before.name != kb_name:
+            self._unfinished = unfinished
+        kb = find(kb_name)
+        if before and str(before.id) != str(kb.id):
+            self._unfinished = unfinished
+        self.kb = kb
+        return kb
+
     def _get_kb_from_name(self, kb_name: str) -> KnowledgeBaseConfig:
         """Resolve a Knowledge Base by exact name, with its current status."""
         kb = self._find_kb(kb_name)
@@ -594,8 +666,10 @@ class KnowledgeBase(APIKeyAuth):
             raise _KnowledgeBaseNotFound(f"Knowledge Base with name '{kb_name}' not found.")
         if len(exact_matches) > 1:
             raise SDKException(
-                f"Multiple Knowledge Bases found with name '{kb_name}' ({len(exact_matches)} matches). "
-                "Specify the Knowledge Base ID instead."
+                f"Multiple Knowledge Bases found with name '{kb_name}' ({len(exact_matches)} matches). Nothing was "
+                f"changed. Use the ID (one of {', '.join(str(item.get('id')) for item in exact_matches)}): "
+                "delete_kb(kb_ids=...), or with fi.Client() file_knowledge_bases.update(kb_id=...) and "
+                "file_knowledge_bases.files.delete(kb_id=..., file_names=...)."
             )
         match = exact_matches[0]
         return KnowledgeBaseConfig(
