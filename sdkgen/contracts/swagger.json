@@ -41,9 +41,9 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
+      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
+      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
+      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "cancel_sql",
@@ -53,9 +53,9 @@
       ]
     },
     "epoch": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
+      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
+      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
+      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "add_evidence_import_cases",
@@ -87,9 +87,9 @@
       ]
     },
     "skills": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
+      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
+      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
+      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "get_agent_context",
@@ -111,9 +111,9 @@
       ]
     },
     "rl": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
+      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
+      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
+      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
       "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
       "tools": [
         "create_rl_run",
@@ -121,8 +121,8 @@
       ]
     },
     "other": {
-      "sdk_commit": "d1480fe43cacf2c2a80d8805f7ac9426e01e90d0",
-      "slice_sha256": "da38ed5d8a10821c5523831ebaa5d538c227df3144df1926cc5837010db71b14",
+      "sdk_commit": "00910709a8f1a58807a6656dfbc2e114bfc5e713",
+      "slice_sha256": "65c97cc22fb8b0487b0acb5ff5eebae2ac268dceb9179c452c25904206b5312d",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -27229,9 +27229,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
-          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "files": {
@@ -28055,8 +28055,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -28312,8 +28313,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -72566,7 +72568,7 @@
         },
         "max_credits": {
           "title": "Max credits",
-          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. Here 1 credit is always $1.00.",
           "type": "number",
           "format": "decimal",
           "maximum": 2147483647.0,
