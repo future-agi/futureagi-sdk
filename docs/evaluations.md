@@ -64,5 +64,8 @@ The inputs are read from the text of the code; the code is not run for it. A sco
 - **A cell holds something else than its name says.** Cells arrive as text, and an empty cell as `None` or `null`. The content of a column is not checked.
 - **A value that was chosen earlier.** A value from `config.params` of an earlier call, or from the app, stays with the evaluation until another one replaces it. When it is equal to a default of the evaluator, it cannot be told apart from a stored default.
 - **Code that another person changes during a run.** The inputs are read before the run starts.
+- **A composite evaluator with a child that failed.** Its score is made of the other children.
+- **A span attribute that does not exist.** For traces, a misspelt path in `mapping`, such as `output.valu`, gives the code no value. The names of the attributes are not checked.
+- **The session of a trace.** The platform does not hand over `session_context`, also when `data_injection` asks for it. There is a warning when the code reads it.
 
 To be sure of a score, pass `mapping` with every input and `config.params` with every setting, and look at one row of the result first.

@@ -1004,6 +1004,7 @@ describe("evals.run", () => {
     [{ run_config: { threshold: 0.9, params: { strict: false } } }, "'config.run_config.threshold', 'config.run_config.params'", "{ run_config: { pass_threshold: 0.9 }, params: { strict: false } }"],
     [{ passThreshold: 0.9, gold: "Paris" }, "'config.passThreshold', 'config.gold'", '{ run_config: { pass_threshold: 0.9 }, params: { gold: "Paris" } }'],
     [{ code: "def evaluate(): ...", language: "python" }, "'config.code', 'config.language'", '{ config: { code, language: "python" } }'],
+    [{ parameters: { strict: false }, mappings: { gold: "answer" } }, "'config.parameters', 'config.mappings'", '{ params: { strict: false }, mapping: { gold: "answer" } }'],
   ])("a name in the wrong part of config gives a warning with the right part: %j", async (config, names, right) => {
     const code = "def evaluate(output, gold=None, strict=True): ...";
     const lacks = expect.stringContaining("runs without a value for 'gold'");
@@ -1070,6 +1071,16 @@ describe("evals.run", () => {
     expect(warnings()).toEqual([expect.stringContaining("without a value for 'question'.")]);
   });
 
+  test("a value that is given twice, and a column ID of another dataset, give a warning", async () => {
+    const { run } = server("def evaluate(output, gold=None): ...");
+    await run({ mapping: { output: "output", gold: "answer" }, config: { params: { gold: "Paris" } } });
+    expect(warnings()).toEqual(["The call gives 'gold' in mapping and in config.params. The mapping counts: leave it out there to use the value."]);
+    warn.mockClear();
+    const other = "0a1b2c3d-0000-4000-8000-000000000000";
+    await run({ mapping: { output: "output", gold: other } });
+    expect(warnings()).toEqual([`The mapping has the column ID '${other}', which the dataset does not have. The code gets no value for it.`]);
+  });
+
   test("a JavaScript input that is left out gives a warning", async () => {
     const { run } = server("function evaluate({ output, expected, note = null }) { return output === expected; }", { language: "javascript" });
     expect(await run({ mapping: { output: "answer" } })).toEqual({ mapping: { output: "answer-id" } });
@@ -1122,6 +1133,10 @@ describe("evals.scoreTraces", () => {
     ["def evaluate(output, span_context=None): return span_context", {}, OUTPUT, "reads 'span_context', which it gets only with config: { run_config: { data_injection: { span_context: true } } }. It can lack the input and output of the span"],
     ["def evaluate(output, span_context=None): return span_context", { config: { run_config: { data_injection: { span_context: true } } } }, OUTPUT, null],
     ["def evaluate(output, **kwargs): return kwargs['span_context'], kwargs['trace_context']", { config: { run_config: { data_injection: { spanContext: true } } } }, OUTPUT, "reads 'trace_context', which it gets only with config: { run_config: { data_injection: { span_context: true, trace_context: true } } }."],
+    ["def evaluate(output, session_context=None): return session_context", { config: { run_config: { data_injection: { session_context: true } } } }, OUTPUT, "reads 'session_context', and scoreTraces hands over only mapped values."],
+    ["def evaluate(output, strict=True): return strict", { config: { strict: false } }, OUTPUT, "runs without 'config.strict', which nothing reads there. The right place is config: { params: { strict: false } }."],
+    ["def evaluate(output): return output", { config: { config: { code: "def evaluate(): ...", language: "python" } } }, OUTPUT, "scoreTraces runs the code of eval template 'quality', and not the code in config."],
+    ["def evaluate(output, tone='a'): return tone", { mapping: { ...OUTPUT, tone: "input.value" }, config: { params: { tone: "b" } } }, { ...OUTPUT, tone: "input.value" }, "The call gives 'tone' in mapping and in config.params. The mapping counts"],
     ["def evaluate(output): return output", { config: { run_config: { data_injection: { span_context: true } } } }, OUTPUT, "The run fails, since data_injection hands span_context to the function of eval template 'quality'. Add span_context or **kwargs to it."],
     ["def evaluate(output, context, **kwargs): return context['row']['question']", {}, OUTPUT, 'reads context["row"], which has only the mapped inputs. Pass mapping with each value that it reads'],
     ["def evaluate(output, context, **kwargs): return context['row']['question']", { mapping: { ...OUTPUT, question: "input.value" } }, { ...OUTPUT, question: "input.value" }, null],
@@ -1142,7 +1157,7 @@ describe("evals.scoreTraces", () => {
   test.each([{}, { mapping: OUTPUT }])("an input without a value is refused before anything is created: %j", async (params) => {
     const { error, posts } = await score("def evaluate(output, reference): ...", params);
     expect(error).toBeInstanceOf(ScoreTracesError);
-    expect(error.message).toContain("needs a value for 'reference'");
+    expect(error.message).toContain("needs a value for 'reference'. Pass mapping: { output: \"output.value\", reference: \"<span attribute>\" }");
     expect(posts).toEqual([]);
   });
 
@@ -1156,7 +1171,7 @@ describe("evals.scoreTraces", () => {
     expect(warnings()).toEqual([]);
     const { error, mapping } = await score(code, {}, 200, config({ limit: 5 }));
     expect([error, mapping]).toEqual([undefined, undefined]);
-    const keeps = 'The scoring config "quality" exists and stays as it is, so pass configName too.';
+    const keeps = 'The scoring config "quality" exists now and stays as it is, so pass a new configName with any change.';
     expect(warnings()).toEqual([
       expect.stringMatching(new RegExp(`runs with None for 'strict', .*Pass config: { params: { strict: true } }\\. ${keeps}`)),
       expect.stringMatching(new RegExp(`runs with { limit: 5 }, .*pass config: { params: { limit: 3 } }\\. ${keeps}`)),
@@ -1170,7 +1185,7 @@ describe("evals.scoreTraces", () => {
     await score(code, { mapping: OUTPUT }, 200, config({ limit: 3 }), template);
     expect(warnings()).toEqual([
       "Eval template 'quality' runs with { limit: 3 }, which was stored earlier. Now it is an input: add it to mapping, or give its value in config.params. " +
-        'The scoring config "quality" exists and stays as it is, so pass configName too.',
+        'The scoring config "quality" exists now and stays as it is, so pass a new configName with any change.',
     ]);
     warn.mockClear();
     expect((await score(code, { mapping: OUTPUT }, 200, [], template)).config).toEqual({ params: { limit: null } });

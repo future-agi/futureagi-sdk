@@ -67,7 +67,8 @@ const CONTEXTS: readonly string[] = ["context", "row_context", "span_context", "
 export const NOT_INPUTS: ReadonlySet<string> = new Set(["self", "cls", ...CONTEXTS]);
 // These also come in `**kwargs` and `...rest`, and `context` does not.
 const isInjected = (name: string): boolean => name !== "context" && CONTEXTS.includes(name);
-const SPAN_CONTEXTS: readonly string[] = ["span_context", "trace_context", "session_context"];
+// The platform takes a flag for `session_context` too, and hands over none, also for a trace in a session.
+const SPAN_CONTEXTS: readonly string[] = ["span_context", "trace_context"];
 const ROW_FLAGS = [
   "full_row", "fullRow", "dataset_row", "datasetRow", "span_context", "spanContext", "trace_context", "traceContext",
   "session_context", "sessionContext", "call_context", "callContext",
@@ -604,6 +605,12 @@ function contextWarnings(name: string, inputs: EvalInputs, run: InputValues): st
   return notes;
 }
 
+/** A warning about values that the call gives twice, for an evaluator of your own: a built-in one prefers its params. */
+export const givenTwice = (mapping: Record<string, string>, asked: Record<string, unknown>): string[] => {
+  const twice = Object.keys(asked).filter((key) => asked[key] != null && Object.hasOwn(mapping, key));
+  return twice.length ? [`The call gives ${quoted(twice)} in mapping and in config.params. The mapping counts: leave it out there to use the value.`] : [];
+};
+
 export const notTaken = (name: string, keys: Iterable<string>): string =>
   `The code of eval template '${name}' does not take ${quoted(keys)}, so it is left out of the mapping. Check the name.`;
 
@@ -666,6 +673,71 @@ export function written(object: Record<string, unknown>): string {
 }
 
 export const isBlank = (value: unknown): boolean => typeof value === "string" && !value.trim();
+
+/** Names that are often written in the wrong part of `config`, and the part that is read. */
+const PLACES: Record<string, readonly [part: string, name: string]> = {
+  threshold: ["run_config", "pass_threshold"], passThreshold: ["run_config", "pass_threshold"], pass_threshold: ["run_config", "pass_threshold"],
+  data_injection: ["run_config", "data_injection"], dataInjection: ["run_config", "data_injection"],
+  code: ["config", "code"], language: ["config", "language"], code_language: ["config", "language"],
+  params: ["", "params"], param: ["", "params"], parameters: ["", "params"], mapping: ["", "mapping"], mappings: ["", "mapping"],
+  run_config: ["", "run_config"], runConfig: ["", "run_config"],
+};
+const READ_IN_PART: Record<string, readonly string[]> = {
+  "": ["mapping", "params", "run_config", "config", "pass_threshold", "data_injection"],
+  run_config: ["pass_threshold", "data_injection"],
+  config: ["code", "language", "code_language"],
+};
+// The platform reads these too, for example those of a judge. An input can have such a name.
+const OTHER_CONFIG = new Set([
+  "agent_mode", "check_internet", "choice_scores", "description", "error_localizer_enabled", "higher_is_better", "kb_id",
+  "knowledge_bases", "model", "model_params", "multi_choice", "output", "reason_column", "summary", "tools",
+]);
+
+/** What tells whether a name stands in the wrong part of `config`. */
+interface ConfigNames {
+  /** The config that is stored already: what was read from the platform and sent back is no mistake. */
+  current?: Record<string, unknown>;
+  /** The names that have a value in params. */
+  values: ReadonlySet<string>;
+  isSystem: boolean;
+  isForSpans?: boolean;
+}
+
+/** A warning about names in `config` that nothing reads there, with the `config` that has them in the right place. */
+export function misplacedConfig(name: string, config: Record<string, unknown>, { current = {}, values, isSystem, isForSpans }: ConfigNames): string[] {
+  const found: string[] = [];
+  const right: Record<string, Record<string, unknown>> = {};
+  const isCode = (part: string, key: string) => (part === "" || part === "config") && PLACES[key]?.[0] === "config";
+  for (const part of ["", "run_config", "config"]) {
+    const given = part ? config[part] : config;
+    const stored = part ? current[part] : current;
+    if (!isRecord(given)) continue;
+    for (const [key, value] of Object.entries(given)) {
+      if (READ_IN_PART[part].includes(key) || value == null || (isRecord(stored) && Object.hasOwn(stored, key))) continue;
+      if (isForSpans && isCode(part, key)) continue;
+      // The settings of a built-in evaluator can stand in `config.config`.
+      const isValue = values.has(key) && !OTHER_CONFIG.has(key) && !(isSystem && part === "config");
+      const place = isValue ? ["params", key] : Object.hasOwn(PLACES, key) ? PLACES[key] : undefined;
+      if (!place || (!place[0] && !(isRecord(value) && Object.keys(value).length))) continue;
+      found.push(["config", part, key].filter(Boolean).join("."));
+      const into = place[0] || place[1];
+      right[into] = { ...right[into], ...(place[0] ? { [place[1]]: value } : (value as Record<string, unknown>)) };
+    }
+  }
+  const notes: string[] = [];
+  if (found.length) {
+    const parts = Object.entries(right).map(([part, all]) => {
+      const { code, ...others } = all;
+      const rest = written(others);
+      return `${part}: ${part !== "config" || code === undefined ? rest : rest === "{}" ? "{ code }" : `{ code, ${rest.slice(2)}`}`;
+    });
+    notes.push(`Eval template '${name}' runs without ${quoted(found)}, which nothing reads there. The right place is config: { ${parts.join(", ")} }.`);
+  }
+  if (isForSpans && (config.code != null || (isRecord(config.config) && config.config.code != null))) {
+    notes.push(`scoreTraces runs the code of eval template '${name}', and not the code in config. Make a new version of the evaluator with it.`);
+  }
+  return notes;
+}
 
 /** The values that a run gives the inputs of the code: the final mapping and params. */
 export interface InputValues {
