@@ -235,37 +235,78 @@ export function createRow(options: {
     };
 }
 
-function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
-    if (value === null || value === undefined) return null;
-    const normalizedType = String(dataType ?? '').toLowerCase();
-    if (normalizedType === DataTypeChoices.JSON) {
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (!trimmed) return value;
-            try {
-                return JSON.parse(trimmed);
-            } catch {
-                return value;
-            }
-        }
+const BOOLEAN_TEXT = new Map([
+    ['true', true], ['1', true], ['1.0', true], ['passed', true],
+    ['false', false], ['0', false], ['0.0', false], ['failed', false],
+]);
+
+/** The digits of a decimal number and its power of ten, without the zeros around them: '1.50' and '15e-1' are '15e-1'. */
+function decimalDigits(text: string): string {
+    const [, whole, fraction = '', exponent = '0'] = /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+    const digits = `${whole}${fraction}`.replace(/^0+/, '');
+    let end = digits.length;
+    while (digits[end - 1] === '0') end -= 1;
+    return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
+}
+
+/** The number that a text stands for: '1.50' is 1.5, and '+0.05' and '0.33333333333333333333' are decimals like any
+ * other. Undefined for a text that is no plain number, and for one that is a code or an id rather than an amount or
+ * that has no number: '02134', '+1415', a whole part with more digits than a number holds, '1e400'. */
+function plainNumber(text: string): number | undefined {
+    const [, sign, whole, fraction, exponent] = /^([+-]?)(0|[1-9]\d*|)(\.\d*)?(e[+-]?\d+)?$/i.exec(text) ?? [];
+    const number = Number(text);
+    if (whole === undefined || !Number.isFinite(number)) return undefined;
+    if (sign === '+' && fraction === undefined && exponent === undefined) return undefined;
+    return decimalDigits(String(Number(whole))) === decimalDigits(whole) ? number : undefined;
+}
+
+/** Whether every number in a JSON text can be held: an id with more digits than a number has would become another. */
+function holdsNumbers(json: string): boolean {
+    const tokens = json.match(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g) ?? [];
+    return tokens.every(token => token.startsWith('"') || plainNumber(token) !== undefined);
+}
+
+/** The object or array in a cell, or the cell as it is when it holds none or would lose digits. */
+function parseJsonCell(value: string, type: string): any {
+    try {
+        const parsed = JSON.parse(value);
+        return (type === 'json' || type === 'persona' || Array.isArray(parsed)) && holdsNumbers(value) ? parsed : value;
+    } catch {
         return value;
     }
-    if (normalizedType === DataTypeChoices.ARRAY) {
-        if (Array.isArray(value)) return value;
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-                try {
-                    const parsed = JSON.parse(trimmed);
-                    if (Array.isArray(parsed)) return parsed;
-                } catch {
-                    return value;
-                }
-            }
-        }
-        return value;
+}
+
+/** Reads the text of a cell in a column of this type: undefined when it is not a value of it. A text column has none. */
+function cellParser(type: string): ((value: string) => any) | undefined {
+    switch (type) {
+        case 'boolean':
+            return value => BOOLEAN_TEXT.get(value.trim().toLowerCase());
+        case 'integer':
+        case 'float':
+            return value => plainNumber(value.trim());
+        case 'datetime':
+            return value => value;
+        case 'json':
+        case 'persona':
+        case 'array':
+        case 'images':
+            return value => parseJsonCell(value, type);
+        default:
+            return undefined;
     }
-    return value;
+}
+
+/**
+ * The cells of a column in its type. The server sends every value as text. A column holds numbers or booleans only when
+ * each of its cells is one and keeps its value, else all of them stay text. An empty cell of a typed column is null and
+ * does not count for this.
+ */
+function parseColumn(cells: any[], dataType: DataTypeChoices | string | undefined): any[] {
+    const parse = cellParser(String(dataType ?? '').toLowerCase());
+    if (!parse) return cells.map(value => value ?? null);
+    const values = cells.map(value => (typeof value === 'string' && !value.trim() ? null : value ?? null));
+    const parsed = values.map(value => (typeof value === 'string' ? parse(value) : value));
+    return parsed.includes(undefined) ? values : parsed;
 }
 
 function csvField(value: any): string {
@@ -277,12 +318,13 @@ function csvField(value: any): string {
 export const DatasetTableUtils = {
     /** Convert rows to plain objects keyed by column name. */
     toRecords(table: DatasetTable): Array<Record<string, any>> {
-        return table.rows.map(row => {
+        const columns = table.columns.map(col => ({
+            name: col.name,
+            values: parseColumn(table.rows.map(row => row.cells.find(c => c.column_id === col.id)?.value), col.data_type),
+        }));
+        return table.rows.map((_row, index) => {
             const record: Record<string, any> = {};
-            for (const col of table.columns) {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
-            }
+            for (const { name, values } of columns) record[name] = values[index];
             return record;
         });
     },
