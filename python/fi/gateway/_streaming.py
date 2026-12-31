@@ -28,6 +28,9 @@ from fi.gateway.types.chat.chat_completion_message import (
 from fi.gateway.types.responses import ResponseStreamEvent, ResponseUsage
 from fi.gateway.types.shared import Usage
 
+# The gateway sends a model's reasoning under one of these names, in a message and in a stream's deltas.
+_REASONING_TEXTS = ("reasoning_content", "reasoning")
+
 # ---------------------------------------------------------------------------
 # SSE Event
 # ---------------------------------------------------------------------------
@@ -462,6 +465,7 @@ class Stream:
                 role=msg.get("role"),
                 content=msg.get("content"),
                 refusal=msg.get("refusal"),
+                **{name: msg[name] for name in _REASONING_TEXTS if msg.get(name) is not None},
                 tool_calls=[
                     ToolCallDelta(
                         index=i,
@@ -658,6 +662,7 @@ class AsyncStream:
                 role=msg.get("role"),
                 content=msg.get("content"),
                 refusal=msg.get("refusal"),
+                **{name: msg[name] for name in _REASONING_TEXTS if msg.get(name) is not None},
                 tool_calls=[
                     ToolCallDelta(
                         index=i,
@@ -722,6 +727,7 @@ class _AccumulatedToolCall:
 class _AccumulatedChoice:
     content_parts: list[str] = field(default_factory=list)
     refusal_parts: list[str] = field(default_factory=list)
+    reasoning_parts: dict[str, list[str]] = field(default_factory=dict)
     tool_calls: dict[int, _AccumulatedToolCall] = field(default_factory=dict)
     finish_reason: str | None = None
     role: str | None = None
@@ -760,6 +766,11 @@ class ChunkAccumulator:
 
             if choice.delta.refusal is not None:
                 acc.refusal_parts.append(choice.delta.refusal)
+
+            for name in _REASONING_TEXTS:
+                text = getattr(choice.delta, name, None)
+                if isinstance(text, str):
+                    acc.reasoning_parts.setdefault(name, []).append(text)
 
             if choice.delta.tool_calls:
                 for tc_delta in choice.delta.tool_calls:
@@ -806,6 +817,7 @@ class ChunkAccumulator:
                 content=content,
                 refusal="".join(acc.refusal_parts) if acc.refusal_parts else None,
                 tool_calls=tool_calls_list,
+                **{name: "".join(parts) for name, parts in acc.reasoning_parts.items()},
             )
             choices.append(Choice(
                 index=idx,
