@@ -421,9 +421,23 @@ def _reject_inline_scores(items: Sequence[Mapping[str, Any]]) -> None:
             fields = ", ".join(present)
             raise ValueError(
                 f"upload_results does not accept inline {fields} fields (row {index}). To have scores on the "
-                "platform, create the run with evaluator_metric_ids and call evaluate_external_run(), or "
-                "send score_refs for these evaluators."
+                "platform, create the run with evaluator_metric_ids and call evaluate_external_run() with the "
+                "evaluator_version_id of the run and a mapping such as {'output': 'output'}, or send score_refs "
+                "for these evaluators."
             )
+
+
+def _uuid_text_or_refuse(value: Any) -> Any:
+    return str(value) if isinstance(value, uuid.UUID) else refuse(value)
+
+
+def _refuse_empty_replacement(body: Mapping[str, Any]) -> None:
+    """A full update removes every source that is not listed, so an empty list would remove all with their results."""
+    if not body["append_only"] and not body["prompt_config"]:
+        raise ValueError(
+            "sources is empty: append_only=False replaces all sources of the experiment, so nothing was sent. "
+            "List the sources to keep."
+        )
 
 
 def _validate_external_evaluation_scope(
@@ -1663,7 +1677,8 @@ def _normalize_external_run_result_item(run_id: str, item: Mapping[str, Any]) ->
         "score_refs",
     ):
         if item.get(optional_key) is not None:
-            out[optional_key] = to_json_value(item[optional_key], refuse)
+            other = _uuid_text_or_refuse if optional_key == "score_refs" else refuse
+            out[optional_key] = to_json_value(item[optional_key], other)
     return out
 
 
@@ -2003,7 +2018,9 @@ class Experiments(ExperimentsResource):
 
         ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
         rows on the platform, pass ``evaluators=[metric_id]`` and call
-        `evaluate_external_run` with the ``run_id`` of the result.
+        `evaluate_external_run` with the ``run_id`` of the result, the same
+        ``evaluator_metric_id``, the ``evaluator_version_id`` that `get_external_run` gives in
+        ``evaluator_bindings``, and a ``mapping`` such as ``{"output": "output"}``.
         """
         dataset_id = _normalize_uuid_identifier(dataset_id)
         experiment_id = _normalize_uuid_identifier(experiment_id)
@@ -2536,12 +2553,14 @@ class Experiments(ExperimentsResource):
 
         ``append_only=False`` sends a full update instead: the server replaces the
         experiment's sources with ``sources`` and removes any source not listed.
+        An empty ``sources`` is then an error, and nothing is sent.
         """
         body: Dict[str, Any] = {
             "prompt_config": [_serialize_source(s) for s in as_list(sources)],
             **extra,
         }
         body["append_only"] = bool(append_only)
+        _refuse_empty_replacement(body)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
         res = self._t.raw(
@@ -2760,6 +2779,7 @@ class Experiments(ExperimentsResource):
         self, run_id: str, *, options: Optional[RequestOptions] = None
     ) -> Dict[str, Any]:
         """Fetch header and summary for an external experiment run (W7)."""
+        run_id = _normalize_uuid_identifier(run_id)
         res = self._t.raw(
             "GET",
             f"/model-hub/experiment-runs/{quote(run_id, safe='')}/",
@@ -3796,6 +3816,7 @@ class AsyncExperiments(AsyncExperimentsResource):
             **extra,
         }
         body["append_only"] = bool(append_only)
+        _refuse_empty_replacement(body)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
         res = await self._t.raw(
@@ -4007,6 +4028,7 @@ class AsyncExperiments(AsyncExperimentsResource):
     async def get_external_run(
         self, run_id: str, *, options: Optional[RequestOptions] = None
     ) -> Dict[str, Any]:
+        run_id = _normalize_uuid_identifier(run_id)
         res = await self._t.raw(
             "GET",
             f"/model-hub/experiment-runs/{quote(run_id, safe='')}/",

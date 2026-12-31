@@ -23,8 +23,22 @@ describe("Experiments uploadResults, external runs, pairwiseJudge, and result re
         [{ example_id: "row-1", [field]: false }],
         { runId: "run-1", create: false },
       ),
-    ).rejects.toThrow(/does not accept inline.*evaluatorMetricIds.*evaluateExternalRun\(\).*score_refs/);
+    ).rejects.toThrow(
+      /does not accept inline.*evaluatorMetricIds.*evaluateExternalRun\(\).*evaluatorVersionId.*mapping.*score_refs/,
+    );
     expect(transport.calls).toHaveLength(0);
+  });
+
+  it("does not replace all sources of an experiment by none", async () => {
+    const transport = new FakeTransport(() => ({ result: { appended: false } }));
+    const exps = new Experiments(transport as never);
+    await expect(exps.addVariant("exp-1", { sources: [], appendOnly: false })).rejects.toThrow(
+      /sources is empty.*nothing was sent/,
+    );
+    expect(transport.calls).toHaveLength(0);
+    const source = { prompt_id: "p-1", prompt_version: "v-1", model: "gpt-4o" };
+    await exps.addVariant("exp-1", { sources: [source as never], appendOnly: false });
+    expect(transport.calls[0]!.body).toMatchObject({ append_only: false, prompt_config: [source] });
   });
 
   it.each([null, "abc", 7])("names the missing example_id for the row %p", async (row) => {

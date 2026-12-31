@@ -214,9 +214,44 @@ def test_external_run_calls_take_uuid_objects(async_mode: bool) -> None:
         "evaluator_version_id": str(version), "item_ids": [str(item)],
     }
 
+    transport.calls.clear()
+    row = {"row_id": item, "score_refs": [{"metric_id": metric, "evaluator_version_id": version, "value": 0.75}]}
+    for call in (lambda: exps.get_external_run(run), lambda: exps.upload_results([row], run_id=run, create=False)):
+        result = call()
+        if async_mode:
+            asyncio.run(result)
+    assert transport.calls[0][1] == f"/model-hub/experiment-runs/{run}/"
+    assert transport.calls[1][3]["items"][0]["score_refs"] == [
+        {"metric_id": str(metric), "evaluator_version_id": str(version), "value": 0.75}
+    ]
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_add_variant_does_not_replace_all_sources_by_none(async_mode: bool) -> None:
+    transport = _AsyncTransport() if async_mode else _SyncTransport()
+    exps = AsyncExperiments(transport) if async_mode else Experiments(transport)
+    source = PromptSource(prompt_id="p-1", prompt_version="v-1", model="gpt-4o")
+
+    def add(**kwargs: Any) -> None:
+        result = exps.add_variant("exp-1", **kwargs)
+        if async_mode:
+            asyncio.run(result)
+
+    for empty in ([], (), iter([])):
+        with pytest.raises(ValueError, match="sources is empty.*nothing was sent"):
+            add(sources=empty, append_only=False)
+    assert transport.calls == []
+
+    add(sources=[source], append_only=False)
+    assert transport.calls[0][3]["append_only"] is False
+    assert len(transport.calls[0][3]["prompt_config"]) == 1
+
 
 def test_refused_scores_name_what_the_server_needs() -> None:
-    with pytest.raises(ValueError, match=r"evaluator_metric_ids.*evaluate_external_run\(\).*score_refs"):
+    with pytest.raises(
+        ValueError,
+        match=r"evaluator_metric_ids.*evaluate_external_run\(\).*evaluator_version_id.*mapping.*score_refs",
+    ):
         Experiments(_SyncTransport()).upload_results([{"row_id": "r-1", "scores": {"a": 1}}], dataset_id="ds-1")
 
 

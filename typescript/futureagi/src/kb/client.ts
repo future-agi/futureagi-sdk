@@ -66,6 +66,15 @@ function deleteTargets(values: string | string[] | null | undefined): string[] {
     return entries.map(String);
 }
 
+/** `kbIds` of a delete, which plain JavaScript can give as a Set, an object or a number. */
+function deleteIds(values: unknown): string[] {
+    const refusal = new SDKException('kb_ids must be a string or a list of strings.');
+    if (values !== undefined && values !== null && typeof values !== 'string' && !Array.isArray(values)) throw refusal;
+    const ids = deleteTargets(values);
+    if (Array.isArray(values) && values.some(id => typeof id !== 'string')) throw refusal;
+    return ids;
+}
+
 function checkUploadCount(ids: string[] | undefined, expected: number): void {
     if (!Array.isArray(ids) || ids.length !== expected) {
         throw new SDKException(`Knowledge Base upload expected ${expected} file IDs, received ${ids?.length ?? 0}.`);
@@ -158,6 +167,8 @@ export class KnowledgeBase extends APIKeyAuth {
     /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
     public readonly ready: Promise<void>;
     private _initError?: SDKException;
+    /** The call that named another Knowledge Base than the open one and has not succeeded, for deleteKb(). */
+    private _unfinished?: string;
     /** Ids of deleted files: the answers to an update hold them until the server has removed the files. */
     private _deletedFiles = new Set<string>();
 
@@ -242,7 +253,7 @@ export class KnowledgeBase extends APIKeyAuth {
     }): Promise<KnowledgeBase> {
         await this.ready.catch(() => {});
         try {
-            const kb = await this._openKbByName(kbName);
+            const kb = await this._openKbByName(kbName, 'updateKb');
             let paths: string[] = [];
             if (filePaths) {
                 try {
@@ -322,6 +333,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 kb.files_uploaded = kb.files.length;
             }
 
+            this._opened(kb);
             return this;
 
         } catch (error) {
@@ -348,7 +360,7 @@ export class KnowledgeBase extends APIKeyAuth {
     }): Promise<KnowledgeBase> {
         await this.ready.catch(() => {});
         try {
-            const kb = await this._openKbByName(kbName);
+            const kb = await this._openKbByName(kbName, 'deleteFilesFromKb');
 
             if (!fileNames || fileNames.length === 0) {
                 throw new SDKException(
@@ -382,6 +394,7 @@ export class KnowledgeBase extends APIKeyAuth {
             } else {
                 delete kb.files_uploaded;
             }
+            this._opened(kb);
             return this;
 
         } catch (error) {
@@ -401,6 +414,10 @@ export class KnowledgeBase extends APIKeyAuth {
      *
      * Only `deleteKb()`, without an argument, deletes the open Knowledge Base. An argument without a name or an ID,
      * such as `{}`, `{ kbIds: [] }`, or a variable that is `undefined` or `null`, is an error, and nothing is deleted.
+     *
+     * `updateKb` and `deleteFilesFromKb` open the Knowledge Base that they name, and `createKb` opens the new one.
+     * When such a call for another Knowledge Base than the open one fails, `deleteKb()` without an argument is an
+     * error until one succeeds. For a clean-up, give `kbIds`.
      */
     async deleteKb(target?: {
         kbNames?: string | string[];
@@ -409,7 +426,7 @@ export class KnowledgeBase extends APIKeyAuth {
         // deleteKb(undefined) is a call with an argument: a variable without a value must not delete the open one
         const hasArgument = arguments.length > 0;
         const names = deleteTargets(target?.kbNames);
-        const ids = deleteTargets(target?.kbIds);
+        const ids = deleteIds(target?.kbIds);
         if (hasArgument && !names.length && !ids.length) {
             throw new SDKException(NO_DELETE_TARGET);
         }
@@ -448,6 +465,13 @@ export class KnowledgeBase extends APIKeyAuth {
 
             // The open Knowledge Base, only for a call without an argument
             if (!hasArgument && this.kb?.id) {
+                if (this._unfinished) {
+                    throw new SDKException(
+                        `Nothing was deleted: ${this._unfinished} has not succeeded, so it is not clear which Knowledge ` +
+                            `Base to delete. '${this.kb.name}' is open. Give the ID or the exact name (kbIds or kbNames), ` +
+                            'or open or create the right one first.'
+                    );
+                }
                 resolvedIds.push(this.kb.id);
             }
 
@@ -468,6 +492,7 @@ export class KnowledgeBase extends APIKeyAuth {
             // Clear current KB if it was deleted
             if (this.kb && this.kb.id && resolvedIds.includes(this.kb.id)) {
                 this.kb = undefined;
+                this._unfinished = undefined;
             }
 
             return this;
@@ -495,6 +520,7 @@ export class KnowledgeBase extends APIKeyAuth {
         try {
 
             const finalKbName = name || (this.kb?.name) || "Unnamed KB";
+            if (this.kb) this._unfinished = `createKb for '${finalKbName}'`;
             const url = `${this.baseUrl}/${Routes.knowledge_base}`;
 
             const paths = filePaths.length ? await this._checkFilePaths(filePaths) : [];
@@ -514,11 +540,11 @@ export class KnowledgeBase extends APIKeyAuth {
             }
 
             if (paths.length) checkUploadCount(response.file_ids, paths.length);
-            this.kb = {
+            this._opened({
                 id: response.kb_id,
                 name: response.kb_name,
                 files: response.file_ids || []
-            };
+            });
             this._initError = undefined;
 
             return this;
@@ -582,7 +608,11 @@ export class KnowledgeBase extends APIKeyAuth {
             throw new KnowledgeBaseNotFoundError(`Knowledge Base with name '${kbName}' not found.`);
         }
         if (matches.length > 1) {
-            throw new SDKException(`Multiple Knowledge Bases found with the name '${kbName}'.`);
+            throw new SDKException(
+                `Multiple Knowledge Bases found with the name '${kbName}'. Nothing was changed. Use the ID (one of ` +
+                    `${matches.map(row => row.id).join(', ')}): deleteKb({ kbIds }), or with new Client() ` +
+                    'fileKnowledgeBases.update({ kb_id, ... }) and fileKnowledgeBases.files.delete({ kb_id, file_names }).'
+            );
         }
 
         const { id, name, status, files_uploaded, files } = matches[0];
@@ -591,16 +621,28 @@ export class KnowledgeBase extends APIKeyAuth {
 
     /**
      * Opens the Knowledge Base that has this name on the server now: the name of the open one may have passed to another.
-     * When it is still the same one, what is known about its files stays.
+     * When it is still the same one, what is known about its files stays. When another one was open, deleteKb() without
+     * an argument stops until a call succeeds.
      */
-    private async _openKbByName(kbName: string): Promise<KnowledgeBaseConfig> {
+    private async _openKbByName(kbName: string, call: string): Promise<KnowledgeBaseConfig> {
+        const before = this.kb;
+        const beforeId = before?.id;
+        const unfinished = `${call} for '${kbName}'`;
+        if (before && before.name !== kbName) this._unfinished = unfinished;
         const found = await this._getKbFromName(kbName);
+        if (before && beforeId !== found.id) this._unfinished = unfinished;
         if (this.kb?.id && this.kb.id === found.id) {
             this.kb.name = found.name;
         } else {
             this.kb = found;
         }
         return this.kb;
+    }
+
+    /** A call that named or created this Knowledge Base has succeeded. */
+    private _opened(kb: KnowledgeBaseConfig): void {
+        this.kb = kb;
+        this._unfinished = undefined;
     }
 
     private async _getFileIds(kbId: string): Promise<string[]> {

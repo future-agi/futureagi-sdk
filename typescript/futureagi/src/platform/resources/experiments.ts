@@ -206,8 +206,8 @@ function rejectInlineScores(items: ReadonlyArray<Record<string, unknown>>): void
     if (present.length > 0) {
       throw new Error(
         `uploadResults does not accept inline ${present.join(", ")} fields (row ${index + 1}). To have scores on ` +
-          "the platform, create the run with evaluatorMetricIds and call evaluateExternalRun(), or send score_refs for " +
-          "these evaluators.",
+          "the platform, create the run with evaluatorMetricIds and call evaluateExternalRun() with the " +
+          "evaluatorVersionId of the run and a mapping such as { output: \"output\" }, or send score_refs for these evaluators.",
       );
     }
   });
@@ -1980,6 +1980,12 @@ export class Experiments extends ExperimentsResource {
     };
     // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
     body.append_only = params.appendOnly ?? true;
+    if (!body.append_only && asList(body.prompt_config).length === 0) {
+      throw new Error(
+        "sources is empty: appendOnly: false replaces all sources of the experiment, so nothing was sent. " +
+          "List the sources to keep.",
+      );
+    }
     const evaluations = asList(params.evaluations ?? []);
     if (evaluations.length > 0) body.user_eval_metrics = evaluations.map(serializeEval);
     const res = await this._raw(

@@ -530,6 +530,64 @@ describe('KnowledgeBase that holds an open Knowledge Base', () => {
         }
     });
 
+    test.each([
+        [new Set(['other-id'])], [{ id: 'other-id' }], [{}], [7], [0], [false], [[7]], [[{ id: 'other-id' }]],
+    ])('deleteKb({ kbIds: %p }) is refused before a request', async kbIds => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await expect(kb.deleteKb({ kbIds } as any)).rejects.toThrow('kb_ids must be a string or a list of strings.');
+            expect(sent).toEqual([]);
+        });
+    });
+
+    const rowsOfTwo = [{ id: 'old-id', name: 'library' }, { id: 'other-id', name: 'other' }];
+    const failing: [string, (kb: KnowledgeBase) => Promise<unknown>][] = [
+        ['createKb', kb => kb.createKb('temporary', ['/does/not/exist.txt'])],
+        ['updateKb', kb => kb.updateKb({ kbName: 'other', filePaths: ['/does/not/exist.txt'] })],
+        ['updateKb, no such name', kb => kb.updateKb({ kbName: 'gone', newName: 'new' })],
+        ['deleteFilesFromKb', kb => kb.deleteFilesFromKb({ kbName: 'other', fileNames: [] })],
+        ['deleteFilesFromKb, no such name', kb => kb.deleteFilesFromKb({ kbName: 'gone', fileNames: ['a.txt'] })],
+    ];
+
+    test.each(failing)('deleteKb() stops after a failed %s for another one, until a call succeeds', async (_name, fail) => {
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(fail(kb)).rejects.toBeInstanceOf(SDKException);
+            const isOpen = kb.kb;
+            expect(isOpen?.id).toBeDefined();
+            sent.length = 0;
+            for (let i = 0; i < 2; i++) {
+                await expect(kb.deleteKb()).rejects.toThrow(/Nothing was deleted.*Give the ID or the exact name.*open or create/);
+            }
+            expect(sent).toEqual([]);
+            expect(kb.kb).toBe(isOpen);
+
+            await kb.updateKb({ kbName: 'library', newName: 'library' });
+            await kb.deleteKb();
+            expect(sent[sent.length - 1]).toMatchObject({ method: 'DELETE', body: { kb_ids: ['old-id'] } });
+        });
+    });
+
+    test('a failed call for the open one, or a delete by ID, does not stop deleteKb()', async () => {
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(kb.updateKb({ kbName: 'library', filePaths: ['/does/not/exist.txt'] })).rejects.toBeInstanceOf(SDKException);
+            await expect(kb.deleteFilesFromKb({ kbName: 'library', fileNames: [] })).rejects.toBeInstanceOf(SDKException);
+            await kb.deleteKb();
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['old-id'] });
+        });
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(kb.createKb('temporary', ['/does/not/exist.txt'])).rejects.toBeInstanceOf(SDKException);
+            await kb.deleteKb({ kbIds: 'other-id' });
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['other-id'] });
+        });
+    });
+
+    test('a name that belongs to two says how to go on by ID', async () => {
+        await withOpenKb([{ id: 'id-1', name: 'race' }, { id: 'id-2', name: 'race' }], async kb => {
+            await expect(kb.updateKb({ kbName: 'race', newName: 'new' })).rejects.toThrow(
+                /Nothing was changed.*id-1, id-2.*deleteKb\(\{ kbIds \}\).*files\.delete\(\{ kb_id/
+            );
+        });
+    });
+
     test('a name is looked up among all matches, also when there are many', async () => {
         const rows = Array.from({ length: 250 }, (_, i) => ({ id: `id-${i}`, name: `docs-${i}` }));
         await withOpenKb(rows, async (kb, sent) => {
