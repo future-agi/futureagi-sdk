@@ -30,6 +30,8 @@ class RequestConfig(BaseModel):
     timeout: Optional[int] = None
     retry_attempts: int = 3
     retry_delay: float = 1.0
+    # Whether a GET waits and is sent again after HTTP 429. A write never is.
+    wait_on_rate_limit: bool = True
 
     # Use `json_body` with `alias="json"` so RequestConfig does not trigger
     # Pydantic field-name shadowing warnings while remaining compatible with

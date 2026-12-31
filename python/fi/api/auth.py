@@ -316,6 +316,10 @@ class HttpClient:
         sending, a chunked-encoding or protocol error, an error raised by
         session authentication or by a response hook), because the server may
         already be running the request and would run it twice.
+
+        One status is an exception: after HTTP 429 a GET waits (``Retry-After``,
+        at most 60 seconds) and is sent again, unless
+        ``config.wait_on_rate_limit`` is False. A write is sent only once.
         """
 
         url = config.url
@@ -334,6 +338,8 @@ class HttpClient:
                 if (
                     response is not None
                     and getattr(response, "status_code", None) == 429
+                    and config.method == HttpMethod.GET
+                    and config.wait_on_rate_limit
                     and attempt < config.retry_attempts - 1
                 ):
                     time.sleep(_rate_limit_delay(response, attempt, config.retry_delay))
