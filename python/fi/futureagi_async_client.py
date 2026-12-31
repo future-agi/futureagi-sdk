@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import os
 from typing import Any, Dict, Mapping, Optional
 
 import httpx
 
-from fi.futureagi_client import _is_loopback_origin, _resolve_sandbox_base_url
-from fi.platform import APIError, AsyncClient, NotFoundError, RequestOptions
-from fi.sandbox import (
-    AsyncSandbox,
-    AsyncSandboxes,
-    SandboxError,
-    SandboxHibernatedError,
-    SandboxNotFoundError,
+from fi.futureagi_client import (
+    _BAD_HEADER,
+    _bearer_answer,
+    _BearerConfig,
+    _is_loopback_origin,
+    _resolve_sandbox_base_url,
 )
-from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation
+from fi.platform import APIConnectionError, AsyncClient, RequestOptions
+from fi.platform._transport import _backoff, raw_operation
+from fi.sandbox import AsyncSandbox, AsyncSandboxes, SandboxError
+from fi.sandbox._client import _aclose_client, _AsyncSandboxCreation, _sandbox_errors
+from fi.utils import _http_guard as _guard
 
 
 class _AsyncBearerSandboxTransportClient:
@@ -31,17 +35,16 @@ class _AsyncBearerSandboxTransportClient:
         organization_id: Optional[str] = None,
         extra_headers: Optional[Mapping[str, str]] = None,
         timeout: float = 60.0,
+        max_retries: int = 2,
         http_client: Optional[httpx.AsyncClient] = None,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
+        self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/")
-        self._token = token
-        self._workspace_id = workspace_id
-        self._organization_id = organization_id
-        self._extra_headers = dict(extra_headers or {})
         self._owns_client = http_client is None
         self._transport = self
-        self.config = type("_Cfg", (), {"api_key": None, "secret_key": token})()
-        self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self.config = _BearerConfig(token, timeout, max_retries, workspace_id, organization_id, dict(extra_headers or {}))
+        self._http = http_client or httpx.AsyncClient(timeout=self.config.timeout_for(None))
 
     async def close(self) -> None:
         if self._owns_client:
@@ -58,29 +61,25 @@ class _AsyncBearerSandboxTransportClient:
         query: Optional[Mapping[str, Any]] = None,
         body: Any = None,
         unwrap: Any = None,
+        decode: str = "json",
         options: Optional[RequestOptions] = None,
     ) -> Any:
-        _ = unwrap
-        headers: Dict[str, str] = {
-            **self._extra_headers,
-            "Authorization": f"Bearer {self._token}",
-        }
-        if self._workspace_id:
-            headers["x-omega-workspace"] = self._workspace_id
-        if self._organization_id:
-            headers["x-omega-org"] = self._organization_id
-        if options is not None and getattr(options, "headers", None):
-            headers.update(options.headers)
-
+        op = raw_operation(method, path, unwrap=unwrap, decode=decode)
+        headers, timeout = self.config.headers(options), self.config.timeout_for(options)
         url = f"{self._base_url}/{path.lstrip('/')}"
-        resp = await self._http.request(method, url, params=query, json=body, headers=headers)
-        if resp.status_code == 404:
-            raise NotFoundError(resp.text or "Not found", status_code=404)
-        if resp.status_code >= 400:
-            raise APIError(resp.text or f"HTTP {resp.status_code}", status_code=resp.status_code)
-        if not resp.content:
-            return {}
-        return resp.json()
+        for attempt in itertools.count():
+            _guard.judge_self_hosted_send(self._http, url, headers, self._allow_insecure_http, ValueError)
+            resp = None
+            try:
+                resp = await self._http.request(method, url, params=query, json=body, headers=headers, timeout=timeout)
+            except httpx.LocalProtocolError:
+                raise APIConnectionError(_BAD_HEADER) from None
+            except httpx.TransportError as exc:
+                if not self.config.sends_again(op, None, attempt, options):
+                    raise APIConnectionError(str(exc)) from exc
+            if resp is not None and not self.config.sends_again(op, resp, attempt, options):
+                return _bearer_answer(op, resp)
+            await asyncio.sleep(_backoff(attempt, resp))
 
 
 class _AsyncClientSandboxes:
@@ -140,7 +139,7 @@ class _AsyncClientSandboxes:
         auto_delete: bool,
         options: Optional[RequestOptions],
     ) -> AsyncSandbox:
-        try:
+        with _sandbox_errors("sandbox create", self._api._client):
             record = await self._api.create(
                 body=body,
                 template=template,
@@ -154,12 +153,6 @@ class _AsyncClientSandboxes:
                 metadata=metadata,
                 options=options,
             )
-        except APIError as exc:
-            if exc.status_code == 404:
-                raise SandboxNotFoundError(str(exc)) from exc
-            if exc.status_code == 409 and "hibernat" in str(exc).lower():
-                raise SandboxHibernatedError(str(exc)) from exc
-            raise SandboxError(str(exc)) from exc
         sb_id = str(record.get("id") or record.get("sandbox_id") or "")
         if not sb_id:
             raise SandboxError("sandbox create returned no id")
@@ -181,12 +174,8 @@ class _AsyncClientSandboxes:
         *,
         options: Optional[RequestOptions],
     ) -> AsyncSandbox:
-        try:
+        with _sandbox_errors(f"sandbox {sandbox_id}", self._api._client):
             record = await self._api.get(sandbox_id, options=options)
-        except APIError as exc:
-            if exc.status_code == 404:
-                raise SandboxNotFoundError(str(exc)) from exc
-            raise SandboxError(str(exc)) from exc
         return AsyncSandbox(sandbox_id, self._api, info=record, _owns_sandboxes=False, _delete_on_exit=False)
 
     def __getattr__(self, name: str) -> Any:
@@ -246,7 +235,9 @@ class AsyncFutureAGIClient:
                 organization_id=resolved_org,
                 extra_headers=extra_headers,
                 timeout=timeout,
+                max_retries=max_retries,
                 http_client=http_client,
+                allow_insecure_http=allow_insecure_http,
             )
             self._sandboxes = _AsyncClientSandboxes(AsyncSandboxes(self._sandbox_transport))
         else:

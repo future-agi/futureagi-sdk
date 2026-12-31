@@ -10,18 +10,22 @@ from typing import Any
 import httpx
 
 from fi.gateway._constants import DEFAULT_TIMEOUT
+from fi.utils._timeouts import limit_connect
 
 
 def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
     """Convert a user-supplied timeout value to an httpx.Timeout.
 
     Args:
-        timeout: A float (applied uniformly), a Timeout dataclass, or None for default.
+        timeout: A float (opening the connection gets at most ``MAX_CONNECT_TIMEOUT`` of it),
+            a Timeout dataclass, or None for default.
     """
     if timeout is None:
-        return httpx.Timeout(DEFAULT_TIMEOUT)
+        return limit_connect(DEFAULT_TIMEOUT)
     if isinstance(timeout, (int, float)):
-        return httpx.Timeout(float(timeout))
+        return limit_connect(timeout)
+    if isinstance(timeout, httpx.Timeout):
+        return timeout
     # Timeout dataclass from _base_client
     if hasattr(timeout, "connect"):
         return httpx.Timeout(
@@ -30,7 +34,7 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
             write=timeout.write,
             pool=timeout.pool,
         )
-    return httpx.Timeout(DEFAULT_TIMEOUT)
+    return limit_connect(DEFAULT_TIMEOUT)
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:

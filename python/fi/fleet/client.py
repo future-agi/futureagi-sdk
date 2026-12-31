@@ -23,15 +23,20 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
+    Union,
 )
 from urllib.parse import quote
 
 import httpx
 
+from fi.utils import _http_guard as _guard
+from fi.utils._timeouts import limit_connect, seconds_and_connect_limit
+
 from .errors import (
     FleetError,
     FleetValidationError,
     error_from_response,
+    is_error_answer,
     mask_secrets,
 )
 from .models import (
@@ -57,8 +62,23 @@ _VALID_TARGET_KINDS = frozenset({"agent", "run", "conversation"})
 _RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 _IDEMPOTENT_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _DEFAULT_FLEET_URL = "http://127.0.0.1:4100"
+_TRANSPORT_URL = "http://fleet.local"  # stands in when only a transport is given; the transport knows where to connect
 _COST_CAPS_PATCH_SCHEMA = "omega-ee/cost-caps-patch/v1"
 _TRIGGER_PROTOCOL = "signed-webhook-v1"
+
+
+def _judge_send(client: "FleetClient | AsyncFleetClient", url: str, headers: Mapping[str, str]) -> None:
+    """Refuse to send a key over plain http to a public host. `stream` sends its events request to the URL its first
+    request was judged for."""
+    if client._uses_placeholder_url:
+        return
+
+    def error(message: str) -> FleetError:
+        return FleetError(code=_guard.ERROR_CODE, message=message)
+
+    # A client passed in may hold a key of its own.
+    sent = [*getattr(client._http, "headers", {}).items(), *headers.items()]
+    _guard.judge_self_hosted_send(client._http, url, sent, client._allow_insecure_http, error)
 
 
 def _quote_seg(value: str) -> str:
@@ -72,7 +92,7 @@ def _resolve_url(url: Optional[str], transport: Any = None) -> str:
         or os.environ.get("OMEGA_SERVER_URL")
     )
     if not resolved:
-        resolved = "http://fleet.local" if transport is not None else _DEFAULT_FLEET_URL
+        resolved = _TRANSPORT_URL if transport is not None else _DEFAULT_FLEET_URL
     return resolved.rstrip("/")
 
 
@@ -1192,7 +1212,7 @@ class FleetClient:
         api_key: Optional[str] = None,
         *,
         mode: FleetMode = "auto",
-        timeout: float = 45.0,
+        timeout: Union[float, httpx.Timeout] = 45.0,
         max_retries: int = 2,
         headers: Optional[Mapping[str, str]] = None,
         transport: Optional[httpx.BaseTransport] = None,
@@ -1201,6 +1221,7 @@ class FleetClient:
         http_client: Optional[httpx.Client] = None,
         poll_interval: float = 0.25,
         retry_base_delay: float = 0.25,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(
@@ -1213,7 +1234,7 @@ class FleetClient:
         self._api_key: Optional[str] = _resolve_api_key(api_key)
         self.mode: FleetMode = mode
         self._resolved_mode: Optional[FleetMode] = None if mode == "auto" else mode
-        self.timeout: float = float(timeout)
+        self.timeout, self._connect_limit = seconds_and_connect_limit(timeout)
         self.max_retries: int = int(max_retries)
         self._poll_interval: float = float(poll_interval)
         self._retry_base_delay: float = float(retry_base_delay)
@@ -1221,13 +1242,15 @@ class FleetClient:
             self._api_key, headers, org_id, workspace_id
         )
 
+        self._allow_insecure_http = allow_insecure_http
+        self._uses_placeholder_url: bool = transport is not None and self.url == _TRANSPORT_URL
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout, self._connect_limit),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -1291,6 +1314,7 @@ class FleetClient:
         secrets = _collect_secrets(self._api_key, req_headers, extra_secrets)
         req_timeout = self.timeout if timeout is None else timeout
         url = path if path.startswith(("http://", "https://")) else f"{self.url}{path}"
+        _judge_send(self, url, req_headers)
 
         attempt = 0
         while True:
@@ -1298,7 +1322,7 @@ class FleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout, self._connect_limit),
                 }
                 if params:
                     kwargs["params"] = {
@@ -1337,7 +1361,7 @@ class FleetClient:
                     secrets=secrets,
                 ) from exc
 
-            if response.status_code >= 400:
+            if is_error_answer(response):
                 if _can_retry(
                     method, req_headers, response.status_code, attempt, self.max_retries
                 ):
@@ -1731,13 +1755,14 @@ class FleetClient:
         )
         secrets = _collect_secrets(self._api_key, sse_headers)
         url = f"{self.url}{path}"
+        _judge_send(self, url, sse_headers)
         decoder = _SSEDecoder(run_id=run_id)
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
                 for line in response.iter_lines():
@@ -1795,9 +1820,9 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
                 for line in response.iter_lines():
@@ -2239,7 +2264,7 @@ class AsyncFleetClient:
         api_key: Optional[str] = None,
         *,
         mode: FleetMode = "auto",
-        timeout: float = 45.0,
+        timeout: Union[float, httpx.Timeout] = 45.0,
         max_retries: int = 2,
         headers: Optional[Mapping[str, str]] = None,
         transport: Optional[httpx.AsyncBaseTransport] = None,
@@ -2248,6 +2273,7 @@ class AsyncFleetClient:
         http_client: Optional[httpx.AsyncClient] = None,
         poll_interval: float = 0.25,
         retry_base_delay: float = 0.25,
+        allow_insecure_http: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(
@@ -2260,7 +2286,7 @@ class AsyncFleetClient:
         self._api_key: Optional[str] = _resolve_api_key(api_key)
         self.mode: FleetMode = mode
         self._resolved_mode: Optional[FleetMode] = None if mode == "auto" else mode
-        self.timeout: float = float(timeout)
+        self.timeout, self._connect_limit = seconds_and_connect_limit(timeout)
         self.max_retries: int = int(max_retries)
         self._poll_interval: float = float(poll_interval)
         self._retry_base_delay: float = float(retry_base_delay)
@@ -2268,13 +2294,15 @@ class AsyncFleetClient:
             self._api_key, headers, org_id, workspace_id
         )
 
+        self._allow_insecure_http = allow_insecure_http
+        self._uses_placeholder_url: bool = transport is not None and self.url == _TRANSPORT_URL
         self._owns_http: bool = http_client is None
         if http_client is not None:
             self._http = http_client
         else:
             client_kwargs: Dict[str, Any] = {
                 "base_url": self.url,
-                "timeout": self.timeout,
+                "timeout": limit_connect(self.timeout, self._connect_limit),
                 "follow_redirects": False,
             }
             if transport is not None:
@@ -2338,6 +2366,7 @@ class AsyncFleetClient:
         secrets = _collect_secrets(self._api_key, req_headers, extra_secrets)
         req_timeout = self.timeout if timeout is None else timeout
         url = path if path.startswith(("http://", "https://")) else f"{self.url}{path}"
+        _judge_send(self, url, req_headers)
 
         attempt = 0
         while True:
@@ -2345,7 +2374,7 @@ class AsyncFleetClient:
             try:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
-                    "timeout": req_timeout,
+                    "timeout": limit_connect(req_timeout, self._connect_limit),
                 }
                 if params:
                     kwargs["params"] = {
@@ -2384,7 +2413,7 @@ class AsyncFleetClient:
                     secrets=secrets,
                 ) from exc
 
-            if response.status_code >= 400:
+            if is_error_answer(response):
                 if _can_retry(
                     method, req_headers, response.status_code, attempt, self.max_retries
                 ):
@@ -2784,13 +2813,14 @@ class AsyncFleetClient:
         )
         secrets = _collect_secrets(self._api_key, sse_headers)
         url = f"{self.url}{path}"
+        _judge_send(self, url, sse_headers)
         decoder = _SSEDecoder(run_id=run_id)
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
                 async for line in response.aiter_lines():
@@ -2848,9 +2878,9 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
             ) as response:
-                if response.status_code >= 400:
+                if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
                 async for line in response.aiter_lines():

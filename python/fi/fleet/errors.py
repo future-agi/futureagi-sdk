@@ -173,12 +173,26 @@ _STATUS_CLASS_MAP: dict[int, type[FleetError]] = {
 }
 
 
+def is_error_answer(response: httpx.Response) -> bool:
+    """Whether ``response`` is a refusal, a redirect (never followed) or a web page, not a Fleet answer."""
+    return response.status_code >= 300 or response.headers.get(
+        "content-type", ""
+    ).lower().startswith("text/html")
+
+
 def error_from_response(
     response: httpx.Response,
     *,
     extra_secrets: Iterable[str] = (),
 ) -> FleetError:
     """Build a typed, secret-redacted ``FleetError`` subclass from an HTTP response."""
+    if response.status_code < 400:
+        what = "a redirect" if response.status_code >= 300 else "an HTML page"
+        return FleetError(
+            status_code=response.status_code,
+            code="unexpected_answer",
+            message=f"The server answered with {what}. Check that the url is the address of the console or agent server.",
+        )
     status_code = response.status_code
     request_id = response.headers.get("x-omega-request-id") or response.headers.get(
         "x-request-id"
