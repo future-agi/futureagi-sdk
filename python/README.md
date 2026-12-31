@@ -202,6 +202,8 @@ The SDK sends API keys to `https://` URLs. A request that carries a key to a pla
 - the host is loopback: `localhost`, an address in `127.0.0.0/8`, or `::1`; or
 - the opt-in is on: set `FI_ALLOW_INSECURE_HTTP=1`, or pass `allow_insecure_http=True` to the client. An `allow_insecure_http` value other than `True` (such as `False`) turns the opt-in off for that client, whatever the variable says.
 
+Bearer and Basic values of an `Authorization` header count as keys. A token of another kind, such as `Token ...` for a server of your own, is sent over plain `http://`, with one warning for each host.
+
 ```python
 from fi.platform import Client
 from fi.gateway import Gateway
