@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 import requests
 
@@ -11,6 +11,10 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig, StatusType
 from fi.utils.errors import FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
 from fi.utils.routes import Routes
+
+
+# A file, a directory, or several files.
+FilePaths = Union[str, "os.PathLike[str]", Sequence[Union[str, "os.PathLike[str]"]]]
 
 
 def _refused(error: BaseException) -> bool:
@@ -147,15 +151,16 @@ class KnowledgeBase(APIKeyAuth):
         self,
         kb_name: str,
         new_name: Optional[str] = None,
-        file_paths: Optional[Union[str, List[str]]] = None,
+        file_paths: Optional[FilePaths] = None,
     ):
         """
         Update name of Knowledge Base and/or add files to it.
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
@@ -380,14 +385,15 @@ class KnowledgeBase(APIKeyAuth):
                 raise
             raise SDKException("Failed to delete Knowledge Base(s) due to an unexpected error.", cause=e)
 
-    def create_kb(self, name: Optional[str] = None, file_paths: Optional[Union[str, List[str]]] = None):
+    def create_kb(self, name: Optional[str] = None, file_paths: Optional[FilePaths] = None):
         """
         Create a Knowledge Base and return the Knowledge Base client.
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
@@ -478,8 +484,13 @@ class KnowledgeBase(APIKeyAuth):
             prepared = _prepare(session, request, self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
-    def _check_file_paths(self, file_paths: Union[str, List[str]]) -> List[str]:
+    def _check_file_paths(self, file_paths: FilePaths) -> List[str]:
         """Resolve the files for this upload from a file path, a directory or a list of file paths."""
+
+        if isinstance(file_paths, os.PathLike):
+            file_paths = os.fspath(file_paths)
+        elif isinstance(file_paths, (list, tuple)):
+            file_paths = [os.fspath(path) if isinstance(path, os.PathLike) else path for path in file_paths]
 
         if isinstance(file_paths, str):
             if os.path.isfile(file_paths):

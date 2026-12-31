@@ -399,9 +399,9 @@ A label moved to another version (a promotion or a rollback) therefore reaches a
 ### 📚 Knowledge Base (RAG)
 
 Manage documents for retrieval-augmented generation. Supply existing local files
-in the supported formats: PDF, DOCX, TXT or RTF. The example expects `manual.pdf`,
-`faq.txt`, `guide.docx` and `updates.pdf` in the current directory; Markdown is not
-supported. It deletes the example knowledge base at the end.
+in the supported formats: PDF, DOCX, TXT, RTF or Markdown (`.md`). The example expects
+`manual.pdf`, `faq.txt`, `guide.docx` and `updates.pdf` in the current directory. It
+deletes the example knowledge base at the end.
 
 ```python
 from fi.kb import KnowledgeBase
