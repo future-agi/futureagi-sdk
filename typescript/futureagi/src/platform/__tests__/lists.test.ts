@@ -125,7 +125,7 @@ describe("runExperiment", () => {
   test.each<[string, any]>([["one row", row], ["a list", [row]], ["a Set", new Set([row])]])("runs %s", async (_name, dataset) => {
     const { rows, summary } = await runExperiment({ dataset, task: (given) => given.question });
     expect(rows.map((r) => [r.input, r.output])).toEqual([[row, "q"]]);
-    expect(summary).toMatchObject({ totalRows: 1, passed: true });
+    expect(summary).toMatchObject({ totalRows: 1, succeededRows: 1, passed: null });
   });
 
   test.each<[string, any]>([["one evaluator", evaluator], ["a list", [evaluator]], ["a Set", new Set([evaluator])], ["functions by name", { fails: evaluator.evaluate }]])(

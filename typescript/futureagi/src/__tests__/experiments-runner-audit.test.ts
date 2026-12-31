@@ -144,6 +144,28 @@ describe("runExperiment rows and gates", () => {
     expect((await runExperiment({ ...params, maxErrorRate: 0.4 })).summary.passed).toBe(false);
   });
 
+  test("without a gate, a run whose rows all have a result has neither passed nor failed", async () => {
+    const run = (params: Partial<RunExperimentParams<string>>) =>
+      runExperiment({ dataset: [{}, {}], task: () => "answer", ...params } as RunExperimentParams<string>);
+    const isBad = { judge: () => "Failed" as const };
+    const isGood = { judge: () => "Passed" as const };
+    const breaks = () => {
+      throw new Error("down");
+    };
+    const failed = await run({ evaluators: isBad });
+    expect(failed.rows.map((row) => row.scores.judge!.passed)).toEqual([false, false]);
+    expect(failed.summary).toMatchObject({ meanScore: 0, evaluatorErrorRows: 0, passed: null });
+    expect((await run({ evaluators: isGood })).summary.passed).toBeNull();
+    expect((await run({})).summary.passed).toBeNull();
+    expect((await run({ evaluators: isGood, failUnder: undefined, maxErrorRate: undefined })).summary.passed).toBeNull();
+    // With a gate, and when something broke, there is an answer.
+    expect((await run({ evaluators: isBad, failUnder: 0.5 })).summary.passed).toBe(false);
+    expect((await run({ evaluators: isGood, failUnder: 0.5 })).summary.passed).toBe(true);
+    expect((await run({ evaluators: isGood, maxErrorRate: 0 })).summary.passed).toBe(true);
+    expect((await run({ evaluators: { judge: breaks } })).summary.passed).toBe(false);
+    expect((await run({ task: breaks })).summary.passed).toBe(false);
+  });
+
   test.each([
     ["no id", [{ row_id: ROW_1 }, { q: "a" }], "row 2: no row_id"],
     ["text id", [{ id: "ex-1" }], 'row 1: "ex-1"'],

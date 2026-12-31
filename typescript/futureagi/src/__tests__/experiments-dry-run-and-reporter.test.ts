@@ -158,7 +158,7 @@ describe("TypeScript dry-run / preview short-circuit", () => {
     });
 
     expect(uploadCalls).toBe(0);
-    expect(res.summary.passed).toBe(true);
+    expect(res.summary).toMatchObject({ succeededRows: 1, meanScore: 1, passed: null });
     expect(res.uploadResult).toEqual({
       preview: true,
       dry_run: true,

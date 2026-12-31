@@ -96,7 +96,11 @@ export interface LocalExperimentSummary {
   evaluatorErrorRows: number;
   meanScore: number | null;
   perEvaluator: Record<string, { meanScore: number | null; count: number }>;
-  passed: boolean;
+  /**
+   * Whether the run meets `failUnder` and `maxErrorRate`. Null when neither is given: no gate was set, whatever the
+   * scores are. A row whose task or an evaluator threw still makes it false then.
+   */
+  passed: boolean | null;
 }
 
 export interface LocalExperimentResult<TOutput = unknown> {
@@ -330,8 +334,9 @@ export async function runExperiment<TOutput = unknown>(
   const meanScore =
     allScores.length > 0 ? allScores.reduce((a, b) => a + b, 0) / allScores.length : null;
 
-  let passed = true;
-  if (params.failUnder !== undefined && (meanScore === null || meanScore < params.failUnder)) {
+  const hasGate = params.failUnder != null || params.maxErrorRate != null;
+  let passed: boolean | null = hasGate ? true : null;
+  if (params.failUnder != null && (meanScore === null || meanScore < params.failUnder)) {
     passed = false;
   }
   if (erroredRate > (params.maxErrorRate ?? 0)) {
