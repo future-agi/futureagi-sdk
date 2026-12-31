@@ -139,6 +139,8 @@ export class KnowledgeBase extends APIKeyAuth {
     /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
     public readonly ready: Promise<void>;
     private _initError?: SDKException;
+    /** Ids of deleted files: the answers to an update hold them until the server has removed the files. */
+    private _deletedFiles = new Set<string>();
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
         super({
@@ -272,24 +274,35 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
+            let files = Array.isArray(response.files) ? response.files.filter(id => !this._deletedFiles.has(id)) : response.files;
             if (paths.length) {
                 // file_ids acknowledges this upload; files is the complete updated collection.
-                if (response.files !== undefined) {
+                if (files !== undefined) {
                     const previous = new Set(existingFiles);
-                    const added = Array.isArray(response.files)
-                        ? [...new Set(response.files)].filter(id => !previous.has(id))
+                    const newIds = (ids: unknown) => Array.isArray(ids)
+                        ? [...new Set<string>(ids)].filter(id => !previous.has(id))
                         : undefined;
-                    checkUploadCount(added, paths.length);
+                    if ((newIds(files)?.length ?? 0) > paths.length) {
+                        // Another program added files, or deleted some that the answer still holds. The listing leaves those out.
+                        try {
+                            const current = new Set(await this._getFileIds(kb.id));
+                            files = files.filter(id => current.has(id));
+                        } catch (error) {
+                            console.warn(`[futureagi] The files were added, but kb.files may still have deleted files: ${error instanceof Error ? error.message : String(error)}`);
+                        }
+                    }
+                    const added = newIds(files);
+                    if (!added || added.length < paths.length) checkUploadCount(added, paths.length);
                 }
-                if (response.file_ids !== undefined || response.files === undefined) {
+                if (response.file_ids !== undefined || files === undefined) {
                     checkUploadCount(response.file_ids, paths.length);
                 }
             }
             if (response.id) kb.id = response.id;
             if (response.name) kb.name = response.name;
-            if (response.files) {
-                kb.files = response.files;
-                kb.files_uploaded = response.files.length;
+            if (files) {
+                kb.files = files;
+                kb.files_uploaded = files.length;
             } else if (response.file_ids && existingFiles) {
                 kb.files = [...existingFiles, ...response.file_ids];
                 kb.files_uploaded = kb.files.length;
@@ -345,8 +358,19 @@ export class KnowledgeBase extends APIKeyAuth {
                 headers: { 'Content-Type': 'application/json' }
             } as RequestConfig, KBResponseHandler);
 
-            delete kb.files;
-            delete kb.files_uploaded;
+            if (kb.id && kb.files) {
+                // The files are deleted at this point, so a list that cannot be read is no failure of this call.
+                try {
+                    const current = await this._getFileIds(kb.id);
+                    for (const id of kb.files) if (!current.includes(id)) this._deletedFiles.add(id);
+                    kb.files = current;
+                } catch (error) {
+                    console.warn(`[futureagi] The files were deleted, but kb.files still has them: ${error instanceof Error ? error.message : String(error)}`);
+                }
+                kb.files_uploaded = kb.files.length;
+            } else {
+                delete kb.files_uploaded;
+            }
             return this;
 
         } catch (error) {
