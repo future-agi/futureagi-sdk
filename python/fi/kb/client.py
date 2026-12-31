@@ -31,6 +31,10 @@ def _error_message(value, fallback: str = "") -> str:
         return str(value)
 
 
+class _KnowledgeBaseNotFound(SDKException):
+    """The server has no Knowledge Base with exactly this name."""
+
+
 class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
 
     @classmethod
@@ -285,9 +289,11 @@ class KnowledgeBase(APIKeyAuth):
         Delete a Knowledge Base and return the Knowledge Base client.
         
         Args:
-            name Optional[str]: Name of the Knowledge Base
             kb_ids Optional[Union[str, List[str]]]: List of kb_ids to delete
-        
+            kb_names Optional[Union[str, List[str]]]: Exact name or names of the Knowledge Bases to delete.
+                Of several names, one that does not exist is left out with a warning. Nothing is deleted when
+                none of them exists, or when a name cannot be looked up or belongs to more than one Knowledge Base.
+
         """
         try:
             # Resolve provided kb_names into ids (if any)
@@ -299,14 +305,21 @@ class KnowledgeBase(APIKeyAuth):
                     if isinstance(kb_names, str)
                     else kb_names  # assume list
                 )
+                missing: List[SDKException] = []
                 for name in names_list:
-                    kb_conf = self._find_kb(name)
-                    resolved_ids.append(str(kb_conf.id))
+                    try:
+                        resolved_ids.append(str(self._find_kb(name).id))
+                    except _KnowledgeBaseNotFound as error:
+                        missing.append(error)
 
                 if not resolved_ids:
+                    if len(missing) == 1:
+                        raise missing[0]
                     raise SDKException(
                         "None of the provided Knowledge Base names could be resolved to existing IDs."
                     )
+                for error in missing:
+                    logging.warning("%s It is left out of this delete.", error)
 
             # Handle legacy kb_ids arg
             if kb_ids is not None:
@@ -565,7 +578,7 @@ class KnowledgeBase(APIKeyAuth):
             item for item in data if isinstance(item, dict) and item.get("name") == kb_name
         ]
         if not exact_matches:
-            raise SDKException(f"Knowledge Base with name '{kb_name}' not found.")
+            raise _KnowledgeBaseNotFound(f"Knowledge Base with name '{kb_name}' not found.")
         if len(exact_matches) > 1:
             raise SDKException(
                 f"Multiple Knowledge Bases found with name '{kb_name}' ({len(exact_matches)} matches). "

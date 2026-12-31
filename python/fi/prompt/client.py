@@ -904,9 +904,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             raise TemplateAlreadyExists(self.template.name)
 
         if self.template.name:
-            # Only a definite "not found" lets the create go ahead. A name the server holds more than once is
-            # reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request,
-            # a transport failure, a server error) is raised as it is and nothing is created.
+            # A name the server holds more than once is reported as already existing. When the lookup gets no usable
+            # answer (a transport failure, 429 or 5xx), the create goes ahead, and the server refuses a name it has.
+            # Any other error (a denial, a refused plain-http request) is raised as it is and nothing is created.
             try:
                 self._fetch_template_by_name(self.template.name)
             except TemplateNotFound:
@@ -915,6 +915,14 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 if type(exc) is SDKException and _DUPLICATE_NAMES in str(exc):
                     raise TemplateAlreadyExists(self.template.name) from exc
                 raise
+            except Exception as exc:
+                if not _template_fetch_transient(exc):
+                    raise
+                logger.warning(
+                    "Could not check whether template '%s' exists (%s); the create request is sent without the check.",
+                    self.template.name,
+                    type(exc).__name__,
+                )
             else:
                 raise TemplateAlreadyExists(self.template.name)
 
@@ -1019,8 +1027,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
     def delete(self) -> bool:
         """Delete the current template (requires `self.template.id`).
 
-        Returns True on HTTP 2xx. HTTP errors leave the template and cache
-        unchanged. If the template has no `id`, a ValueError is raised.
+        Returns True on HTTP 2xx, and with a warning on HTTP 404: the server
+        has no such template any more. Other HTTP errors are raised and leave
+        the template and cache unchanged. If the template has no `id`, a
+        ValueError is raised.
         """
         if not self.template or not self.template.id:
             raise ValueError("Template ID missing; cannot delete.")
@@ -1038,9 +1048,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 response_handler=None,
             )
 
-            if response.status_code >= 400:
+            if response.status_code == 404:
+                logger.warning(
+                    "The server has no prompt template '%s' (%s), so there was nothing to delete.",
+                    self.template.name,
+                    self.template.id,
+                )
+            elif response.status_code >= 400:
                 raise request_refused(response)
-            if not 200 <= response.status_code < 300:
+            elif not 200 <= response.status_code < 300:
                 raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
             scope = request_scope.value
         finally:

@@ -10,6 +10,7 @@ from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel, BulkAnnotationResponse, Project
+from fi.utils.errors import InvalidAuthError as InvalidAuthError  # importable from here in released versions
 from fi.utils.errors import SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes

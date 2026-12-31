@@ -20,6 +20,7 @@ from fi.queues.types import (
     QueueProgress,
     Score,
 )
+from fi.utils.errors import InvalidAuthError as InvalidAuthError  # importable from here in released versions
 from fi.utils.errors import (
     RateLimitError,
     SDKException,

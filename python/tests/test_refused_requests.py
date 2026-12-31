@@ -1,6 +1,7 @@
 """What the older clients do when the server refuses a request: a write is sent once after a 429, a saved prompt is
 used at once, and the errors that callers of the released version catch are caught again."""
 
+import importlib
 import json
 import pickle
 import threading
@@ -16,7 +17,7 @@ from fi.datasets import Dataset, DatasetConfig
 from fi.prompt import Prompt, PromptTemplate
 from fi.prompt.cache import prompt_cache
 from fi.queues import AnnotationQueue
-from fi.utils.errors import InvalidAuthError, RateLimitError
+from fi.utils.errors import InvalidAuthError, RateLimitError, SDKException
 from fi.utils.types import ModelTypes
 
 ID = UUID(int=1)
@@ -31,13 +32,14 @@ STORED = {
 
 @pytest.fixture
 def server(monkeypatch):
-    """A server that answers each method with ``server.answers[method]`` and notes the requests."""
+    """A server that answers each method with ``server.answers[method]`` (or the next of a list) and notes the requests."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
             http.requests.append(self.command)
-            status, body = http.answers[self.command]
+            answer = http.answers[self.command]
+            status, body = answer.pop(0) if isinstance(answer, list) else answer
             raw = json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Retry-After", "1")
@@ -93,10 +95,10 @@ def test_a_write_is_sent_once_after_too_many_requests(server, write):
 
 
 def test_creating_a_prompt_does_not_wait_for_the_check_of_its_name(server):
-    server.answers = {"GET": (429, {"message": "Slow down"})}
-    with pytest.raises(requests.HTTPError):
-        prompt(server, id=None).create()
-    assert (server.requests, server.waits) == (["GET"], [])
+    created = {"status": True, "result": {"id": str(ID), "name": "greeting", "template_version": "v1"}}
+    server.answers = {"GET": (429, {"message": "Slow down"}), "POST": (200, created)}
+    assert str(prompt(server, id=None).create().template.id) == str(ID)
+    assert (server.requests, server.waits) == (["GET", "POST"], [])
 
 
 def test_a_read_still_waits_and_is_sent_again(server):
@@ -163,11 +165,49 @@ def test_a_refused_version_list_is_a_value_error_with_the_real_reason(server, ca
     assert status in (401, 403) or "the real reason" in str(error)
 
 
+LABEL_CALLS = {
+    "assign": Prompt.assign_label_to_template_version,
+    "remove": Prompt.remove_label_from_template_version,
+}
+
+
+@pytest.mark.parametrize("call", LABEL_CALLS)
+@pytest.mark.parametrize("refused", ["template", "version"])
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 500])
+def test_a_refused_lookup_by_name_is_an_sdk_exception_with_the_real_reason(server, call, refused, status):
+    found = (200, {"results": [{"id": str(ID), "name": "greeting"}], "next": None})
+    no = (status, {"message": "the real reason"})
+    server.answers = {"GET": no if refused == "template" else [found, no]}
+    with pytest.raises(SDKException) as caught:
+        LABEL_CALLS[call](template_name="greeting", version="v1", label="production", **server.keys)
+    error = caught.value
+    assert isinstance(error, InvalidAuthError) == (status in (401, 403))
+    assert status in (401, 403) or "the real reason" in str(error)
+    if status in (400, 409, 500):  # and still the HTTP error with the answer
+        assert isinstance(error, requests.HTTPError)
+        assert (error.response.status_code, error.request.method) == (status, "GET")
+    assert server.requests == ["GET"] * (1 if refused == "template" else 2)
+
+
+@pytest.mark.parametrize("module", ["fi.queues.client", "fi.annotations.annotation"])
+def test_the_error_of_a_wrong_key_can_be_imported_from_the_clients_that_raise_it(module):
+    assert importlib.import_module(module).InvalidAuthError is InvalidAuthError
+
+
+RAISES = {
+    "version list": lambda s: prompt(s).list_template_versions(),
+    "label": lambda s: Prompt.assign_label_to_template_version(
+        template_name="greeting", version="v1", label="production", **s.keys
+    ),
+}
+
+
+@pytest.mark.parametrize("call", RAISES)
 @pytest.mark.parametrize("status", [401, 404, 500])
-def test_these_errors_can_be_pickled_without_the_keys(server, status):
+def test_these_errors_can_be_pickled_without_the_keys(server, status, call):
     server.answers = {"GET": (status, {"message": "no"})}
-    with pytest.raises(ValueError) as caught:
-        prompt(server).list_template_versions()
+    with pytest.raises((ValueError, SDKException)) as caught:
+        RAISES[call](server)
     stored = pickle.dumps(caught.value)
     assert not [value for value in KEYS.values() if value.encode() in stored]
     copy = pickle.loads(stored)

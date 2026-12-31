@@ -1,10 +1,10 @@
 """``Prompt.create()`` for a name the server already has, and the name lookup it relies on.
 
 ``Prompt(PromptTemplate(name=...))`` looks the name up on the by-name route (the label route answers a name without
-a label or version with HTTP 400). ``create()`` sends the create-draft request only after the server answers that
-the name does not exist: a found name, or a name the server holds more than once, raises ``TemplateAlreadyExists``,
-and any other failure of the lookup (a denial, a refused plain-http request, a transport failure, a server error) is
-raised as it is. A duplicate refusal from create-draft is raised as ``TemplateAlreadyExists`` too, whichever field of
+a label or version with HTTP 400). ``create()`` sends the create-draft request when the server answers that the name
+does not exist, and when the lookup gets no usable answer (a transport failure, 429 or 5xx). A found name, or a name
+the server holds more than once, raises ``TemplateAlreadyExists``, and any other failure of the lookup (a denial, a
+refused plain-http request) is raised as it is. A duplicate refusal from create-draft is raised as ``TemplateAlreadyExists`` too, whichever field of
 the error body carries its code, or when the body carries only the server's message for it.
 
 The server here is a fake transport that answers by method and path. Every request the SDK tries to send, a refused
@@ -162,8 +162,6 @@ def test_create_of_a_new_name_looks_it_up_by_name_and_creates_it_once(server):
 LOOKUP_FAILURES = {
     "unauthenticated": ((401, {"detail": "Authentication credentials were not provided."}), InvalidAuthError),
     "denied": ((403, {"detail": "forbidden"}), InvalidAuthError),
-    "server-error": ((500, {"detail": "server error"}), requests.HTTPError),
-    "connection-error": (requests.ConnectionError, requests.ConnectionError),
     "other-bad-request": ((400, _bad_request("Failed to retrieve template: invalid workspace")), SDKException),
 }
 
@@ -188,6 +186,39 @@ def test_a_failed_lookup_is_raised_by_create_and_nothing_is_created(server, fail
     assert not isinstance(error.value, TemplateAlreadyExists)
     assert server.creates() == 0, server.attempts
     assert prompt.template.id is None
+
+
+NO_ANSWER = {
+    "server-error": (500, {"detail": "server error"}),
+    "unavailable": (503, {"detail": "try again"}),
+    "too-many-requests": (429, {"detail": "slow down"}),
+    "connection-error": requests.ConnectionError,
+    "timeout": requests.ReadTimeout,
+}
+
+
+@pytest.mark.parametrize("failure", list(NO_ANSWER), ids=list(NO_ANSWER))
+def test_a_lookup_that_gets_no_answer_does_not_stop_the_create(server, monkeypatch, failure):
+    server.answers = {("GET", BY_NAME_PATH): NO_ANSWER[failure], ("POST", CREATE_PATH): CREATED}
+    warnings: List[str] = []
+    monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: warnings.append(message % args))
+
+    prompt = Prompt(_template(), **KEYS).create()
+
+    assert str(prompt.template.id) == NEW_ID
+    assert server.creates() == 1, server.attempts
+    assert NAME in warnings[-1] and "without the check" in warnings[-1]
+
+
+def test_the_server_refuses_a_name_it_has_when_the_lookup_got_no_answer(server):
+    server.answers = {
+        ("GET", BY_NAME_PATH): NO_ANSWER["unavailable"],
+        ("POST", CREATE_PATH): (400, {"status": False, "code": "TEMPLATE_ALREADY_EXIST", "message": ALREADY_EXISTS_TEXT}),
+    }
+
+    with pytest.raises(TemplateAlreadyExists) as error:
+        Prompt(_template(), **KEYS).create()
+    assert error.value.template_name == NAME
 
 
 def test_create_of_a_name_held_more_than_once_raises_template_already_exists(server):
