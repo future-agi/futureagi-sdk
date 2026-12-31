@@ -10,23 +10,27 @@ Target service & credentials:
 from __future__ import annotations
 
 import inspect
+import warnings
 from contextlib import contextmanager
 from typing import (
     Any,
     Awaitable,
     Callable,
+    ContextManager,
     Dict,
     Generator,
     Generic,
+    Iterator,
     List,
     Mapping,
     Optional,
     Sequence,
     TypeVar,
+    Union,
 )
 from urllib.parse import quote
 
-from fi.platform import APIError, AsyncClient, Client, NotFoundError, RequestOptions
+from fi.platform import APIConnectionError, APIError, AsyncClient, Client, NotFoundError, RequestOptions
 
 from ._exec import ExecResult, exec_options, read_exec_answer
 
@@ -78,7 +82,14 @@ def _unwrap_sandbox_record(payload: Any, fallback_id: str = "") -> Dict[str, Any
 
 
 class SandboxError(RuntimeError):
-    """Base error raised by Sandbox client operations."""
+    """Base error raised by Sandbox client operations. When `fork` fails after it made some copies, `copies` holds
+    them: they keep running. A pickled error has no `copies`; its text names them."""
+
+    copies: Sequence[Any] = ()
+
+    def __reduce__(self) -> tuple:
+        # A copy holds its client with open connections, which cannot be pickled.
+        return type(self), self.args, {**self.__dict__, "copies": ()}
 
 
 class SandboxNotFoundError(SandboxError):
@@ -238,14 +249,57 @@ def _validate_count(count: int) -> int:
     return count
 
 
-def _map_api_error(exc: APIError, target: str, secrets: Sequence[str]) -> SandboxError:
-    safe_target = _scrub_secret_text(target, secrets)
-    msg = _scrub_secret_text(str(exc), secrets)
+def _is_hibernated(exc: APIError) -> bool:
+    """Whether a refusal is about a hibernated sandbox. The text of others, such as a full workspace, can name
+    hibernation too, so the state in the answer decides when there is one."""
+    if exc.status_code != 409:
+        return False
+    body = exc.body if isinstance(exc.body, Mapping) else {}
+    refusal = body["error"] if isinstance(body.get("error"), Mapping) else body
+    detail = refusal.get("detail")
+    if isinstance(detail, Mapping) and detail.get("state"):
+        return detail["state"] == "hibernated"
+    return "is hibernated" in str(exc).lower()
+
+
+def _map_api_error(exc: Union[APIError, APIConnectionError], target: str, secrets: Sequence[str]) -> SandboxError:
+    reason = str(exc)
+    if isinstance(exc, APIConnectionError) and not exc.custom_message:
+        # httpx raises the time limits of its async client without a text; the name tells, such as ReadTimeout.
+        reason = type(exc.__cause__ or exc).__name__
+    text = f"{_scrub_secret_text(target, secrets)}: {_scrub_secret_text(reason, secrets)}"
+    if isinstance(exc, APIConnectionError):
+        return SandboxConnectionError(text)
     if isinstance(exc, NotFoundError) or exc.status_code == 404:
-        return SandboxNotFoundError(f"{safe_target}: {msg}")
-    if exc.status_code == 409 and "hibernat" in msg.lower():
-        return SandboxHibernatedError(f"{safe_target}: {msg}")
-    return SandboxError(f"{safe_target}: {msg}")
+        return SandboxNotFoundError(text)
+    return SandboxHibernatedError(text) if _is_hibernated(exc) else SandboxError(text)
+
+
+@contextmanager
+def _sandbox_errors(target: str, client: Any) -> Iterator[None]:
+    """Raise an error of the platform client as a `SandboxError` that names `target`."""
+    try:
+        yield
+    except (APIError, APIConnectionError) as exc:
+        raise _map_api_error(exc, target, _client_secrets(client)) from exc
+
+
+@contextmanager
+def _delete_after(error: Optional[BaseException], sandbox_id: str) -> Iterator[None]:
+    """For the delete at the end of a `with` block: when it fails, the block's own `error` stays the one raised."""
+    try:
+        yield
+    except SandboxError as failed:
+        if error is None:
+            raise
+        warnings.warn(f"sandbox {sandbox_id} may still be running, its delete failed: {failed}", RuntimeWarning, stacklevel=4)
+
+
+def _with_copies(error: SandboxError, copies: Sequence[Any], count: int) -> SandboxError:
+    ids = ", ".join(copy.id for copy in copies)
+    named = type(error)(f"{error} (made before: {len(copies)} of {count} copies, still running: {ids})")
+    named.copies = tuple(copies)
+    return named
 
 
 def _default_client() -> Any:
@@ -524,23 +578,23 @@ class Sandbox:
         options: Optional[RequestOptions] = None,
     ) -> "Sandbox":
         api = Sandboxes(client)
-        secrets = _client_secrets(api._client)
         try:
-            record = api.create(
-                template=template,
-                image=image,
-                size=size,
-                cpu=cpu,
-                memory_mb=memory_mb,
-                memory_gb=memory_gb,
-                name=name,
-                env=env,
-                metadata=metadata,
-                options=options,
-            )
-        except APIError as exc:
+            with _sandbox_errors("sandbox create", api._client):
+                record = api.create(
+                    template=template,
+                    image=image,
+                    size=size,
+                    cpu=cpu,
+                    memory_mb=memory_mb,
+                    memory_gb=memory_gb,
+                    name=name,
+                    env=env,
+                    metadata=metadata,
+                    options=options,
+                )
+        except SandboxError:
             api.close()
-            raise _map_api_error(exc, "sandbox create", secrets) from exc
+            raise
         sb_id = str(record.get("id") or record.get("sandbox_id") or "")
         if not sb_id:
             api.close()
@@ -556,12 +610,12 @@ class Sandbox:
         options: Optional[RequestOptions] = None,
     ) -> "Sandbox":
         api = Sandboxes(client)
-        secrets = _client_secrets(api._client)
         try:
-            record = api.get(sandbox_id, options=options)
-        except APIError as exc:
+            with _sandbox_errors(f"sandbox {sandbox_id}", api._client):
+                record = api.get(sandbox_id, options=options)
+        except SandboxError:
             api.close()
-            raise _map_api_error(exc, f"sandbox {sandbox_id}", secrets) from exc
+            raise
         return cls(sandbox_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=False)
 
     def __enter__(self) -> "Sandbox":
@@ -570,7 +624,8 @@ class Sandbox:
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         try:
             if self._delete_on_exit:
-                self.delete()
+                with _delete_after(exc, self.id):
+                    self.delete()
         finally:
             if self._owns_sandboxes:
                 self._sandboxes.close()
@@ -619,20 +674,16 @@ class Sandbox:
     def templates(cls, *, client: Optional[Client] = None) -> Dict[str, List[Any]]:
         api = Sandboxes(client)
         try:
-            return api.templates()
+            with _sandbox_errors("sandbox templates", api._client):
+                return api.templates()
         finally:
             api.close()
 
-    @contextmanager
-    def _target(self, snapshot_id: Optional[str] = None):
+    def _target(self, snapshot_id: Optional[str] = None) -> ContextManager[None]:
         target = f"sandbox {self.id}"
         if snapshot_id is not None:
             target += f", snapshot {snapshot_id}"
-        secrets = _client_secrets(self._sandboxes._client)
-        try:
-            yield
-        except APIError as exc:
-            raise _map_api_error(exc, target, secrets) from exc
+        return _sandbox_errors(target, self._sandboxes._client)
 
     def logs(
         self,
@@ -652,7 +703,8 @@ class Sandbox:
         count: int = 1,
         options: Optional[RequestOptions] = None,
     ) -> List["Sandbox"]:
-        """Create `count` (1..10) new sandboxes from `snapshot_id`, or take a fresh snapshot first."""
+        """Create `count` (1..10) new sandboxes from `snapshot_id`, or take a fresh snapshot first. When one of them
+        fails, the error's `copies` holds those that were made: use or delete them."""
         n = _validate_count(count)
         snap_id = snapshot_id
         if snap_id is None:
@@ -662,11 +714,18 @@ class Sandbox:
             if not snap_id:
                 raise SandboxError(f"sandbox {self.id}: snapshot creation returned no id")
         copies: List[Sandbox] = []
-        with self._target(snap_id):
+        try:
             for _ in range(n):
-                restored = self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
+                with self._target(snap_id):
+                    restored = self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
                 new_id = str(restored.get("id") or restored.get("sandbox_id") or "")
+                if not new_id:
+                    raise SandboxError(f"sandbox {self.id}, snapshot {snap_id}: the restore returned no id")
                 copies.append(Sandbox(new_id, self._sandboxes, info=restored))
+        except SandboxError as exc:
+            if not copies:
+                raise
+            raise _with_copies(exc, copies, n) from exc
         return copies
 
     def hibernate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
@@ -1040,23 +1099,23 @@ class AsyncSandbox:
         options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
-        secrets = _client_secrets(api._client)
         try:
-            record = await api.create(
-                template=template,
-                image=image,
-                size=size,
-                cpu=cpu,
-                memory_mb=memory_mb,
-                memory_gb=memory_gb,
-                name=name,
-                env=env,
-                metadata=metadata,
-                options=options,
-            )
-        except APIError as exc:
+            with _sandbox_errors("sandbox create", api._client):
+                record = await api.create(
+                    template=template,
+                    image=image,
+                    size=size,
+                    cpu=cpu,
+                    memory_mb=memory_mb,
+                    memory_gb=memory_gb,
+                    name=name,
+                    env=env,
+                    metadata=metadata,
+                    options=options,
+                )
+        except SandboxError:
             await api.close()
-            raise _map_api_error(exc, "sandbox create", secrets) from exc
+            raise
         sb_id = str(record.get("id") or record.get("sandbox_id") or "")
         if not sb_id:
             await api.close()
@@ -1084,12 +1143,12 @@ class AsyncSandbox:
         options: Optional[RequestOptions],
     ) -> "AsyncSandbox":
         api = AsyncSandboxes(client)
-        secrets = _client_secrets(api._client)
         try:
-            record = await api.get(sandbox_id, options=options)
-        except APIError as exc:
+            with _sandbox_errors(f"sandbox {sandbox_id}", api._client):
+                record = await api.get(sandbox_id, options=options)
+        except SandboxError:
             await api.close()
-            raise _map_api_error(exc, f"sandbox {sandbox_id}", secrets) from exc
+            raise
         return cls(sandbox_id, api, info=record, _owns_sandboxes=True, _delete_on_exit=False)
 
     async def __aenter__(self) -> "AsyncSandbox":
@@ -1098,7 +1157,8 @@ class AsyncSandbox:
     async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
         try:
             if self._delete_on_exit:
-                await self.delete()
+                with _delete_after(exc, self.id):
+                    await self.delete()
         finally:
             if self._owns_sandboxes:
                 await self._sandboxes.close()
@@ -1139,20 +1199,16 @@ class AsyncSandbox:
     async def templates(cls, *, client: Optional[AsyncClient] = None) -> Dict[str, List[Any]]:
         api = AsyncSandboxes(client)
         try:
-            return await api.templates()
+            with _sandbox_errors("sandbox templates", api._client):
+                return await api.templates()
         finally:
             await api.close()
 
-    @contextmanager
-    def _target(self, snapshot_id: Optional[str] = None):
+    def _target(self, snapshot_id: Optional[str] = None) -> ContextManager[None]:
         target = f"sandbox {self.id}"
         if snapshot_id is not None:
             target += f", snapshot {snapshot_id}"
-        secrets = _client_secrets(self._sandboxes._client)
-        try:
-            yield
-        except APIError as exc:
-            raise _map_api_error(exc, target, secrets) from exc
+        return _sandbox_errors(target, self._sandboxes._client)
 
     async def logs(
         self,
@@ -1172,7 +1228,7 @@ class AsyncSandbox:
         count: int = 1,
         options: Optional[RequestOptions] = None,
     ) -> List["AsyncSandbox"]:
-        """Create `count` (1..10) new sandboxes from `snapshot_id`, or take a fresh snapshot first."""
+        """Create `count` (1..10) new sandboxes from `snapshot_id`, as `Sandbox.fork` does."""
         n = _validate_count(count)
         snap_id = snapshot_id
         if snap_id is None:
@@ -1182,11 +1238,18 @@ class AsyncSandbox:
             if not snap_id:
                 raise SandboxError(f"sandbox {self.id}: snapshot creation returned no id")
         copies: List[AsyncSandbox] = []
-        with self._target(snap_id):
+        try:
             for _ in range(n):
-                restored = await self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
+                with self._target(snap_id):
+                    restored = await self._sandboxes.snapshots_restore(self.id, snap_id, options=options)
                 new_id = str(restored.get("id") or restored.get("sandbox_id") or "")
+                if not new_id:
+                    raise SandboxError(f"sandbox {self.id}, snapshot {snap_id}: the restore returned no id")
                 copies.append(AsyncSandbox(new_id, self._sandboxes, info=restored))
+        except SandboxError as exc:
+            if not copies:
+                raise
+            raise _with_copies(exc, copies, n) from exc
         return copies
 
     async def hibernate(self, *, options: Optional[RequestOptions] = None) -> Dict[str, Any]:
