@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import pickle
@@ -72,6 +73,14 @@ def test_import_fi_stays_lightweight():
         ("fi.context", "fi.context.source"),
         ("fi.context", "fi.context._receipt"),
         ("fi.context", "fi.platform.models"),
+        ("fi.annotations", "fi.annotations.annotation.Annotation"),
+        ("fi.datasets", "fi.datasets.dataset.Dataset"),
+        ("fi.kb", "fi.kb.client.KnowledgeBase"),
+        ("fi.prompt", "fi.prompt._tracing.PromptTraceContext"),
+        ("fi.prompt", "fi.prompt.cache.PromptCache"),
+        ("fi.prompt", "fi.prompt.client.Prompt"),
+        ("fi.prompt", "fi.prompt.label_management.LabelManagementMixin"),
+        ("fi.queues", "fi.queues.client.AnnotationQueue"),
     ],
 )
 def test_submodules_are_reachable_after_importing_only_the_package(imported, reached):
@@ -89,6 +98,25 @@ def test_submodules_are_reachable_after_importing_only_the_package(imported, rea
             "from fi.queues import AnnotationQueue",
         ),
         ("fi.platform.resources", "fi.platform.resources.Evals", "fi.platform.EvalRunResult"),
+        (
+            "fi.annotations",
+            "from fi.annotations import Annotation",
+            "from fi.annotations.types import AnnotationLabel",
+        ),
+        (
+            "fi.annotations",
+            "from fi.queues import AnnotationLabel",
+            "from fi.annotations.types import AnnotationLabel",
+        ),
+        ("fi.api", "from fi.api import APIKeyAuth", "from fi.api.types import RequestConfig"),
+        ("fi.datasets", "from fi.datasets import Dataset", "from fi.datasets.types import Row"),
+        ("fi.kb", "from fi.kb import KnowledgeBase", "from fi.kb.types import KnowledgeBaseConfig"),
+        ("fi.prompt", "from fi.prompt import Prompt", "from fi.prompt.types import PromptTemplate"),
+        (
+            "fi.queues",
+            "from fi.queues import AnnotationQueue",
+            "from fi.queues.types import QueueDetail",
+        ),
     ],
 )
 def test_names_can_be_used_first_from_two_threads(package, first, second):
@@ -108,6 +136,23 @@ def test_names_can_be_used_first_from_two_threads(package, first, second):
         f"    {first}\n"
         "    started[0].result()"
     )
+
+
+@pytest.mark.parametrize("package", ["annotations", "api", "datasets", "kb", "prompt", "queues"])
+def test_a_client_package_loads_its_modules_on_first_use(package):
+    # A package that holds its import lock while it loads its modules can block another thread.
+    assert _imported_modules(f"import fi.{package}") - _imported_modules("import fi") <= {
+        "fi._lazy",
+        f"fi.{package}",
+    }
+
+    module = importlib.import_module(f"fi.{package}")
+    assert {"types", *module.__all__} <= set(dir(module))
+    assert not {"TYPE_CHECKING", "lazy_names"} & set(dir(module))
+    for name in module.__all__:
+        assert getattr(module, name).__name__ == name
+    with pytest.raises(AttributeError, match=f"module 'fi.{package}' has no attribute 'missing'"):
+        module.missing
 
 
 def test_star_import_of_utils_brings_its_submodules_and_nothing_else():
