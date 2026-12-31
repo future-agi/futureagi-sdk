@@ -25,6 +25,7 @@ from fi.utils.routes import Routes
 from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
+from fi.utils._default_property import default_property as _default_property
 
 
 def _model_config_to_wire(config: ModelConfig) -> Dict:
@@ -848,6 +849,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # Labels requested for a draft, by template id; they are assigned on commit
         self._pending_labels: Dict[str, List[str]] = {}
+        # and those of templates that are not created yet, with the template object
+        self._new_template_labels: List[Tuple[PromptTemplate, List[str]]] = []
         self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
         # The caller's own template that took the id of a stored one; open() still has to load that one.
@@ -930,7 +933,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         self._apply_generation_response(improved_response)
         return self
 
-    @property
+    @_default_property
     def last_generation_id(self) -> Optional[str]:
         """Job ID from the latest successful generate/improve response, if present."""
         return self._last_generation_id
@@ -956,6 +959,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         if self.template.id:
             raise TemplateAlreadyExists(self.template.name)
+        template = self.template
 
         if self.template.name:
             # Only a definite "not found" lets the create go ahead. A name the server holds more than once is
@@ -1012,14 +1016,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 raise TemplateAlreadyExists(self.template.name) from exc
             raise
 
-        self.template.id = response["id"]
-        self.template.name = response["name"]
-        self.template.version = response.get("template_version") or response.get("created_version") or "v1"
-        self.template.metadata = response.get("metadata", {})
+        template.id = response["id"]
+        template.name = response["name"]
+        template.version = response.get("template_version") or response.get("created_version") or "v1"
+        template.metadata = response.get("metadata", {})
 
-        # Remember label for assignment on commit (cannot assign on drafts)
+        # Remember labels for assignment on commit (cannot assign on drafts)
+        self._move_waiting_labels(template, template)
         if label is not None:
-            self._queue_label(label)
+            self._queue_label(label, template)
 
         return self
 
@@ -1238,6 +1243,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
     def _current_version_is_draft(self) -> bool:
         """Check backend state to know if the current version is still draft."""
+        if not self.template.id:
+            return True  # not created yet: a label waits for the first commit
         # One filtered lookup (server-side ``template_version``), not a walk of the whole history.
         entry = self._find_version_entry(str(self.template.id), str(self.template.version))
         if entry is not None:
@@ -1505,6 +1512,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
             allow_default_fallback, fallback_selector is not None or bool(fallback_chain)
         )
         had_existing_template = bool(self.template.id)
+        before = self.template
         if name:
             try:
                 self.template = _fetch_template(
@@ -1517,6 +1525,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     fallback_selector=fallback_selector,
                     fallback_chain=fallback_chain,
                 )
+                self._move_waiting_labels(before, self.template)
                 return self
             except TemplateNotFound as exc:
                 # An explicitly selected label/version is a lookup on an existing

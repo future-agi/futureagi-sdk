@@ -1,3 +1,4 @@
+import threading
 from typing import Dict, List, Optional
 
 from fi.api.auth import APIKeyAuth
@@ -7,9 +8,12 @@ from fi.utils.constants import DEFAULT_TIMEOUT
 from fi.utils.errors import PromptLabelNotFound, SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+from fi.prompt.types import PromptTemplate
 
 # Upper bound on pages read in one lookup, so a server that never ends its ``next`` chain cannot loop forever.
 _MAX_PAGES = 1000
+
+_NEW_TEMPLATES = threading.Lock()  # for ``_new_template_labels``: threads can share a client
 
 
 class LabelManagementMixin:
@@ -109,13 +113,31 @@ class LabelManagementMixin:
                 return str(entry[key])
         return None
 
-    def _waiting_labels(self) -> List[str]:
-        """The labels that wait for the commit of the current template. A client may work on several in turn."""
-        return self._pending_labels.setdefault(str(self.template.id), [])
+    def _waiting_labels(self, template: Optional[PromptTemplate] = None) -> List[str]:
+        """The labels that wait for the commit of ``template``, else of the current one. A client may work on several."""
+        template = self.template if template is None else template
+        if template.id:
+            return self._pending_labels.setdefault(str(template.id), [])
+        # Not created yet: the labels belong to this very object, because another one can have the same name.
+        with _NEW_TEMPLATES:
+            for known, labels in self._new_template_labels:
+                if known is template:
+                    return labels
+            labels = []
+            self._new_template_labels.append((template, labels))
+            return labels
 
-    def _queue_label(self, label: str) -> None:
-        """Remember ``label`` for the next commit of this template. Label names are case-insensitive."""
-        waiting = self._waiting_labels()
+    def _move_waiting_labels(self, template: PromptTemplate, stored: PromptTemplate) -> None:
+        """Let the labels given to ``template`` without an id wait for ``stored``, the same prompt on the server."""
+        with _NEW_TEMPLATES:
+            waiting = [label for known, labels in self._new_template_labels if known is template for label in labels]
+            self._new_template_labels = [entry for entry in self._new_template_labels if entry[0] is not template]
+        for label in waiting:
+            self._queue_label(label, stored)
+
+    def _queue_label(self, label: str, template: Optional[PromptTemplate] = None) -> None:
+        """Remember ``label`` for the next commit of ``template``, else of the current one. Case does not matter."""
+        waiting = self._waiting_labels(template)
         if label.lower() not in (queued.lower() for queued in waiting):
             waiting.append(label)
 

@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, Sequence
 from urllib.parse import quote
 
+from fi.utils._default_property import default_property
+
 from ...utils._lists import as_list
 from .._resource import Resource
 from .._transport import AsyncTransport, RequestOptions, SyncTransport
@@ -1529,12 +1531,12 @@ class Gateway(GatewayResource):
         "account_pools": GatewayAccountPools,
     }
 
-    @property
+    @default_property
     def keys(self) -> GatewayAPIKeys:
         """Alias for `client.gateway.api_keys`."""
         return self.api_keys
 
-    @property
+    @default_property
     def mcp_registry(self) -> GatewayMCP:
         """Alias for `client.gateway.mcp`."""
         return self.mcp
@@ -1558,12 +1560,12 @@ class AsyncGateway(AsyncGatewayResource):
         "account_pools": AsyncGatewayAccountPools,
     }
 
-    @property
+    @default_property
     def keys(self) -> AsyncGatewayAPIKeys:
         """Alias for `client.gateway.api_keys`."""
         return self.api_keys
 
-    @property
+    @default_property
     def mcp_registry(self) -> AsyncGatewayMCP:
         """Alias for `client.gateway.mcp`."""
         return self.mcp
