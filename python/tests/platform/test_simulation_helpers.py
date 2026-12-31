@@ -210,6 +210,16 @@ def test_an_error_answer_at_the_limit_keeps_its_class_and_details(wait, status, 
 
 
 @both_clients
+@pytest.mark.parametrize("asked, waited", [("45", 45), ("120", 30)])
+def test_a_wait_goes_on_when_the_server_asks_for_a_long_pause(wait, asked, waited, monkeypatch):
+    clock = _Clock(monkeypatch)
+    busy = httpx.Response(429, json={"message": "busy"}, headers={"retry-after": asked})
+    handler, seen = _scripted({JOB: [busy, _ok(_job("completed"))]})
+    assert wait(handler, "wait_for_job", "j1", timeout=600)["status"]["state"] == "completed"
+    assert (clock.elapsed, len(seen)) == (waited, 2)
+
+
+@both_clients
 def test_a_refused_redirect_is_not_retried(wait):
     handler, seen = _scripted({JOB: [httpx.Response(302, headers={"location": "https://elsewhere.test/"})]})
     with pytest.raises(fp.APIConnectionError, match="was not followed"):

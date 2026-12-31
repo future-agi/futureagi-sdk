@@ -7,6 +7,8 @@ import gzip
 import json
 import pickle
 import zlib
+from dataclasses import replace
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -35,9 +37,8 @@ def _config() -> Config:
 
 
 def _assert_no_request_leak(err: APIError) -> None:
-    assert getattr(err.response, "_request", None) is None
-    with pytest.raises(RuntimeError):
-        _ = err.response.request
+    assert set(err.response.request.headers) <= {"host", "content-length"}
+    assert err.response.request.content == b""
     assert err.response.history == []
 
     # Check repr and pickled bytes so logs and serialized errors cannot leak request data.
@@ -159,6 +160,37 @@ def test_error_from_response_detaches_authorization_and_redirect_history() -> No
     assert err.request_id == "req-500"
     assert err.body == {"message": "server failure"}
     _assert_no_request_leak(err)
+
+
+def test_an_error_tells_the_address_the_method_and_the_time() -> None:
+    query = {"search": REQUEST_SECRET_VALUE}
+    # A stream, as from a network: httpx measures the time until it is read.
+    transport = httpx.MockTransport(lambda request: httpx.Response(404, stream=httpx.ByteStream(b'{"message": "gone"}')))
+    config = replace(_config(), base_url=f"https://user:{REQUEST_SECRET_VALUE}@api.example.invalid")
+    op = Operation("test.op", "PATCH", "/v1/items/7", unwrap="result", pagination=None)
+
+    async def async_error() -> APIError:
+        async with httpx.AsyncClient(transport=transport) as http:
+            with pytest.raises(APIError) as caught:
+                await AsyncTransport(config, http_client=http).request(op, query=query, body={"secret": REQUEST_SECRET_VALUE})
+            return caught.value
+
+    with httpx.Client(transport=transport) as http, pytest.raises(APIError) as caught:
+        SyncTransport(config, http_client=http).request(op, query=query, body={"secret": REQUEST_SECRET_VALUE})
+
+    for err in (caught.value, asyncio.run(async_error())):
+        for response in (err.response, pickle.loads(pickle.dumps(err)).response):
+            assert str(response.request.url) == str(response.url) == "https://api.example.invalid/v1/items/7"
+            assert response.request.method == "PATCH"
+            assert response.elapsed >= timedelta(0)
+        _assert_no_request_leak(err)
+
+
+def test_an_error_from_a_response_without_a_request_has_no_address() -> None:
+    err = error_from_response(httpx.Response(404, json={"message": "gone"}))
+    with pytest.raises(RuntimeError):
+        _ = err.response.request
+    assert err.response.json() == {"message": "gone"}
 
 
 @pytest.mark.parametrize("encoding, compress", [("gzip", gzip.compress), ("deflate", zlib.compress)])
