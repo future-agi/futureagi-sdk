@@ -137,7 +137,9 @@ class AgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context whose id, name and path are sent on each request made in it.
+        """Create a session context whose id, name and path are sent with chat, completions, responses, audio and
+        ``files.create`` calls made in it. Embeddings, images, moderations, rerank and the other calls do not
+        send them.
 
         ``metadata`` stays local, on the ``Session``, and is not sent to the gateway.
 
@@ -497,7 +499,9 @@ class AsyncAgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context whose id, name and path are sent on each request made in it.
+        """Create a session context whose id, name and path are sent with chat, completions, responses, audio and
+        ``files.create`` calls made in it. Embeddings, images, moderations, rerank and the other calls do not
+        send them.
 
         ``metadata`` stays local, on the ``Session``, and is not sent to the gateway.
 

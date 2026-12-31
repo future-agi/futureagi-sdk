@@ -421,7 +421,9 @@ def test_spaces_around_a_label_are_not_sent(caplog: pytest.LogCaptureFixture) ->
     [
         ({1: "a"}, ["x-agentcc-property-1"], 0),
         ([("team", "a")], ["x-agentcc-property-team"], 0),
-        ({"team": None, "n": 3}, ["x-agentcc-property-n"], 0),
+        ({"team": None, "n": "3"}, ["x-agentcc-property-n"], 0),
+        # Sent as text, a key whose rules say "number" refuses the request; sent as a number, one that says "string".
+        ({"team": "a", "tier": 3, "rate": 1.5, "beta": True}, ["x-agentcc-property-team"], 3),
         ("team=a", [], 1),
         (["a"], [], 1),
         (5, [], 1),
@@ -453,15 +455,14 @@ def _labels_sent(request: httpx.Request) -> list[str]:
         ({"request_metadata": _named(63)}, ["session-name"], ["session path"]),
         ({"request_metadata": _named(64)}, [], ["session name", "session path"]),
         ({"request_metadata": _named(62), "request_id": "r"}, ["session-name", "session-path"], ["request_id"]),
-        ({"request_metadata": _named(61), "properties": {"a": 1, "b": 2}, "request_id": "r"},
+        ({"request_metadata": _named(61), "properties": {"a": "1", "b": "2"}, "request_id": "r"},
          ["property-a", "property-b", "session-name"], ["session path", "request_id"]),
         ({"properties": _named(66)}, [], ["properties['k64']", "properties['k65']", "session name", "session path"]),
-        # The metadata of the body counts too, and one name in several places counts once.
+        # The metadata of the body counts too, and a name in both counts once.
         ({"metadata": _named(63)}, ["session-name"], ["session path"]),
         ({"metadata": _named(32), "request_metadata": _named(31, "m")}, ["session-name"], ["session path"]),
-        ({"metadata": _named(62), "request_metadata": _named(62), "properties": _named(62)},
-         ["session-name", "session-path"], []),
-        ({"request_metadata": {**_named(62), "session_name": "own"}}, ["session-name", "session-path"], []),
+        ({"metadata": _named(62), "request_metadata": _named(62)}, ["session-name", "session-path"], []),
+        ({"request_metadata": {**_named(62), "session_name": "own"}}, ["session-path"], ["session name"]),
     ],
 )  # fmt: skip
 @pytest.mark.parametrize("stream", [False, True])
@@ -500,6 +501,69 @@ def test_a_later_call_names_only_what_is_new(caplog: pytest.LogCaptureFixture) -
         "fi.gateway: not sent: request_id",
         "fi.gateway: not sent: properties['team']",
     ]
+
+
+@pytest.mark.parametrize(
+    ("client_kwargs", "create_kwargs"),
+    [
+        ({}, {"request_metadata": {"tier": 3}}),
+        ({"metadata": {"tier": 3}}, {}),
+        ({}, {"metadata": {"tier": 3}}),
+        ({}, {"extra_headers": {"x-agentcc-config": '{"metadata":{"tier":3}}'}}),
+        ({}, {"extra_headers": {b"X-AgentCC-Metadata": b'{"tier":3}'}}),
+        ({}, {"extra_headers": {b"X-AgentCC-Property-Tier": b"own"}}),
+    ],
+)
+def test_a_value_the_caller_gives_in_the_metadata_or_a_header_is_kept(
+    client_kwargs: dict[str, Any], create_kwargs: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The gateway would record the property in its place, as text, and refuse it when the name is a number by its rules."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    for _ in range(2):
+        request = _send(client_kwargs, properties={"tier": "vip", "team": "a"}, **create_kwargs)
+    assert "vip" not in request.headers.values()
+    assert request.headers["x-agentcc-property-team"] == "a"
+    (message,) = _warnings(caplog)
+    assert message.startswith("fi.gateway: not sent: properties['tier']. The metadata")
+
+
+def test_create_headers_keeps_the_value_of_the_metadata() -> None:
+    headers = create_headers(metadata={"tier": 3, "session_name": "own"}, properties={"tier": "3"}, session_name="s")
+    assert headers == {"x-agentcc-metadata": '{"tier":3,"session_name":"own"}'}
+
+
+RAW_HEADERS = {b"X-Request-Start": b"t=1", b"x-correlation-id": b"abc-1"}
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("properties", [None, {"team": "a"}])
+@pytest.mark.parametrize("given_to", ["client", "call"])
+def test_header_names_as_bytes_are_sent(given_to: str, properties: dict[str, str] | None, stream: bool) -> None:
+    """A web framework gives them so: ``extra_headers=dict(request.headers.raw)``."""
+    client_kwargs = {"default_headers": RAW_HEADERS} if given_to == "client" else {}
+    create_kwargs = {"extra_headers": RAW_HEADERS} if given_to == "call" else {}
+    request = _send(client_kwargs, properties=properties, stream=stream, **create_kwargs)
+    assert (request.headers["x-request-start"], request.headers["x-correlation-id"]) == ("t=1", "abc-1")
+    assert request.headers.get("x-agentcc-property-team") == (properties and "a")
+
+
+async def test_header_names_as_bytes_are_sent_by_an_async_client() -> None:
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        async with AsyncAgentCC(api_key=KEY, base_url=BASE, default_headers=RAW_HEADERS) as client:
+            await client.chat.completions.create(model="m", messages=MSG)
+    assert route.calls.last.request.headers["x-correlation-id"] == "abc-1"
+
+
+def test_labels_and_metadata_with_names_as_bytes_count() -> None:
+    own = {f"X-AgentCC-Property-own{i}".encode(): b"v" for i in range(65)}
+    assert len(_labels_sent(_send(extra_headers=own))) == 64
+    metadata = json.dumps(_named(64)).encode()
+    assert _labels_sent(_send(extra_headers={b"X-AgentCC-Metadata": metadata}, request_id="r")) == []
+    # Of the same name as text and as bytes both go out, and the gateway reads the first.
+    request = _send({"metadata": _named(64)}, extra_headers={b"x-agentcc-metadata": b'{"a":"b"}'}, request_id="r")
+    assert request.headers.get_list("x-agentcc-metadata")[0] == json.dumps(_named(64), separators=(",", ":"))
+    assert _labels_sent(request) == []
 
 
 def test_labels_the_caller_wrote_go_before_those_of_parameters() -> None:

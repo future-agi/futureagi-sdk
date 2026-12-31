@@ -73,7 +73,12 @@ def build_extra_headers(
 
     A request takes 64 metadata names in all. What ``request_metadata`` and the ``metadata`` of the body
     leave goes to ``properties`` (each one name), the session's name and path, and ``request_id``, in this
-    order, up to 12 KB of them. The client leaves out the rest with one warning.
+    order, up to 12 KB of them. The client leaves out the rest with one warning, and also a name that the
+    metadata has itself: that value is kept.
+
+    A property is text. A number or a boolean is left out with a warning; ``request_metadata`` takes them.
+    A proxy may drop a header whose name has ``_`` or ``.``, as nginx does by default, so ``-`` is the safe
+    character in the name of a property. Rules and routes of the gateway on metadata apply to these too.
     """
     from fi.gateway._base_client import _put_headers
     from fi.gateway._header_contract import tracking_headers

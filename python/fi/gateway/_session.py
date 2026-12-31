@@ -17,14 +17,16 @@ class Session:
     """Manages session state across multiple requests.
 
     Tracks a hierarchical path through a workflow, accumulates cost and token
-    counts, and sends its id to the gateway (``x-agentcc-session-id``).
+    counts, and sends its id to the gateway (``x-agentcc-session-id``) with chat, completions,
+    responses, audio and ``files.create`` calls.
 
     Args:
         session_id: Unique identifier. Auto-generated UUID if not provided.
-        name: Optional human-readable label for the session. The gateway records it with each request.
-        path: Hierarchical path, starts at ``/``. The gateway records a path below ``/`` with each request.
-            Name and path are two of the 64 metadata names a request takes; when ``request_metadata`` and
-            ``properties`` leave no room, they are not sent and one warning says so.
+        name: Optional human-readable label for the session. The gateway records it with these calls.
+        path: Hierarchical path, starts at ``/``. The gateway records a path below ``/`` with these calls.
+            Name and path are two of the 64 metadata names a request takes (``session_name`` and
+            ``session_path``); when ``request_metadata`` has the name itself, or it and ``properties``
+            leave no room, they are not sent and one warning says so.
         metadata: Arbitrary key-value metadata (kept locally, not sent; use ``request_metadata``
             for metadata the gateway records).
     """

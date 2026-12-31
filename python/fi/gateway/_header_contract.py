@@ -34,7 +34,8 @@ import re
 import threading
 from collections.abc import Iterable as IterableABC
 from collections.abc import Mapping
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from numbers import Number
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
 logger = logging.getLogger("agentcc")
 
@@ -86,7 +87,9 @@ def tracking_headers(
 ) -> Dict[str, str]:
     """The headers of the parameters the gateway records in the request's metadata, without the spaces
     around a value, which a header cannot hold. None and ``""`` are not sent. ``user_id`` is accepted and
-    not sent; it logs a warning."""
+    not sent; it logs a warning. The same goes for a property that is a number or a boolean: the rules of a key
+    may want a text under that name or a number, the gateway answers 400 to the other, and this client cannot
+    see the rules."""
     headers: Dict[str, str] = {}
 
     def add(param: str, header: str, value: Any, limit: int) -> None:
@@ -111,13 +114,19 @@ def tracking_headers(
         labels = {}
         warn_once("properties", "fi.gateway: properties is not sent: it takes a dict of names and values.")
     for name, value in labels.items():
-        if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
-            add(f"properties[{name!r}]", f"x-agentcc-property-{name.lower()}", value, 1024)
-        else:
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", name):
             warn_once(
                 f"properties[{name!r}]",
                 f"fi.gateway: properties[{name!r}] is not sent: a name is 1 to 64 letters, digits, '-', '_' or '.'.",
             )
+        elif isinstance(value, Number):
+            warn_once(
+                f"properties[{name!r}]",
+                f"fi.gateway: properties[{name!r}] is not sent: a property is text, not {type(value).__name__}. Give "
+                "str(value), or give the value in request_metadata, which keeps numbers and booleans.",
+            )
+        else:
+            add(f"properties[{name!r}]", f"x-agentcc-property-{name.lower()}", value, 1024)
     if user_id is not None:
         warn_once(
             "user_id",
@@ -146,14 +155,19 @@ class Label(str):
     """A label's header value that this client made of a parameter or a session, not one the caller wrote."""
 
 
-def _label(header: str) -> Optional[Tuple[int, str, str]]:
+def _lowered(header: Union[str, bytes]) -> str:
+    """The name of a header in lower case. A web framework gives the names as bytes, and httpx sends them so."""
+    return (header.decode("latin-1") if isinstance(header, bytes) else header).lower()
+
+
+def _label(header: Union[str, bytes]) -> Optional[Tuple[int, str, str]]:
     """Of a header that holds a label: its place in the order below, the metadata name the gateway records it
     under, and what the caller knows it as. None for any other header."""
-    header = header.lower()
-    if header.startswith(_PROPERTY_PREFIX):
-        name = header[len(_PROPERTY_PREFIX) :]
+    lowered = _lowered(header)
+    if lowered.startswith(_PROPERTY_PREFIX):
+        name = lowered[len(_PROPERTY_PREFIX) :]
         return 0, name, f"properties[{name!r}]"
-    return _LABELS.get(header)
+    return _LABELS.get(lowered)
 
 
 def _json_object(value: Any) -> Dict[str, Any]:
@@ -164,17 +178,30 @@ def _json_object(value: Any) -> Dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _warn_left_out(reason: str, labels: List[str], message: str) -> None:
+    """Warn once per label that it is not sent; one message lists the new ones."""
+    with _warned_lock:
+        new = [label for label in labels if f"{reason} {label}" not in _warned]
+        _warned.update(f"{reason} {label}" for label in new)
+    if new:
+        logger.warning("fi.gateway: not sent: %s. %s", ", ".join(new), message)
+
+
 def leave_out_surplus_labels(headers: Dict[str, str], path: str = "", body: Any = None) -> None:
     """Remove the labels one request has no room for from ``headers``, with one warning that names them.
 
     The gateway answers 400 to more than 64 metadata names. It counts those of ``x-agentcc-metadata`` and of the
-    ``metadata`` in the body of a model call, which stay as they are, and the labels. A name in two places counts
-    once. The labels get the room that is left in this order: headers the caller wrote, ``properties``, session
-    name, session path, ``request_id``."""
+    ``metadata`` in the body of a model call, which stay as they are, and the labels. The labels get the room that
+    is left in this order: headers the caller wrote, ``properties``, session name, session path, ``request_id``.
+
+    A label of a parameter or a session whose name the metadata or a header of the caller has too is removed the
+    same way. The gateway would record it in place of the caller's value, and a header is always text: a key whose
+    rules name a number or a boolean would refuse the request."""
     labels = {header: label for header in headers if (label := _label(header))}
     if not labels:
         return
-    others = {header.lower(): value for header, value in headers.items() if header not in labels}
+    # Of a name given both as text and as bytes the gateway reads the first header.
+    others = {_lowered(header): value for header, value in reversed(list(headers.items())) if header not in labels}
     # x-agentcc-config can hold other x-agentcc- headers too; a header that is sent itself wins.
     config = {f"x-agentcc-{key}": value for key, value in _json_object(others.get(HEADER_CONFIG)).items()}
     names = {label[1] for label in map(_label, config) if label}
@@ -184,30 +211,33 @@ def leave_out_surplus_labels(headers: Dict[str, str], path: str = "", body: Any 
 
     size = sum(len(header) + len(str(value)) + 4 for header, value in others.items())
     added = 0
+    given = set(names)
+    doubled = []
     left_out = []
     for header in sorted(labels, key=lambda header: (isinstance(headers[header], Label), labels[header][0])):
         _, name, known_as = labels[header]
         length = len(header) + len(str(headers[header])) + 4
         own = length if isinstance(headers[header], Label) else 0
-        if len(names | {name}) > MAX_METADATA_NAMES or size + length > MAX_HEADER_BYTES or added + own > MAX_LABEL_BYTES:
+        if own and name in given:
+            del headers[header]
+            doubled.append(known_as)
+        elif len(names | {name}) > MAX_METADATA_NAMES or size + length > MAX_HEADER_BYTES or added + own > MAX_LABEL_BYTES:
             del headers[header]
             left_out.append(known_as)
         else:
             names.add(name)
             size += length
             added += own
-    with _warned_lock:
-        new = [label for label in left_out if f"surplus {label}" not in _warned]
-        _warned.update(f"surplus {label}" for label in new)
-    if new:
-        logger.warning(
-            "fi.gateway: not sent: %s. A request has room for %d metadata names, and for %d KB of properties, session "
-            "and request_id. request_metadata and the metadata of the body come first, then properties, session "
-            "name, session path and request_id.",
-            ", ".join(new),
-            MAX_METADATA_NAMES,
-            MAX_LABEL_BYTES >> 10,
-        )
+            if not own:
+                given.add(name)
+    _warn_left_out("given", doubled, "The metadata or a header of the request has the same name, and that value is kept.")
+    _warn_left_out(
+        "surplus",
+        left_out,
+        f"A request has room for {MAX_METADATA_NAMES} metadata names, and for {MAX_LABEL_BYTES >> 10} KB of properties, "
+        "session and request_id. request_metadata and the metadata of the body come first, then properties, session "
+        "name, session path and request_id.",
+    )
 
 
 MAX_RETRIES = 4
