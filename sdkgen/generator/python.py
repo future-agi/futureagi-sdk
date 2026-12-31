@@ -97,6 +97,7 @@ def py_type(schema: dict | None, *, for_input: bool) -> str:
 
 # What programs written for futureagi 0.9.0 use and the contract no longer says.
 READ_AS_DICT = {  # answers, and parts of answers, that were plain dicts
+    "DecisionConnection",
     "EvalGroup",
     "EvalGroupMember",
     "ExperimentCreateV2Result",
@@ -109,7 +110,12 @@ READ_AS_DICT = {  # answers, and parts of answers, that were plain dicts
 }
 KEPT_FIELD_TYPES = {("HarnessEnvironmentSettings", "seed"): "int"}  # sent as decimal text; int loses no digit
 KEPT_MODEL_NAMES = {"ModelHubPaginatedResponse": "ModelListResponse"}
-KEPT_EMPTY_FIELDS = {"EvalsGroupsGetResult": ("name", "the name of the group is `eval_group.name`")}  # always None
+KEPT_EMPTY_FIELDS = {  # None in every answer: the part that is named here has the values
+    "EvalsGroupsGetResult": (
+        "eval_group",
+        ("id", "name", "organization", "workspace", "created_at", "updated_at", "description", "created_by", "is_sample"),
+    ),
+}
 UNUSED_ARGS = {  # the server never read them: accepted with a warning, not sent
     "evals.tasks.create": (("start_time", "end_time"), 'To limit a task in time, pass filters={"date_range": [start, end]}.'),
 }
@@ -133,13 +139,13 @@ class _DictModel(_Model):
     def get(self, key: str, default: Any = None) -> Any:
         return self._sent().get(key, default)
 
-    def keys(self):
+    def keys(self) -> KeysView[str]:
         return self._sent().keys()
 
-    def values(self):
+    def values(self) -> ValuesView[Any]:
         return self._sent().values()
 
-    def items(self):
+    def items(self) -> ItemsView[str, Any]:
         return self._sent().items()
 
 
@@ -159,7 +165,8 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
         '"""\n\n',
         "from __future__ import annotations\n\n",
         "# typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9\n",
-        "from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional\n\n",
+        "from typing import (\n    Any,\n    ClassVar,\n    Dict,\n    FrozenSet,\n    ItemsView,\n    Iterator,\n",
+        "    KeysView,\n    List,\n    Optional,\n    ValuesView,\n)\n\n",
         "from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator\n\n",
         "from ._wire import RESPONSE_CONFIG, WireResponse\n\n\n",
         "class _Model(BaseModel):\n",
@@ -240,9 +247,10 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
                     '                raise ValueError(f"missing required field(s): {\', \'.join(missing)}")\n',
                     '        return self\n',
                 ])
-        if name in KEPT_EMPTY_FIELDS:
-            field, where = KEPT_EMPTY_FIELDS[name]
-            out.append(f'\n    @property\n    def {field}(self) -> None:\n        """Always None, as in futureagi 0.9.0: {where}."""\n')
+        part, fields = KEPT_EMPTY_FIELDS.get(name, ("", ()))
+        for field in (field for field in fields if field not in props):
+            out.append(f'\n    @property\n    def {field}(self) -> Any:\n        """None, as in futureagi 0.9.0: use `{part}.{field}`."""\n')
+            out.append(f"        return (self.model_extra or {{}}).get({field!r})\n")
         out.append("\n\n")
     out.append("\n".join(f"{n}.model_rebuild()" for n in names) + "\n")
     kept = {old: new for old, new in KEPT_MODEL_NAMES.items() if new in names}
@@ -465,23 +473,24 @@ def emit_resource_index(ops: list[Op]) -> str:
         '        _resources = {**Client._resources, "datasets": MyDatasets}\n',
         '"""\n\n',
         "from __future__ import annotations\n\n",
-        "from abc import ABCMeta\n",
-        "from typing import Dict\n\n",
-        "from .._client import _AsyncClientBase, _SyncClientBase\n",
+        "from typing import TYPE_CHECKING, Dict\n\n",
+        "from .. import _client\n",
         "from .._resource import ResourceSet\n",
     ]
     for ns in roots:
         out.append(f"from .{ns[0]} import {', '.join(sorted([public_class(ns, is_async=False), public_class(ns, is_async=True)]))}\n")
     for is_async in (False, True):
         prefix = "Async" if is_async else ""
-        out.append(f"\n\nclass {prefix}Resources(ResourceSet, metaclass=ABCMeta):\n")
+        out.append(f"\n\nclass {prefix}Resources(ResourceSet):\n")
         out.append(f'    """Mixed into {prefix}Client: one attribute per top-level resource."""\n\n')
         for ns in roots:
             out.append(f"    {ns[0]}: {public_class(ns, is_async=is_async)}\n")
         mapping = ", ".join(f"{ns[0]!r}: {public_class(ns, is_async=is_async)}" for ns in roots)
         out.append(f"    _resources: Dict[str, type] = {{{mapping}}}\n")
-    out.append("\n\n# The clients load these classes at first use, so they do not inherit them: isinstance(client, Resources) is still true.\n")
-    out.append("Resources.register(_SyncClientBase)\nAsyncResources.register(_AsyncClientBase)\n")
+    out.append("\n\n# The base class of each client exists before this module is loaded: it becomes the class above.\n")
+    out.append("if not TYPE_CHECKING:\n")
+    for prefix, base in (("", "_SyncClientBase"), ("Async", "_AsyncClientBase")):
+        out.append(f"    {prefix}Resources = _client.load_into(_client.{base}, {prefix}Resources)\n")
     out.append("\n\n__all__ = [\n    'AsyncResources',\n    'Resources',\n")
     for is_async in (False, True):
         for ns in roots:

@@ -9,7 +9,18 @@ keys); other models enforce non-null required fields, excluding unverified neste
 from __future__ import annotations
 
 # typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9
-from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional
+from typing import (
+    Any,
+    ClassVar,
+    Dict,
+    FrozenSet,
+    ItemsView,
+    Iterator,
+    KeysView,
+    List,
+    Optional,
+    ValuesView,
+)
 
 from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator
 
@@ -49,13 +60,13 @@ class _DictModel(_Model):
     def get(self, key: str, default: Any = None) -> Any:
         return self._sent().get(key, default)
 
-    def keys(self):
+    def keys(self) -> KeysView[str]:
         return self._sent().keys()
 
-    def values(self):
+    def values(self) -> ValuesView[Any]:
         return self._sent().values()
 
-    def items(self):
+    def items(self) -> ItemsView[str, Any]:
         return self._sent().items()
 
 
@@ -2239,7 +2250,7 @@ class DebugAnalysisWay(_Model):
     call_ids: Optional[List[Optional[str]]] = Field(default=None)
 
 
-class DecisionConnection(_Model):
+class DecisionConnection(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['is_available', 'label', 'model_name', 'provider'])
     model_name: Optional[str] = Field(default=None)
     provider: Optional[str] = Field(default=None)
@@ -2739,8 +2750,49 @@ class EvalsGroupsGetResult(_Model):
     function_params_requirements: Optional[Any] = Field(default=None)
 
     @property
-    def name(self) -> None:
-        """Always None, as in futureagi 0.9.0: the name of the group is `eval_group.name`."""
+    def id(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.id`."""
+        return (self.model_extra or {}).get('id')
+
+    @property
+    def name(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.name`."""
+        return (self.model_extra or {}).get('name')
+
+    @property
+    def organization(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.organization`."""
+        return (self.model_extra or {}).get('organization')
+
+    @property
+    def workspace(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.workspace`."""
+        return (self.model_extra or {}).get('workspace')
+
+    @property
+    def created_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_at`."""
+        return (self.model_extra or {}).get('created_at')
+
+    @property
+    def updated_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.updated_at`."""
+        return (self.model_extra or {}).get('updated_at')
+
+    @property
+    def description(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.description`."""
+        return (self.model_extra or {}).get('description')
+
+    @property
+    def created_by(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_by`."""
+        return (self.model_extra or {}).get('created_by')
+
+    @property
+    def is_sample(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.is_sample`."""
+        return (self.model_extra or {}).get('is_sample')
 
 
 class EvaluationColumn(_Model):

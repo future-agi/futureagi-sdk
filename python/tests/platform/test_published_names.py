@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import abc
 import asyncio
 import subprocess
 import sys
 import warnings
-from typing import Any
+from typing import Any, Protocol, get_args
 
 import httpx
 import pytest
 from fi.platform import AsyncClient, Client, models
+from pydantic import BaseModel
 
 ID = "11111111-1111-4111-8111-111111111111"
 KEYS = dict(api_key="k", secret_key="s", base_url="https://api.example")
@@ -53,6 +55,10 @@ READS = {
         {"model_name": "m", "providers": "openai", "is_available": True},
         lambda sent: _client({"count": 1, "next": None, "previous": None, "results": [sent]}).models.list().results[0],
     ),
+    "models.list connection": (
+        {"model_name": "m", "provider": "typesafe", "label": "L", "is_available": True},
+        lambda sent: _client({"count": 1, "results": [{"model_name": "m", "connections": [sent]}]}).models.list().results[0]["connections"][0],
+    ),
     "annotation_queues.delete": (
         {"deleted": True, "archived": True, "queue_id": ID},
         lambda sent: _client(_result(sent)).annotation_queues.delete(ID),
@@ -88,10 +94,27 @@ def test_an_answer_that_was_a_dict_still_reads_as_one(name):
             answer[missing]
 
 
-def test_the_name_of_an_evaluation_group_answer_is_none():
+def _inside(annotation: Any) -> set[type]:
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return {annotation}
+    return set().union(*map(_inside, get_args(annotation)))
+
+
+def test_every_part_of_an_answer_that_was_a_dict_reads_as_one():
+    dicts = [model for model in vars(models).values() if isinstance(model, type) and issubclass(model, models._DictModel)]
+    assert len(dicts) > 9
+    plain = {f"{model.__name__}.{name}" for model in dicts for name, field in model.model_fields.items()
+             for part in _inside(field.annotation) if not issubclass(part, models._DictModel)}
+    assert plain == set()
+
+
+def test_the_fields_of_a_group_are_none_on_the_answer_around_it():
     group = _group()
-    assert group.name is None  # as in 0.9.0
-    assert group.eval_group.name == "G"
+    for name in ("id", "name", "organization", "workspace", "created_at", "updated_at", "description", "created_by", "is_sample"):
+        assert getattr(group, name) is None  # as in 0.9.0
+    assert (group.eval_group.id, group.eval_group.name) == (ID, "G")
+    # A value that a server does send there is not hidden.
+    assert _client(_result({"id": "sent", "eval_group": GROUP})).evals.groups.get(ID).id == "sent"
 
 
 @pytest.mark.parametrize("sent", ["42", 42, "9223372036854775807"])
@@ -170,6 +193,62 @@ def test_a_client_is_an_instance_of_its_resources():
     assert isinstance(AsyncClient(**KEYS), AsyncResources)
     assert not isinstance(_client({}), AsyncResources) and not isinstance(AsyncClient(**KEYS), Resources)
     assert not isinstance(object(), Resources)
+
+
+class _OwnDatasets:
+    def __init__(self, transport: Any) -> None:
+        self.transport = transport
+
+
+class _Once(type):
+    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+        if "made" not in cls.__dict__:
+            cls.made = super().__call__(*args, **kwargs)
+        return cls.made
+
+
+class _Closes(Protocol):
+    def close(self) -> None: ...
+
+
+class _Named(abc.ABC):
+    @property
+    @abc.abstractmethod
+    def label(self) -> str: ...
+
+
+@pytest.mark.parametrize("base, name", [(Client, "Resources"), (AsyncClient, "AsyncResources")])
+@pytest.mark.parametrize("form", ["own resources first", "own resources last", "resources last", "abstract", "protocol", "metaclass"])
+def test_a_client_can_be_joined_with_other_classes(base, name, form):
+    import fi.platform.resources as resources
+
+    every = getattr(resources, name)
+
+    class Own(every):
+        _resources = {**every._resources, "datasets": _OwnDatasets}
+
+    bases = {
+        "own resources first": (Own, base), "own resources last": (base, Own), "resources last": (base, every),
+        "abstract": (base, _Named), "protocol": (base, _Closes), "metaclass": (base,),
+    }[form]
+    mine = (_Once if form == "metaclass" else type(type("Probe", bases, {})))("Mine", bases, {"label": "mine"})
+    client = mine(**KEYS)
+    own = form.startswith("own")
+    assert isinstance(client, base) and isinstance(client, every) and (type(client.datasets) is _OwnDatasets) is own
+    assert type(client.traces) is every._resources["traces"]
+    assert (mine(**KEYS) is client) is (form == "metaclass")
+
+
+def test_resources_work_without_a_client():
+    from fi.platform.resources import Resources
+
+    class Mine(Resources):
+        def __init__(self, transport: Any) -> None:
+            self._init_resources(transport)
+
+    transport = object()
+    assert Mine(transport).datasets._t is transport
+    assert Resources.__module__ == "fi.platform.resources" and Resources.__name__ == "Resources" and "datasets" in Resources.__annotations__
 
 
 def test_a_client_does_not_load_the_resources_before_their_first_use():

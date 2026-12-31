@@ -40,34 +40,24 @@ if TYPE_CHECKING:
         pass
 else:
 
-    def _given_resources(cls: type) -> Dict[str, type] | None:
-        """The ``_resources`` that a subclass has in its body, or got after the class was made."""
-        for base in cls.__mro__:
-            for name in ("_assigned_resources", "_resources"):
-                if name in base.__dict__ and base is not ResourceSet:
-                    return base.__dict__[name]
-        return None
+    class _LoadedAtFirstUse:
+        """The ``_resources`` of this package, before `fi.platform.resources` is imported."""
 
-    class _LazyResourcesMeta(type):
-        @property
-        def _resources(cls) -> Dict[str, type]:
-            given = _given_resources(cls)
-            if given is not None:
-                return given
-            from .resources import AsyncResources, Resources
+        def __get__(self, client: Any, cls: type) -> Dict[str, type]:
+            from . import resources  # noqa: F401  # its `load_into` puts the resources in the place of this object
 
-            return AsyncResources._resources if cls._is_async_client else Resources._resources
+            return cls._resources
 
-        @_resources.setter
-        def _resources(cls, value: Dict[str, type]) -> None:
-            cls._assigned_resources = value
-
-    class _LazyResourceSet(ResourceSet, metaclass=_LazyResourcesMeta):
-        _is_async_client: bool = False
-
+    class _LazyResourceSet(ResourceSet):
         def _init_resources(self, transport: Any) -> None:
-            for name, cls in (_given_resources(type(self)) or {}).items():
-                setattr(self, name, cls(transport))
+            self._transport = transport
+            for base in type(self).__mro__:
+                if base in (_SyncClientBase, _AsyncClientBase):
+                    return  # the resources of this package are made at their first use
+                if "_resources" in base.__dict__:
+                    for name, cls in base._resources.items():
+                        setattr(self, name, cls(transport))
+                    return
 
         def __getattr__(self, name: str) -> Any:
             if name.startswith("_"):
@@ -83,10 +73,18 @@ else:
             return sorted(set(super().__dir__()) | set(type(self)._resources))
 
     class _SyncClientBase(_LazyResourceSet):
-        _is_async_client = False
+        _resources = _LoadedAtFirstUse()
 
     class _AsyncClientBase(_LazyResourceSet):
-        _is_async_client = True
+        _resources = _LoadedAtFirstUse()
+
+    def load_into(base: type, given: type) -> type:
+        """Make ``base``, which the clients inherit from, the class ``given`` that names all resources.
+
+        So a client is a real subclass of `Resources`, and `Resources` need not be loaded before its first use."""
+        for name in ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "_resources"):
+            setattr(base, name, getattr(given, name))
+        return base
 
 
 def _config(
