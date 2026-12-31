@@ -72,6 +72,32 @@ def test_what_the_server_does_not_take_is_refused(mode: str, options: Dict[str, 
     assert sent == []
 
 
+def test_one_text_is_a_list_of_one() -> None:
+    assert definition(name="triage", responsibilities="Read") == definition(name="triage", responsibilities=["Read"])
+    _, sent = on_both(
+        "create", made, name="a", responsibilities="Read", connector_binding_ids="slack", mode="workspace"
+    )
+    assert (body(sent[0])["responsibilities"], body(sent[0])["connectorBindingIds"]) == (["Read"], ["slack"])
+
+
+def test_lists_are_read_once_for_all_requests() -> None:
+    class Texts:
+        reads = 0
+
+        def __iter__(self) -> Any:
+            self.reads += 1
+            return iter(["Read"])
+
+    def console_only(request: httpx.Request) -> Any:
+        return made(request) if request.url.path == "/os/agents" else (404, {})
+
+    texts = Texts()
+    _, sent = on_both("create", console_only, name="a", responsibilities=texts, mode="auto")
+    assert [request.url.path for request in sent] == ["/workspace/workforce/agents", "/os/agents"]
+    assert "- Read" in body(sent[1])["markdown"]
+    assert texts.reads == 2  # once by each of the two clients
+
+
 def test_workforce_gets_its_fields() -> None:
     for mode in ("workspace", "auto"):
         _, sent = on_both("create", made, name="Billing", role="Finance", work_mode="always_on", mode=mode)
