@@ -138,6 +138,8 @@ class APIStatusError(AgentCCError):
 
         # Look up exception class
         exc_cls = _STATUS_CODE_MAP.get(status_code, APIStatusError)
+        if status_code == 403 and error_type == "guardrail_error":
+            exc_cls = GuardrailBlockedError
 
         exc = exc_cls(
             message=message,
@@ -156,6 +158,8 @@ class APIStatusError(AgentCCError):
 
         if isinstance(exc, (GuardrailBlockedError,)) and hasattr(response, "headers"):
             exc._parse_guardrail_headers(response.headers)
+            if status_code == 403:
+                exc._parse_guardrail_text(message)
 
         return exc
 
@@ -238,8 +242,15 @@ class GatewayTimeoutError(APIStatusError):
 # --- Guardrail errors ---
 
 
-class GuardrailBlockedError(APIStatusError):
-    """446 — Guardrail blocked the request."""
+class GuardrailBlockedError(PermissionDeniedError):
+    """A guardrail blocked the request: 403 with the type ``guardrail_error``, or 446 from older gateways.
+
+    ``code`` says why, for example ``content_blocked``. The gateway names the check in its message only, so
+    ``guardrail_name`` is ``None`` when that text has no name.
+
+    With ``stream=True``, a check that blocks the answer ends the stream with a ``StreamError`` instead, because
+    the call has already returned.
+    """
 
     guardrail_name: str | None
     guardrail_action: str | None
@@ -271,11 +282,22 @@ class GuardrailBlockedError(APIStatusError):
             except (ValueError, TypeError):
                 self.guardrail_confidence = None
 
+    def _parse_guardrail_text(self, message: str) -> None:
+        """Read what the 403 has no header for from "Request blocked by guardrail: <name> — <why>"."""
+        prefix, dash, why = message.partition(" — ")
+        named = dash and prefix.startswith("Request blocked by guardrail: ")
+        self.guardrail_name = self.guardrail_name or (prefix.partition(": ")[2] if named else None)
+        self.guardrail_action = self.guardrail_action or "block"
+        self.guardrail_message = self.guardrail_message or (why if named else "") or message
+
 
 class GuardrailWarning(APIStatusError):
     """246 — Guardrail fired with action='warn'. Request succeeded.
 
     The response body contains a valid completion. Access it via .completion.
+
+    Only older gateways answer 246. A current gateway answers a warning with 200, so the call returns its
+    reply; see ``guardrail_action`` and ``guardrails_triggered`` on ``reply.agentcc``.
     """
 
     guardrail_name: str | None
