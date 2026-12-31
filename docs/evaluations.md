@@ -54,7 +54,25 @@ The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) 
 
 A run that completes can still have scored something else than you meant. Each time an input or a setting that the code reads did not get a value, or not the value in the code, there is one warning that names it and says what to pass. Python uses `warnings.warn`, TypeScript `console.warn`. Read them before you use the scores.
 
+## Rows without a Result
+
 A run of `client.evals.run` that fails, or does not end in time, has no rows. `error` in its result says why.
+
+When an evaluation broke or was stopped for some rows, `status` is `partial`. The result has all rows, and `error` names those without a result. Such a row has not passed and has not failed: `passed` and the score are `None` (`null` in TypeScript).
+
+| In the summary | Rows |
+|---|---|
+| `passed` | Passed every evaluation that judged them |
+| `failed` | Failed an evaluation |
+| `no_result` (`noResult`) | An evaluation broke, was stopped, or gave no score from 0 to 1 |
+| `skipped` | Every evaluator answered "N/A" |
+| `pass_rate` (`passRate`) | `passed / (passed + failed)`, or `None` (`null`) when nothing was judged |
+
+The pass rate does not show rows without a result, so a check of your own must look at `status` too. `futureagi-py evals run` counts them against `--fail-under`, and leaves out skipped rows.
+
+## One Name, Two Evaluators
+
+A name in `eval_templates` (`evalTemplates`) can be the one of an evaluation that is attached to the dataset, or of an evaluator. When the attached evaluation uses another evaluator than the one with exactly this name, for example after a rename, the call is refused before anything runs, and the error says how to run either.
 
 ## Known Limits
 

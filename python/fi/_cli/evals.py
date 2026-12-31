@@ -30,6 +30,12 @@ def _say(kind: str, text: str) -> None:
     sys.stderr.write(f"{kind}: {text}\n")
 
 
+def _verdict(row: Any, name: str) -> str:
+    if row.passed[name] is not None:
+        return "PASS" if row.passed[name] else "FAIL"
+    return "NO RESULT" if row.errors[name] else "SKIPPED"
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     config: Optional[Dict[str, Any]] = None
     if args.config:
@@ -85,20 +91,21 @@ def _cmd_run(args: argparse.Namespace) -> int:
         sys.stdout.write(
             f"Dataset: {result.dataset_name or result.dataset_id} ({result.dataset_id})\n"
             f"Status:  {result.status}\n"
-            f"Summary: {s.passed}/{s.total_rows} passed, {s.failed} failed, {s.pending} pending "
-            f"(pass_rate={s.pass_rate:.1%})\n"
+            f"Summary: {s.passed}/{s.total_rows} passed, {s.failed} failed, {s.pending} pending"
+            f"{f', {s.no_result} without a result' if s.no_result else ''}{f', {s.skipped} skipped' if s.skipped else ''} "
+            f"(pass_rate={'-' if s.pass_rate is None else f'{s.pass_rate:.1%}'})\n"
         )
         for name, stats in s.per_eval.items():
             avg = stats["average_score"]
             avg_s = f"{avg:.3f}" if avg is not None else "-"
+            others = "".join(f" {key}={stats[key]}" for key in ("no_result", "skipped") if stats[key])
             sys.stdout.write(
                 f"  - {name}: passed={stats['passed']} failed={stats['failed']} "
-                f"pending={stats['pending']} avg_score={avg_s}\n"
+                f"pending={stats['pending']}{others} avg_score={avg_s}\n"
             )
         for row in result.rows:
             cols = ", ".join(
-                f"{name}={row.scores[name] if row.scores[name] is not None else row.results[name]}"
-                f"({'PASS' if row.passed[name] is True else ('FAIL' if row.passed[name] is False else 'PENDING')})"
+                f"{name}={row.scores[name] if row.scores[name] is not None else row.results[name]}({_verdict(row, name)})"
                 for name in result.eval_names
             )
             sys.stdout.write(f"  row[{row.row_index}] ({row.row_id}): {cols}\n")
@@ -107,10 +114,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     if args.no_wait:
         return 0
-    if result.status != "completed" or not result.summary.total_rows or result.summary.pending:
+    # A row without a result counts against the gate. A row that every evaluator skipped does not.
+    counted = result.summary.total_rows - result.summary.skipped
+    if result.status not in ("completed", "partial") or not counted or result.summary.pending:
         return 1
     minimum = args.fail_under if args.fail_under is not None else 1.0
-    return int(result.summary.passed / result.summary.total_rows < minimum)
+    if result.summary.no_result:
+        share = f"{result.summary.passed} of {counted} rows passed ({result.summary.passed / counted:.1%})"
+        _say("gate", f"rows without a result count as not passed: {share}, and {minimum:.1%} are needed")
+    return int(result.summary.passed / counted < minimum)
 
 
 def register(subparsers: argparse._SubParsersAction) -> None:
