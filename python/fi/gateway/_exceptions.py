@@ -171,6 +171,13 @@ class BadRequestError(APIStatusError):
     """400 — Invalid parameters, missing model, bad JSON."""
 
 
+class MissingModelError(BadRequestError, ValueError):
+    """An image request without a model. It is not sent: the gateway answers it with this status and code."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=400, type="invalid_request_error", code="missing_model")
+
+
 class AuthenticationError(APIStatusError):
     """401 — Invalid or missing API key."""
 

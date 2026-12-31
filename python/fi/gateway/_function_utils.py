@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import types
 from collections.abc import Callable
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
+
+logger = logging.getLogger("agentcc")
 
 # Mapping of Python types to JSON Schema types.
 _TYPE_MAP: dict[type, str] = {
@@ -23,8 +26,8 @@ _UNION_ORIGINS: tuple[Any, ...] = (
 )
 
 
-def _python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
-    """Convert a supported Python annotation without changing its argument type."""
+def _python_type_to_json_schema(annotation: Any, unknown: list[Any]) -> dict[str, Any]:
+    """Convert a Python annotation. A part of it that has no JSON Schema here becomes a string and is added to ``unknown``."""
     if annotation is inspect.Parameter.empty:
         return {"type": "string"}
     if annotation is Any:
@@ -39,7 +42,7 @@ def _python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
     if origin is list:
         schema: dict[str, Any] = {"type": "array"}
         if args:
-            schema["items"] = _python_type_to_json_schema(args[0])
+            schema["items"] = _python_type_to_json_schema(args[0], unknown)
         return schema
     if origin is dict:
         if not args:
@@ -47,10 +50,10 @@ def _python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
         if args[0] is str:
             return {
                 "type": "object",
-                "additionalProperties": _python_type_to_json_schema(args[1]),
+                "additionalProperties": _python_type_to_json_schema(args[1], unknown),
             }
     if origin in _UNION_ORIGINS:
-        return {"anyOf": [_python_type_to_json_schema(arg) for arg in args]}
+        return {"anyOf": [_python_type_to_json_schema(arg, unknown) for arg in args]}
     if origin is Literal:
         value_types = {type(value) for value in args}
         if value_types and value_types <= {str, int, bool, type(None)}:
@@ -59,7 +62,8 @@ def _python_type_to_json_schema(annotation: Any) -> dict[str, Any]:
                 schema["type"] = _TYPE_MAP[value_types.pop()]
             return schema
 
-    raise TypeError(f"Unsupported tool parameter annotation: {annotation!r}")
+    unknown.append(annotation)
+    return {"type": "string"}
 
 
 def function_to_dict(func: Callable[..., Any]) -> dict[str, Any]:
@@ -69,9 +73,8 @@ def function_to_dict(func: Callable[..., Any]) -> dict[str, Any]:
     to build a valid OpenAI tools entry. Supports primitives, lists,
     string-keyed dictionaries, unions (including optional types), and literals.
     Any is unconstrained; unannotated parameters retain the string default.
-
-    Raises:
-        TypeError: A parameter annotation cannot be represented by this converter.
+    Any other type, such as a date, tuple, enum or data model, is described as
+    a string, with a warning in the ``agentcc`` log that names the parameter.
 
     Returns:
         Dict matching OpenAI's tool schema:
@@ -89,7 +92,13 @@ def function_to_dict(func: Callable[..., Any]) -> dict[str, Any]:
 
     for name, param in sig.parameters.items():
         annotation = hints.get(name, param.annotation)
-        properties[name] = _python_type_to_json_schema(annotation)
+        unknown: list[Any] = []
+        properties[name] = _python_type_to_json_schema(annotation, unknown)
+        if unknown:
+            logger.warning(
+                "%s: parameter %r is described to the model as a string: no JSON Schema for %s",
+                func.__name__, name, ", ".join(map(repr, unknown)),
+            )
 
         # Parameters without a default value are required.
         if param.default is inspect.Parameter.empty:
