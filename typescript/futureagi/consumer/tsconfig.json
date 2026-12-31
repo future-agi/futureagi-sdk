@@ -8,5 +8,5 @@
     "skipLibCheck": false,
     "types": []
   },
-  "include": ["*.mts"]
+  "include": ["*.mts", "*.cts"]
 }
