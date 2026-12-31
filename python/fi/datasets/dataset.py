@@ -714,11 +714,19 @@ class Dataset(APIKeyAuth):
                 f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
                 "Add it to required_keys_to_column_names."
             )
-        empty = [key for key in inputs.names if key in inputs.may_be_none and key not in mapping]
+        # The platform gives Python code None for all that has no value, also where the code has a default.
+        read = [key for key, has_default in (inputs.others or {}).items() if not has_default]
+        empty = [key for key in inputs.without_value(mapping) if key in inputs.unsure or key in inputs.lost_defaults]
+        empty += [key for key in (*read, *inputs.settings_without(mapping)) if key not in mapping]
         if empty and not whole_row:
             logging.warning(
                 "Evaluation '%s': template '%s' runs without a value for %s. Add it to required_keys_to_column_names if "
                 "the score needs it.", name, eval_template, quoted(empty)
+            )
+        if inputs.reads_row and not whole_row and mapping.keys().isdisjoint(("context", "row_context")):
+            logging.warning(
+                "Evaluation '%s': the code of template '%s' reads %s, but the template does not ask for the row. It gets only "
+                "the keys in required_keys_to_column_names.", name, eval_template, quoted(sorted(inputs.contexts))
             )
         eval_config = {
             "template_id": template_id,
@@ -770,10 +778,13 @@ class Dataset(APIKeyAuth):
                 version = running_version(self._get_eval_info(f"{url}/versions/")["versions"])
             snapshot = (version or {}).get("config_snapshot")
             whole_row = whole_row or gets_whole_row(detail.get("config"), None) or gets_whole_row(snapshot, None)
-            return version_inputs(version, detail.get("code") or code, detail.get("code_language")), whole_row
+            inputs = version_inputs(version, detail.get("code") or code, detail.get("code_language"))
+            # The platform fills in the settings that it knows of the template.
+            known = (detail.get("config") or {}).get("function_params_schema") or {}
+            return _replace(inputs, settings={key: value for key, value in inputs.settings.items() if key not in known}), whole_row
         except (SDKException, RequestException, AttributeError, KeyError, TypeError) as error:
             logging.warning("The inputs of evaluation template '%s' could not be checked: %s", eval_template, error)
-            return _replace(code_inputs(code, template_config.get("language")), required=frozenset()), whole_row
+            return _replace(code_inputs(code, template_config.get("language")), required=frozenset(), settings={}), whole_row
 
     def _get_eval_info(self, url: str) -> Dict[str, Any]:
         return self.request_with_retry(

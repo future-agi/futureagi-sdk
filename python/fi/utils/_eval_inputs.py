@@ -14,15 +14,15 @@ from typing import Any, FrozenSet, Iterable, List, Mapping, Optional, Tuple, Uni
 
 _ENTRY_FUNCTIONS = ("evaluate", "main")
 _STANDARD_INPUTS = frozenset({"input", "output", "expected"})
-# Parameters that the runner fills by itself.
-_NOT_INPUTS = frozenset({
-    "self", "cls", "context", "row_context", "span_context", "trace_context", "session_context", "call_context",
-})
+# Parameters for what is around the inputs. The runner fills ``context`` by itself, and only with the inputs. It gives
+# the others only to an evaluator that asks for them with ``data_injection``.
+_CONTEXTS = frozenset({"context", "row_context", "span_context", "trace_context", "session_context", "call_context"})
+_NOT_INPUTS = _CONTEXTS | {"self", "cls"}
 _ROW_FLAGS = (
     "full_row", "fullRow", "dataset_row", "datasetRow", "span_context", "spanContext", "trace_context", "traceContext",
     "session_context", "sessionContext", "call_context", "callContext",
 )
-_JS_ENTRY = re.compile(r"\bfunction\s+(?:evaluate|main)\s*\(\s*(?:\{([^{}]*)\}\s*)?\)")
+_JS_ENTRY = re.compile(r"function\s+(?:evaluate|main)\s*\(\s*(?:\{([^{}]*)\}\s*)?\)")
 _JS_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 _JS_STRING = re.compile(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.DOTALL)
 _JS_TEMPLATE = re.compile(r"(?:\\.|\$(?!\{)|[^`\\$])*(?:`|\$\{)", re.DOTALL)  # up to its end or to the next expression
@@ -30,7 +30,7 @@ _JS_REGEX = re.compile(r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/")
 _JS_WORD = re.compile(r"[\w$]+")
 # A "/" after one of these, or at the start, begins a regular expression. After anything else it divides.
 _JS_BEFORE_REGEX = frozenset([*"([{,;=:?!&|+-*%<>~^", "", "return", "typeof", "case", "in", "of", "delete", "void", "throw", "else", "do"])
-_JS_PARAMETER =re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
+_JS_PARAMETER = re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -46,10 +46,16 @@ class EvalInputs:
     optional: FrozenSet[str] = frozenset()
     # The code may read inputs under names that are not listed here.
     any_name: bool = False
+    # The names that it reads there, and whether it has a default for each: ``kwargs.get("limit", 5)``. None: not known.
+    others: Optional[Mapping[str, bool]] = field(default_factory=dict)
     # Parameters with a text, number or boolean as default. They are not in ``names``.
     settings: Mapping[str, Any] = field(default_factory=dict)
-    # The code uses ``row_context``, which it gets only with ``data_injection``.
-    reads_row: bool = False
+    # The names of ``_CONTEXTS`` that the code uses.
+    contexts: FrozenSet[str] = frozenset()
+    # Python code gets None for these, and not the default that it has for them, such as ``labels=["a"]``.
+    lost_defaults: FrozenSet[str] = frozenset()
+    # The defaults that the settings have in any version of the evaluator.
+    other_defaults: Mapping[str, Tuple[Any, ...]] = field(default_factory=dict)
     # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
     accepted: Optional[FrozenSet[str]] = None
     # The code compares these with None, so it expects that they can be missing. They are in ``unsure`` too.
@@ -58,9 +64,26 @@ class EvalInputs:
     # A JavaScript function takes its own default for a setting without a value. The runner gives Python code None.
     own_defaults: bool = False
 
+    @property
+    def reads_row(self) -> bool:
+        return not self.contexts.isdisjoint(("context", "row_context"))
+
+    def without_value(self, *given: Iterable[str]) -> List[str]:
+        """The inputs that have no value when only ``given`` have one, except those the code can do without."""
+        return [key for key in self.names if key not in self.optional and not any(key in names for names in given)]
+
     def settings_without(self, *given: Iterable[str]) -> Mapping[str, Any]:
         """The settings that would run with ``None``, and their defaults, when only ``given`` have a value."""
         return {} if self.own_defaults else {key: value for key, value in self.settings.items() if not any(key in names for names in given)}
+
+    def kept_settings(self, params: Mapping[str, Any], *chosen: Iterable[str]) -> Mapping[str, Any]:
+        """The values in ``params`` that nobody can have meant for this code: not in ``chosen``, and the default of
+        another version of the evaluator, or None where Python code has a default."""
+        return {
+            key: params[key] for key, default in self.settings.items()
+            if key in params and not any(key in names for names in chosen) and not same_value(params[key], default)
+            and (not self.own_defaults if params[key] is None else any(same_value(params[key], old) for old in self.other_defaults.get(key, ())))
+        }
 
     def takes(self, key: str, whole_row: bool = False) -> bool:
         """Whether a value for ``key`` can be sent. With ``whole_row`` the runner fills the context by itself."""
@@ -68,17 +91,18 @@ class EvalInputs:
             return False
         return self.accepted is None or key in self.accepted
 
-    def not_listed(self, mapping: Mapping[str, Any]) -> List[str]:
-        """The keys of ``mapping`` that the code gets, but does not list. They may be misspelt."""
+    def not_listed(self, keys: Iterable[str], given: Iterable[str]) -> List[str]:
+        """Those of ``keys`` that the code gets, but does not list. They may be misspelt. ``given`` has all with a value."""
         if not self.names and not self.settings:
             return []
-        others = [key for key in mapping if key not in {*self.names, *self.settings, *_NOT_INPUTS}]
-        # Code that uses ``**kwargs`` may read another name, so that is only doubtful while an input is left out.
-        left_out = any(key not in mapping and key not in self.optional for key in self.names)
-        return others if left_out or not self.any_name else []
+        unlisted = [key for key in keys if key not in {*self.names, *self.settings, *_NOT_INPUTS, *(self.others or ())}]
+        # Code that uses all of its ``**kwargs`` may read another name, so that is only doubtful while an input is left
+        # out. So may code that uses ``context``, which holds all of the mapping.
+        may_read_more = self.others is None or "context" in self.contexts
+        return unlisted if self.without_value(given) or not may_read_more else []
 
 
-_UNREADABLE = EvalInputs(any_name=True, readable=False)
+_UNREADABLE = EvalInputs(any_name=True, others=None, readable=False)
 # The ``eval_type_id`` of evaluators with a prompt. They read its variables, which they declare as required keys.
 PROMPT_EVALUATORS = ("CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator")
 NO_INPUTS = EvalInputs(accepted=frozenset())
@@ -87,6 +111,10 @@ NO_INPUTS = EvalInputs(accepted=frozenset())
 def _is_setting(name: str, default: Any) -> bool:
     """A parameter such as ``max_words=100`` is a setting of the evaluator, not a value of the row."""
     return name not in _STANDARD_INPUTS and isinstance(default, (bool, int, float, str))
+
+
+def same_value(a: Any, b: Any) -> bool:
+    return a == b and isinstance(a, bool) == isinstance(b, bool)  # True == 1 in Python
 
 
 def _literal(node: Union[ast.expr, str]) -> Any:
@@ -129,6 +157,44 @@ def _compares_with_none(function: ast.AST, name: str) -> bool:
     return False
 
 
+def _text_of(node: Any) -> Optional[str]:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _read_from(function: ast.AST, kwargs: str) -> Optional[Mapping[str, bool]]:
+    """The names that ``function`` reads from its ``**kwargs``, each with whether it has a default there, as in
+    ``kwargs.get("limit", 5)``. None when it uses them in another way, so that it may read any name."""
+    names: dict = {}
+    known = 0
+    for node in ast.walk(function):
+        holder, key, has_default = None, None, False
+        if isinstance(node, ast.Subscript):
+            holder, key = node.value, node.slice
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "pop") and node.args:
+            holder, key = node.func.value, node.args[0]
+            has_default = len(node.args) > 1 and not (isinstance(node.args[1], ast.Constant) and node.args[1].value is None)
+        elif isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            holder, key = node.comparators[0], node.left
+        name = _text_of(key)
+        if name is not None and isinstance(holder, ast.Name) and holder.id == kwargs:
+            known += 1
+            names[name] = names.get(name, True) and has_default
+    uses = sum(isinstance(node, ast.Name) and node.id == kwargs for node in ast.walk(function))
+    return names if known == uses else None
+
+
+def _read_from_rest(code: str, rest: str) -> Optional[Mapping[str, bool]]:
+    """The same for ``...rest`` in JavaScript: ``rest.limit ?? 5``."""
+    names: dict = {}
+    known = 0
+    word = rf"(?<![\w$.]){re.escape(rest)}(?![\w$])"
+    for match in re.finditer(rf"""{word}(?:\??\.([A-Za-z_$][\w$]*)|\[\s*["']([^"'\\]*)["']\s*\])(?!\s*\()(?:\s*(\?\?|\|\|))?""", code):
+        known += 1
+        name = match[1] or match[2]
+        names[name] = names.get(name, True) and match[3] is not None
+    return names if known == len(re.findall(word, code)) else None
+
+
 def _python_inputs(code: str) -> EvalInputs:
     try:
         tree = ast.parse(code)
@@ -145,7 +211,7 @@ def _python_inputs(code: str) -> EvalInputs:
     positional = [*args.posonlyargs, *args.args]
     defaults: List[Optional[ast.expr]] = [None] * (len(positional) - len(args.defaults))
     parameters = [*zip(positional, [*defaults, *args.defaults]), *zip(args.kwonlyargs, args.kw_defaults)]
-    names, required, settings, unused, may_be_none = [], set(), {}, set(), set()
+    names, required, settings, unused, may_be_none, lost_defaults = [], set(), {}, set(), set(), set()
     for arg, default in parameters:
         if arg.arg in _NOT_INPUTS:
             continue
@@ -160,12 +226,27 @@ def _python_inputs(code: str) -> EvalInputs:
             may_be_none.add(arg.arg)
         elif default is None:
             required.add(arg.arg)
-    any_name = args.kwarg is not None and _uses(entry, args.kwarg.arg, ast.Load)
-    accepted = None if args.kwarg else frozenset(arg.arg for arg, _ in parameters)
+        elif not (isinstance(default, ast.Constant) and default.value is None):
+            lost_defaults.add(arg.arg)
+    others = _read_from(entry, args.kwarg.arg) if args.kwarg else {}
+    taken = frozenset(arg.arg for arg, _ in parameters)
+    contexts = {name for name in _CONTEXTS & taken if _uses(entry, name, ast.Load)}
+    if others is None:  # a helper may get all of **kwargs and read them
+        contexts.update(name for name in map(_text_of, ast.walk(tree)) if name in _CONTEXTS and name != "context")
     return EvalInputs(
-        tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), any_name, settings,
-        accepted=accepted, may_be_none=frozenset(may_be_none),
+        tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), settings=settings,
+        lost_defaults=frozenset(lost_defaults), accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
+        **_beyond(others, contexts),
     )
+
+
+def _beyond(others: Optional[Mapping[str, bool]], contexts: Iterable[str]) -> Mapping[str, Any]:
+    """The fields for the names in ``others`` that are inputs, and for those that are contexts."""
+    more = None if others is None else {name: has_default for name, has_default in others.items() if name not in _CONTEXTS - {"context"}}
+    return {
+        "others": more, "any_name": more is None or bool(more),
+        "contexts": frozenset(contexts) | {name for name in others or () if name in _CONTEXTS - {"context"}},
+    }
 
 
 def _without_javascript_comments(code: str) -> str:
@@ -207,20 +288,29 @@ def _without_javascript_comments(code: str) -> str:
 
 def _javascript_inputs(code: str) -> EvalInputs:
     """Read ``function evaluate({ output, expected, ...rest })``. Nothing there marks an input as required."""
-    entry = _JS_ENTRY.search(code)
+    body = _without_javascript_comments(code)
+    entry = None
+    for called in _ENTRY_FUNCTIONS:  # main counts only when nothing is bound to evaluate
+        if re.search(rf"(?<![\w$.]){called}\s*=(?!=)", body):
+            return _UNREADABLE
+        functions = [*re.finditer(rf"(?<![\w$.])function\s+{called}\b", body)]
+        if functions:
+            entry = _JS_ENTRY.match(body, functions[-1].start())  # of two, JavaScript takes the last one
+            break
     if entry is None:
         return _UNREADABLE
+    after = body[entry.end():]
     names: List[str] = []
+    contexts = {name for name in _CONTEXTS - {"context"} if re.search(rf"\b{name}\b", after)}
     unsure = set()
     unused = set()
     may_be_none = set()
     settings = {}
-    any_name = False
-    body = _without_javascript_comments(code)
+    others: Optional[Mapping[str, bool]] = {}
     for part in (entry[1] or "").split(","):
         part = part.strip()
         if part.startswith("..."):
-            any_name = True
+            others = _read_from_rest(after, part[3:].strip())
         elif part:
             parameter = _JS_PARAMETER.fullmatch(part)
             if parameter is None:
@@ -228,12 +318,12 @@ def _javascript_inputs(code: str) -> EvalInputs:
             name, default = parameter.groups()
             is_setting = default not in (None, "null", "undefined") and name not in _STANDARD_INPUTS
             if name in _NOT_INPUTS:
+                if name == "context" and re.search(r"(?<![\w$.])context(?![\w$])", after):
+                    contexts.add(name)
                 continue
             if is_setting:
-                # A number or a quoted text is written the same way in Python.
-                value = default == "true" if default in ("true", "false") else _literal(default)
-                if _is_setting(name, value):
-                    settings[name] = value
+                # A number or a quoted text is written the same way in Python. Any other default is only known to be there.
+                settings[name] = default == "true" if default in ("true", "false") else _literal(default)
                 continue
             names.append(name)
             if name in _STANDARD_INPUTS and len(re.findall(rf"\b{name}\b", body)) == 1:
@@ -245,15 +335,16 @@ def _javascript_inputs(code: str) -> EvalInputs:
                 if default is None or name in may_be_none:
                     unsure.add(name)
     return EvalInputs(
-        tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), any_name=any_name, settings=settings,
-        may_be_none=frozenset(may_be_none), own_defaults=True,
+        tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), settings=settings,
+        may_be_none=frozenset(may_be_none), own_defaults=True, **_beyond(others, contexts),
     )
 
 
 def code_inputs(code: str, language: Optional[str]) -> EvalInputs:
     """Read the inputs of a code evaluator from its code."""
     read = _javascript_inputs if str(language or "python").lower() == "javascript" else _python_inputs
-    return replace(read(code), reads_row="row_context" in code)
+    inputs = read(code)
+    return inputs if inputs.readable else replace(inputs, contexts=frozenset(name for name in _CONTEXTS - {"context"} if name in code))
 
 
 def declared_inputs(template: Any) -> Optional[EvalInputs]:
@@ -285,6 +376,14 @@ def version_inputs(version: Optional[Mapping[str, Any]], code: str, language: Op
     """The inputs of the code of ``version``, or of ``code`` when the version does not carry its own."""
     saved = _mapping(_mapping(version).get("config_snapshot"))
     return code_inputs(saved["code"], saved.get("language")) if saved.get("code") else code_inputs(code, language)
+
+
+def with_other_defaults(
+    inputs: EvalInputs, versions: Iterable[Any], evaluator_settings: Mapping[str, Any], language: Optional[str]
+) -> EvalInputs:
+    """``inputs`` with the defaults that its settings have in ``versions``, and those that the server fills in."""
+    known = [evaluator_settings, *(version_inputs(v, "", language).settings for v in versions if isinstance(v, Mapping))]
+    return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in inputs.settings})
 
 
 def gets_whole_row(template_config: Any, binding_config: Any) -> bool:

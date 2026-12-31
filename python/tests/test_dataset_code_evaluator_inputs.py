@@ -114,6 +114,26 @@ def test_an_input_that_the_code_compares_with_none_may_be_left_out(monkeypatch, 
         _add_evaluation(monkeypatch, STARTER, {"output": "answer", "expected": "trth"})[1]()
 
 
+@pytest.mark.parametrize(
+    ("code", "language", "warned"),
+    [
+        ("function evaluate({ output, gold }) { return output === gold; }", "javascript", "without a value for 'gold'"),
+        ("def evaluate(output, labels=['a']):\n    return output in labels\n", "python", "without a value for 'labels'"),
+        ("def evaluate(output, **kwargs):\n    return kwargs['gold']\n", "python", "without a value for 'gold'"),
+        ("def main(output, limit=3):\n    return limit\n", "python", "without a value for 'limit'"),
+        ("def evaluate(output, context):\n    return context['row']['gold']\n", "python", "reads 'context', but the template does not ask for the row"),
+        ("def evaluate(output, limit=3):\n    return limit\n", "python", None),  # the platform fills in the default
+        ("def evaluate(output, gold=None, **kwargs):\n    return kwargs.get('limit', 3)\n", "python", None),
+    ],
+)
+def test_what_the_code_does_not_get_is_named(monkeypatch, caplog, code, language, warned):
+    detail = {"code": code, "code_language": language, "version_count": 1, "config": {"function_params_schema": {"limit": {}} if "evaluate" in code else {}}}
+    sent, add = _add_evaluation(monkeypatch, code, {"output": "answer"}, detail, language=language)
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
+    assert len(caplog.records) == bool(warned) and (not warned or warned in caplog.text)
+
+
 @pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
 @pytest.mark.parametrize("code", [ROW, POSITIONAL])
 def test_an_evaluator_that_gets_the_whole_row_needs_no_mapping(monkeypatch, code, flag):

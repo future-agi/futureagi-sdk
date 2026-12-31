@@ -17,6 +17,7 @@ from fi.platform import (
     ScoreTracesTask,
     TraceScore,
 )
+from fi.utils._eval_inputs import code_inputs
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 TEMPLATE_ID = "22222222-2222-2222-2222-222222222222"
@@ -142,13 +143,33 @@ BOTH = {"output": "output.value", "input": "input.value"}
 WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
 
 
+def _code_evaluator(code: str) -> Dict[str, Any]:
+    """The detail of a code evaluator. The platform finds its settings only in a function ``evaluate``."""
+    settings = code_inputs(code, "python").settings if "evaluate" in code else {}
+    schema = {key: {"default": value} for key, value in settings.items()}
+    return {"code": code, "code_language": "python", "config": {"function_params_schema": schema} if schema else {}}
+
+
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("code,call,expected,warning", [
     ("def evaluate(output=None, input=None, limit=3, **kwargs): ...", {}, BOTH, None),
     ("def evaluate(): ...", {}, {}, None),
     ("def evaluate(output, reference): ...", {}, "needs a value for 'reference'", None),
     ("def evaluate(output, reference): ...", {"mapping": OUTPUT}, "needs a value for 'reference'", None),
-    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, None),
+    ("def evaluate(output, span_context): return span_context", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, None),
+    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, "must take span_context or **kwargs"),
+    # What the code reads and does not get.
+    ("def evaluate(output, span_context=None): return span_context", {}, OUTPUT, "reads 'span_context', which has no value here. Pass config="),
+    ("def evaluate(output, context): return context", {"mapping": OUTPUT}, OUTPUT, "reads 'context', which has only the inputs of the mapping"),
+    ("def evaluate(output, labels=['a']): return labels", {"mapping": OUTPUT}, OUTPUT, "runs with None for 'labels', and not with the default"),
+    ("def evaluate(output, **kwargs): return kwargs['gold']", {}, OUTPUT, "without a value for 'gold'"),
+    ("def evaluate(output, **kwargs): return kwargs['gold']", {"mapping": OUTPUT}, OUTPUT, "without a value for 'gold'"),
+    ("def evaluate(output, **kwargs): return score(kwargs)", {}, OUTPUT, "can read inputs that it does not list"),
+    ("def evaluate(output, **kwargs): return score(kwargs)", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(output, word='a'): return word", {"config": {"params": {"word": ""}}}, OUTPUT, "runs with word='a'"),
+    ("def main(output, limit=5): return limit", {}, OUTPUT, "no value for it. Give the value in config={\"params\": {...}}, with another config_name"),
+    ("def main(output, limit=5): return limit", {"config": {"params": {"limit": 5}}}, OUTPUT, None),
+    ("def evaluate(output, **kwargs): return output", {"mapping": OUTPUT, "config": {"params": {"limt": 5}}}, OUTPUT, "The call names 'limt'"),
     ("def evaluate(output, reference=None): ...", {}, OUTPUT, "without a value for 'reference'"),
     ("def evaluate(output, reference=None): ...", {"mapping": OUTPUT}, OUTPUT, None),
     ("def evaluate(output, input): ...", {"mapping": BOTH}, BOTH, None),
@@ -177,8 +198,7 @@ def test_score_traces_never_leaves_out_a_required_input(code, call, expected, wa
     def with_code(request: httpx.Request) -> httpx.Response:
         response = handler(request)
         if request.url.path.endswith("/detail/"):
-            detail = {**response.json()["result"], "code": code, "code_language": "python"}
-            return httpx.Response(200, json={"result": detail})
+            return httpx.Response(200, json={"result": {**response.json()["result"], **_code_evaluator(code)}})
         if (request.method, request.url.path) == ("POST", "/tracer/custom-eval-config/"):
             sent.append(json.loads(request.content))
         return response
@@ -231,6 +251,7 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
     ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5}, "'strict'"),
     ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, None),
     ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
+    ("def evaluate(output, limit=5): ...", {}, {"limit": None}, "limit=None"),
     ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
     ("def evaluate(output): ...", {}, None, None),
 ])
@@ -243,7 +264,7 @@ def test_a_config_from_before_a_setting_of_the_evaluator_is_named(code, call, pa
     def with_code(request: httpx.Request) -> httpx.Response:
         response = handler(request)
         if request.url.path.endswith("/detail/"):
-            return httpx.Response(200, json={"result": {**response.json()["result"], "code": code, "code_language": "python"}})
+            return httpx.Response(200, json={"result": {**response.json()["result"], **_code_evaluator(code)}})
         return response
 
     transport = httpx.MockTransport(with_code)
@@ -261,7 +282,7 @@ def test_a_config_from_before_a_setting_of_the_evaluator_is_named(code, call, pa
         else:
             with httpx.Client(transport=transport) as http:
                 Client(**settings, http_client=http).evals.score_traces(**call)
-    said = [str(item.message) for item in caught if "runs with None" in str(item.message)]
+    said = [str(item.message) for item in caught if "runs with " in str(item.message)]
     assert len(said) == (1 if lacking else 0) and (not lacking or lacking in said[0] and "config_name" in said[0])
     assert ("POST", "/tracer/custom-eval-config/") not in calls
 
