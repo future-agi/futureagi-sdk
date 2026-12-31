@@ -1978,6 +1978,8 @@ class Evals(EvalsResource):
 
         An evaluation that is attached to the dataset already keeps its settings. ``mapping`` replaces only
         its mapping, and ``config`` only the settings it names, for this run and for later ones.
+
+        ``docs/evaluations.md`` in the repository says what the warnings mean, and lists the known limits.
         """
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")
