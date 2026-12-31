@@ -58,11 +58,11 @@ def _detach_response(response: Any) -> Any:
         content = response.content
     except Exception:
         content = b""
-    return httpx.Response(
-        status_code=response.status_code,
-        headers=response.headers,
-        content=content,
-    )
+    headers = httpx.Headers(response.headers)
+    # `content` is already decoded; with these headers httpx would decode it again.
+    for name in ("content-encoding", "content-length"):
+        headers.pop(name, None)
+    return httpx.Response(status_code=response.status_code, headers=headers, content=content)
 
 
 class APIError(FutureAGIError):
