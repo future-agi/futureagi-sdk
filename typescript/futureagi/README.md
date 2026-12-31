@@ -410,8 +410,7 @@ already-started span can be changed.
 
 ```ts
 import { configure, status } from '@future-agi/sdk/telemetry';
-// applicationProvider is the OpenTelemetry tracer provider of your program. Leave the option out for the global one.
-configure({ skillsTracing: 'load_only', tracerProvider: applicationProvider });
+configure({ skillsTracing: 'load_only' });   // add `tracerProvider` for a provider that is not the global one
 // Modes: 'on' (default), 'load_only' (load spans only), 'off'.
 console.log(status());
 ```
