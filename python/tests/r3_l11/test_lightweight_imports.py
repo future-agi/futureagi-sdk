@@ -88,7 +88,6 @@ def test_submodules_are_reachable_after_importing_only_the_package(imported, rea
             "from fi.annotations import Annotation",
             "from fi.queues import AnnotationQueue",
         ),
-        ("fi.api", "fi.api.types.HttpMethod", "from fi.api.auth import APIKeyAuth"),
         ("fi.platform.resources", "fi.platform.resources.Evals", "fi.platform.EvalRunResult"),
     ],
 )

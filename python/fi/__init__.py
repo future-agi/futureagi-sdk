@@ -87,9 +87,6 @@ def __getattr__(name: str) -> Any:
     target = _LAZY_IMPORTS.get(name)
     if target is not None:
         module_name, attr_name = target
-        if name == "api":
-            # Start with the module that every client imports first, so two threads never wait for each other.
-            importlib.import_module("fi.api.auth")
         module = importlib.import_module(module_name)
         value = module if attr_name is None else getattr(module, attr_name)
         globals()[name] = value
