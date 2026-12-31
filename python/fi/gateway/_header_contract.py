@@ -194,9 +194,10 @@ def leave_out_surplus_labels(headers: Dict[str, str], path: str = "", body: Any 
     ``metadata`` in the body of a model call, which stay as they are, and the labels. The labels get the room that
     is left in this order: headers the caller wrote, ``properties``, session name, session path, ``request_id``.
 
-    A label of a parameter or a session whose name the metadata or a header of the caller has too is removed the
-    same way. The gateway would record it in place of the caller's value, and a header is always text: a key whose
-    rules name a number or a boolean would refuse the request."""
+    A label of a parameter or a session whose name the metadata has too, or a label the caller wrote that is still
+    in ``headers``, is removed the same way. The gateway would record it in place of the caller's value, and a
+    header is always text: a key whose rules name a number or a boolean would refuse the request. The layers of
+    the headers are merged before: a parameter has replaced a default header of the client by then."""
     labels = {header: label for header in headers if (label := _label(header))}
     if not labels:
         return

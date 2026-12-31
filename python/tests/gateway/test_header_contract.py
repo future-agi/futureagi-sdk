@@ -527,6 +527,12 @@ def test_a_value_the_caller_gives_in_the_metadata_or_a_header_is_kept(
     assert message.startswith("fi.gateway: not sent: properties['tier']. The metadata")
 
 
+def test_a_property_goes_between_a_default_header_and_an_extra_header() -> None:
+    own = {"X-AgentCC-Property-Tier": "own"}
+    assert _send({"default_headers": own}, properties={"tier": "vip"}).headers["x-agentcc-property-tier"] == "vip"
+    assert _send(extra_headers=own, properties={"tier": "vip"}).headers["x-agentcc-property-tier"] == "own"
+
+
 def test_create_headers_keeps_the_value_of_the_metadata() -> None:
     headers = create_headers(metadata={"tier": 3, "session_name": "own"}, properties={"tier": "3"}, session_name="s")
     assert headers == {"x-agentcc-metadata": '{"tier":3,"session_name":"own"}'}
