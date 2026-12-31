@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
 from fi.experiments.__main__ import main as experiments_cli_main
@@ -555,6 +556,45 @@ def test_cli_run_id_attaches_without_creating_a_run(tmp_path, capsys, monkeypatc
     assert report["runs"][0]["url"] == app_url
 
 
+def _conflict(message: str):
+    from fi.platform._errors import ConflictError
+
+    return ConflictError(message, response=httpx.Response(409, request=httpx.Request("POST", "https://x")), body={})
+
+
+def test_cli_resume_uploads_only_the_rows_without_a_result(tmp_path, capsys, monkeypatch):
+    stored = {ROW_2}
+
+    class Transport(_Transport):
+        def raw(self, method, path, *, body=None, **kwargs):
+            if path.endswith("/results/"):
+                ids = {item["example_id"] for item in body["items"]}
+                if ids & stored:
+                    raise _conflict("409 terminal run item cannot be overwritten")
+                stored.update(ids)
+            return super().raw(method, path, body=body, **kwargs)
+
+    _use_platform(monkeypatch, Transport())
+    rows = [{"row_id": row} for row in (ROW_1, ROW_2, ROW_3)]
+
+    code, report = _run(tmp_path, capsys, _ECHO, rows, "--resume", RUN_ID, "--upload", "--no-trace")
+
+    assert code == 0, report
+    assert stored == {ROW_1, ROW_2, ROW_3}
+    assert report["runs"][0]["url_note"] == f"1 of 3 rows already had a result in run {RUN_ID} and keep it"
+
+
+def test_cli_resume_still_reports_another_conflict(tmp_path, capsys, monkeypatch):
+    class Transport(_Transport):
+        def raw(self, method, path, **kwargs):
+            raise _conflict("409 run plan contains an example outside the dataset version")
+
+    _use_platform(monkeypatch, Transport())
+    code, report = _run(tmp_path, capsys, _ECHO, [{"row_id": ROW_1}], "--resume", RUN_ID, "--upload", "--no-trace")
+    assert code == 5
+    assert "outside the dataset version" in report["runs"][0]["url_note"]
+
+
 @pytest.mark.parametrize(
     ("rows", "named"),
     [
@@ -615,6 +655,134 @@ def test_cli_wait_failure_keeps_the_uploaded_run(tmp_path, capsys, monkeypatch):
     assert [path for _, path, _ in transport.calls].count(
         f"/model-hub/experiment-runs/{run['run_id']}/results/"
     ) == 1
+
+
+@pytest.mark.parametrize("score", ["nan", "inf"])
+def test_cli_score_that_is_not_finite_fails_the_gate(tmp_path, capsys, score):
+    source = f"def run(row):\n    return {{'output': float('nan'), 'score': float('{score}') if row['n'] else 1.0}}\n"
+    target = tmp_path / "eval_t.py"
+    target.write_text(source, encoding="utf-8")
+    dataset = tmp_path / "rows.json"
+    dataset.write_text(json.dumps([{"n": 0}, {"n": 1}]), encoding="utf-8")
+
+    code = experiments_cli_main(["run", str(target), "--dataset", str(dataset), "--fail-under", "0.9"])
+
+    def refuse(constant):
+        raise AssertionError(f"{constant} is not valid JSON")
+
+    [run] = json.loads(capsys.readouterr().out, parse_constant=refuse)["runs"]
+    assert code == 5
+    assert run["status"] == "failed"
+    assert run["summary"]["mean_score"] == 1.0
+    assert [row["passed"] for row in run["rows"]] == [True, False]
+    assert run["rows"][1]["score_error"] == f"score is not a finite number: {score}"
+    assert "score" not in run["rows"][1]
+
+
+@pytest.mark.parametrize("result", ["{'output': 'answer', 'score': float('nan'), 'passed': True}", "float('nan')"])
+def test_cli_uploads_the_output_of_a_row_whose_local_score_is_not_finite(tmp_path, capsys, monkeypatch, result):
+    source = f"def run(row):\n    return {result} if row['n'] else {{'output': 'other', 'score': 1.0}}\n"
+    rows = [{"row_id": ROW_1, "n": 1}, {"row_id": ROW_2, "n": 0}]
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+
+    code, report = _run(tmp_path, capsys, source, rows, "--dataset-id", "ds-1", "--upload", "--no-trace")
+
+    assert code == 5
+    [first, second] = transport.calls[-1][2]["items"]
+    output = "answer" if "answer" in result else None
+    assert (first["status"], first.get("output"), first.get("error")) == ("completed", output, None)
+    assert "score_error" not in first
+    assert (second["status"], second["output"]) == ("completed", "other")
+    # The error rate still counts the row that has no usable score.
+    code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", "0.4")
+    assert code == 5
+    for rate in ("0.5", "100"):
+        code, _ = _run(tmp_path, capsys, source, rows, "--no-upload", "--max-error-rate", rate)
+        assert code == 0
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["np.array([1.0])", "{'score': np.array([[1.0]])}", "np.float32(1)","np.int64(1)", "np.bool_(True)", "{'score': np.float32(1)}", "{'passed': np.bool_(True)}"],
+)
+def test_cli_counts_numpy_scores(tmp_path, capsys, result):
+    source = f"import numpy as np\ndef run(row):\n    return {result}\n"
+    code, report = _run(tmp_path, capsys, source, [{"id": "a"}], "--fail-under", "0.9")
+    assert code == 0
+    row = report["runs"][0]["rows"][0]
+    assert row["score"] == 1.0
+    assert row["passed"] is True
+
+
+@pytest.mark.parametrize("passed", ["np.array([False])", "np.array(False)", "np.bool_(False)"])
+def test_cli_reads_passed_from_an_array_with_one_element(tmp_path, capsys, passed):
+    source = f"import numpy as np\ndef run(row):\n    return {{'score': 0.9, 'passed': {passed}}}\n"
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["passed"] is False
+
+
+def test_cli_reports_missing_values_objects_and_other_values(tmp_path, capsys):
+    source = (
+        "import dataclasses, pandas as pd\n@dataclasses.dataclass\nclass Reply:\n    text: str\n"
+        "def run(row):\n    return {'output': [pd.NA, pd.NaT, Reply('hi'), {1}]}\n"
+    )
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["output"] == [None, None, {"text": "hi"}, "{1}"]
+
+
+def test_cli_reports_numpy_outputs_as_json_values(tmp_path, capsys):
+    source = "import numpy as np\ndef run(row):\n    return {'output': [np.int64(3), np.array([1.5, 2.5])]}\n"
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["output"] == [3, [1.5, 2.5]]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("rows.csv", "question\nhello\n"),
+        ("rows.json", '[{"question": "hello"}]'),
+        ("rows.jsonl", '{"question": "hello"}\n'),
+    ],
+)
+def test_cli_reads_a_dataset_with_a_byte_order_mark(tmp_path, capsys, name, text):
+    dataset = tmp_path / name
+    dataset.write_text(text, encoding="utf-8-sig")
+    source = "def run(row):\n    return {'output': row['question']}\n"
+    code, report = _run(tmp_path, capsys, source, None, "--dataset", str(dataset))
+    assert code == 0
+    assert report["runs"][0]["rows"][0]["output"] == "hello"
+
+
+def test_cli_jsonl_line_ends_only_at_a_newline(tmp_path, capsys):
+    text = "one\u2028two\u0085three"
+    dataset = tmp_path / "rows.jsonl"
+    dataset.write_text(json.dumps({"question": text}, ensure_ascii=False) + "\n", encoding="utf-8")
+    source = "def run(row):\n    return {'output': row['question']}\n"
+    code, report = _run(tmp_path, capsys, source, None, "--dataset", str(dataset))
+    assert code == 0
+    assert [row["output"] for row in report["runs"][0]["rows"]] == [text]
+
+
+def test_cli_keeps_stdout_for_the_report_when_a_target_prints(tmp_path, capsys):
+    source = "print('loading')\ndef run(row):\n    print('running')\n    return 1.0\n"
+    code, _, err = _run_captured(tmp_path, capsys, source, [{"id": "a"}])
+    assert code == 0
+    assert err == "loading\nrunning\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "error_code"),
+    [
+        (["--fail-under", "nan"], "INVALID_FAIL_UNDER"),
+        (["--max-error-rate", "nan"], "INVALID_MAX_ERROR_RATE"),
+        (["--max-error-rate=-0.1"], "INVALID_MAX_ERROR_RATE"),
+    ],
+)
+def test_cli_refuses_a_threshold_out_of_range(tmp_path, capsys, args, error_code):
+    code, report = _run(tmp_path, capsys, _ECHO, [{"id": "a"}], *args)
+    assert code == 2
+    assert report["error"]["code"] == error_code
 
 
 def test_cli_limit_applies_to_a_local_dataset(tmp_path, capsys):

@@ -35,6 +35,8 @@ from typing import (
 )
 from urllib.parse import quote, urlparse
 
+from fi.utils._json_values import refuse, to_json_value
+
 from .._errors import NotFoundError
 from .._transport import RequestOptions
 from .base import AsyncExperimentsResource, ExperimentsResource
@@ -1574,7 +1576,8 @@ def _normalize_external_run_result_item(run_id: str, item: Mapping[str, Any]) ->
         "status": status,
     }
     if "output" in item:
-        out["output"] = item["output"]
+        # A stored result cannot be changed: what has no form in JSON is refused and not stored as its text.
+        out["output"] = to_json_value(item["output"], refuse)
     if status != "completed" and raw_error is not None:
         out["error"] = raw_error
     for optional_key in (
@@ -1586,7 +1589,7 @@ def _normalize_external_run_result_item(run_id: str, item: Mapping[str, Any]) ->
         "score_refs",
     ):
         if item.get(optional_key) is not None:
-            out[optional_key] = item[optional_key]
+            out[optional_key] = to_json_value(item[optional_key], refuse)
     return out
 
 

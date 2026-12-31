@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import importlib
 import importlib.util
 import inspect
 import json
+import math
 import os
 import sys
 import time
@@ -17,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from fi.utils._json_values import to_json_value, to_single
 from fi.utils.constants import get_base_url
 
 # Keys of a row entry that hold what the target did with the row. A dataset column
@@ -27,6 +30,7 @@ _RESULT_KEYS = frozenset(
         "error",
         "status",
         "score",
+        "score_error",
         "passed",
         "latency_ms",
         "trace_id",
@@ -149,7 +153,7 @@ def _load_env_file(env_path: Optional[str], *, no_env_file: bool) -> None:
         default_p = Path(".env")
         paths = [default_p] if default_p.is_file() else []
     for candidate in paths:
-        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+        for raw_line in candidate.read_text(encoding="utf-8-sig").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -175,21 +179,24 @@ def _load_dataset(path_str: Optional[str]) -> List[Dict[str, Any]]:
     suffix = p.suffix.lower()
     if suffix == ".jsonl":
         rows: List[Dict[str, Any]] = []
-        for line in p.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped:
-                obj = json.loads(stripped)
-                rows.append(obj if isinstance(obj, dict) else {"input": obj})
+        # Iterating the file ends a line only at a newline. str.splitlines() also breaks at
+        # characters such as U+2028, which JSON allows inside a string.
+        with p.open("r", encoding="utf-8-sig") as fh:
+            for line in fh:
+                stripped = line.strip()
+                if stripped:
+                    obj = json.loads(stripped)
+                    rows.append(obj if isinstance(obj, dict) else {"input": obj})
         return rows
     if suffix == ".json":
-        parsed = json.loads(p.read_text(encoding="utf-8"))
+        parsed = json.loads(p.read_text(encoding="utf-8-sig"))
         if isinstance(parsed, list):
             return [r if isinstance(r, dict) else {"input": r} for r in parsed]
         if isinstance(parsed, dict):
             return [parsed]
         return [{"input": parsed}]
     if suffix == ".csv":
-        with p.open("r", encoding="utf-8", newline="") as fh:
+        with p.open("r", encoding="utf-8-sig", newline="") as fh:
             return [dict(row) for row in csv.DictReader(fh)]
     raise ValueError(f"unsupported dataset format: {p.suffix}")
 
@@ -352,6 +359,7 @@ def _discover_targets(target_spec: str) -> List[Tuple[str, Callable[..., Any]]]:
 
 
 def _coerce_score(value: Any) -> Optional[float]:
+    value = to_single(value)
     if isinstance(value, bool):
         return 1.0 if value else 0.0
     if isinstance(value, (int, float)):
@@ -362,16 +370,6 @@ def _coerce_score(value: Any) -> Optional[float]:
         if "passed" in value:
             return 1.0 if value["passed"] else 0.0
     return None
-
-
-def _coerce_json_value(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, (list, tuple)):
-        return [_coerce_json_value(item) for item in value]
-    if isinstance(value, dict):
-        return {str(k): _coerce_json_value(v) for k, v in value.items()}
-    return str(value)
 
 
 def _invoke_target(fn: Callable[..., Any], row: Dict[str, Any]) -> Any:
@@ -394,7 +392,7 @@ def _invoke_target(fn: Callable[..., Any], row: Dict[str, Any]) -> Any:
 def _new_row_entry(row: Mapping[str, Any], idx: int, *, from_platform: bool) -> Dict[str, Any]:
     """The report and upload entry of one row before its target runs: inputs and identity only."""
     entry: Dict[str, Any] = {
-        str(k): _coerce_json_value(v)
+        str(k): to_json_value(v)
         for k, v in (row or {}).items()
         if str(k) not in _RESULT_KEYS and not (from_platform and str(k) == "trial_number")
     }
@@ -442,6 +440,31 @@ def _platform_error_code(exc: BaseException, default: str) -> str:
     if status == 404:
         return "DATASET_NOT_FOUND"
     return default
+
+
+def _upload_missing_results(
+    client: Any, rows: Sequence[Mapping[str, Any]], upload_kwargs: Mapping[str, Any]
+) -> Tuple[Dict[str, Any], int]:
+    """Upload the rows a run has no result for yet. Return the upload and the number of rows left as they were.
+
+    The server refuses a whole batch when one of its rows already has a result, and its
+    run header does not name those rows, so the rows of a refused batch are sent one by one.
+    """
+    uploaded: Dict[str, Any] = {}
+    kept = 0
+    batches = [rows[start : start + 100] for start in range(0, len(rows), 100)]
+    while batches:
+        batch = batches.pop(0)
+        try:
+            uploaded = dict(client.experiments.upload_results(batch, **upload_kwargs))
+        except Exception as exc:  # noqa: BLE001 - every other error is raised
+            if getattr(exc, "status_code", None) != 409 or "terminal run item" not in str(exc):
+                raise
+            if len(batch) == 1:
+                kept += 1
+            else:
+                batches = [[row] for row in batch] + batches
+    return uploaded, kept
 
 
 def _read_run_header(client: Any, run_id: str) -> Mapping[str, Any]:
@@ -602,6 +625,11 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
 
     if args.limit is not None and args.limit < 1:
         return _emit_error("INVALID_LIMIT", "--limit must be a positive integer", 2)
+    if args.fail_under is not None and not math.isfinite(args.fail_under):
+        return _emit_error("INVALID_FAIL_UNDER", "--fail-under must be a finite number", 2)
+    # A rate above 1.0 never fails the run, and callers use that to accept any number of errors.
+    if args.max_error_rate is not None and not args.max_error_rate >= 0.0:
+        return _emit_error("INVALID_MAX_ERROR_RATE", "--max-error-rate must be a number from 0.0 to 1.0", 2)
 
     platform_client: Any = None
     from_platform = not args.dataset and bool(args.dataset_id or args.dataset_name)
@@ -640,7 +668,8 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         return _emit_error("EMPTY_DATASET", f"dataset has no rows: {source}", 2)
 
     try:
-        targets = _discover_targets(args.target)
+        with contextlib.redirect_stdout(sys.stderr):
+            targets = _discover_targets(args.target)
     except FileNotFoundError as exc:
         return _emit_error("NOT_FOUND", str(exc), 2)
     except Exception as exc:
@@ -671,6 +700,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         )
         completed = 0
         failed = 0
+        unscored = 0  # completed rows with a score that is not finite
         scores: List[float] = []
         row_results: List[Dict[str, Any]] = []
         enable_trace = not bool(args.no_trace)
@@ -678,14 +708,16 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             started = time.perf_counter()
             row_entry = _new_row_entry(row, idx, from_platform=from_platform)
             row_id_str = str(row_entry.get("row_id") or row_entry.get("example_id") or f"row-{idx}")
-            out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
-                fn,
-                row,
-                run_id=run_id,
-                row_id=row_id_str,
-                label=label,
-                enable_trace=enable_trace,
-            )
+            # stdout holds only the JSON report, so what a target prints goes to stderr.
+            with contextlib.redirect_stdout(sys.stderr):
+                out, row_trace_id, row_span_id, row_exc = _invoke_with_trace(
+                    fn,
+                    row,
+                    run_id=run_id,
+                    row_id=row_id_str,
+                    label=label,
+                    enable_trace=enable_trace,
+                )
             latency_ms = round((time.perf_counter() - started) * 1000.0, 2)
             if row_trace_id:
                 row_entry["trace_id"] = row_trace_id
@@ -693,6 +725,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 row_entry["root_span_id"] = row_span_id
             if row_exc is None:
                 score = _coerce_score(out)
+                if score is not None and not math.isfinite(score):
+                    # A NaN mean is never below --fail-under, so such a score fails the gate by itself.
+                    # The target did its work: the row keeps its output, also in an upload.
+                    row_entry["score_error"] = f"score is not a finite number: {score}"
+                    row_entry["passed"] = False
+                    unscored += 1
+                    score = None
                 if score is not None:
                     scores.append(score)
                 completed += 1
@@ -700,17 +739,18 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 row_entry["latency_ms"] = latency_ms
                 if isinstance(out, dict):
                     if "output" in out:
-                        row_entry["output"] = _coerce_json_value(out["output"])
+                        row_entry["output"] = to_json_value(out["output"])
                     elif "response" in out:
-                        row_entry["output"] = _coerce_json_value(out["response"])
+                        row_entry["output"] = to_json_value(out["response"])
                     elif "result" in out:
-                        row_entry["output"] = _coerce_json_value(out["result"])
+                        row_entry["output"] = to_json_value(out["result"])
                     else:
-                        row_entry["output"] = _coerce_json_value(out)
-                    if "passed" in out and isinstance(out["passed"], bool):
-                        row_entry["passed"] = out["passed"]
+                        row_entry["output"] = to_json_value(out)
+                    passed = to_single(out.get("passed"))
+                    if isinstance(passed, bool) and "score_error" not in row_entry:
+                        row_entry["passed"] = passed
                 else:
-                    row_entry["output"] = _coerce_json_value(out)
+                    row_entry["output"] = to_json_value(out)
                 if score is not None:
                     row_entry["score"] = score
                 if "passed" not in row_entry and score is not None:
@@ -727,15 +767,15 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         # A run with no numeric scorer output has no evidence of success.  Do
         # not use a vacuous 1.0, which would incorrectly satisfy --fail-under.
         mean_score = (sum(scores) / len(scores)) if scores else 0.0
-        error_rate = (failed / trials) if trials > 0 else 0.0
+        error_rate = ((failed + unscored) / trials) if trials > 0 else 0.0
 
         gate_code = 0
         if args.fail_under is not None and (not scores or mean_score < args.fail_under):
             gate_code = 1
         elif args.max_error_rate is not None and error_rate > args.max_error_rate:
             gate_code = 5
-        elif failed > 0 and args.max_error_rate is None:
-            # Failed rows have no score, so the --fail-under mean does not show them.
+        elif failed + unscored > 0 and args.max_error_rate is None:
+            # These rows have no score, so the --fail-under mean does not show them.
             gate_code = 5
 
         if gate_code == 1 or (gate_code == 5 and worst == 0):
@@ -777,9 +817,15 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         upload_kwargs["name"] = args.name or label
                     if args.experiment_id:
                         upload_kwargs["experiment_id"] = args.experiment_id
-                    uploaded = dict(
-                        platform_client.experiments.upload_results(row_results, **upload_kwargs)
-                    )
+                    kept_rows = 0
+                    if args.resume and not args.run_id:
+                        uploaded, kept_rows = _upload_missing_results(
+                            platform_client, row_results, upload_kwargs
+                        )
+                    else:
+                        uploaded = dict(
+                            platform_client.experiments.upload_results(row_results, **upload_kwargs)
+                        )
                     if attach_run_id and not uploaded.get("app_url"):
                         header = _read_run_header(platform_client, run_id)
                         for key in ("app_url", "dataset_id", "experiment_id"):
@@ -816,7 +862,11 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         experiment_id=uploaded_experiment_id,
                         run_id=run_id,
                     )
-                    url_note = None
+                    url_note = (
+                        f"{kept_rows} of {len(row_results)} rows already had a result in run {run_id} and keep it"
+                        if kept_rows
+                        else None
+                    )
                 except Exception as exc:
                     upload_failed = True
                     url_note = f"upload failed: {type(exc).__name__}: {exc}"
@@ -881,7 +931,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             "label": label,
             "run_id": run_id,
             "name": args.name or label,
-            "status": "completed" if failed == 0 and not upload_failed else "failed",
+            "status": "completed" if failed + unscored == 0 and not upload_failed else "failed",
             "url": url,
             "trace_url": trace_url,
             "trace_ids": trace_ids,
