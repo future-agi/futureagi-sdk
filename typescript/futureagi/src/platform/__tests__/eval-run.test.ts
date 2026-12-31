@@ -53,11 +53,13 @@ test("combine an existing binding with a new one, then score a complete cursor s
   expect(calls[12].url.searchParams.get("cursor")).toBe("next");
   expect(calls[12].url.searchParams.get("current_page_index")).toBe("1");
   expect(result.datasetId).toBe(dataset);
-  expect(result.status).toBe("completed");
-  expect(result.error).toBeNull();
+  expect(result.status).toBe("partial");
+  expect(result.error).toBe("Some rows have no result: 'groundedness' for 1 of 2 rows (b). The others are in the result.");
   expect(result.rows[0].passed).toEqual({ quality: true, groundedness: true });
   expect(result.rows[1].scores).toEqual({ quality: 0.7, groundedness: null });
-  expect(result.summary).toMatchObject({ totalRows: 2, passed: 1, failed: 1, passRate: 0.5 });
+  expect(result.rows[1].passed).toEqual({ quality: false, groundedness: null });
+  expect(result.summary).toMatchObject({ totalRows: 2, passed: 1, failed: 1, noResult: 0, passRate: 0.5 });
+  expect(result.summary.perEval.groundedness).toMatchObject({ passed: 1, failed: 0, noResult: 1, passRate: 1 });
   expect(result.summary.perEval.quality.averageScore).toBe(0.75);
 });
 
@@ -102,6 +104,65 @@ test.each([
   ]);
   const result = await client.evals.run({ dataset, evalTemplates: "quality" });
   expect(result).toMatchObject({ status: "failed", rows: [], error });
+});
+
+const PASS = { status: "pass", cell_value: "Passed" };
+const FAIL = { status: "pass", cell_value: "Failed" };
+const NOT_APPLICABLE = { status: "pass", cell_value: "N/A" };
+const BROKEN = { status: "error", cell_value: "error" };
+const STOPPED = { status: "error", cell_value: "Passed" };
+const STILL_RUNNING = { status: "running", cell_value: "Passed" };
+
+/** A run that has ended with these cells, as the list and the table of the platform say it. */
+function ended(cells: unknown[], { state = "Completed", more = [] as unknown[] } = {}) {
+  const rows = cells.map((q, i) => ({ row_id: `r${i}`, q, "g-col": more[i] }));
+  const metrics = [{ ...attached, status: state }];
+  if (more.length) metrics.push({ ...attached, id: "g", name: "tone", template_id: "g", column_id: "g-col", status: state });
+  const names = metrics.map(metric => metric.name);
+  return fixture([
+    { evals: metrics }, ...metrics.map(metric => ({ id: metric.template_id, name: metric.name })), "started", { evals: metrics },
+    ...(state === "Completed" ? [] : [{ column_config: metrics.map(metric => ({ id: metric.column_id, status: state })) }]),
+    { metadata: { total_rows: rows.length, is_exact: true }, table: rows },
+  ]).client.evals.run({ dataset, evalTemplates: names });
+}
+
+test.each(["Completed", "PartialCompleted"])("rows without a result are neither passed nor failed, and the run is partial: %s", async state => {
+  const unreadable = { status: "pass", cell_value: "excellent" };
+  const { status, error, rows, summary } = await ended([PASS, FAIL, BROKEN, STOPPED, STILL_RUNNING, NOT_APPLICABLE, unreadable, undefined, PASS, BROKEN], { state });
+  expect(status).toBe("partial");
+  expect(error).toBe("Some rows have no result: 'quality' for 6 of 10 rows (r2, r3, r4, r6, r7 and 1 more). The others are in the result.");
+  expect(rows.map(row => row.passed.quality)).toEqual([true, false, null, null, null, null, null, null, true, null]);
+  expect(rows.map(row => row.scores.quality)).toEqual([1, 0, null, null, null, null, null, null, 1, null]);
+  expect(rows.map(row => row.errors.quality !== null)).toEqual([false, false, true, true, true, false, true, true, false, true]);
+  const counts = { passed: 2, failed: 1, noResult: 6, skipped: 1, pending: 0, passRate: 0.6667 };
+  expect(summary).toEqual({ totalRows: 10, ...counts, perEval: { quality: { ...counts, averageScore: 0.6667 } } });
+});
+
+test("a skipped row does not make a run partial, and is not in its rate", async () => {
+  expect(await ended([PASS, NOT_APPLICABLE])).toMatchObject({ status: "completed", error: null, summary: { passed: 1, skipped: 1, passRate: 1 } });
+  const nothing = await ended([NOT_APPLICABLE, NOT_APPLICABLE]);
+  expect(nothing).toMatchObject({ status: "completed", summary: { passed: 0, failed: 0, skipped: 2, passRate: null } });
+});
+
+test.each(["Completed", "PartialCompleted"])("a run without any result has failed, with its rows: %s", async state => {
+  const { status, error, rows, summary } = await ended([BROKEN, NOT_APPLICABLE], { state });
+  expect({ status, error }).toEqual({ status: "failed", error: "No row has a result: 'quality' for 1 of 2 rows (r0)." });
+  expect(rows).toHaveLength(2);
+  expect(summary).toMatchObject({ passed: 0, failed: 0, noResult: 1, skipped: 1, passRate: null });
+});
+
+test("a row with several evaluations", async () => {
+  const { error, summary } = await ended([PASS, PASS, PASS, NOT_APPLICABLE, FAIL], { more: [PASS, BROKEN, NOT_APPLICABLE, NOT_APPLICABLE, BROKEN] });
+  expect(summary).toMatchObject({ passed: 2, failed: 1, noResult: 1, skipped: 1, passRate: 0.6667 });
+  expect(summary.perEval.tone).toMatchObject({ passed: 1, failed: 0, noResult: 2, skipped: 2, passRate: 1 });
+  expect(error).toBe("Some rows have no result: 'tone' for 2 of 5 rows (r1, r4). The others are in the result.");
+});
+
+test("a run without rows has no rate", async () => {
+  const { client } = fixture([{ evals: [attached] }, { id: "t" }, "started"]);
+  const counts = { passed: 0, failed: 0, noResult: 0, skipped: 0, pending: 0, passRate: null };
+  const { summary } = await client.evals.run({ dataset, evalTemplates: "quality", wait: false });
+  expect(summary).toEqual({ totalRows: 0, ...counts, perEval: { quality: { ...counts, averageScore: null } } });
 });
 
 test("an attached evaluation is not run in place of another evaluator that has its name", async () => {

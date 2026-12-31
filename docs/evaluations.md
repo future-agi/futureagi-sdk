@@ -54,7 +54,29 @@ The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) 
 
 A run that completes can still have scored something else than you meant. Each time an input or a setting that the code reads did not get a value, or not the value in the code, there is one warning that names it and says what to pass. Python uses `warnings.warn`, TypeScript `console.warn`. Read them before you use the scores.
 
-A run of `client.evals.run` that fails, or does not end in time, has no rows. `error` in its result says why.
+## Rows Without a Result
+
+`status` in the result of `client.evals.run` says how the run ended:
+
+| `status` | Meaning |
+|---|---|
+| `completed` | Every row that was not skipped has a result |
+| `partial` | Some results are missing, because an evaluation broke or was stopped, or its result cannot be read. The other rows are in the result, and `error` names those without one |
+| `failed` | There is no result. `error` says why |
+| `pending` | The call did not wait, or the run did not end in time. There are no rows yet |
+
+A row without a result neither passed nor failed. `summary` counts it as `no_result` (`noResult` in TypeScript), and a row that the evaluator skipped ("N/A") as `skipped`. `pass_rate` (`passRate`) is the share of the judged rows that passed, and `None` (`null`) when none was judged.
+
+A check in CI must not pass because results are missing. Count them as not passed, as `fagi` does, and leave out only the skipped rows:
+
+```ts
+const { totalRows, passed, skipped } = result.summary;
+const rows = totalRows - skipped;
+if (rows === 0 || passed / rows < 0.9) {
+  console.error(result.error ?? `${passed} of ${rows} rows passed`);
+  process.exitCode = 1;
+}
+```
 
 ## Known Limits
 
