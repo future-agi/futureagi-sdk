@@ -493,9 +493,13 @@ qualification. No local execution is a substitute for that gate.
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`new FutureAGIClient().sandboxes` and `Sandbox`, also from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new FutureAGIClient().sandboxes` and `Sandbox`, also from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
+
+Sandboxes refuse the default key of the organization with the error `403 omega_key_not_admitted`, and the key of a viewer with `403 omega_viewer_not_admitted`.
+
+Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
 
 Sandbox requests go to `platformBaseUrl`, or to `/omega/api` under `baseUrl`. Without either option the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox` uses the same rule. A `Client` that you pass as `client` is used as it is.
 
