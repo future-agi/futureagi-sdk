@@ -52,8 +52,8 @@ class EvalInputs:
     settings: Mapping[str, Any] = field(default_factory=dict)
     # The names of ``_CONTEXTS`` that the code uses.
     contexts: FrozenSet[str] = frozenset()
-    # Python code gets None for these, and not the default that it has for them, such as ``labels=["a"]``.
-    lost_defaults: FrozenSet[str] = frozenset()
+    # Those of ``names`` that have a default other than None, such as ``labels=["a"]``.
+    with_default: FrozenSet[str] = frozenset()
     # The defaults that the settings have in any version of the evaluator.
     other_defaults: Mapping[str, Tuple[Any, ...]] = field(default_factory=dict)
     # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
@@ -67,6 +67,11 @@ class EvalInputs:
     @property
     def reads_row(self) -> bool:
         return not self.contexts.isdisjoint(("context", "row_context"))
+
+    @property
+    def lost_defaults(self) -> FrozenSet[str]:
+        """Python code gets None for these when they have no value, and not its default."""
+        return frozenset() if self.own_defaults else self.with_default
 
     def without_value(self, *given: Iterable[str]) -> List[str]:
         """The inputs that have no value when only ``given`` have one, except those the code can do without."""
@@ -211,7 +216,7 @@ def _python_inputs(code: str) -> EvalInputs:
     positional = [*args.posonlyargs, *args.args]
     defaults: List[Optional[ast.expr]] = [None] * (len(positional) - len(args.defaults))
     parameters = [*zip(positional, [*defaults, *args.defaults]), *zip(args.kwonlyargs, args.kw_defaults)]
-    names, required, settings, unused, may_be_none, lost_defaults = [], set(), {}, set(), set(), set()
+    names, required, settings, unused, may_be_none, with_default = [], set(), {}, set(), set(), set()
     for arg, default in parameters:
         if arg.arg in _NOT_INPUTS:
             continue
@@ -227,7 +232,7 @@ def _python_inputs(code: str) -> EvalInputs:
         elif default is None:
             required.add(arg.arg)
         elif not (isinstance(default, ast.Constant) and default.value is None):
-            lost_defaults.add(arg.arg)
+            with_default.add(arg.arg)
     others = _read_from(entry, args.kwarg.arg) if args.kwarg else {}
     taken = frozenset(arg.arg for arg, _ in parameters)
     contexts = {name for name in _CONTEXTS & taken if _uses(entry, name, ast.Load)}
@@ -235,7 +240,7 @@ def _python_inputs(code: str) -> EvalInputs:
         contexts.update(name for name in map(_text_of, ast.walk(tree)) if name in _CONTEXTS and name != "context")
     return EvalInputs(
         tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), settings=settings,
-        lost_defaults=frozenset(lost_defaults), accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
+        with_default=frozenset(with_default), accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
         **_beyond(others, contexts),
     )
 
@@ -305,6 +310,7 @@ def _javascript_inputs(code: str) -> EvalInputs:
     unsure = set()
     unused = set()
     may_be_none = set()
+    with_default = set()
     settings = {}
     others: Optional[Mapping[str, bool]] = {}
     for part in (entry[1] or "").split(","):
@@ -334,9 +340,11 @@ def _javascript_inputs(code: str) -> EvalInputs:
                     may_be_none.add(name)
                 if default is None or name in may_be_none:
                     unsure.add(name)
+                elif default not in ("null", "undefined"):
+                    with_default.add(name)
     return EvalInputs(
         tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), settings=settings,
-        may_be_none=frozenset(may_be_none), own_defaults=True, **_beyond(others, contexts),
+        may_be_none=frozenset(may_be_none), with_default=frozenset(with_default), own_defaults=True, **_beyond(others, contexts),
     )
 
 
@@ -381,8 +389,18 @@ def version_inputs(version: Optional[Mapping[str, Any]], code: str, language: Op
 def with_other_defaults(
     inputs: EvalInputs, versions: Iterable[Any], evaluator_settings: Mapping[str, Any], language: Optional[str]
 ) -> EvalInputs:
-    """``inputs`` with the defaults that its settings have in ``versions``, and those that the server fills in."""
-    known = [evaluator_settings, *(version_inputs(v, "", language).settings for v in versions if isinstance(v, Mapping))]
+    """``inputs`` with the defaults that its settings have in ``versions``, and those that the server fills in.
+
+    A version that the platform made from the code of a call has no schema of its settings. It is not one of the
+    evaluator, so its defaults do not count. A function ``main`` never has a schema.
+    """
+    known = [evaluator_settings]
+    for version in versions:
+        saved = _mapping(_mapping(version).get("config_snapshot"))
+        schema = _mapping(saved.get("function_params_schema"))
+        known.append({key: _mapping(setting).get("default") for key, setting in schema.items()})
+        if not schema and not re.search(r"\bevaluate\b", str(saved.get("code"))):
+            known.append(version_inputs(version, "", language).settings)
     return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in inputs.settings})
 
 

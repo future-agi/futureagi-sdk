@@ -604,7 +604,7 @@ def test_own_code_without_a_value_for_everything_it_takes_is_refused(columns, te
     ("output word", {"mapping": {"output": "output-id"}, "params": {"word": "a"}}, WORD,
      _own("def evaluate(output, word='c'):\n    return output\n"), {}, {"output": "output-id", "word": "word-id"}, {"word": "a"}),
     ("output", None, {}, _own("def evaluate(output, word='a'):\n    return output\n", {"word": ""}), {}, {"output": "output-id"}, {"word": ""}),
-    # What the evaluation has already counts: a value, which is named when the code has another default, and a column,
+    # What the evaluation has already counts, without a word: a value that is no default of the evaluator, and a column,
     # also one of another name.
     ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(STRICT), {}, IDS, {"strict": False}),
     ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(JS_STRICT, language="javascript"), {}, IDS, {"strict": False}),
@@ -626,13 +626,7 @@ def test_own_code_runs_when_the_call_or_a_column_gives_everything(
     known = (attached or {}).get("mapping", {})
     by_name = {key for key, column in mapping.items() if "mapping" not in call and known.get(key) != column}
     said = " ".join(str(w.message) for w in recwarn.list)
-    code, language = config["config"]["code"], config["config"]["language"]
-    from_before = {f"runs with {key}={value!r}, which does not come from this call. The default in the code is {key}="
-                   for key, value in ((attached or {}).get("params") or {}).items()
-                   if value is not None and key not in {*mapping, *config.get("params", {})}
-                   and code_inputs(code, language).settings.get(key, value) != value}
-    assert all(repr(key) in said for key in by_name) and all(text in said for text in from_before)
-    assert bool(said) == bool(by_name or from_before)
+    assert all(repr(key) in said for key in by_name) and bool(said) == bool(by_name)
 
 
 # The evaluator that the app writes for "check the JSON", shortened. It returns early when nothing is expected.
@@ -900,10 +894,8 @@ ONLY_OUTPUT = {"mapping": {"output": "output-id"}}
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("config", [None, {"pass_threshold": 0.4}])
 @pytest.mark.parametrize("code,language,said", [
-    # The evaluator got the input ``gold`` after it was attached. It has no value, or the column is there and not used.
+    # The evaluator got the input ``gold`` after it was attached, and no column has its name.
     (JS_GOLD, "javascript", "runs without a value for 'gold'"),
-    (JS_GOLD.replace("gold }", "gold = null }"), "javascript", "has a default for 'gold', and there is a column"),
-    (GOLD, "python", "has a default for 'gold', and there is a column"),
     # The platform gives Python code None, whatever default it has.
     ("def evaluate(output, labels=['Paris']):\n    return output in labels\n", "python", "runs with None for 'labels', and not with the default"),
     ("def evaluate(output, expected='a'):\n    return output == expected\n", "python", "runs with None for 'expected'"),
@@ -927,11 +919,40 @@ ONLY_OUTPUT = {"mapping": {"output": "output-id"}}
     (JS_GOLD.replace(", gold", "") + "\n" + JS_GOLD, "javascript", "runs without a value for 'gold'"),
 ])
 def test_an_attached_evaluation_says_what_its_code_does_not_get(code, language, said, config, is_async) -> None:
-    server = _CodeEvalServer(code, columns=("output", "gold"), language=language, attached=ONLY_OUTPUT)
+    columns = ("output",) if "value for 'gold'" in said else ("output", "gold")
+    server = _CodeEvalServer(code, columns=columns, language=language, attached=ONLY_OUTPUT)
     with pytest.warns(UserWarning) as caught:
         assert server.run(is_async, **({"config": config} if config else {})) == (config and {**ONLY_OUTPUT, **config})
     assert [w for w in caught if said in str(w.message)] and len(caught) == 1, [str(w.message) for w in caught]
     assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("config", [None, {"pass_threshold": 0.4}])
+@pytest.mark.parametrize("code,language", [
+    (GOLD, "python"), (GOLD.replace("=None", ""), "python"), (GOLD.replace("gold=None", "gold: Optional[str] = None"), "python"),
+    (JS_GOLD, "javascript"), (JS_GOLD.replace("gold }", "gold = null }"), "javascript"),
+])
+def test_an_input_that_came_later_takes_the_column_with_its_name(code, language, config, is_async, recwarn) -> None:
+    server = _CodeEvalServer(code, columns=("output", "gold"), language=language, attached=ONLY_OUTPUT)
+    call = {"config": config} if config else {}
+    sent = {**(config or {}), "mapping": {"output": "output-id", "gold": "gold-id"}}
+    assert server.run(is_async, **call) == sent
+    [said] = [str(w.message) for w in recwarn.list]
+    assert "The mapping of 'quality' had nothing for 'gold', so the columns with these names are used and saved with it" in said
+    # It is said once, and a mapping of the call counts as it is.
+    recwarn.clear()
+    assert _CodeEvalServer(code, columns=("output", "gold"), language=language, attached=sent).run(is_async) is None
+    if code == GOLD:
+        assert server.run(is_async, mapping={"output": "output"}) is not None
+    assert not recwarn.list
+
+
+def test_the_mapped_value_of_a_number_or_a_boolean_is_named_as_text() -> None:
+    server = _CodeEvalServer("def evaluate(output, strict=True, word='a'):\n    return strict\n", columns=("output", "strict", "word"))
+    with pytest.warns(UserWarning, match="gets the mapped value of 'strict' as text") as caught:
+        server.run(mapping={"output": "output", "strict": "strict", "word": "word"})
+    assert len(caught) == 1
 
 
 @pytest.mark.parametrize("code,language,attached", [
@@ -975,8 +996,12 @@ def test_a_stored_default_of_another_version_is_named(recwarn) -> None:
     def code(limit):
         return f"def evaluate(output, limit={limit}):\n    return limit\n"
 
-    versions = [{"id": "v1", "version_number": 1, "config_snapshot": {"code": code(5)}},
-                {"id": "v2", "version_number": 2, "is_default": True, "config_snapshot": {"code": code(7)}}]
+    def snapshot(limit):
+        return {"code": code(limit), "function_params_schema": {"limit": {"type": "integer", "default": limit}}}
+
+    versions = [{"id": "v0", "version_number": 0, "config_snapshot": {"code": code(6)}},  # from code in a call: no schema
+                {"id": "v1", "version_number": 1, "config_snapshot": snapshot(5)},
+                {"id": "v2", "version_number": 2, "is_default": True, "config_snapshot": snapshot(7)}]
     for stored, word in ((5, "runs with limit=5, which does not come from this call. The default in the code is limit=7"),
                          (7, None), (6, None)):
         server = _CodeEvalServer(code(7), template={"version_count": 2}, versions=versions, attached={**ONLY_OUTPUT, "params": {"limit": stored}})
@@ -1017,6 +1042,11 @@ def test_a_setting_that_the_evaluator_has_again_runs_with_its_default(config, is
 def test_the_language_of_own_code_is_sent_under_the_name_that_the_platform_reads() -> None:
     sent = _CodeEvalServer(POSITIONAL).run(config={"config": {"code": JS_GOLD, "code_language": "javascript"}}, mapping={"output": "output", "gold": "answer"})
     assert sent["config"] == {"code": JS_GOLD, "code_language": "javascript", "language": "javascript"}
+    # The language of earlier code in a call is stored, and does not count for this code.
+    stored = {**ONLY_OUTPUT, "config": {"code": JS_GOLD, "language": "javascript"}}
+    code = "def evaluate(output):\n    return 1.0\n"
+    sent = _CodeEvalServer(POSITIONAL, attached=stored).run(config={"config": {"code": code}})
+    assert sent["config"] == {"code": code, "language": "python"}
 
 
 def test_the_refusal_for_an_input_with_a_default_says_how_to_run_without_it() -> None:
