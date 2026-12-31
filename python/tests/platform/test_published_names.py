@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+import functools
 import subprocess
 import sys
 import warnings
@@ -237,6 +238,126 @@ def test_a_client_can_be_joined_with_other_classes(base, name, form):
     assert isinstance(client, base) and isinstance(client, every) and (type(client.datasets) is _OwnDatasets) is own
     assert type(client.traces) is every._resources["traces"]
     assert (mine(**KEYS) is client) is (form == "metaclass")
+
+
+class _Behind:
+    """What a program's class stands for; its own ``__getattr__`` or ``__getattribute__`` looks here."""
+
+    projects = "not reached"
+
+    def query(self) -> str:
+        return "rows"
+
+
+class _Delegates:
+    def __getattr__(self, name: str) -> Any:
+        if name == "_private_of_the_program":
+            return "private"
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(_Behind(), name)
+
+
+def _own_getattribute(base: type) -> type:
+    class Mine(base):  # type: ignore[valid-type,misc]
+        def __getattribute__(self, name: str) -> Any:
+            try:
+                return super().__getattribute__(name)
+            except AttributeError:
+                return getattr(_Behind(), name)
+
+    return Mine
+
+
+def _set_once(base: type) -> type:
+    class Mine(base, _Delegates):  # type: ignore[valid-type,misc]
+        _done = False
+
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self._done = True
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            if self._done:
+                raise TypeError(f"{name} cannot be set")
+            super().__setattr__(name, value)
+
+    return Mine
+
+
+@pytest.mark.parametrize("base", [Client, AsyncClient])
+@pytest.mark.parametrize("make", [
+    lambda base: type("Mine", (base,), {"__getattr__": _Delegates.__getattr__}),
+    lambda base: type("Mine", (_Delegates, base), {}),
+    lambda base: type("Mine", (base, _Delegates), {}),
+    _own_getattribute,
+    _set_once,
+], ids=["own __getattr__", "joined, client last", "joined, client first", "own __getattribute__", "own __setattr__"])
+def test_a_class_with_its_own_lookup_keeps_the_resources(base, make):
+    client = make(base)(**KEYS)
+    for name, kind in base._resources.items():
+        assert type(getattr(client, name)) is kind and getattr(client, name) is getattr(client, name)
+        assert getattr(client, name)._t is client._transport
+    assert client.query() == "rows"
+    with pytest.raises(AttributeError, match="no_such_name"):
+        client.no_such_name
+
+
+def test_a_class_behind_the_client_is_asked_for_private_names_too():
+    assert type("Mine", (Client, _Delegates), {})(**KEYS)._private_of_the_program == "private"
+
+
+@pytest.mark.parametrize("base", [Client, AsyncClient])
+def test_a_resource_comes_before_an_attribute_of_the_class_with_its_name(base):
+    class Mine(base):
+        datasets = None
+
+        def usage(self) -> str:
+            return "own"
+
+        @functools.cached_property
+        def traces(self) -> str:
+            return "own"
+
+        def __init__(self, **kwargs: Any) -> None:
+            self.projects = "set before"
+            super().__init__(**kwargs)
+            self.scores = "set after"
+
+    client = Mine(**KEYS)
+    for name in ("datasets", "usage", "traces", "projects", "prompts"):
+        assert type(getattr(client, name)) is base._resources[name]
+    assert client.scores == "set after"
+
+
+@pytest.mark.parametrize("base", [Client, AsyncClient])
+def test_names_that_stay_with_the_class(base):
+    class Mine(base):
+        integrations = "a resource since 0.9.0"
+
+        @property
+        def datasets(self) -> str:
+            return "a property that cannot be set"
+
+    class Asks(Mine, _Delegates):
+        def __getattr__(self, name: str) -> Any:
+            return _Delegates.__getattr__(self, name)
+
+    for made in (Mine, Asks):
+        client = made(**KEYS)
+        assert (client.integrations, client.datasets) == (Mine.integrations, "a property that cannot be set")
+        assert type(client.projects) is base._resources["projects"]
+
+
+def test_a_class_without_such_names_does_not_load_the_resources_when_it_is_made():
+    code = (
+        "import sys, fi.platform as p\n"
+        "class Mine(p.Client):\n    limit = 5\n    def mine(self): return self.projects\n"
+        "client = Mine(api_key='k', secret_key='s')\n"
+        "assert 'fi.platform.resources' not in sys.modules\n"
+        "assert type(client.mine()).__name__ == 'Projects'"
+    )
+    subprocess.run([sys.executable, "-W", "error", "-c", code], check=True)
 
 
 def test_resources_work_without_a_client():
