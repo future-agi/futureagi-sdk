@@ -103,15 +103,14 @@ export class Client {
     return this.transport.raw(method, path, args, options);
   }
 
+  /** The settings, with `[REDACTED]` for the credentials and for the values of the default headers. */
   toJSON(): Record<string, unknown> {
-    return {
-      baseUrl: this.transport.config.baseUrl,
-      workspaceId: this.transport.config.workspaceId,
-    };
+    return this.transport.toJSON().config as Record<string, unknown>;
   }
 
   [Symbol.for("nodejs.util.inspect.custom")](): string {
-    return `Client(baseUrl=${JSON.stringify(this.transport.config.baseUrl)})`;
+    const { baseUrl, workspaceId, timeout, maxRetries } = this.toJSON();
+    return `Client(baseUrl=${JSON.stringify(baseUrl)}, workspaceId=${JSON.stringify(workspaceId)}, timeout=${timeout}, maxRetries=${maxRetries})`;
   }
 }
 
