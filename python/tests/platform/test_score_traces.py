@@ -17,6 +17,7 @@ from fi.platform import (
     ScoreTracesTask,
     TraceScore,
 )
+from fi.utils._eval_inputs import code_inputs
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 TEMPLATE_ID = "22222222-2222-2222-2222-222222222222"
@@ -158,13 +159,38 @@ BOTH = {"output": "output.value", "input": "input.value"}
 WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
 
 
+def _code_evaluator(code: str) -> Dict[str, Any]:
+    """The detail of a code evaluator. The platform finds its settings only in a function ``evaluate``."""
+    settings = code_inputs(code, "python").settings if "evaluate" in code else {}
+    schema = {key: {"default": value} for key, value in settings.items()}
+    return {"code": code, "code_language": "python", "config": {"function_params_schema": schema} if schema else {}}
+
+
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("code,call,expected,warning", [
     ("def evaluate(output=None, input=None, limit=3, **kwargs): ...", {}, BOTH, None),
     ("def evaluate(): ...", {}, {}, None),
     ("def evaluate(output, reference): ...", {}, "needs a value for 'reference'", None),
     ("def evaluate(output, reference): ...", {"mapping": OUTPUT}, "needs a value for 'reference'", None),
-    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, None),
+    ("def evaluate(output, span_context): return span_context", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, None),
+    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, "must take span_context or **kwargs"),
+    # What the code reads and does not get.
+    ("def evaluate(output, span_context=None): return span_context", {}, OUTPUT, "reads 'span_context', which has no value here. Pass config="),
+    ("def evaluate(output, context): return context", {"mapping": OUTPUT}, OUTPUT, "reads 'context', and context[\"row\"] has only the inputs of the mapping"),
+    ("def evaluate(output, context, **kwargs): return context", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, "To read the span, take span_context"),
+    ("def evaluate(output): return output", {"config": {"config": {"code": "x"}}}, OUTPUT, "runs the code of the evaluator, and not the code in config"),
+    ("def evaluate(output, row_context=None): return row_context", {"mapping": OUTPUT}, OUTPUT, "reads 'row_context', which score_traces does not hand over"),
+    ("def evaluate(output, session_context=None): return session_context", {}, OUTPUT, "reads 'session_context', which score_traces does not hand over"),
+    ("def evaluate(output, strict=True): return strict", {"config": {"strict": False}}, OUTPUT, "The right place is config={'params': {'strict': False}}"),
+    ("def evaluate(output, labels=['a']): return labels", {"mapping": OUTPUT}, OUTPUT, "runs with None for 'labels', and not with the default"),
+    ("def evaluate(output, **kwargs): return kwargs['gold']", {}, OUTPUT, "without a value for 'gold'"),
+    ("def evaluate(output, **kwargs): return kwargs['gold']", {"mapping": OUTPUT}, OUTPUT, "without a value for 'gold'"),
+    ("def evaluate(output, **kwargs): return score(kwargs)", {}, OUTPUT, "can read inputs that it does not list"),
+    ("def evaluate(output, **kwargs): return score(kwargs)", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(output, word='a'): return word", {"config": {"params": {"word": ""}}}, OUTPUT, "runs with word='a'"),
+    ("def main(output, limit=5): return limit", {}, OUTPUT, "no value for it. Give the value in config={\"params\": {...}}. Config 'is_json' exists now"),
+    ("def main(output, limit=5): return limit", {"config": {"params": {"limit": 5}}}, OUTPUT, None),
+    ("def evaluate(output, **kwargs): return output", {"mapping": OUTPUT, "config": {"params": {"limt": 5}}}, OUTPUT, "The call names 'limt'"),
     ("def evaluate(output, reference=None): ...", {}, OUTPUT, "without a value for 'reference'"),
     ("def evaluate(output, reference=None): ...", {"mapping": OUTPUT}, OUTPUT, None),
     ("def evaluate(output, input): ...", {"mapping": BOTH}, BOTH, None),
@@ -178,6 +204,13 @@ WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
     ("def evaluate(text='', limit=3): ...", {}, {"text": "output.value"}, "default for 'text', and there is a value in the span"),
     ("def evaluate(text='', limit=3): ...", {"config": {"params": {"text": "x"}}}, {}, None),
     ("def evaluate(text='', limit=3): ...", {"mapping": {}}, {}, None),
+    # The code expects that this one can be missing.
+    ("def evaluate(output, expected, **kwargs): return expected is None or output == expected", {}, OUTPUT, "without a value for 'expected'"),
+    ("def evaluate(output, expected, **kwargs): return expected is None or output == expected", {"mapping": OUTPUT}, OUTPUT,
+     "without a value for 'expected'"),
+    # The function would fail on a key that it does not take.
+    ("def evaluate(output): return bool(output)", {"mapping": BOTH}, OUTPUT, "has no input 'input'"),
+    ("def evaluate(output): return bool(output)", {"mapping": BOTH, "config": WHOLE_SPAN}, OUTPUT, "has no input 'input'"),
 ])
 def test_score_traces_never_leaves_out_a_required_input(code, call, expected, warning, is_async) -> None:
     handler, calls = _make_mock_api(required_keys=[])
@@ -186,8 +219,7 @@ def test_score_traces_never_leaves_out_a_required_input(code, call, expected, wa
     def with_code(request: httpx.Request) -> httpx.Response:
         response = handler(request)
         if request.url.path.endswith("/detail/"):
-            detail = {**response.json()["result"], "code": code, "code_language": "python"}
-            return httpx.Response(200, json={"result": detail})
+            return httpx.Response(200, json={"result": {**response.json()["result"], **_code_evaluator(code)}})
         if (request.method, request.url.path) == ("POST", "/tracer/custom-eval-config/"):
             sent.append(json.loads(request.content))
         return response
@@ -233,6 +265,55 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
             client.evals.score_traces(
                 trace_ids=[TRACE_UUID], eval_template="is_json", project=PROJECT_ID, mapping={"text": "output.value"}, wait=False
             )
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,call,params,lacking", [
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5}, "'strict'"),
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": True}, None),
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, "strict=False"),
+    ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
+    ("def evaluate(output, limit=5): ...", {}, {"limit": None}, "limit=None"),
+    ("def evaluate(output, limit=None): ...", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
+    ("def evaluate(output, **kwargs): return kwargs.get('limit')", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
+    ("def evaluate(output, limit=5): ...", {}, {"limit": 9}, "limit=9, which does not come from this call"),
+    ("def evaluate(output, limit=5): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9}, None),
+    # The same call again: the platform has filled in the other setting.
+    ("def evaluate(output, limit=5, strict=True): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9, "strict": True}, None),
+    ("def evaluate(output, limit=0.5): ...", {"config": {"params": {"limit": 7}}}, {"limit": 7.0}, None),
+    ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
+    ("def evaluate(output): ...", {}, None, None),
+])
+def test_a_config_from_before_a_setting_of_the_evaluator_is_named(code, call, params, lacking, is_async) -> None:
+    """The runner gives the code None for the setting. The config may be used elsewhere, so it is not changed."""
+    config = {"id": CONFIG_ID, "name": "is_json", "project": PROJECT_ID, "eval_template": TEMPLATE_ID, "model": None,
+              "mapping": call.get("mapping", OUTPUT), "config": {} if params is None else {"params": params}}
+    handler, calls = _make_mock_api(existing_configs=[config], required_keys=[])
+
+    def with_code(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        if request.url.path.endswith("/detail/"):
+            return httpx.Response(200, json={"result": {**response.json()["result"], **_code_evaluator(code)}})
+        return response
+
+    transport = httpx.MockTransport(with_code)
+    settings: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call = {"trace_ids": [TRACE_UUID], "eval_template": "is_json", "project": PROJECT_ID, "wait": False, **call}
+
+    async def score_async() -> None:
+        async with httpx.AsyncClient(transport=transport) as http:
+            await AsyncClient(**settings, http_client=http).evals.score_traces(**call)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if is_async:
+            asyncio.run(score_async())
+        else:
+            with httpx.Client(transport=transport) as http:
+                Client(**settings, http_client=http).evals.score_traces(**call)
+    said = [str(item.message) for item in caught if "runs with " in str(item.message)]
+    assert len(said) == (1 if lacking else 0) and (not lacking or lacking in said[0] and "config_name" in said[0])
+    assert ("POST", "/tracer/custom-eval-config/") not in calls
 
 
 def test_score_traces_sync_reuses_config_and_refuses_mismatch() -> None:

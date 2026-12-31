@@ -700,6 +700,7 @@ An agent server takes only the cron line; `agent_id` names the entry, without it
 
 - **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
 - **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
+- **[Scoring with Code Evaluators, and its Known Limits](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)**
 - **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
 - **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**

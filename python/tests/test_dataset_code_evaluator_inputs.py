@@ -46,7 +46,7 @@ FULL_ROW = {"data_injection": {"full_row": True}}
     [
         # Python refuses a call with an argument that the function does not have.
         ("def evaluate(output):\n    return output == 'a'\n", "python", {}, {"output": "answer", "expected": "truth"}, NAMED, "expected"),
-        ("def evaluate(output, limit=3):\n    return output\n", "python", {}, {"output": "answer", "limit": "note"}, {**NAMED, "limit": "id-of-note"}, None),
+        ("def evaluate(output, limit=3):\n    return output\n", "python", {}, {"output": "answer", "limit": "note"}, {**NAMED, "limit": "id-of-note"}, "limit"),
         ("def evaluate(output, context):\n    return context\n", "python", {}, {"output": "answer", "context": "note"}, {**NAMED, "context": "id-of-note"}, None),
         ("def evaluate(output, **kwargs):\n    return kwargs\n", "python", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
         ("function evaluate({ output }) { return output; }", "javascript", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
@@ -101,6 +101,58 @@ def test_an_input_without_a_default_may_not_be_left_out(monkeypatch, mapping):
     with pytest.raises(DatasetValidationError, match="'same' needs a value for 'expected'"):
         add()
     assert not [config for config in sent if config.url.endswith("/add_user_eval/")]
+
+
+@pytest.mark.parametrize("mapping", [{"output": "answer"}, {"output": "answer", "expected": None}], ids=["absent", "none"])
+def test_an_input_that_the_code_compares_with_none_may_be_left_out(monkeypatch, caplog, mapping):
+    sent, add = _add_evaluation(monkeypatch, STARTER, mapping)
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
+    assert "runs without a value for 'expected'" in caplog.text
+    # A column that is asked for must still exist.
+    with pytest.raises(DatasetError, match="Column 'trth'"):
+        _add_evaluation(monkeypatch, STARTER, {"output": "answer", "expected": "trth"})[1]()
+
+
+@pytest.mark.parametrize(
+    ("code", "language", "warned"),
+    [
+        ("function evaluate({ output, gold }) { return output === gold; }", "javascript", "without a value for 'gold'"),
+        ("def evaluate(output, labels=['a']):\n    return output in labels\n", "python", "runs with None for 'labels', and not with the default in its function. Write the"),
+        ("def evaluate(output, expected='a'):\n    return output == expected\n", "python", "without a value for 'expected'. Add it"),
+        ("def evaluate(output, **kwargs):\n    return kwargs['gold']\n", "python", "without a value for 'gold'"),
+        ("def main(output, limit=3):\n    return limit\n", "python", "runs with None for 'limit', and not with the default in its function"),
+        ("def evaluate(output, context):\n    return context['row']['gold']\n", "python", "reads 'context', but the template does not ask for the row"),
+        ("def evaluate(output, limit=3):\n    return limit\n", "python", None),  # the platform fills in the default
+        ("def evaluate(output, gold=None, **kwargs):\n    return kwargs.get('limit', 3)\n", "python", None),
+    ],
+)
+def test_what_the_code_does_not_get_is_named(monkeypatch, caplog, code, language, warned):
+    detail = {"code": code, "code_language": language, "version_count": 1, "config": {"function_params_schema": {"limit": {}} if "evaluate" in code else {}}}
+    sent, add = _add_evaluation(monkeypatch, code, {"output": "answer"}, detail, language=language)
+    add()
+    assert sent[-1].json["config"]["mapping"] == NAMED
+    assert len(caplog.records) == bool(warned) and (not warned or warned in caplog.text)
+
+
+@pytest.mark.parametrize(
+    ("code", "language", "warned"),
+    [
+        ("def evaluate(output, note=False):\n    return note\n", "python", True),
+        ("def evaluate(output, note=3):\n    return note\n", "python", True),
+        ("def evaluate(output, note=['a']):\n    return note\n", "python", True),
+        ("function evaluate({ output, note = false }) { return note; }", "javascript", True),
+        ("def evaluate(output, note='a'):\n    return note\n", "python", False),
+        ("def evaluate(output, note):\n    return note\n", "python", False),
+    ],
+)
+def test_a_setting_that_a_column_gives_as_text_is_named(monkeypatch, caplog, code, language, warned):
+    detail = {"code": code, "code_language": language, "version_count": 1, "config": {"function_params_schema": {"note": {}}}}
+    sent, add = _add_evaluation(monkeypatch, code, {"output": "answer", "note": "note"}, detail, language=language)
+    add()
+    assert sent[-1].json["config"]["mapping"] == {**NAMED, "note": "id-of-note"}
+    assert len(caplog.records) == warned
+    assert not warned or "gets the mapped value of 'note' as text: \"false\" counts as true" in caplog.text
 
 
 @pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])
