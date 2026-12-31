@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -48,7 +49,8 @@ def _detach_response(response: Any) -> Any:
     `httpx.Response.request` retains authentication headers and the serialized
     request body. Detaching it preserves status, response headers, and response
     body on `APIError` without exposing credentials or request payloads through
-    error inspection, logging, or pickling.
+    error inspection, logging, or pickling. Of the request, the copy tells the method
+    and the address (without login, query and fragment), and how long the answer took.
     """
     import httpx
 
@@ -62,7 +64,12 @@ def _detach_response(response: Any) -> Any:
     # `content` is already decoded; with these headers httpx would decode it again.
     for name in ("content-encoding", "content-length"):
         headers.pop(name, None)
-    return httpx.Response(status_code=response.status_code, headers=headers, content=content)
+    copied = httpx.Response(status_code=response.status_code, headers=headers, content=content)
+    with contextlib.suppress(RuntimeError):  # a response made without a request has neither
+        address = response.request.url.copy_with(username="", password="", query=None, fragment=None)
+        copied.request = httpx.Request(response.request.method, address)
+        copied.elapsed = response.elapsed
+    return copied
 
 
 class APIError(FutureAGIError):
