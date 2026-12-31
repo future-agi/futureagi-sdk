@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from fi.context._output import print_json, write_private_json
 from fi.platform import Client, RequestOptions
 from fi.platform._errors import APIConnectionError, APIError
 
@@ -191,8 +192,7 @@ def main(argv: list[str] | None = None) -> int:
                 root = args.root if args.root is not None else args.root_file.read_text()
                 document = plan_create(client, args.names, description=args.description, root=root, label=args.label, skills=args.skills,
                                        pins=_parse_pins(args.pin))
-                args.out.write_text(json.dumps(document))
-                args.out.chmod(0o600)
+                write_private_json(args.out, document)
                 result = {"plan_digest": document["plan_digest"], "plan_file": str(args.out),
                           "contexts": [{k: v for k, v in row.items() if k != "links"} for row in document["contexts"]]}
             else:
@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("Plan exceeds the 2 MiB CLI limit")
                 result = apply_create(client, json.loads(raw), reviewed_plan=args.reviewed_plan,
                                       accept_resolved_versions=args.accept_resolved_versions)
-        print(json.dumps(result, ensure_ascii=False))
+        print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
         code = getattr(error, "code", None)

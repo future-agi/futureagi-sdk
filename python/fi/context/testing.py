@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from fi.context._output import print_json, write_private_json
 from fi.platform import Client, RequestOptions
 from fi.platform._errors import APIConnectionError, APIError
 
@@ -266,11 +267,9 @@ def _set_main(argv: list[str]) -> int:
                     UUID(context_id)
                 result = plan_set(tests, args.context_ids, request=args.request, expect=args.expect,
                                   reviewed_case=args.reviewed_case, version=args.version, model=args.model, limit=args.limit, reference=args.reference)
-                args.out.write_text(json.dumps(result))
-                args.out.chmod(0o600)
-                print(json.dumps({"plan_digest": result["plan_digest"], "plan_file": str(args.out),
-                                  "contexts": [{k: v for k, v in row.items() if k != "configuration"} for row in result["contexts"]]},
-                                 ensure_ascii=False))
+                write_private_json(args.out, result)
+                print_json({"plan_digest": result["plan_digest"], "plan_file": str(args.out),
+                            "contexts": [{k: v for k, v in row.items() if k != "configuration"} for row in result["contexts"]]})
             else:
                 text = args.plan.read_bytes()[: 2 * 1024 * 1024 + 1]
                 if len(text) > 2 * 1024 * 1024:
@@ -280,7 +279,7 @@ def _set_main(argv: list[str]) -> int:
                     no_known_answer_keys=args.no_known_answer_keys, classify_flagged=args.classify_flagged,
                     reason=args.reason, acknowledge_provider_processing=args.acknowledge_provider_processing,
                     wait_seconds=args.wait_seconds)
-                print(json.dumps(result, ensure_ascii=False))
+                print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
         code = getattr(error, "code", None)
@@ -352,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = tests.attempt(args.context_id, args.run_id, args.attempt_id)
             else:
                 result = getattr(tests, args.command)(args.context_id, args.run_id)
-        print(json.dumps(result, ensure_ascii=False))
+        print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
         # Server messages, details and URLs may include private request content. Keep
