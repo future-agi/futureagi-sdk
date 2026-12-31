@@ -11,6 +11,7 @@ from typing import Union, Tuple, Any, Callable, Dict, List, Optional
 
 import requests as _requests
 
+from fi.api._server_errors import InvalidAuthHTTPError, RequestRefused, http_auth_error, request_refused, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -48,17 +49,38 @@ class SimpleJsonResponseHandler(ResponseHandler[Dict, Dict]):
     def _handle_error(cls, response) -> None:
         # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
+            raise http_auth_error(response)
         if response.status_code == 404:
-            raise TemplateNotFound("Could not find template during polling.")
-        else:
-            try:
-                detail = response.json()
-                raise SDKException(
-                    f"Polling failed: {detail.get('message', response.text)}"
-                )
-            except Exception:
-                response.raise_for_status()
+            reason = server_reason(response) or "The server has no such prompt template, version or label."
+            raise TemplateNotFound(_template_name_param(response), message=reason)
+        raise request_refused(response)
+
+
+class VersionListRefused(RequestRefused, ValueError):
+    """The server refused to list the versions of a template."""
+
+
+class VersionListAuthError(InvalidAuthHTTPError, ValueError):
+    """The keys may not list the versions of a template."""
+
+
+class VersionListNotFound(TemplateNotFound, ValueError):
+    """The server has no such template to list the versions of."""
+
+
+class VersionListResponseHandler(SimpleJsonResponseHandler):
+    """For the version list of a template: each error is also a ``ValueError``, which released callers catch."""
+
+    @classmethod
+    def _handle_error(cls, response) -> None:
+        try:
+            super()._handle_error(response)
+        except InvalidAuthError as exc:
+            raise VersionListAuthError(str(exc), response) from None
+        except TemplateNotFound as exc:
+            raise VersionListNotFound(exc.template_name, message=str(exc)) from None
+        except RequestRefused as exc:
+            raise VersionListRefused(str(exc), response) from None
 
 
 class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
@@ -144,7 +166,7 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
     def _handle_error(cls, response) -> None:
         # 401 (no valid keys) and 403 (keys without access) are both an authentication failure, as elsewhere in the SDK.
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
+            raise http_auth_error(response)
         if response.status_code == 404:
             raise TemplateNotFound(_template_name_param(response))
         if response.status_code == 400:
@@ -199,12 +221,10 @@ class PromptResponseHandler(ResponseHandler[Dict, PromptTemplate]):
                 if _MISSING_VERSION.search(text):
                     raise TemplateNotFound(_template_name_param(response))
 
-            raise SDKException(
-                detail.get("message", "Bad request – please verify request body.")
-                if isinstance(detail, dict) else "Bad request – please verify request body."
-            )
-        else:
-            response.raise_for_status()
+            message = detail.get("message") if isinstance(detail, dict) else None
+            raise SDKException(server_reason(response) if message else "Bad request – please verify request body.")
+        if response.status_code >= 400:
+            raise request_refused(response)
 
 
 # "No version 'v2' found for this template" (and "... for template 'x'").
@@ -482,6 +502,7 @@ def _fetch_template(
     environment: Optional[str] = None,
     fallback_selector: Optional[FallbackSelectorInput] = None,
     fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+    wait_on_rate_limit: bool = True,
 ) -> PromptTemplate:
     """Fetch, with ``client``, the template a ``Prompt.get_template_by_name`` lookup asks for.
 
@@ -502,6 +523,7 @@ def _fetch_template(
                 method=HttpMethod.GET,
                 url=client._base_url + "/" + route.value,
                 params=params,
+                wait_on_rate_limit=wait_on_rate_limit,
             ),
             response_handler=PromptResponseHandler,
         )
@@ -1016,7 +1038,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 response_handler=None,
             )
 
-            response.raise_for_status()
+            if response.status_code >= 400:
+                raise request_refused(response)
             if not 200 <= response.status_code < 300:
                 raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
             scope = request_scope.value
@@ -1078,7 +1101,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     ),
                     response_handler=None,
                 )
-                response.raise_for_status()
+                if response.status_code >= 400:
+                    raise request_refused(response)
                 if not 200 <= response.status_code < 300:
                     raise SDKException(f"Template deletion did not succeed (HTTP {response.status_code}).")
                 scope = request_scope.value
@@ -1099,13 +1123,15 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
     def _fetch_template_by_name(self, name: str) -> PromptTemplate:
         """Fetch a template by exact name alone (the server's default version, else its latest one).
 
-        The label route answers a name without a label or version with HTTP 400, so it is not used here.
+        The label route answers a name without a label or version with HTTP 400, so it is not used here. The
+        constructor and ``create()`` do not wait at a rate limit for this check of the name.
         """
         response = self.request(
             config=RequestConfig(
                 method=HttpMethod.GET,
                 url=self._base_url + "/" + Routes.get_template_by_name.value,
                 params={"name": name},
+                wait_on_rate_limit=False,
             ),
             response_handler=PromptResponseHandler,
         )
@@ -1125,7 +1151,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     url=self._base_url + "/" + Routes.get_template_version_history.value,
                     params={"template_id": self.template.id, "page": page},
                 ),
-                response_handler=SimpleJsonResponseHandler,
+                response_handler=VersionListResponseHandler,
             )
             results.extend(data.get("results", []))
             if not data.get("next"):
@@ -1223,8 +1249,9 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         the cached copy is dropped and the next call fetches and raises the error; a connection error, timeout,
         429 or 5xx keeps the copy. A call made later than that, or when no cache worker runs in this process (for
         example in a process forked after the cache was created), fetches itself and returns the cached copy only
-        when that fetch gets no answer. So while the server answers, no call returns a copy fetched more than
-        twice its TTL ago. ``ttl_sec`` sets how long the template this call (or its background fetch) stores
+        when that fetch gets no answer; after a 429 it does so at once, and waits to ask again only when there is
+        no cached copy. So while the server answers, no call returns a copy fetched more than twice its TTL
+        ago. ``ttl_sec`` sets how long the template this call (or its background fetch) stores
         stays fresh, and so how long it may then be served while it is fetched again. It does not change entries
         other calls stored. It must be a number of seconds from 0 to one day (86400); a negative, NaN, infinite
         or larger value raises ``ValueError``. With ``ttl_sec=0`` the call neither uses nor stores a cached copy:
@@ -1311,6 +1338,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                 environment=environment,
                 fallback_selector=fallback_selector,
                 fallback_chain=fallback_chain,
+                wait_on_rate_limit=stale is None,
             )
             if use_cache and request_scope.value is not None:
                 effective_key = _template_cache_key(

@@ -82,6 +82,8 @@ class LabelManagementMixin:
 
     def _find_version_entry(self, template_id: str, version: str) -> Optional[Dict]:
         """Find a version's history row by name, filtering on the server and reading every page."""
+        from fi.prompt.client import VersionListResponseHandler  # here, because that module imports this one
+
         url = self._base_url + "/" + Routes.get_template_version_history.value
         for page in range(1, _MAX_PAGES + 1):
             data = self.request(
@@ -90,7 +92,7 @@ class LabelManagementMixin:
                     url=url,
                     params={"template_id": template_id, "template_version": version, "page": page},
                 ),
-                response_handler=self._get_simple_json_response_handler(),
+                response_handler=VersionListResponseHandler,
             )
             for entry in data.get("results", []):
                 if str(entry.get("template_version")) == version:
