@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import requests
 
@@ -45,15 +45,24 @@ def _error_message(value, fallback: str = "") -> str:
         return str(value)
 
 
+class _NotGiven:
+    """The default of an argument for which None is a value of its own."""
+
+    def __repr__(self) -> str:
+        return "<not given>"
+
+
+_NOT_GIVEN: Any = _NotGiven()
+
 _NO_DELETE_TARGET = (
-    "No Knowledge Base was given to delete: kb_ids or kb_names is empty, or has an empty entry. Nothing was deleted. "
-    "Call delete_kb() without arguments to delete the open Knowledge Base."
+    "No Knowledge Base was given to delete: kb_ids or kb_names is None or empty, or has an empty entry. Nothing was "
+    "deleted. Give an ID or a name, or call delete_kb() without arguments to delete the open Knowledge Base."
 )
 
 
 def _delete_targets(values: Optional[Union[str, Sequence[str]]]) -> List[str]:
     """The IDs or names given to a delete. An empty entry of a list names nothing, so it is an error."""
-    if values is None or values == "":
+    if values is _NOT_GIVEN or values is None or values == "":
         return []
     entries = [values] if isinstance(values, str) else list(values)
     if any(entry is None or not str(entry).strip() for entry in entries):
@@ -305,27 +314,27 @@ class KnowledgeBase(APIKeyAuth):
 
     def delete_kb(
         self,
-        kb_ids: Optional[Union[str, List[str]]] = None,
-        kb_names: Optional[Union[str, List[str]]] = None,
+        kb_ids: Optional[Union[str, List[str]]] = _NOT_GIVEN,
+        kb_names: Optional[Union[str, List[str]]] = _NOT_GIVEN,
     ):
         """
-        Delete a Knowledge Base and return the Knowledge Base client.
-        
+        Delete Knowledge Bases by ID or exact name, or the open one, and return the Knowledge Base client.
+
         Args:
-            kb_ids Optional[Union[str, List[str]]]: List of kb_ids to delete
-            kb_names Optional[Union[str, List[str]]]: Exact name or names of the Knowledge Bases to delete.
+            kb_ids Union[str, List[str]]: ID or IDs of the Knowledge Bases to delete
+            kb_names Union[str, List[str]]: Exact name or names of the Knowledge Bases to delete.
                 Of several names, one that does not exist is left out with a warning. Nothing is deleted when
                 none of them exists, or when a name cannot be looked up or belongs to more than one Knowledge Base.
 
-        Only without kb_ids and kb_names (or with None for both) the open Knowledge Base is deleted. An empty
-        text, an empty list, or a list with an empty entry is an error, and nothing is deleted.
+        Only delete_kb(), without any argument, deletes the open Knowledge Base. When what is given names none
+        (None, an empty text or an empty list), or a list has an empty entry, it is an error and nothing is deleted.
         """
         try:
-            if kb_ids is not None and not isinstance(kb_ids, (str, list)):
+            has_argument = kb_ids is not _NOT_GIVEN or kb_names is not _NOT_GIVEN
+            if kb_ids is not _NOT_GIVEN and kb_ids is not None and not isinstance(kb_ids, (str, list)):
                 raise SDKException("kb_ids must be a string or a list of strings.")
             ids_list, names_list = _delete_targets(kb_ids), _delete_targets(kb_names)
-            has_target = kb_ids is not None or kb_names is not None
-            if has_target and not ids_list and not names_list:
+            if has_argument and not ids_list and not names_list:
                 raise SDKException(_NO_DELETE_TARGET)
 
             # Resolve provided kb_names into ids (if any)
@@ -351,8 +360,8 @@ class KnowledgeBase(APIKeyAuth):
             # Handle legacy kb_ids arg
             resolved_ids.extend(ids_list)
 
-            # The open Knowledge Base, only for a call that names no target
-            if not has_target and self.kb and self.kb.id:
+            # The open Knowledge Base, only for a call without any argument
+            if not has_argument and self.kb and self.kb.id:
                 resolved_ids.append(str(self.kb.id))
 
             if not resolved_ids:

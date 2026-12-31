@@ -209,6 +209,7 @@ def test_delete_kb_deletes_nothing_when_no_name_exists(kb_server, ids):
     {"kb_ids": []}, {"kb_ids": ""}, {"kb_ids": " "}, {"kb_ids": [""]}, {"kb_ids": [None]}, {"kb_ids": [RECORDS[4]["id"], ""]},
     {"kb_names": []}, {"kb_names": ()}, {"kb_names": ""}, {"kb_names": [""]}, {"kb_names": ["omega", " "]},
     {"kb_ids": [], "kb_names": []}, {"kb_ids": "", "kb_names": None}, {"kb_ids": None, "kb_names": []},
+    {"kb_ids": None}, {"kb_names": None}, {"kb_ids": None, "kb_names": None},
 ], ids=str)
 def test_delete_kb_with_an_empty_target_sends_nothing(kb_server, monkeypatch, target):
     client, _base_url, writes = kb_server(RECORDS)
@@ -225,17 +226,19 @@ def test_delete_kb_with_an_empty_target_sends_nothing(kb_server, monkeypatch, ta
     assert client.kb is opened
 
 
-@pytest.mark.parametrize("target", [{}, {"kb_ids": None}, {"kb_names": None}, {"kb_ids": None, "kb_names": None}], ids=str)
-def test_delete_kb_without_a_target_deletes_the_open_one(kb_server, target):
+def test_delete_kb_without_an_argument_deletes_the_open_one(kb_server):
     client, _base_url, writes = kb_server(RECORDS)
     client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
 
-    client.delete_kb(**target)
+    client.delete_kb()
     assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"]]})]
     assert client.kb is None
 
 
-@pytest.mark.parametrize("target", [{"kb_names": "omega", "kb_ids": []}, {"kb_names": [], "kb_ids": RECORDS[4]["id"]}], ids=str)
+@pytest.mark.parametrize("target", [
+    {"kb_names": "omega", "kb_ids": []}, {"kb_names": [], "kb_ids": RECORDS[4]["id"]},
+    {"kb_names": "omega", "kb_ids": None}, {"kb_names": None, "kb_ids": [RECORDS[4]["id"]]},
+], ids=str)
 def test_delete_kb_with_one_empty_target_deletes_only_the_other(kb_server, target):
     client, _base_url, writes = kb_server(RECORDS)
     client.kb = opened = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
