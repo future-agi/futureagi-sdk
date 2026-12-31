@@ -45,6 +45,7 @@ client.sessions.get(
     id: str,
     *,
     navigation_context: str | None | NotGiven = NOT_GIVEN,
+    navigation: Literal['list', 'none', 'only'] | None | NotGiven = NOT_GIVEN,
     user_id: str | None | NotGiven = NOT_GIVEN,
     filters: str | None | NotGiven = NOT_GIVEN,
     sort_params: str | None | NotGiven = NOT_GIVEN,
@@ -60,6 +61,8 @@ client.sessions.get(id: string, params: SessionsGetParams = {}, options?: Reques
 
 export interface SessionsGetParams {
   navigation_context?: string | null;
+  /** What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces. */
+  navigation?: "list" | "none" | "only" | null;
   user_id?: string | null;
   filters?: string | null;
   sort_params?: string | null;
@@ -76,6 +79,9 @@ export interface SessionsGetParams {
   Positional argument `id`.
 </ParamField>
 <ParamField query="navigation_context" type="string" optional />
+<ParamField query="navigation" type="string" optional enum={["list", "none", "only"]}>
+  What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+</ParamField>
 <ParamField query="user_id" type="string" optional />
 <ParamField query="filters" type="string" optional />
 <ParamField query="sort_params" type="string" optional />
@@ -122,6 +128,7 @@ client.sessions.list(
     cursor_mode: bool | None | NotGiven = NOT_GIVEN,
     interval: str | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
+    attribute_keys: str | None | NotGiven = NOT_GIVEN,
     topic: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -146,7 +153,9 @@ export interface SessionsListParams {
   interval?: string | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
-  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  /** JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id). */
+  attribute_keys?: string | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window. */
   topic?: string | null;
 }
 ```
@@ -172,8 +181,11 @@ export interface SessionsListParams {
 <ParamField query="allow_sampled" type="boolean" optional>
   Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
 </ParamField>
+<ParamField query="attribute_keys" type="string" optional>
+  JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).
+</ParamField>
 <ParamField query="topic" type="string" optional>
-  A topic from Insights › Topics as \<lens>:\<topic id>: the list shows that topic's newest 10,000 units in its window.
+  A topic from Insights › Topics as \<lens>:\<topic id>: the list shows that topic's newest 1,500 units in its window.
 </ParamField>
 
 #### Returns

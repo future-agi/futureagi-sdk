@@ -223,6 +223,7 @@ client.annotation_queues.create(
     label_ids: list[str],
     description: str | None | NotGiven = NOT_GIVEN,
     instructions: str | None | NotGiven = NOT_GIVEN,
+    mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN,
     assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN,
     annotations_required: int | None | NotGiven = NOT_GIVEN,
     reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN,
@@ -244,6 +245,7 @@ export interface AnnotationQueuesCreateParams {
   label_ids: Array<string>;
   description?: string | null;
   instructions?: string | null;
+  mode?: "standard" | "pairwise" | null;
   assignment_strategy?: "manual" | "round_robin" | "load_balanced" | null;
   annotations_required?: number | null;
   reservation_timeout_minutes?: number | null;
@@ -262,6 +264,7 @@ export interface AnnotationQueuesCreateParams {
 <ParamField body="label_ids" type="string[]" required />
 <ParamField body="description" type="string" optional />
 <ParamField body="instructions" type="string" optional />
+<ParamField body="mode" type="string" optional enum={["standard", "pairwise"]} />
 <ParamField body="assignment_strategy" type="string" optional enum={["manual", "round_robin", "load_balanced"]} />
 <ParamField body="annotations_required" type="integer" optional />
 <ParamField body="reservation_timeout_minutes" type="integer" optional />
@@ -346,6 +349,7 @@ client.annotation_queues.export(
     *,
     export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN,
     status: str | None | NotGiven = NOT_GIVEN,
+    background: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
@@ -357,6 +361,8 @@ client.annotationQueues.export(id: string, params: AnnotationQueuesExportParams 
 export interface AnnotationQueuesExportParams {
   export_format?: "json" | "csv" | null;
   status?: string | null;
+  /** For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413. */
+  background?: boolean | null;
 }
 ```
 
@@ -369,6 +375,9 @@ export interface AnnotationQueuesExportParams {
 </ParamField>
 <ParamField query="export_format" type="string" optional enum={["json", "csv"]} />
 <ParamField query="status" type="string" optional />
+<ParamField query="background" type="boolean" optional>
+  For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413.
+</ParamField>
 
 #### Returns
 
@@ -681,6 +690,7 @@ client.annotation_queues.update(
     name: str | None | NotGiven = NOT_GIVEN,
     description: str | None | NotGiven = NOT_GIVEN,
     instructions: str | None | NotGiven = NOT_GIVEN,
+    mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN,
     assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN,
     annotations_required: int | None | NotGiven = NOT_GIVEN,
     reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN,
@@ -702,6 +712,7 @@ export interface AnnotationQueuesUpdateParams {
   name?: string | null;
   description?: string | null;
   instructions?: string | null;
+  mode?: "standard" | "pairwise" | null;
   assignment_strategy?: "manual" | "round_robin" | "load_balanced" | null;
   annotations_required?: number | null;
   reservation_timeout_minutes?: number | null;
@@ -723,6 +734,7 @@ export interface AnnotationQueuesUpdateParams {
 <ParamField body="name" type="string" optional />
 <ParamField body="description" type="string" optional />
 <ParamField body="instructions" type="string" optional />
+<ParamField body="mode" type="string" optional enum={["standard", "pairwise"]} />
 <ParamField body="assignment_strategy" type="string" optional enum={["manual", "round_robin", "load_balanced"]} />
 <ParamField body="annotations_required" type="integer" optional />
 <ParamField body="reservation_timeout_minutes" type="integer" optional />
@@ -1270,6 +1282,7 @@ client.annotation_queues.items.remove(
     queue_id: str,
     *,
     item_ids: list[str],
+    dry_run: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1281,6 +1294,7 @@ client.annotationQueues.items.remove(queueId: string, params: AnnotationQueuesIt
 
 export interface AnnotationQueuesItemsRemoveParams {
   item_ids: Array<string>;
+  dry_run?: boolean | null;
 }
 ```
 
@@ -1292,6 +1306,7 @@ export interface AnnotationQueuesItemsRemoveParams {
   Positional argument `queue_id`.
 </ParamField>
 <ParamField body="item_ids" type="string[]" required />
+<ParamField body="dry_run" type="boolean" optional />
 
 #### Returns
 

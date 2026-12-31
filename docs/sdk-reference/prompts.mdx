@@ -251,11 +251,11 @@ client.prompts.create_draft(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.PromptTemplate
+) -> models.PromptCreateDraftResult
 ```
 
 ```typescript TypeScript
-client.prompts.createDraft(params: PromptsCreateDraftParams, options?: RequestOptions): Promise<models.PromptTemplate>
+client.prompts.createDraft(params: PromptsCreateDraftParams, options?: RequestOptions): Promise<models.PromptCreateDraftResult>
 
 export interface PromptsCreateDraftParams {
   name: string;
@@ -280,7 +280,7 @@ export interface PromptsCreateDraftParams {
 
 #### Returns
 
-[`PromptTemplate`](/docs/sdk/reference/prompts-models#prompttemplate).
+[`PromptCreateDraftResult`](/docs/sdk/reference/prompts-models#promptcreatedraftresult).
 
 ### prompts.delete
 

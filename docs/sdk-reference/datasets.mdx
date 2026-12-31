@@ -194,6 +194,7 @@ client.datasets.create_from_huggingface(
     model_type: str | None | NotGiven = NOT_GIVEN,
     num_rows: int | None | NotGiven = NOT_GIVEN,
     huggingface_dataset_config: str | None | NotGiven = NOT_GIVEN,
+    revision: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -210,6 +211,7 @@ export interface DatasetsCreateFromHuggingfaceParams {
   model_type?: string | null;
   num_rows?: number | null;
   huggingface_dataset_config?: string | null;
+  revision?: string | null;
 }
 ```
 
@@ -223,6 +225,7 @@ export interface DatasetsCreateFromHuggingfaceParams {
 <ParamField body="model_type" type="string" optional />
 <ParamField body="num_rows" type="integer" optional />
 <ParamField body="huggingface_dataset_config" type="string" optional />
+<ParamField body="revision" type="string" optional />
 
 #### Returns
 
@@ -623,6 +626,7 @@ client.datasets.columns.add_static(
     new_column_name: str,
     column_type: str,
     source: str | None | NotGiven = NOT_GIVEN,
+    role: Literal['input', 'expected', 'metadata', 'id', 'none'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -636,6 +640,7 @@ export interface DatasetsColumnsAddStaticParams {
   new_column_name: string;
   column_type: string;
   source?: string | null;
+  role?: "input" | "expected" | "metadata" | "id" | "none" | null;
 }
 ```
 
@@ -649,6 +654,7 @@ export interface DatasetsColumnsAddStaticParams {
 <ParamField body="new_column_name" type="string" required />
 <ParamField body="column_type" type="string" required />
 <ParamField body="source" type="string" optional />
+<ParamField body="role" type="string" optional enum={["input", "expected", "metadata", "id", "none"]} />
 
 #### Returns
 
@@ -765,6 +771,7 @@ client.datasets.evals.add(
     run: bool | None | NotGiven = NOT_GIVEN,
     save_as_template: bool | None | NotGiven = NOT_GIVEN,
     experiment_id: str | None | NotGiven = NOT_GIVEN,
+    pinned_version_id: str | None | NotGiven = NOT_GIVEN,
     composite_weight_overrides: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -786,6 +793,7 @@ export interface DatasetsEvalsAddParams {
   run?: boolean | null;
   save_as_template?: boolean | null;
   experiment_id?: string | null;
+  pinned_version_id?: string | null;
   composite_weight_overrides?: Record<string, unknown> | null;
 }
 ```
@@ -807,6 +815,7 @@ export interface DatasetsEvalsAddParams {
 <ParamField body="run" type="boolean" optional />
 <ParamField body="save_as_template" type="boolean" optional />
 <ParamField body="experiment_id" type="string" optional />
+<ParamField body="pinned_version_id" type="string" optional />
 <ParamField body="composite_weight_overrides" type="object" optional />
 
 #### Returns
@@ -971,13 +980,22 @@ const result = await client.datasets.evals.stats("your-dataset-id");
 client.datasets.evals.stats(
     dataset_id: str,
     *,
+    split_ids: str | None | NotGiven = NOT_GIVEN,
+    version: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> List[models.DatasetEvalStatsItem]
 ```
 
 ```typescript TypeScript
-client.datasets.evals.stats(datasetId: string, options?: RequestOptions): Promise<Array<models.DatasetEvalStatsItem>>
+client.datasets.evals.stats(datasetId: string, params: DatasetsEvalsStatsParams = {}, options?: RequestOptions): Promise<Array<models.DatasetEvalStatsItem>>
+
+export interface DatasetsEvalsStatsParams {
+  /** Comma-separated split ids. Only rows in these splits are summarized. */
+  split_ids?: string | null;
+  /** Saved dataset version, by id or number. */
+  version?: string | null;
+}
 ```
 
 </Expandable>
@@ -986,6 +1004,12 @@ client.datasets.evals.stats(datasetId: string, options?: RequestOptions): Promis
 
 <ParamField path="dataset_id" type="string" required>
   Positional argument `dataset_id`.
+</ParamField>
+<ParamField query="split_ids" type="string" optional>
+  Comma-separated split ids. Only rows in these splits are summarized.
+</ParamField>
+<ParamField query="version" type="string" optional>
+  Saved dataset version, by id or number.
 </ParamField>
 
 #### Returns
@@ -1030,11 +1054,11 @@ client.datasets.prompts.add(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> str
+) -> models.AddRunPromptColumnResult
 ```
 
 ```typescript TypeScript
-client.datasets.prompts.add(params: DatasetsPromptsAddParams, options?: RequestOptions): Promise<string>
+client.datasets.prompts.add(params: DatasetsPromptsAddParams, options?: RequestOptions): Promise<models.AddRunPromptColumnResult>
 
 export interface DatasetsPromptsAddParams {
   dataset_id: string;
@@ -1053,7 +1077,7 @@ export interface DatasetsPromptsAddParams {
 
 #### Returns
 
-`string`.
+[`AddRunPromptColumnResult`](/docs/sdk/reference/datasets-evals-models#addrunpromptcolumnresult).
 
 ### datasets.prompts.run
 
@@ -1137,13 +1161,22 @@ const result = await client.datasets.prompts.stats("your-dataset-id");
 client.datasets.prompts.stats(
     dataset_id: str,
     *,
+    split_ids: str | None | NotGiven = NOT_GIVEN,
+    version: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.DatasetRunPromptStatsResult
 ```
 
 ```typescript TypeScript
-client.datasets.prompts.stats(datasetId: string, options?: RequestOptions): Promise<models.DatasetRunPromptStatsResult>
+client.datasets.prompts.stats(datasetId: string, params: DatasetsPromptsStatsParams = {}, options?: RequestOptions): Promise<models.DatasetRunPromptStatsResult>
+
+export interface DatasetsPromptsStatsParams {
+  /** Comma-separated split ids. Only rows in these splits are summarized. */
+  split_ids?: string | null;
+  /** Saved dataset version, by id or number. */
+  version?: string | null;
+}
 ```
 
 </Expandable>
@@ -1152,6 +1185,12 @@ client.datasets.prompts.stats(datasetId: string, options?: RequestOptions): Prom
 
 <ParamField path="dataset_id" type="string" required>
   Positional argument `dataset_id`.
+</ParamField>
+<ParamField query="split_ids" type="string" optional>
+  Comma-separated split ids. Only rows in these splits are summarized.
+</ParamField>
+<ParamField query="version" type="string" optional>
+  Saved dataset version, by id or number.
 </ParamField>
 
 #### Returns
@@ -1190,6 +1229,7 @@ client.datasets.prompts.update(
     column_id: str,
     name: str | None | NotGiven = NOT_GIVEN,
     config: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    scope: Literal['all', 'changed', 'failed'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -1204,6 +1244,7 @@ export interface DatasetsPromptsUpdateParams {
   column_id: string;
   name?: string | null;
   config?: Record<string, unknown> | null;
+  scope?: "all" | "changed" | "failed" | null;
 }
 ```
 
@@ -1215,6 +1256,7 @@ export interface DatasetsPromptsUpdateParams {
 <ParamField body="column_id" type="string" required />
 <ParamField body="name" type="string" optional />
 <ParamField body="config" type="object" optional />
+<ParamField body="scope" type="string" optional enum={["all", "changed", "failed"]} />
 
 #### Returns
 

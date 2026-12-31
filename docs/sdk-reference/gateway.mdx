@@ -52,6 +52,7 @@ client.gateway.analytics(
     end: str | None | NotGiven = NOT_GIVEN,
     granularity: str | None | NotGiven = NOT_GIVEN,
     api_key_id: str | None | NotGiven = NOT_GIVEN,
+    cache_savings: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> Any
@@ -66,6 +67,8 @@ export interface GatewayAnalyticsParams {
   granularity?: string | null;
   /** Gateway key id (not the API key's UUID primary key). */
   api_key_id?: string | null;
+  /** Answer only what the answers served from the cache had cost, without the other figures. */
+  cache_savings?: boolean | null;
 }
 ```
 
@@ -78,6 +81,9 @@ export interface GatewayAnalyticsParams {
 <ParamField query="granularity" type="string" optional />
 <ParamField query="api_key_id" type="string" optional>
   Gateway key id (not the API key's UUID primary key).
+</ParamField>
+<ParamField query="cache_savings" type="boolean" optional>
+  Answer only what the answers served from the cache had cost, without the other figures.
 </ParamField>
 
 #### Returns
@@ -277,12 +283,20 @@ client.gateway.request_logs.list(
     api_key_id: str | None | NotGiven = NOT_GIVEN,
     account_pool_id: str | None | NotGiven = NOT_GIVEN,
     billing_mode: str | None | NotGiven = NOT_GIVEN,
+    credential_type: str | None | NotGiven = NOT_GIVEN,
+    env: str | None | NotGiven = NOT_GIVEN,
     request_id: str | None | NotGiven = NOT_GIVEN,
     model: str | None | NotGiven = NOT_GIVEN,
     provider: str | None | NotGiven = NOT_GIVEN,
     min_status_code: int | None | NotGiven = NOT_GIVEN,
     max_status_code: int | None | NotGiven = NOT_GIVEN,
     is_error: bool | None | NotGiven = NOT_GIVEN,
+    error_category: str | None | NotGiven = NOT_GIVEN,
+    run_id: str | None | NotGiven = NOT_GIVEN,
+    agent_id: str | None | NotGiven = NOT_GIVEN,
+    step: str | None | NotGiven = NOT_GIVEN,
+    policy_variant: str | None | NotGiven = NOT_GIVEN,
+    error_class: str | None | NotGiven = NOT_GIVEN,
     cache_hit: bool | None | NotGiven = NOT_GIVEN,
     fallback_used: bool | None | NotGiven = NOT_GIVEN,
     guardrail_triggered: bool | None | NotGiven = NOT_GIVEN,
@@ -320,6 +334,10 @@ export interface GatewayRequestLogsListParams {
   account_pool_id?: string | null;
   /** Comma-separated billing modes (managed, byok). */
   billing_mode?: string | null;
+  /** Comma-separated credential types (managed, byok). */
+  credential_type?: string | null;
+  /** Comma-separated agent environments. */
+  env?: string | null;
   request_id?: string | null;
   /** Comma-separated model names. */
   model?: string | null;
@@ -328,6 +346,18 @@ export interface GatewayRequestLogsListParams {
   min_status_code?: number | null;
   max_status_code?: number | null;
   is_error?: boolean | null;
+  /** Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id. */
+  error_category?: string | null;
+  /** Comma-separated agent run ids (x-agentcc-run-id). */
+  run_id?: string | null;
+  /** Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id. */
+  agent_id?: string | null;
+  /** Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id. */
+  step?: string | null;
+  /** Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id. */
+  policy_variant?: string | null;
+  /** Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id. */
+  error_class?: string | null;
   cache_hit?: boolean | null;
   fallback_used?: boolean | null;
   guardrail_triggered?: boolean | null;
@@ -368,6 +398,12 @@ export interface GatewayRequestLogsListParams {
 <ParamField query="billing_mode" type="string" optional>
   Comma-separated billing modes (managed, byok).
 </ParamField>
+<ParamField query="credential_type" type="string" optional>
+  Comma-separated credential types (managed, byok).
+</ParamField>
+<ParamField query="env" type="string" optional>
+  Comma-separated agent environments.
+</ParamField>
 <ParamField query="request_id" type="string" optional />
 <ParamField query="model" type="string" optional>
   Comma-separated model names.
@@ -378,6 +414,24 @@ export interface GatewayRequestLogsListParams {
 <ParamField query="min_status_code" type="integer" optional />
 <ParamField query="max_status_code" type="integer" optional />
 <ParamField query="is_error" type="boolean" optional />
+<ParamField query="error_category" type="string" optional>
+  Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id.
+</ParamField>
+<ParamField query="run_id" type="string" optional>
+  Comma-separated agent run ids (x-agentcc-run-id).
+</ParamField>
+<ParamField query="agent_id" type="string" optional>
+  Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.
+</ParamField>
+<ParamField query="step" type="string" optional>
+  Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.
+</ParamField>
+<ParamField query="policy_variant" type="string" optional>
+  Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.
+</ParamField>
+<ParamField query="error_class" type="string" optional>
+  Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.
+</ParamField>
 <ParamField query="cache_hit" type="boolean" optional />
 <ParamField query="fallback_used" type="boolean" optional />
 <ParamField query="guardrail_triggered" type="boolean" optional />

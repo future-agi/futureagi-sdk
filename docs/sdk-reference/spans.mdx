@@ -134,6 +134,7 @@ client.spans.list(
     cursor: str | None | NotGiven = NOT_GIVEN,
     cursor_mode: bool | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
+    attribute_keys: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.SpanObserveListResult
@@ -154,6 +155,8 @@ export interface SpansListParams {
   cursor_mode?: boolean | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
+  /** JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute. */
+  attribute_keys?: string | null;
 }
 ```
 
@@ -174,6 +177,9 @@ export interface SpansListParams {
 <ParamField query="cursor_mode" type="boolean" optional />
 <ParamField query="allow_sampled" type="boolean" optional>
   Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
+</ParamField>
+<ParamField query="attribute_keys" type="string" optional>
+  JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.
 </ParamField>
 
 #### Returns

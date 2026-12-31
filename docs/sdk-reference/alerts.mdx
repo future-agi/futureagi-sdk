@@ -114,6 +114,7 @@ client.alerts.rules.list(
     project_id: list[str] | None | NotGiven = NOT_GIVEN,
     status: list[Literal['triggered', 'healthy']] | None | NotGiven = NOT_GIVEN,
     metric_type: list[str] | None | NotGiven = NOT_GIVEN,
+    eval_template_id: str | None | NotGiven = NOT_GIVEN,
     sort_by: str | None | NotGiven = NOT_GIVEN,
     sort_direction: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -132,6 +133,8 @@ export interface AlertsRulesListParams {
   project_id?: Array<string> | null;
   status?: Array<"triggered" | "healthy"> | null;
   metric_type?: Array<string> | null;
+  /** Only evaluation monitors on a config of this eval template. */
+  eval_template_id?: string | null;
   sort_by?: string | null;
   sort_direction?: "asc" | "desc" | null;
 }
@@ -149,6 +152,9 @@ export interface AlertsRulesListParams {
 <ParamField query="project_id" type="string[]" optional />
 <ParamField query="status" type="string[]" optional />
 <ParamField query="metric_type" type="string[]" optional />
+<ParamField query="eval_template_id" type="string" optional>
+  Only evaluation monitors on a config of this eval template.
+</ParamField>
 <ParamField query="sort_by" type="string" optional />
 <ParamField query="sort_direction" type="string" optional enum={["asc", "desc"]} />
 

@@ -336,6 +336,7 @@ client.dashboards.query(
     query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN,
     filters: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     breakdowns: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
+    group_by: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
     refresh: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -356,6 +357,7 @@ export interface DashboardsQueryParams {
   query_mode?: "time_series" | "distribution" | null;
   filters?: Array<Record<string, unknown>> | null;
   breakdowns?: Array<Record<string, unknown>> | null;
+  group_by?: Record<string, unknown> | null;
   allow_sampled?: boolean | null;
   refresh?: boolean | null;
 }
@@ -374,6 +376,7 @@ export interface DashboardsQueryParams {
 <ParamField body="query_mode" type="string" optional enum={["time_series", "distribution"]} />
 <ParamField body="filters" type="object[]" optional />
 <ParamField body="breakdowns" type="object[]" optional />
+<ParamField body="group_by" type="object" optional />
 <ParamField body="allow_sampled" type="boolean" optional />
 
 #### Returns
@@ -476,6 +479,7 @@ client.dashboards.metrics.list(
     context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN,
     level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN,
     role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN,
+    dashboard_query: bool | None | NotGiven = NOT_GIVEN,
     source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN,
     page: int | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
@@ -502,6 +506,7 @@ export interface DashboardsMetricsListParams {
   /** Filter by the active definition's source grain, before projection. */
   level?: "span" | "trace" | "conversation" | "user" | null;
   role?: "" | "metric" | "dimension" | null;
+  dashboard_query?: boolean | null;
   source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
@@ -528,6 +533,7 @@ export interface DashboardsMetricsListParams {
   Filter by the active definition's source grain, before projection.
 </ParamField>
 <ParamField query="role" type="string" optional enum={["", "metric", "dimension"]} />
+<ParamField query="dashboard_query" type="boolean" optional />
 <ParamField query="source" type="string" optional enum={["", "traces", "spans", "sessions", "users", "voice_calls", "prompts", "datasets", "simulation", "both", "all"]} />
 <ParamField query="page" type="integer" optional />
 <ParamField query="page_size" type="integer" optional />

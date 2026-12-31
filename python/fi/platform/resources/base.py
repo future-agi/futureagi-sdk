@@ -221,7 +221,7 @@ class SimulationEnvironmentsDesignReviewResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_DISCARD, path=path, query=query, body=body, model=models.DesignReview, options=options)
 
-    def edit(self, id: str, *, op: Literal['remove', 'edit'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+    def edit(self, id: str, *, op: Literal['remove', 'edit', 'add'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str | None | NotGiven = NOT_GIVEN, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
         """Change one item of a design waiting for approval. op remove takes out a table, tool, rule or use_case (kind) by its id (item_id) from design_review.get; op edit rewords a rule (kind rule) with text, replacing any earlier rewording of it. At least one use case must stay; check design_review.impact before removing a table or tool. Returns the design with its new revision.
 
         POST /simulate/api/harness-environments/{id}/design-review/edits/
@@ -985,13 +985,13 @@ class SimulationJobsScenariosResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_JOBS_SCENARIOS_COVERAGE, path=path, query=query, body=body, model=None, options=options)
 
-    def list(self, id: str, *, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, group_by: str | None | NotGiven = NOT_GIVEN, lifecycle: str | None | NotGiven = NOT_GIVEN, must_pass: bool | None | NotGiven = NOT_GIVEN, named_suite_id: str | None | NotGiven = NOT_GIVEN, quality_review: List[Literal['unreviewed', 'looks_good', 'flagged', 'set_aside']] | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, name: List[str] | None | NotGiven = NOT_GIVEN, name_not: List[str] | None | NotGiven = NOT_GIVEN, use_case: List[str] | None | NotGiven = NOT_GIVEN, use_case_not: List[str] | None | NotGiven = NOT_GIVEN, instruction: List[str] | None | NotGiven = NOT_GIVEN, instruction_not: List[str] | None | NotGiven = NOT_GIVEN, persona_name: List[str] | None | NotGiven = NOT_GIVEN, persona_name_not: List[str] | None | NotGiven = NOT_GIVEN, persona_accent: List[str] | None | NotGiven = NOT_GIVEN, persona_accent_not: List[str] | None | NotGiven = NOT_GIVEN, persona_languages: List[str] | None | NotGiven = NOT_GIVEN, persona_languages_not: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group_not: List[str] | None | NotGiven = NOT_GIVEN, persona_gender: List[str] | None | NotGiven = NOT_GIVEN, persona_gender_not: List[str] | None | NotGiven = NOT_GIVEN, persona_location: List[str] | None | NotGiven = NOT_GIVEN, persona_location_not: List[str] | None | NotGiven = NOT_GIVEN, persona_personality: List[str] | None | NotGiven = NOT_GIVEN, persona_personality_not: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style_not: List[str] | None | NotGiven = NOT_GIVEN, background_noise: List[str] | None | NotGiven = NOT_GIVEN, background_noise_not: List[str] | None | NotGiven = NOT_GIVEN, actors: List[str] | None | NotGiven = NOT_GIVEN, actors_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_task: List[str] | None | NotGiven = NOT_GIVEN, coverage_task_not: List[str] | None | NotGiven = NOT_GIVEN, sub_goals: List[str] | None | NotGiven = NOT_GIVEN, sub_goals_not: List[str] | None | NotGiven = NOT_GIVEN, keywords: List[str] | None | NotGiven = NOT_GIVEN, keywords_not: List[str] | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, status_not: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def list(self, id: str, *, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, group_by: str | None | NotGiven = NOT_GIVEN, lifecycle: str | None | NotGiven = NOT_GIVEN, must_pass: bool | None | NotGiven = NOT_GIVEN, named_suite_id: str | None | NotGiven = NOT_GIVEN, quality_review: List[Literal['unreviewed', 'looks_good', 'flagged', 'set_aside']] | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, tags_not: List[str] | None | NotGiven = NOT_GIVEN, name: List[str] | None | NotGiven = NOT_GIVEN, name_not: List[str] | None | NotGiven = NOT_GIVEN, name__contains: List[str] | None | NotGiven = NOT_GIVEN, name__not_contains: List[str] | None | NotGiven = NOT_GIVEN, name__starts_with: List[str] | None | NotGiven = NOT_GIVEN, use_case: List[str] | None | NotGiven = NOT_GIVEN, use_case_not: List[str] | None | NotGiven = NOT_GIVEN, instruction: List[str] | None | NotGiven = NOT_GIVEN, instruction_not: List[str] | None | NotGiven = NOT_GIVEN, instruction__contains: List[str] | None | NotGiven = NOT_GIVEN, instruction__not_contains: List[str] | None | NotGiven = NOT_GIVEN, instruction__starts_with: List[str] | None | NotGiven = NOT_GIVEN, persona_name: List[str] | None | NotGiven = NOT_GIVEN, persona_name_not: List[str] | None | NotGiven = NOT_GIVEN, persona_accent: List[str] | None | NotGiven = NOT_GIVEN, persona_accent_not: List[str] | None | NotGiven = NOT_GIVEN, persona_languages: List[str] | None | NotGiven = NOT_GIVEN, persona_languages_not: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group_not: List[str] | None | NotGiven = NOT_GIVEN, persona_gender: List[str] | None | NotGiven = NOT_GIVEN, persona_gender_not: List[str] | None | NotGiven = NOT_GIVEN, persona_location: List[str] | None | NotGiven = NOT_GIVEN, persona_location_not: List[str] | None | NotGiven = NOT_GIVEN, persona_personality: List[str] | None | NotGiven = NOT_GIVEN, persona_personality_not: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style_not: List[str] | None | NotGiven = NOT_GIVEN, background_noise: List[str] | None | NotGiven = NOT_GIVEN, background_noise_not: List[str] | None | NotGiven = NOT_GIVEN, actors: List[str] | None | NotGiven = NOT_GIVEN, actors_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_task: List[str] | None | NotGiven = NOT_GIVEN, coverage_task_not: List[str] | None | NotGiven = NOT_GIVEN, sub_goals: List[str] | None | NotGiven = NOT_GIVEN, sub_goals_not: List[str] | None | NotGiven = NOT_GIVEN, keywords: List[str] | None | NotGiven = NOT_GIVEN, keywords_not: List[str] | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, status_not: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
 
         GET /simulate/api/harness-jobs/{id}/scenarios/
         """
         path = {'id': id}
-        query = {'page': page, 'limit': limit, 'search': search, 'ordering': ordering, 'group_by': group_by, 'lifecycle': lifecycle, 'must_pass': must_pass, 'named_suite_id': named_suite_id, 'quality_review': quality_review, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'name': name, 'name_not': name_not, 'use_case': use_case, 'use_case_not': use_case_not, 'instruction': instruction, 'instruction_not': instruction_not, 'persona.name': persona_name, 'persona.name_not': persona_name_not, 'persona.accent': persona_accent, 'persona.accent_not': persona_accent_not, 'persona.languages': persona_languages, 'persona.languages_not': persona_languages_not, 'persona.age_group': persona_age_group, 'persona.age_group_not': persona_age_group_not, 'persona.gender': persona_gender, 'persona.gender_not': persona_gender_not, 'persona.location': persona_location, 'persona.location_not': persona_location_not, 'persona.personality': persona_personality, 'persona.personality_not': persona_personality_not, 'persona.communication_style': persona_communication_style, 'persona.communication_style_not': persona_communication_style_not, 'background_noise': background_noise, 'background_noise_not': background_noise_not, 'actors': actors, 'actors_not': actors_not, 'coverage.overlay': coverage_overlay, 'coverage.overlay_not': coverage_overlay_not, 'coverage.overlay_intensity': coverage_overlay_intensity, 'coverage.overlay_intensity_not': coverage_overlay_intensity_not, 'coverage.task': coverage_task, 'coverage.task_not': coverage_task_not, 'sub_goals': sub_goals, 'sub_goals_not': sub_goals_not, 'keywords': keywords, 'keywords_not': keywords_not, 'status': status, 'status_not': status_not, **(extra_query or {})}
+        query = {'page': page, 'limit': limit, 'search': search, 'ordering': ordering, 'group_by': group_by, 'lifecycle': lifecycle, 'must_pass': must_pass, 'named_suite_id': named_suite_id, 'quality_review': quality_review, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'tags': tags, 'tags_not': tags_not, 'name': name, 'name_not': name_not, 'name__contains': name__contains, 'name__not_contains': name__not_contains, 'name__starts_with': name__starts_with, 'use_case': use_case, 'use_case_not': use_case_not, 'instruction': instruction, 'instruction_not': instruction_not, 'instruction__contains': instruction__contains, 'instruction__not_contains': instruction__not_contains, 'instruction__starts_with': instruction__starts_with, 'persona.name': persona_name, 'persona.name_not': persona_name_not, 'persona.accent': persona_accent, 'persona.accent_not': persona_accent_not, 'persona.languages': persona_languages, 'persona.languages_not': persona_languages_not, 'persona.age_group': persona_age_group, 'persona.age_group_not': persona_age_group_not, 'persona.gender': persona_gender, 'persona.gender_not': persona_gender_not, 'persona.location': persona_location, 'persona.location_not': persona_location_not, 'persona.personality': persona_personality, 'persona.personality_not': persona_personality_not, 'persona.communication_style': persona_communication_style, 'persona.communication_style_not': persona_communication_style_not, 'background_noise': background_noise, 'background_noise_not': background_noise_not, 'actors': actors, 'actors_not': actors_not, 'coverage.overlay': coverage_overlay, 'coverage.overlay_not': coverage_overlay_not, 'coverage.overlay_intensity': coverage_overlay_intensity, 'coverage.overlay_intensity_not': coverage_overlay_intensity_not, 'coverage.task': coverage_task, 'coverage.task_not': coverage_task_not, 'sub_goals': sub_goals, 'sub_goals_not': sub_goals_not, 'keywords': keywords, 'keywords_not': keywords_not, 'status': status, 'status_not': status_not, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, path=path, query=query, body=body, model=None, options=options)
 
@@ -1099,14 +1099,14 @@ class AgentsVersionsResource(Resource):
     code: AgentsVersionsCodeResource
     _children: Dict[str, type] = {'code': AgentsVersionsCodeResource}
 
-    def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
+    def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], source_version_id: str | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
 
         POST /simulate/agent-definitions/{agent_id}/versions/change/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
+        body = {'kind': kind, 'source_version_id': source_version_id, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
     def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
@@ -1219,13 +1219,13 @@ class AlertsRulesResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, project_id: List[str] | None | NotGiven = NOT_GIVEN, status: List[Literal['triggered', 'healthy']] | None | NotGiven = NOT_GIVEN, metric_type: List[str] | None | NotGiven = NOT_GIVEN, sort_by: str | None | NotGiven = NOT_GIVEN, sort_direction: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UserAlertMonitorListResult:
+    def list(self, *, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, project_id: List[str] | None | NotGiven = NOT_GIVEN, status: List[Literal['triggered', 'healthy']] | None | NotGiven = NOT_GIVEN, metric_type: List[str] | None | NotGiven = NOT_GIVEN, eval_template_id: str | None | NotGiven = NOT_GIVEN, sort_by: str | None | NotGiven = NOT_GIVEN, sort_direction: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UserAlertMonitorListResult:
         """List the configured alert monitors - what each one watches, its threshold and its project. Pair with list_fired_alerts to explain why an alert fired, or to see that no monitor covers a condition the user expected to be caught.
 
         GET /tracer/user-alerts/list_monitors/
         """
         path = None
-        query = {'page_number': page_number, 'page_size': page_size, 'search_text': search_text, 'project_id': project_id, 'status': status, 'metric_type': metric_type, 'sort_by': sort_by, 'sort_direction': sort_direction, **(extra_query or {})}
+        query = {'page_number': page_number, 'page_size': page_size, 'search_text': search_text, 'project_id': project_id, 'status': status, 'metric_type': metric_type, 'eval_template_id': eval_template_id, 'sort_by': sort_by, 'sort_direction': sort_direction, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_ALERTS_RULES_LIST, path=path, query=query, body=body, model=models.UserAlertMonitorListResult, options=options)
 
@@ -1304,14 +1304,14 @@ class AnnotationQueuesItemsResource(Resource):
         body = None
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_ITEMS_LIST_ANNOTATIONS, path=path, query=query, body=body, model=List[models.Score], options=options)
 
-    def remove(self, queue_id: str, *, item_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueBulkRemoveItemsResult:
+    def remove(self, queue_id: str, *, item_ids: List[str], dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueBulkRemoveItemsResult:
         """Remove items from a queue.
 
         POST /model-hub/annotation-queues/{queue_id}/items/bulk-remove/
         """
         path = {'queue_id': queue_id}
         query = {**(extra_query or {})}
-        body = {'item_ids': item_ids, **(extra_body or {})}
+        body = {'item_ids': item_ids, 'dry_run': dry_run, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_ITEMS_REMOVE, path=path, query=query, body=body, model=models.QueueBulkRemoveItemsResult, options=options)
 
     def skip(self, queue_id: str, id: str, *, exclude: List[str] | None | NotGiven = NOT_GIVEN, exclude_review_status: str | None | NotGiven = NOT_GIVEN, include_completed: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueNavigationResult:
@@ -1385,13 +1385,13 @@ class DashboardsMetricsResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
+    def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, dashboard_query: bool | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
         """List the metrics available to dashboard queries across traces, datasets, and simulations.
 
         GET /tracer/dashboard/metrics/
         """
         path = None
-        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
+        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'dashboard_query': dashboard_query, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_DASHBOARDS_METRICS_LIST, path=path, query=query, body=body, model=models.DashboardMetricsCatalogResult, options=options)
 
@@ -1482,14 +1482,14 @@ class DatasetsColumnsResource(Resource):
         body = {'new_columns_data': new_columns_data, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_COLUMNS_ADD, path=path, query=query, body=body, model=models.DatasetColumnsMutationResult, options=options)
 
-    def add_static(self, dataset_id: str, *, new_column_name: str, column_type: str, source: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    def add_static(self, dataset_id: str, *, new_column_name: str, column_type: str, source: str | None | NotGiven = NOT_GIVEN, role: Literal['input', 'expected', 'metadata', 'id', 'none'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Create a named static input column before adding dataset rows. Supply column_type using the API schema.
 
         POST /model-hub/develops/{dataset_id}/add_static_column/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
-        body = {'new_column_name': new_column_name, 'column_type': column_type, 'source': source, **(extra_body or {})}
+        body = {'new_column_name': new_column_name, 'column_type': column_type, 'source': source, 'role': role, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_COLUMNS_ADD_STATIC, path=path, query=query, body=body, model=None, options=options)
 
     def rename(self, dataset_id: str, column_id: str, *, new_column_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
@@ -1508,14 +1508,14 @@ class DatasetsEvalsResource(Resource):
 
     _t: SyncTransport
 
-    def add(self, dataset_id: str, *, name: str, template_id: str, config: Dict[str, Any], kb_id: str | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, eval_type: str | None | NotGiven = NOT_GIVEN, run: bool | None | NotGiven = NOT_GIVEN, save_as_template: bool | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, composite_weight_overrides: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    def add(self, dataset_id: str, *, name: str, template_id: str, config: Dict[str, Any], kb_id: str | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, eval_type: str | None | NotGiven = NOT_GIVEN, run: bool | None | NotGiven = NOT_GIVEN, save_as_template: bool | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, pinned_version_id: str | None | NotGiven = NOT_GIVEN, composite_weight_overrides: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Attach an evaluation template to a dataset with a lowercase name (letters, digits, hyphens or underscores; no spaces) and config.mapping column mappings. Set run=false for setup only; run=true marks it for processing. Use list_dataset_evaluations to discover the attached evaluation ID.
 
         POST /model-hub/develops/{dataset_id}/add_user_eval/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
-        body = {'name': name, 'template_id': template_id, 'config': config, 'kb_id': kb_id, 'error_localizer': error_localizer, 'model': model, 'eval_type': eval_type, 'run': run, 'save_as_template': save_as_template, 'experiment_id': experiment_id, 'composite_weight_overrides': composite_weight_overrides, **(extra_body or {})}
+        body = {'name': name, 'template_id': template_id, 'config': config, 'kb_id': kb_id, 'error_localizer': error_localizer, 'model': model, 'eval_type': eval_type, 'run': run, 'save_as_template': save_as_template, 'experiment_id': experiment_id, 'pinned_version_id': pinned_version_id, 'composite_weight_overrides': composite_weight_overrides, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_EVALS_ADD, path=path, query=query, body=body, model=None, options=options)
 
     def list(self, dataset_id: str, *, eval_type: str | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, eval_categories: str | None | NotGiven = NOT_GIVEN, eval_tags: List[str] | None | NotGiven = NOT_GIVEN, use_cases: List[str] | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, order: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalListResult:
@@ -1538,13 +1538,13 @@ class DatasetsEvalsResource(Resource):
         body = {'user_eval_ids': user_eval_ids, 'experiment_id': experiment_id, 'failed_only': failed_only, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_EVALS_RUN, path=path, query=query, body=body, model=None, options=options)
 
-    def stats(self, dataset_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.DatasetEvalStatsItem]:
+    def stats(self, dataset_id: str, *, split_ids: str | None | NotGiven = NOT_GIVEN, version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.DatasetEvalStatsItem]:
         """Per-evaluation score statistics for a dataset.
 
         GET /model-hub/dataset/{dataset_id}/eval-stats/
         """
         path = {'dataset_id': dataset_id}
-        query = {**(extra_query or {})}
+        query = {'split_ids': split_ids, 'version': version, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_DATASETS_EVALS_STATS, path=path, query=query, body=body, model=List[models.DatasetEvalStatsItem], options=options)
 
@@ -1554,7 +1554,7 @@ class DatasetsPromptsResource(Resource):
 
     _t: SyncTransport
 
-    def add(self, *, dataset_id: str, name: str, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    def add(self, *, dataset_id: str, name: str, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AddRunPromptColumnResult:
         """Create a dataset prompt output column and immediately schedule processing of dataset rows. This can incur model usage charges. Supply dataset_id, name and config; this is separate from workbench run_prompt.
 
         POST /model-hub/develops/add_run_prompt_column/
@@ -1562,7 +1562,7 @@ class DatasetsPromptsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'dataset_id': dataset_id, 'name': name, 'config': config, **(extra_body or {})}
-        return self._t.call(_ops.OP_DATASETS_PROMPTS_ADD, path=path, query=query, body=body, model=None, options=options)
+        return self._t.call(_ops.OP_DATASETS_PROMPTS_ADD, path=path, query=query, body=body, model=models.AddRunPromptColumnResult, options=options)
 
     def run(self, *, run_prompt_ids: List[str], row_ids: List[str] | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelHubSuccessMessageResult:
         """Queue configured dataset prompts by run_prompt_ids. Supply row_ids for selected rows, or selected_all_rows=true for all rows; with selected_all_rows=true, row_ids are EXCLUDED. Poll get_dataset for cell results and status.
@@ -1574,24 +1574,24 @@ class DatasetsPromptsResource(Resource):
         body = {'run_prompt_ids': run_prompt_ids, 'row_ids': row_ids, 'selected_all_rows': selected_all_rows, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_PROMPTS_RUN, path=path, query=query, body=body, model=models.ModelHubSuccessMessageResult, options=options)
 
-    def stats(self, dataset_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetRunPromptStatsResult:
+    def stats(self, dataset_id: str, *, split_ids: str | None | NotGiven = NOT_GIVEN, version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetRunPromptStatsResult:
         """Return dataset prompt IDs and token, cost and timing statistics. This is not execution status; use get_dataset for cell outputs and status.
 
         GET /model-hub/dataset/{dataset_id}/run-prompt-stats/
         """
         path = {'dataset_id': dataset_id}
-        query = {**(extra_query or {})}
+        query = {'split_ids': split_ids, 'version': version, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_DATASETS_PROMPTS_STATS, path=path, query=query, body=body, model=models.DatasetRunPromptStatsResult, options=options)
 
-    def update(self, *, dataset_id: str, column_id: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    def update(self, *, dataset_id: str, column_id: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scope: Literal['all', 'changed', 'failed'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Update a dataset prompt column using dataset_id, column_id and config. This can schedule processing and incur model usage charges.
 
         POST /model-hub/develops/edit_run_prompt_column/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'dataset_id': dataset_id, 'column_id': column_id, 'name': name, 'config': config, **(extra_body or {})}
+        body = {'dataset_id': dataset_id, 'column_id': column_id, 'name': name, 'config': config, 'scope': scope, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_PROMPTS_UPDATE, path=path, query=query, body=body, model=None, options=options)
 
 
@@ -1619,14 +1619,14 @@ class EvalsConfigsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, eval_template: str, project: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, kb_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsConfigsCreateResult:
+    def create(self, *, eval_template: str, project: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, kb_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, pinned_version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsConfigsCreateResult:
         """Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.
 
         POST /tracer/custom-eval-config/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'eval_template': eval_template, 'project': project, 'name': name, 'config': config, 'mapping': mapping, 'filters': filters, 'error_localizer': error_localizer, 'kb_id': kb_id, 'model': model, **(extra_body or {})}
+        body = {'eval_template': eval_template, 'project': project, 'name': name, 'config': config, 'mapping': mapping, 'filters': filters, 'error_localizer': error_localizer, 'kb_id': kb_id, 'model': model, 'pinned_version': pinned_version, **(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_CONFIGS_CREATE, path=path, query=query, body=body, model=models.EvalsConfigsCreateResult, options=options)
 
     def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.CustomEvalConfig]:
@@ -1670,14 +1670,14 @@ class EvalsTasksResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
+    def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN, run_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, webhook_url: str | None | NotGiven = NOT_GIVEN, webhook_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
         """Create an online evaluation task.
 
         POST /tracer/eval-task/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
+        body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'weekly_spend_limit_usd': weekly_spend_limit_usd, 'run_condition': run_condition, 'webhook_url': webhook_url, 'webhook_condition': webhook_condition, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_TASKS_CREATE, path=path, query=query, body=body, model=models.EvalTaskCreateResult, options=options)
 
     def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTask:
@@ -1690,13 +1690,13 @@ class EvalsTasksResource(Resource):
         body = None
         return self._t.call(_ops.OP_EVALS_TASKS_GET, path=path, query=query, body=body, model=models.EvalTask, options=options)
 
-    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models._EvalTaskListResultResponse:
+    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, source_type: Literal['dataset'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models._EvalTaskListResultResponse:
         """List online evaluation tasks in the current workspace.
 
         GET /tracer/eval-task/list_eval_tasks/
         """
         path = None
-        query = {'project_id': project_id, 'name': name, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
+        query = {'project_id': project_id, 'name': name, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'source_type': source_type, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_EVALS_TASKS_LIST, path=path, query=query, body=body, model=models._EvalTaskListResultResponse, options=options)
 
@@ -1710,24 +1710,24 @@ class EvalsTasksResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_TASKS_PAUSE, path=path, query=query, body=body, model=models.EvalTaskMessageResult, options=options)
 
-    def resume(self, *, eval_task_id: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskMessageResult:
+    def resume(self, *, eval_task_id: str, from_now: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskMessageResult:
         """Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.
 
         POST /tracer/eval-task/unpause_eval_task/
         """
         path = None
-        query = {'eval_task_id': eval_task_id, **(extra_query or {})}
+        query = {'eval_task_id': eval_task_id, 'from_now': from_now, **(extra_query or {})}
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_TASKS_RESUME, path=path, query=query, body=body, model=models.EvalTaskMessageResult, options=options)
 
-    def update(self, *, edit_type: Literal['edit_rerun', 'fresh_run'], eval_task_id: str, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_rate: float | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, run_type: Literal['continuous', 'historical'] | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskUpdateResult:
+    def update(self, *, edit_type: Literal['edit_rerun', 'fresh_run'], eval_task_id: str, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN, run_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, webhook_url: str | None | NotGiven = NOT_GIVEN, webhook_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_rate: float | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, run_type: Literal['continuous', 'historical'] | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals: List[str] | None | NotGiven = NOT_GIVEN, eval_config_updates: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskUpdateResult:
         """Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.
 
         PATCH /tracer/eval-task/update_eval_task/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'edit_type': edit_type, 'eval_task_id': eval_task_id, 'sampling_policy': sampling_policy, 'name': name, 'filters': filters, 'sampling_rate': sampling_rate, 'spans_limit': spans_limit, 'run_type': run_type, 'row_type': row_type, 'status': status, 'evals': evals, **(extra_body or {})}
+        body = {'edit_type': edit_type, 'eval_task_id': eval_task_id, 'sampling_policy': sampling_policy, 'weekly_spend_limit_usd': weekly_spend_limit_usd, 'run_condition': run_condition, 'webhook_url': webhook_url, 'webhook_condition': webhook_condition, 'name': name, 'filters': filters, 'sampling_rate': sampling_rate, 'spans_limit': spans_limit, 'run_type': run_type, 'row_type': row_type, 'status': status, 'evals': evals, 'eval_config_updates': eval_config_updates, **(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_TASKS_UPDATE, path=path, query=query, body=body, model=models.EvalTaskUpdateResult, options=options)
 
 
@@ -1756,14 +1756,14 @@ class EvalsTemplatesResource(Resource):
         body = None
         return self._t.call(_ops.OP_EVALS_TEMPLATES_GET, path=path, query=query, body=body, model=models.EvalTemplateDetailResponseResult, options=options)
 
-    def list(self, *, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, owner_filter: Literal['all', 'user', 'system'] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sort_by: Literal['name', 'updated_at', 'created_at'] | None | NotGiven = NOT_GIVEN, sort_order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateListResponseResult:
+    def list(self, *, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, owner_filter: Literal['all', 'user', 'system'] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filter_combinator: Literal['and', 'or'] | None | NotGiven = NOT_GIVEN, sort_by: Literal['name', 'updated_at', 'created_at'] | None | NotGiven = NOT_GIVEN, sort_order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateListResponseResult:
         """List evaluation templates using the supplied filters.
 
         POST /model-hub/eval-templates/list/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'page': page, 'page_size': page_size, 'search': search, 'owner_filter': owner_filter, 'filters': filters, 'sort_by': sort_by, 'sort_order': sort_order, **(extra_body or {})}
+        body = {'page': page, 'page_size': page_size, 'search': search, 'owner_filter': owner_filter, 'filters': filters, 'filter_combinator': filter_combinator, 'sort_by': sort_by, 'sort_order': sort_order, **(extra_body or {})}
         return self._t.call(_ops.OP_EVALS_TEMPLATES_LIST, path=path, query=query, body=body, model=models.EvalTemplateListResponseResult, options=options)
 
     def update(self, template_id: str, *, jev_mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, input_data_types: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, eval_type: Literal['llm', 'code', 'agent'] | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, output_type: Literal['pass_fail', 'percentage', 'deterministic'] | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, choice_scores: Dict[str, Any] | None | NotGiven = NOT_GIVEN, multi_choice: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, check_internet: bool | None | NotGiven = NOT_GIVEN, code: str | None | NotGiven = NOT_GIVEN, code_language: Literal['python', 'javascript'] | None | NotGiven = NOT_GIVEN, messages: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, few_shot_examples: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, mode: Literal['auto', 'agent', 'quick'] | None | NotGiven = NOT_GIVEN, tools: Dict[str, Any] | None | NotGiven = NOT_GIVEN, knowledge_bases: List[str] | None | NotGiven = NOT_GIVEN, data_injection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, summary: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer_enabled: bool | None | NotGiven = NOT_GIVEN, publish: bool | None | NotGiven = NOT_GIVEN, is_draft: bool | None | NotGiven = NOT_GIVEN, template_format: Literal['mustache', 'jinja'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateUpdateResponseResult:
@@ -1824,13 +1824,13 @@ class GatewayRequestLogsResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, billing_mode: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentccRequestLog]:
+    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, billing_mode: str | None | NotGiven = NOT_GIVEN, credential_type: str | None | NotGiven = NOT_GIVEN, env: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, error_category: str | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, agent_id: str | None | NotGiven = NOT_GIVEN, step: str | None | NotGiven = NOT_GIVEN, policy_variant: str | None | NotGiven = NOT_GIVEN, error_class: str | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentccRequestLog]:
         """List request logs recorded by the AI gateway.
 
         GET /agentcc/request-logs/
         """
         path = None
-        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'billing_mode': billing_mode, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
+        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'billing_mode': billing_mode, 'credential_type': credential_type, 'env': env, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'error_category': error_category, 'run_id': run_id, 'agent_id': agent_id, 'step': step, 'policy_variant': policy_variant, 'error_class': error_class, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
         return self._t.paginate(_ops.OP_GATEWAY_REQUEST_LOGS_LIST, path=path, query=query, model=models.AgentccRequestLog, options=options)
 
 
@@ -2041,14 +2041,14 @@ class SimulationEnvironmentsResource(Resource):
         query = {'limit': limit, 'agent_definition_id': agent_definition_id, 'project_id': project_id, 'search': search, 'status': status, 'agent_type': agent_type, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SIMULATION_ENVIRONMENTS_LIST, path=path, query=query, model=models.HarnessEnvironment, options=options)
 
-    def rename(self, id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    def rename(self, id: str, *, name: str, start_command: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, allowed_egress_domains: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Rename a simulation environment (the only editable field); returns the environment.
 
         PATCH /simulate/api/harness-environments/{id}/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'start_command': start_command, 'session_id': session_id, 'allowed_egress_domains': allowed_egress_domains, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
     def retry_build(self, id: str, *, start_over: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
@@ -2061,7 +2061,7 @@ class SimulationEnvironmentsResource(Resource):
         body = {'start_over': start_over, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunSubmitResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
@@ -2070,7 +2070,7 @@ class SimulationEnvironmentsResource(Resource):
         query = {**(extra_query or {})}
         body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, 'persona_id': persona_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
-        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
+        return self._t.call(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunSubmitResponse, options=options)
 
     def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
@@ -2368,7 +2368,7 @@ class SimulationJobsResource(Resource):
         body = {'instruction': instruction, 'client_request_id': client_request_id, 'target_stage': target_stage, 'scenario_delta': scenario_delta, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_JOBS_ADJUST, path=path, query=query, body=body, model=None, options=options)
 
-    def cancel(self, id: str, *, reason: Literal['user_canceled', 'ttl_exceeded'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def cancel(self, id: str, *, reason: Literal['user_canceled'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Request cancellation of a harness job (a build or a run). Completed work is kept; cleanup may still be pending.
 
         POST /simulate/api/harness-jobs/{id}/cancel/
@@ -2542,14 +2542,14 @@ class SimulationScenariosResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, name: str, description: str | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, kind: Literal['graph', 'script', 'dataset'] | None | NotGiven = NOT_GIVEN, script_url: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, agent_definition_version_id: str | None | NotGiven = NOT_GIVEN, custom_instruction: str | None | NotGiven = NOT_GIVEN, no_of_rows: int | None | NotGiven = NOT_GIVEN, generate_graph: bool | None | NotGiven = NOT_GIVEN, graph: Dict[str, Any] | None | NotGiven = NOT_GIVEN, source_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, prompt_version_id: str | None | NotGiven = NOT_GIVEN, add_persona_automatically: bool | None | NotGiven = NOT_GIVEN, personas: List[str] | None | NotGiven = NOT_GIVEN, custom_columns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, voice_provider: str | None | NotGiven = NOT_GIVEN, voice_name: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, llm_temperature: float | None | NotGiven = NOT_GIVEN, initial_message: str | None | NotGiven = NOT_GIVEN, max_call_duration_in_minutes: int | None | NotGiven = NOT_GIVEN, interrupt_sensitivity: float | None | NotGiven = NOT_GIVEN, conversation_speed: float | None | NotGiven = NOT_GIVEN, finished_speaking_sensitivity: float | None | NotGiven = NOT_GIVEN, initial_message_delay: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def create(self, *, name: str, description: str | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_column_ids: List[str] | None | NotGiven = NOT_GIVEN, kind: Literal['graph', 'script', 'dataset'] | None | NotGiven = NOT_GIVEN, script_url: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, agent_definition_version_id: str | None | NotGiven = NOT_GIVEN, custom_instruction: str | None | NotGiven = NOT_GIVEN, no_of_rows: int | None | NotGiven = NOT_GIVEN, generate_graph: bool | None | NotGiven = NOT_GIVEN, graph: Dict[str, Any] | None | NotGiven = NOT_GIVEN, source_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, prompt_version_id: str | None | NotGiven = NOT_GIVEN, add_persona_automatically: bool | None | NotGiven = NOT_GIVEN, personas: List[str] | None | NotGiven = NOT_GIVEN, custom_columns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, voice_provider: str | None | NotGiven = NOT_GIVEN, voice_name: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, llm_temperature: float | None | NotGiven = NOT_GIVEN, initial_message: str | None | NotGiven = NOT_GIVEN, max_call_duration_in_minutes: int | None | NotGiven = NOT_GIVEN, interrupt_sensitivity: float | None | NotGiven = NOT_GIVEN, conversation_speed: float | None | NotGiven = NOT_GIVEN, finished_speaking_sensitivity: float | None | NotGiven = NOT_GIVEN, initial_message_delay: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
 
         POST /simulate/scenarios/create/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'description': description, 'dataset_id': dataset_id, 'kind': kind, 'script_url': script_url, 'agent_definition_id': agent_definition_id, 'agent_definition_version_id': agent_definition_version_id, 'custom_instruction': custom_instruction, 'no_of_rows': no_of_rows, 'generate_graph': generate_graph, 'graph': graph, 'source_type': source_type, 'prompt_template_id': prompt_template_id, 'prompt_version_id': prompt_version_id, 'add_persona_automatically': add_persona_automatically, 'personas': personas, 'custom_columns': custom_columns, 'agent_name': agent_name, 'agent_prompt': agent_prompt, 'voice_provider': voice_provider, 'voice_name': voice_name, 'model': model, 'llm_temperature': llm_temperature, 'initial_message': initial_message, 'max_call_duration_in_minutes': max_call_duration_in_minutes, 'interrupt_sensitivity': interrupt_sensitivity, 'conversation_speed': conversation_speed, 'finished_speaking_sensitivity': finished_speaking_sensitivity, 'initial_message_delay': initial_message_delay, **(extra_body or {})}
+        body = {'name': name, 'description': description, 'dataset_id': dataset_id, 'selected_column_ids': selected_column_ids, 'kind': kind, 'script_url': script_url, 'agent_definition_id': agent_definition_id, 'agent_definition_version_id': agent_definition_version_id, 'custom_instruction': custom_instruction, 'no_of_rows': no_of_rows, 'generate_graph': generate_graph, 'graph': graph, 'source_type': source_type, 'prompt_template_id': prompt_template_id, 'prompt_version_id': prompt_version_id, 'add_persona_automatically': add_persona_automatically, 'personas': personas, 'custom_columns': custom_columns, 'agent_name': agent_name, 'agent_prompt': agent_prompt, 'voice_provider': voice_provider, 'voice_name': voice_name, 'model': model, 'llm_temperature': llm_temperature, 'initial_message': initial_message, 'max_call_duration_in_minutes': max_call_duration_in_minutes, 'interrupt_sensitivity': interrupt_sensitivity, 'conversation_speed': conversation_speed, 'finished_speaking_sensitivity': finished_speaking_sensitivity, 'initial_message_delay': initial_message_delay, **(extra_body or {})}
         return self._t.call(_ops.OP_SIMULATION_SCENARIOS_CREATE, path=path, query=query, body=body, model=None, options=options)
 
     def get(self, scenario_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScenarioDetailResponse:
@@ -2617,13 +2617,13 @@ class SimulationTestsResource(Resource):
         body = None
         return self._t.call(_ops.OP_SIMULATION_TESTS_GET, path=path, query=query, body=body, model=models.RunTestResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.RunTestResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, environment_runs: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.RunTestResponse]:
         """List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.
 
         GET /simulate/run-tests/
         """
         path = None
-        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
+        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, 'environment_runs': environment_runs, **(extra_query or {})}
         return self._t.paginate(_ops.OP_SIMULATION_TESTS_LIST, path=path, query=query, model=models.RunTestResponse, options=options)
 
     def list_executions(self, run_test_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.TestExecutionItemResponse]:
@@ -2651,13 +2651,13 @@ class TracesPropertiesResource(Resource):
 
     _t: SyncTransport
 
-    def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
+    def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, dashboard_query: bool | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
         """Discover filter properties from the shared metrics catalog. Pass cursor_mode=true, page_size (at most 50), source=traces (search_traces) or source=spans (list_spans), per_eval_config=true and project_ids when known. Use role=dimension to narrow to dimensions. Use name as column_id; set filter_config.col_type by mapping category system_metric to SYSTEM_METRIC, custom_attribute to SPAN_ATTRIBUTE, eval_metric to EVAL_METRIC, and annotation_metric to ANNOTATION. Preserve property_id and source for typed attribute bindings. Follow has_more/next_cursor by passing cursor; omit page and exclude_custom_attributes in cursor mode.
 
         GET /tracer/dashboard/metrics/
         """
         path = None
-        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
+        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'dashboard_query': dashboard_query, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_TRACES_PROPERTIES_LIST, path=path, query=query, body=body, model=models.DashboardMetricsCatalogResult, options=options)
 
@@ -2737,14 +2737,14 @@ class AgentsResource(Resource):
         body = None
         return self._t.call(_ops.OP_AGENTS_CONNECT_AVAILABILITY, path=path, query=query, body=body, model=models.AgentConnectAvailabilityResponse, options=options)
 
-    def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, system_prompt: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
+    def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, system_prompt: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, chat_transport: Dict[str, Any] | None | NotGiven = NOT_GIVEN, check_connection: bool | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
         """Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.
 
         POST /simulate/agent-definitions/create/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent_name': agent_name, 'agent_type': agent_type, 'commit_message': commit_message, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'description': description, 'system_prompt': system_prompt, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'knowledge_base': knowledge_base, 'observability_enabled': observability_enabled, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'replay_session_id': replay_session_id, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'vapi_public_key': vapi_public_key, **(extra_body or {})}
+        body = {'agent_name': agent_name, 'agent_type': agent_type, 'commit_message': commit_message, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'description': description, 'system_prompt': system_prompt, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'knowledge_base': knowledge_base, 'observability_enabled': observability_enabled, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'chat_transport': chat_transport, 'check_connection': check_connection, 'replay_session_id': replay_session_id, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'vapi_public_key': vapi_public_key, **(extra_body or {})}
         return self._t.call(_ops.OP_AGENTS_CREATE, path=path, query=query, body=body, model=models.AgentDefinitionCreateResponse, options=options)
 
     def find_connected(self, *, connector: Literal['vapi', 'retell', 'retell_chat', 'livekit'], assistant_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, phone_number: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ConnectedAgentResponse:
@@ -2767,13 +2767,13 @@ class AgentsResource(Resource):
         body = None
         return self._t.call(_ops.OP_AGENTS_GET, path=path, query=query, body=body, model=models.AgentDefinitionDetailResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | List[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN, source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone'] | List[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN, environments: Literal['with', 'without'] | List[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN, observe: Literal['linked', 'not_linked'] | List[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentDefinitionListResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | List[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN, source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint'] | List[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint']] | None | NotGiven = NOT_GIVEN, environments: Literal['with', 'without'] | List[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN, observe: Literal['linked', 'not_linked'] | List[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, view: Literal['options'] | None | NotGiven = NOT_GIVEN, ordering: Literal['agent_name', '-agent_name', 'agent_type', '-agent_type', 'source', '-source', 'latest_version', '-latest_version', 'observe_project', '-observe_project', 'environment_count', '-environment_count', 'updated_at', '-updated_at', 'created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> SyncPager[models.AgentDefinitionListResponse]:
         """List agent definitions in the current workspace.
 
         GET /simulate/agent-definitions/
         """
         path = None
-        query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'limit': limit, **(extra_query or {})}
+        query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'view': view, 'ordering': ordering, 'limit': limit, **(extra_query or {})}
         return self._t.paginate(_ops.OP_AGENTS_LIST, path=path, query=query, model=models.AgentDefinitionListResponse, options=options)
 
     def update(self, agent_id: str, *, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, epoch_constraints: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
@@ -2833,14 +2833,14 @@ class AnnotationQueuesResource(Resource):
         body = None
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_ANALYTICS, path=path, query=query, body=body, model=models.QueueAnalyticsResult, options=options)
 
-    def create(self, *, name: str, label_ids: List[str], description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
+    def create(self, *, name: str, label_ids: List[str], description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
         """Create an annotation queue with its labels and annotators.
 
         POST /model-hub/annotation-queues/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
+        body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'mode': mode, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_CREATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
     def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueArchiveResult:
@@ -2853,13 +2853,13 @@ class AnnotationQueuesResource(Resource):
         body = {**(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=models.QueueArchiveResult, options=options)
 
-    def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, background: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Export a queue's annotations, as JSON or, with `export_format=csv`, as CSV text.
 
         GET /model-hub/annotation-queues/{id}/export/
         """
         path = {'id': id}
-        query = {'export_format': export_format, 'status': status, **(extra_query or {})}
+        query = {'export_format': export_format, 'status': status, 'background': background, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_EXPORT, path=path, query=query, body=body, model=None, options=options)
 
@@ -2912,14 +2912,14 @@ class AnnotationQueuesResource(Resource):
         body = {'label_id': label_id, 'required': required, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_REMOVE_LABEL, path=path, query=query, body=body, model=models.QueueRemoveLabelResult, options=options)
 
-    def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, label_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
+    def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, label_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
         """Update selected fields of an annotation queue.
 
         PATCH /model-hub/annotation-queues/{id}/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'label_ids': label_ids, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
+        body = {'name': name, 'description': description, 'instructions': instructions, 'mode': mode, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'label_ids': label_ids, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return self._t.call(_ops.OP_ANNOTATION_QUEUES_UPDATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
     def update_status(self, id: str, *, status: Literal['draft', 'active', 'paused', 'completed'], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
@@ -3153,14 +3153,14 @@ class DashboardsResource(Resource):
         body = None
         return self._t.call(_ops.OP_DASHBOARDS_LIST, path=path, query=query, body=body, model=List[models.Dashboard], options=options)
 
-    def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
+    def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, group_by: Dict[str, Any] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
         """Run an ad-hoc dashboard query (time_range and metrics, with optional filters and breakdowns) and return chart data without saving a widget.
 
         POST /tracer/dashboard/query/
         """
         path = None
         query = {'refresh': refresh, **(extra_query or {})}
-        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
+        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'group_by': group_by, 'allow_sampled': allow_sampled, **(extra_body or {})}
         return self._t.call(_ops.OP_DASHBOARDS_QUERY, path=path, query=query, body=body, model=models.DashboardQueryResult, options=options)
 
     def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardDetail:
@@ -3206,14 +3206,14 @@ class DatasetsResource(Resource):
         files = {'file': file}
         return self._t.call(_ops.OP_DATASETS_CREATE_FROM_FILE, path=path, query=query, body=body, files=files, model=models.LocalFileDatasetCreateStartedResult, options=options)
 
-    def create_from_huggingface(self, *, huggingface_dataset_name: str, huggingface_dataset_split: str, name: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, num_rows: int | None | NotGiven = NOT_GIVEN, huggingface_dataset_config: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetCreateStartedResult:
+    def create_from_huggingface(self, *, huggingface_dataset_name: str, huggingface_dataset_split: str, name: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, num_rows: int | None | NotGiven = NOT_GIVEN, huggingface_dataset_config: str | None | NotGiven = NOT_GIVEN, revision: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetCreateStartedResult:
         """Create a dataset from a Hugging Face dataset split.
 
         POST /model-hub/develops/create-dataset-from-huggingface/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'huggingface_dataset_name': huggingface_dataset_name, 'huggingface_dataset_split': huggingface_dataset_split, 'name': name, 'model_type': model_type, 'num_rows': num_rows, 'huggingface_dataset_config': huggingface_dataset_config, **(extra_body or {})}
+        body = {'huggingface_dataset_name': huggingface_dataset_name, 'huggingface_dataset_split': huggingface_dataset_split, 'name': name, 'model_type': model_type, 'num_rows': num_rows, 'huggingface_dataset_config': huggingface_dataset_config, 'revision': revision, **(extra_body or {})}
         return self._t.call(_ops.OP_DATASETS_CREATE_FROM_HUGGINGFACE, path=path, query=query, body=body, model=models.DatasetCreateStartedResult, options=options)
 
     def delete(self, *, dataset_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
@@ -3281,13 +3281,13 @@ class ErrorClustersResource(Resource):
         body = None
         return self._t.call(_ops.OP_ERROR_CLUSTERS_LIST, path=path, query=query, body=body, model=models.FeedListResponse, options=options)
 
-    def list_traces(self, cluster_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TracesTabResponse:
+    def list_traces(self, cluster_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TracesTabResponse:
         """List the traces grouped into a cluster with each one's score, latency, tokens and cost, alongside cluster-wide aggregates.
 
         GET /tracer/feed/issues/{cluster_id}/traces/
         """
         path = {'cluster_id': cluster_id}
-        query = {'limit': limit, 'offset': offset, **(extra_query or {})}
+        query = {'limit': limit, 'offset': offset, 'search': search, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_ERROR_CLUSTERS_LIST_TRACES, path=path, query=query, body=body, model=models.TracesTabResponse, options=options)
 
@@ -3328,23 +3328,23 @@ class ExperimentsResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
+    def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], record: bool | None | NotGiven = NOT_GIVEN, start_from_experiment_id: str | None | NotGiven = NOT_GIVEN, carry_over_from_experiment_id: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, dataset_version_id: str | None | NotGiven = NOT_GIVEN, column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, row_ids: List[str] | None | NotGiven = NOT_GIVEN, split_ids: List[str] | None | NotGiven = NOT_GIVEN, sample: Dict[str, Any] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_policy: Literal['zero', 'exclude'] | None | NotGiven = NOT_GIVEN, limits: Dict[str, Any] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, trial_reducer: Dict[str, Any] | None | NotGiven = NOT_GIVEN, max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
         """Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'column_id': column_id, 'experiment_type': experiment_type, **(extra_body or {})}
+        body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'record': record, 'start_from_experiment_id': start_from_experiment_id, 'carry_over_from_experiment_id': carry_over_from_experiment_id, 'description': description, 'dataset_version_id': dataset_version_id, 'column_id': column_id, 'experiment_type': experiment_type, 'row_ids': row_ids, 'split_ids': split_ids, 'sample': sample, 'metadata': metadata, 'error_policy': error_policy, 'limits': limits, 'trials': trials, 'trial_reducer': trial_reducer, 'max_concurrency': max_concurrency, **(extra_body or {})}
         return self._t.call(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=models.ExperimentCreateV2Result, options=options)
 
-    def get(self, experiment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
+    def get(self, experiment_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
         """Return an experiment by its identifier.
 
         GET /model-hub/experiments/v2/{experiment_id}/
         """
         path = {'experiment_id': experiment_id}
-        query = {**(extra_query or {})}
+        query = {'limit': limit, 'offset': offset, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_EXPERIMENTS_GET, path=path, query=query, body=body, model=models.ExperimentDetailV2, options=options)
 
@@ -3427,13 +3427,13 @@ class GatewayResource(Resource):
     sessions: GatewaySessionsResource
     _children: Dict[str, type] = {'guardrail_rules': GatewayGuardrailRulesResource, 'request_logs': GatewayRequestLogsResource, 'sessions': GatewaySessionsResource}
 
-    def analytics(self, *, start: str | None | NotGiven = NOT_GIVEN, end: str | None | NotGiven = NOT_GIVEN, granularity: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    def analytics(self, *, start: str | None | NotGiven = NOT_GIVEN, end: str | None | NotGiven = NOT_GIVEN, granularity: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, cache_savings: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Return overview usage, latency, error, and cost analytics for the AI gateway.
 
         GET /agentcc/analytics/overview/
         """
         path = None
-        query = {'start': start, 'end': end, 'granularity': granularity, 'api_key_id': api_key_id, **(extra_query or {})}
+        query = {'start': start, 'end': end, 'granularity': granularity, 'api_key_id': api_key_id, 'cache_savings': cache_savings, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_GATEWAY_ANALYTICS, path=path, query=query, body=body, model=None, options=options)
 
@@ -3636,7 +3636,7 @@ class PromptsResource(Resource):
         body = {'name': name, 'description': description, 'variable_names': variable_names, 'prompt_folder': prompt_folder, 'placeholders': placeholders, **(extra_body or {})}
         return self._t.call(_ops.OP_PROMPTS_CREATE, path=path, query=query, body=body, model=models.PromptTemplate, options=options)
 
-    def create_draft(self, *, name: str, prompt_config: List[Dict[str, Any]], variable_names: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evaluation_configs: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, placeholders: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.PromptTemplate:
+    def create_draft(self, *, name: str, prompt_config: List[Dict[str, Any]], variable_names: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evaluation_configs: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, placeholders: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.PromptCreateDraftResult:
         """Create a prompt template together with its first draft version (messages, model configuration, variables).
 
         POST /model-hub/prompt-templates/create-draft/
@@ -3644,7 +3644,7 @@ class PromptsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'name': name, 'prompt_config': prompt_config, 'variable_names': variable_names, 'evaluation_configs': evaluation_configs, 'metadata': metadata, 'placeholders': placeholders, **(extra_body or {})}
-        return self._t.call(_ops.OP_PROMPTS_CREATE_DRAFT, path=path, query=query, body=body, model=models.PromptTemplate, options=options)
+        return self._t.call(_ops.OP_PROMPTS_CREATE_DRAFT, path=path, query=query, body=body, model=models.PromptCreateDraftResult, options=options)
 
     def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Delete a prompt template and all its versions.
@@ -3765,14 +3765,14 @@ class ScoresResource(Resource):
 
     _t: SyncTransport
 
-    def create(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, label_id: str, value: Any, notes: str | None | NotGiven = NOT_GIVEN, score_source: Literal['human', 'api', 'auto', 'imported'] | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.Score:
+    def create(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, label_id: str, value: Any, notes: str | None | NotGiven = NOT_GIVEN, score_source: Literal['human', 'api', 'auto', 'imported', 'end_user'] | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.Score:
         """Record one score (annotation value) against a source such as a span or dataset row.
 
         POST /model-hub/scores/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_type': source_type, 'source_id': source_id, 'label_id': label_id, 'value': value, 'notes': notes, 'score_source': score_source, 'queue_item_id': queue_item_id, **(extra_body or {})}
+        body = {'source_type': source_type, 'source_id': source_id, 'label_id': label_id, 'value': value, 'notes': notes, 'score_source': score_source, 'queue_item_id': queue_item_id, 'project_id': project_id, **(extra_body or {})}
         return self._t.call(_ops.OP_SCORES_CREATE, path=path, query=query, body=body, model=models.Score, options=options)
 
     def create_bulk(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, scores: List[Dict[str, Any]], notes: str | None | NotGiven = NOT_GIVEN, span_notes: str | None | NotGiven = NOT_GIVEN, span_notes_source_id: str | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.BulkCreateScoresResult:
@@ -3801,23 +3801,23 @@ class SessionsResource(Resource):
 
     _t: SyncTransport
 
-    def get(self, id: str, *, navigation_context: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionDetailResult:
+    def get(self, id: str, *, navigation_context: str | None | NotGiven = NOT_GIVEN, navigation: Literal['list', 'none', 'only'] | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionDetailResult:
         """Return a trace session by its identifier.
 
         GET /tracer/trace-session/{id}/query/
         """
         path = {'id': id}
-        query = {'navigation_context': navigation_context, 'user_id': user_id, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
+        query = {'navigation_context': navigation_context, 'navigation': navigation, 'user_id': user_id, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SESSIONS_GET, path=path, query=query, body=body, model=models.TraceSessionDetailResult, options=options)
 
-    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionListResult:
+    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionListResult:
         """List trace sessions using the supplied filters.
 
         GET /tracer/trace-session/list_sessions/
         """
         path = None
-        query = {'project_id': project_id, 'user_id': user_id, 'bookmarked': bookmarked, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'interval': interval, 'allow_sampled': allow_sampled, 'topic': topic, **(extra_query or {})}
+        query = {'project_id': project_id, 'user_id': user_id, 'bookmarked': bookmarked, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'interval': interval, 'allow_sampled': allow_sampled, 'attribute_keys': attribute_keys, 'topic': topic, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SESSIONS_LIST, path=path, query=query, body=body, model=models.TraceSessionListResult, options=options)
 
@@ -4051,13 +4051,13 @@ class SpansResource(Resource):
         body = None
         return self._t.call(_ops.OP_SPANS_GET, path=path, query=query, body=body, model=models.ObservationSpanDetailResult, options=options)
 
-    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SpanObserveListResult:
+    def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SpanObserveListResult:
         """List observation spans using the supplied filters.
 
         GET /tracer/observation-span/list_spans_observe/
         """
         path = None
-        query = {'project_id': project_id, 'user_id': user_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'allow_sampled': allow_sampled, **(extra_query or {})}
+        query = {'project_id': project_id, 'user_id': user_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'allow_sampled': allow_sampled, 'attribute_keys': attribute_keys, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_SPANS_LIST, path=path, query=query, body=body, model=models.SpanObserveListResult, options=options)
 
@@ -4141,13 +4141,13 @@ class TracesResource(Resource):
         body = None
         return self._t.call(_ops.OP_TRACES_GET, path=path, query=query, body=body, model=models.TraceDetailResult, options=options)
 
-    def list(self, *, include_skill_links: bool | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, project_version_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceObserveListResult:
+    def list(self, *, include_skill_links: bool | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, project_version_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceObserveListResult:
         """Search traces using project, time range, status, and attribute filters.
 
         GET /tracer/trace/list_traces_of_session/
         """
         path = None
-        query = {'include_skill_links': include_skill_links, 'sort_params': sort_params, 'project_id': project_id, 'project_version_id': project_version_id, 'session_id': session_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'attribute_keys': attribute_keys, 'allow_sampled': allow_sampled, 'interval': interval, 'simulation_filter': simulation_filter, 'topic': topic, **(extra_query or {})}
+        query = {'include_skill_links': include_skill_links, 'sort_params': sort_params, 'project_id': project_id, 'project_version_id': project_version_id, 'session_id': session_id, 'bookmarked': bookmarked, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'attribute_keys': attribute_keys, 'allow_sampled': allow_sampled, 'interval': interval, 'simulation_filter': simulation_filter, 'topic': topic, **(extra_query or {})}
         body = None
         return self._t.call(_ops.OP_TRACES_LIST, path=path, query=query, body=body, model=models.TraceObserveListResult, options=options)
 
@@ -4387,7 +4387,7 @@ class AsyncSimulationEnvironmentsDesignReviewResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_DESIGN_REVIEW_DISCARD, path=path, query=query, body=body, model=models.DesignReview, options=options)
 
-    async def edit(self, id: str, *, op: Literal['remove', 'edit'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
+    async def edit(self, id: str, *, op: Literal['remove', 'edit', 'add'], kind: Literal['table', 'tool', 'rule', 'use_case'], item_id: str | None | NotGiven = NOT_GIVEN, text: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DesignReview:
         """Change one item of a design waiting for approval. op remove takes out a table, tool, rule or use_case (kind) by its id (item_id) from design_review.get; op edit rewords a rule (kind rule) with text, replacing any earlier rewording of it. At least one use case must stay; check design_review.impact before removing a table or tool. Returns the design with its new revision.
 
         POST /simulate/api/harness-environments/{id}/design-review/edits/
@@ -5151,13 +5151,13 @@ class AsyncSimulationJobsScenariosResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_SCENARIOS_COVERAGE, path=path, query=query, body=body, model=None, options=options)
 
-    async def list(self, id: str, *, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, group_by: str | None | NotGiven = NOT_GIVEN, lifecycle: str | None | NotGiven = NOT_GIVEN, must_pass: bool | None | NotGiven = NOT_GIVEN, named_suite_id: str | None | NotGiven = NOT_GIVEN, quality_review: List[Literal['unreviewed', 'looks_good', 'flagged', 'set_aside']] | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, name: List[str] | None | NotGiven = NOT_GIVEN, name_not: List[str] | None | NotGiven = NOT_GIVEN, use_case: List[str] | None | NotGiven = NOT_GIVEN, use_case_not: List[str] | None | NotGiven = NOT_GIVEN, instruction: List[str] | None | NotGiven = NOT_GIVEN, instruction_not: List[str] | None | NotGiven = NOT_GIVEN, persona_name: List[str] | None | NotGiven = NOT_GIVEN, persona_name_not: List[str] | None | NotGiven = NOT_GIVEN, persona_accent: List[str] | None | NotGiven = NOT_GIVEN, persona_accent_not: List[str] | None | NotGiven = NOT_GIVEN, persona_languages: List[str] | None | NotGiven = NOT_GIVEN, persona_languages_not: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group_not: List[str] | None | NotGiven = NOT_GIVEN, persona_gender: List[str] | None | NotGiven = NOT_GIVEN, persona_gender_not: List[str] | None | NotGiven = NOT_GIVEN, persona_location: List[str] | None | NotGiven = NOT_GIVEN, persona_location_not: List[str] | None | NotGiven = NOT_GIVEN, persona_personality: List[str] | None | NotGiven = NOT_GIVEN, persona_personality_not: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style_not: List[str] | None | NotGiven = NOT_GIVEN, background_noise: List[str] | None | NotGiven = NOT_GIVEN, background_noise_not: List[str] | None | NotGiven = NOT_GIVEN, actors: List[str] | None | NotGiven = NOT_GIVEN, actors_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_task: List[str] | None | NotGiven = NOT_GIVEN, coverage_task_not: List[str] | None | NotGiven = NOT_GIVEN, sub_goals: List[str] | None | NotGiven = NOT_GIVEN, sub_goals_not: List[str] | None | NotGiven = NOT_GIVEN, keywords: List[str] | None | NotGiven = NOT_GIVEN, keywords_not: List[str] | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, status_not: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def list(self, id: str, *, page: int | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, group_by: str | None | NotGiven = NOT_GIVEN, lifecycle: str | None | NotGiven = NOT_GIVEN, must_pass: bool | None | NotGiven = NOT_GIVEN, named_suite_id: str | None | NotGiven = NOT_GIVEN, quality_review: List[Literal['unreviewed', 'looks_good', 'flagged', 'set_aside']] | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, tags_not: List[str] | None | NotGiven = NOT_GIVEN, name: List[str] | None | NotGiven = NOT_GIVEN, name_not: List[str] | None | NotGiven = NOT_GIVEN, name__contains: List[str] | None | NotGiven = NOT_GIVEN, name__not_contains: List[str] | None | NotGiven = NOT_GIVEN, name__starts_with: List[str] | None | NotGiven = NOT_GIVEN, use_case: List[str] | None | NotGiven = NOT_GIVEN, use_case_not: List[str] | None | NotGiven = NOT_GIVEN, instruction: List[str] | None | NotGiven = NOT_GIVEN, instruction_not: List[str] | None | NotGiven = NOT_GIVEN, instruction__contains: List[str] | None | NotGiven = NOT_GIVEN, instruction__not_contains: List[str] | None | NotGiven = NOT_GIVEN, instruction__starts_with: List[str] | None | NotGiven = NOT_GIVEN, persona_name: List[str] | None | NotGiven = NOT_GIVEN, persona_name_not: List[str] | None | NotGiven = NOT_GIVEN, persona_accent: List[str] | None | NotGiven = NOT_GIVEN, persona_accent_not: List[str] | None | NotGiven = NOT_GIVEN, persona_languages: List[str] | None | NotGiven = NOT_GIVEN, persona_languages_not: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group: List[str] | None | NotGiven = NOT_GIVEN, persona_age_group_not: List[str] | None | NotGiven = NOT_GIVEN, persona_gender: List[str] | None | NotGiven = NOT_GIVEN, persona_gender_not: List[str] | None | NotGiven = NOT_GIVEN, persona_location: List[str] | None | NotGiven = NOT_GIVEN, persona_location_not: List[str] | None | NotGiven = NOT_GIVEN, persona_personality: List[str] | None | NotGiven = NOT_GIVEN, persona_personality_not: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style: List[str] | None | NotGiven = NOT_GIVEN, persona_communication_style_not: List[str] | None | NotGiven = NOT_GIVEN, background_noise: List[str] | None | NotGiven = NOT_GIVEN, background_noise_not: List[str] | None | NotGiven = NOT_GIVEN, actors: List[str] | None | NotGiven = NOT_GIVEN, actors_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity: List[str] | None | NotGiven = NOT_GIVEN, coverage_overlay_intensity_not: List[str] | None | NotGiven = NOT_GIVEN, coverage_task: List[str] | None | NotGiven = NOT_GIVEN, coverage_task_not: List[str] | None | NotGiven = NOT_GIVEN, sub_goals: List[str] | None | NotGiven = NOT_GIVEN, sub_goals_not: List[str] | None | NotGiven = NOT_GIVEN, keywords: List[str] | None | NotGiven = NOT_GIVEN, keywords_not: List[str] | None | NotGiven = NOT_GIVEN, status: List[str] | None | NotGiven = NOT_GIVEN, status_not: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """List one page of an environment's (or run's) authored scenarios, by number, each with its lifecycle; group_by defaults to goal when omitted (empty for a flat list), and lifecycle keeps one state (draft, validated, active, archived, source_changed or kept_as_written).
 
         GET /simulate/api/harness-jobs/{id}/scenarios/
         """
         path = {'id': id}
-        query = {'page': page, 'limit': limit, 'search': search, 'ordering': ordering, 'group_by': group_by, 'lifecycle': lifecycle, 'must_pass': must_pass, 'named_suite_id': named_suite_id, 'quality_review': quality_review, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'name': name, 'name_not': name_not, 'use_case': use_case, 'use_case_not': use_case_not, 'instruction': instruction, 'instruction_not': instruction_not, 'persona.name': persona_name, 'persona.name_not': persona_name_not, 'persona.accent': persona_accent, 'persona.accent_not': persona_accent_not, 'persona.languages': persona_languages, 'persona.languages_not': persona_languages_not, 'persona.age_group': persona_age_group, 'persona.age_group_not': persona_age_group_not, 'persona.gender': persona_gender, 'persona.gender_not': persona_gender_not, 'persona.location': persona_location, 'persona.location_not': persona_location_not, 'persona.personality': persona_personality, 'persona.personality_not': persona_personality_not, 'persona.communication_style': persona_communication_style, 'persona.communication_style_not': persona_communication_style_not, 'background_noise': background_noise, 'background_noise_not': background_noise_not, 'actors': actors, 'actors_not': actors_not, 'coverage.overlay': coverage_overlay, 'coverage.overlay_not': coverage_overlay_not, 'coverage.overlay_intensity': coverage_overlay_intensity, 'coverage.overlay_intensity_not': coverage_overlay_intensity_not, 'coverage.task': coverage_task, 'coverage.task_not': coverage_task_not, 'sub_goals': sub_goals, 'sub_goals_not': sub_goals_not, 'keywords': keywords, 'keywords_not': keywords_not, 'status': status, 'status_not': status_not, **(extra_query or {})}
+        query = {'page': page, 'limit': limit, 'search': search, 'ordering': ordering, 'group_by': group_by, 'lifecycle': lifecycle, 'must_pass': must_pass, 'named_suite_id': named_suite_id, 'quality_review': quality_review, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'tags': tags, 'tags_not': tags_not, 'name': name, 'name_not': name_not, 'name__contains': name__contains, 'name__not_contains': name__not_contains, 'name__starts_with': name__starts_with, 'use_case': use_case, 'use_case_not': use_case_not, 'instruction': instruction, 'instruction_not': instruction_not, 'instruction__contains': instruction__contains, 'instruction__not_contains': instruction__not_contains, 'instruction__starts_with': instruction__starts_with, 'persona.name': persona_name, 'persona.name_not': persona_name_not, 'persona.accent': persona_accent, 'persona.accent_not': persona_accent_not, 'persona.languages': persona_languages, 'persona.languages_not': persona_languages_not, 'persona.age_group': persona_age_group, 'persona.age_group_not': persona_age_group_not, 'persona.gender': persona_gender, 'persona.gender_not': persona_gender_not, 'persona.location': persona_location, 'persona.location_not': persona_location_not, 'persona.personality': persona_personality, 'persona.personality_not': persona_personality_not, 'persona.communication_style': persona_communication_style, 'persona.communication_style_not': persona_communication_style_not, 'background_noise': background_noise, 'background_noise_not': background_noise_not, 'actors': actors, 'actors_not': actors_not, 'coverage.overlay': coverage_overlay, 'coverage.overlay_not': coverage_overlay_not, 'coverage.overlay_intensity': coverage_overlay_intensity, 'coverage.overlay_intensity_not': coverage_overlay_intensity_not, 'coverage.task': coverage_task, 'coverage.task_not': coverage_task_not, 'sub_goals': sub_goals, 'sub_goals_not': sub_goals_not, 'keywords': keywords, 'keywords_not': keywords_not, 'status': status, 'status_not': status_not, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, path=path, query=query, body=body, model=None, options=options)
 
@@ -5265,14 +5265,14 @@ class AsyncAgentsVersionsResource(Resource):
     code: AsyncAgentsVersionsCodeResource
     _children: Dict[str, type] = {'code': AsyncAgentsVersionsCodeResource}
 
-    async def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
+    async def change(self, agent_id: str, *, kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'], source_version_id: str | None | NotGiven = NOT_GIVEN, archive_artifact_id: str | None | NotGiven = NOT_GIVEN, prompt: str | None | NotGiven = NOT_GIVEN, settings: Dict[str, Any] | None | NotGiven = NOT_GIVEN, provider: Literal['vapi', 'retell', 'retell_chat', 'livekit', 'livekit_bridge'] | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, secret_values: Dict[str, Any] | None | NotGiven = NOT_GIVEN, remove_names: List[str] | None | NotGiven = NOT_GIVEN, files: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, attach: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, detach: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionChangeResponse:
         """Make a new version of an agent, as the Agents page does. kind manual changes a prompt or provider agent's prompt and settings; sync reads a GitHub agent's branch head again; upload takes a code agent's new archive_artifact_id; credentials sets values (secret_values) or removes them (remove_names). The same content again returns the version that already stands for it. A connected agent's new version is checked first; poll agents.versions.get.
 
         POST /simulate/agent-definitions/{agent_id}/versions/change/
         """
         path = {'agent_id': agent_id}
         query = {**(extra_query or {})}
-        body = {'kind': kind, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
+        body = {'kind': kind, 'source_version_id': source_version_id, 'archive_artifact_id': archive_artifact_id, 'prompt': prompt, 'settings': settings, 'provider': provider, 'assistant_id': assistant_id, 'secret_values': secret_values, 'remove_names': remove_names, 'files': files, 'attach': attach, 'detach': detach, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_VERSIONS_CHANGE, path=path, query=query, body=body, model=models.AgentVersionChangeResponse, options=options)
 
     async def compatibility(self, agent_id: str, version_id: str, *, environment_id: str, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentVersionCompatibilityResponse:
@@ -5385,13 +5385,13 @@ class AsyncAlertsRulesResource(Resource):
 
     _t: AsyncTransport
 
-    async def list(self, *, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, project_id: List[str] | None | NotGiven = NOT_GIVEN, status: List[Literal['triggered', 'healthy']] | None | NotGiven = NOT_GIVEN, metric_type: List[str] | None | NotGiven = NOT_GIVEN, sort_by: str | None | NotGiven = NOT_GIVEN, sort_direction: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UserAlertMonitorListResult:
+    async def list(self, *, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, project_id: List[str] | None | NotGiven = NOT_GIVEN, status: List[Literal['triggered', 'healthy']] | None | NotGiven = NOT_GIVEN, metric_type: List[str] | None | NotGiven = NOT_GIVEN, eval_template_id: str | None | NotGiven = NOT_GIVEN, sort_by: str | None | NotGiven = NOT_GIVEN, sort_direction: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.UserAlertMonitorListResult:
         """List the configured alert monitors - what each one watches, its threshold and its project. Pair with list_fired_alerts to explain why an alert fired, or to see that no monitor covers a condition the user expected to be caught.
 
         GET /tracer/user-alerts/list_monitors/
         """
         path = None
-        query = {'page_number': page_number, 'page_size': page_size, 'search_text': search_text, 'project_id': project_id, 'status': status, 'metric_type': metric_type, 'sort_by': sort_by, 'sort_direction': sort_direction, **(extra_query or {})}
+        query = {'page_number': page_number, 'page_size': page_size, 'search_text': search_text, 'project_id': project_id, 'status': status, 'metric_type': metric_type, 'eval_template_id': eval_template_id, 'sort_by': sort_by, 'sort_direction': sort_direction, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_ALERTS_RULES_LIST, path=path, query=query, body=body, model=models.UserAlertMonitorListResult, options=options)
 
@@ -5470,14 +5470,14 @@ class AsyncAnnotationQueuesItemsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_ITEMS_LIST_ANNOTATIONS, path=path, query=query, body=body, model=List[models.Score], options=options)
 
-    async def remove(self, queue_id: str, *, item_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueBulkRemoveItemsResult:
+    async def remove(self, queue_id: str, *, item_ids: List[str], dry_run: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueBulkRemoveItemsResult:
         """Remove items from a queue.
 
         POST /model-hub/annotation-queues/{queue_id}/items/bulk-remove/
         """
         path = {'queue_id': queue_id}
         query = {**(extra_query or {})}
-        body = {'item_ids': item_ids, **(extra_body or {})}
+        body = {'item_ids': item_ids, 'dry_run': dry_run, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_ITEMS_REMOVE, path=path, query=query, body=body, model=models.QueueBulkRemoveItemsResult, options=options)
 
     async def skip(self, queue_id: str, id: str, *, exclude: List[str] | None | NotGiven = NOT_GIVEN, exclude_review_status: str | None | NotGiven = NOT_GIVEN, include_completed: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueNavigationResult:
@@ -5551,13 +5551,13 @@ class AsyncDashboardsMetricsResource(Resource):
 
     _t: AsyncTransport
 
-    async def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
+    async def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, dashboard_query: bool | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
         """List the metrics available to dashboard queries across traces, datasets, and simulations.
 
         GET /tracer/dashboard/metrics/
         """
         path = None
-        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
+        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'dashboard_query': dashboard_query, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_DASHBOARDS_METRICS_LIST, path=path, query=query, body=body, model=models.DashboardMetricsCatalogResult, options=options)
 
@@ -5648,14 +5648,14 @@ class AsyncDatasetsColumnsResource(Resource):
         body = {'new_columns_data': new_columns_data, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_COLUMNS_ADD, path=path, query=query, body=body, model=models.DatasetColumnsMutationResult, options=options)
 
-    async def add_static(self, dataset_id: str, *, new_column_name: str, column_type: str, source: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    async def add_static(self, dataset_id: str, *, new_column_name: str, column_type: str, source: str | None | NotGiven = NOT_GIVEN, role: Literal['input', 'expected', 'metadata', 'id', 'none'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Create a named static input column before adding dataset rows. Supply column_type using the API schema.
 
         POST /model-hub/develops/{dataset_id}/add_static_column/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
-        body = {'new_column_name': new_column_name, 'column_type': column_type, 'source': source, **(extra_body or {})}
+        body = {'new_column_name': new_column_name, 'column_type': column_type, 'source': source, 'role': role, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_COLUMNS_ADD_STATIC, path=path, query=query, body=body, model=None, options=options)
 
     async def rename(self, dataset_id: str, column_id: str, *, new_column_name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
@@ -5674,14 +5674,14 @@ class AsyncDatasetsEvalsResource(Resource):
 
     _t: AsyncTransport
 
-    async def add(self, dataset_id: str, *, name: str, template_id: str, config: Dict[str, Any], kb_id: str | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, eval_type: str | None | NotGiven = NOT_GIVEN, run: bool | None | NotGiven = NOT_GIVEN, save_as_template: bool | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, composite_weight_overrides: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    async def add(self, dataset_id: str, *, name: str, template_id: str, config: Dict[str, Any], kb_id: str | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, eval_type: str | None | NotGiven = NOT_GIVEN, run: bool | None | NotGiven = NOT_GIVEN, save_as_template: bool | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, pinned_version_id: str | None | NotGiven = NOT_GIVEN, composite_weight_overrides: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Attach an evaluation template to a dataset with a lowercase name (letters, digits, hyphens or underscores; no spaces) and config.mapping column mappings. Set run=false for setup only; run=true marks it for processing. Use list_dataset_evaluations to discover the attached evaluation ID.
 
         POST /model-hub/develops/{dataset_id}/add_user_eval/
         """
         path = {'dataset_id': dataset_id}
         query = {**(extra_query or {})}
-        body = {'name': name, 'template_id': template_id, 'config': config, 'kb_id': kb_id, 'error_localizer': error_localizer, 'model': model, 'eval_type': eval_type, 'run': run, 'save_as_template': save_as_template, 'experiment_id': experiment_id, 'composite_weight_overrides': composite_weight_overrides, **(extra_body or {})}
+        body = {'name': name, 'template_id': template_id, 'config': config, 'kb_id': kb_id, 'error_localizer': error_localizer, 'model': model, 'eval_type': eval_type, 'run': run, 'save_as_template': save_as_template, 'experiment_id': experiment_id, 'pinned_version_id': pinned_version_id, 'composite_weight_overrides': composite_weight_overrides, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_EVALS_ADD, path=path, query=query, body=body, model=None, options=options)
 
     async def list(self, dataset_id: str, *, eval_type: str | None | NotGiven = NOT_GIVEN, search_text: str | None | NotGiven = NOT_GIVEN, eval_categories: str | None | NotGiven = NOT_GIVEN, eval_tags: List[str] | None | NotGiven = NOT_GIVEN, use_cases: List[str] | None | NotGiven = NOT_GIVEN, experiment_id: str | None | NotGiven = NOT_GIVEN, order: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalListResult:
@@ -5704,13 +5704,13 @@ class AsyncDatasetsEvalsResource(Resource):
         body = {'user_eval_ids': user_eval_ids, 'experiment_id': experiment_id, 'failed_only': failed_only, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_EVALS_RUN, path=path, query=query, body=body, model=None, options=options)
 
-    async def stats(self, dataset_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.DatasetEvalStatsItem]:
+    async def stats(self, dataset_id: str, *, split_ids: str | None | NotGiven = NOT_GIVEN, version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> List[models.DatasetEvalStatsItem]:
         """Per-evaluation score statistics for a dataset.
 
         GET /model-hub/dataset/{dataset_id}/eval-stats/
         """
         path = {'dataset_id': dataset_id}
-        query = {**(extra_query or {})}
+        query = {'split_ids': split_ids, 'version': version, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_DATASETS_EVALS_STATS, path=path, query=query, body=body, model=List[models.DatasetEvalStatsItem], options=options)
 
@@ -5720,7 +5720,7 @@ class AsyncDatasetsPromptsResource(Resource):
 
     _t: AsyncTransport
 
-    async def add(self, *, dataset_id: str, name: str, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    async def add(self, *, dataset_id: str, name: str, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AddRunPromptColumnResult:
         """Create a dataset prompt output column and immediately schedule processing of dataset rows. This can incur model usage charges. Supply dataset_id, name and config; this is separate from workbench run_prompt.
 
         POST /model-hub/develops/add_run_prompt_column/
@@ -5728,7 +5728,7 @@ class AsyncDatasetsPromptsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'dataset_id': dataset_id, 'name': name, 'config': config, **(extra_body or {})}
-        return await self._t.acall(_ops.OP_DATASETS_PROMPTS_ADD, path=path, query=query, body=body, model=None, options=options)
+        return await self._t.acall(_ops.OP_DATASETS_PROMPTS_ADD, path=path, query=query, body=body, model=models.AddRunPromptColumnResult, options=options)
 
     async def run(self, *, run_prompt_ids: List[str], row_ids: List[str] | None | NotGiven = NOT_GIVEN, selected_all_rows: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ModelHubSuccessMessageResult:
         """Queue configured dataset prompts by run_prompt_ids. Supply row_ids for selected rows, or selected_all_rows=true for all rows; with selected_all_rows=true, row_ids are EXCLUDED. Poll get_dataset for cell results and status.
@@ -5740,24 +5740,24 @@ class AsyncDatasetsPromptsResource(Resource):
         body = {'run_prompt_ids': run_prompt_ids, 'row_ids': row_ids, 'selected_all_rows': selected_all_rows, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_PROMPTS_RUN, path=path, query=query, body=body, model=models.ModelHubSuccessMessageResult, options=options)
 
-    async def stats(self, dataset_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetRunPromptStatsResult:
+    async def stats(self, dataset_id: str, *, split_ids: str | None | NotGiven = NOT_GIVEN, version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetRunPromptStatsResult:
         """Return dataset prompt IDs and token, cost and timing statistics. This is not execution status; use get_dataset for cell outputs and status.
 
         GET /model-hub/dataset/{dataset_id}/run-prompt-stats/
         """
         path = {'dataset_id': dataset_id}
-        query = {**(extra_query or {})}
+        query = {'split_ids': split_ids, 'version': version, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_DATASETS_PROMPTS_STATS, path=path, query=query, body=body, model=models.DatasetRunPromptStatsResult, options=options)
 
-    async def update(self, *, dataset_id: str, column_id: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
+    async def update(self, *, dataset_id: str, column_id: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, scope: Literal['all', 'changed', 'failed'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
         """Update a dataset prompt column using dataset_id, column_id and config. This can schedule processing and incur model usage charges.
 
         POST /model-hub/develops/edit_run_prompt_column/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'dataset_id': dataset_id, 'column_id': column_id, 'name': name, 'config': config, **(extra_body or {})}
+        body = {'dataset_id': dataset_id, 'column_id': column_id, 'name': name, 'config': config, 'scope': scope, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_PROMPTS_UPDATE, path=path, query=query, body=body, model=None, options=options)
 
 
@@ -5785,14 +5785,14 @@ class AsyncEvalsConfigsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, eval_template: str, project: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, kb_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsConfigsCreateResult:
+    async def create(self, *, eval_template: str, project: str, name: str | None | NotGiven = NOT_GIVEN, config: Dict[str, Any] | None | NotGiven = NOT_GIVEN, mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer: bool | None | NotGiven = NOT_GIVEN, kb_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, pinned_version: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalsConfigsCreateResult:
         """Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.
 
         POST /tracer/custom-eval-config/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'eval_template': eval_template, 'project': project, 'name': name, 'config': config, 'mapping': mapping, 'filters': filters, 'error_localizer': error_localizer, 'kb_id': kb_id, 'model': model, **(extra_body or {})}
+        body = {'eval_template': eval_template, 'project': project, 'name': name, 'config': config, 'mapping': mapping, 'filters': filters, 'error_localizer': error_localizer, 'kb_id': kb_id, 'model': model, 'pinned_version': pinned_version, **(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_CONFIGS_CREATE, path=path, query=query, body=body, model=models.EvalsConfigsCreateResult, options=options)
 
     def list(self, *, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.CustomEvalConfig]:
@@ -5836,14 +5836,14 @@ class AsyncEvalsTasksResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
+    async def create(self, *, project: str, name: str, sampling_rate: float, run_type: Literal['continuous', 'historical'], evals: List[str], filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN, run_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, webhook_url: str | None | NotGiven = NOT_GIVEN, webhook_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, last_run: str | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, failed_spans: Dict[str, Any] | None | NotGiven = NOT_GIVEN, reuse_existing: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskCreateResult:
         """Create an online evaluation task.
 
         POST /tracer/eval-task/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
+        body = {'project': project, 'name': name, 'sampling_rate': sampling_rate, 'run_type': run_type, 'evals': evals, 'filters': filters, 'sampling_policy': sampling_policy, 'weekly_spend_limit_usd': weekly_spend_limit_usd, 'run_condition': run_condition, 'webhook_url': webhook_url, 'webhook_condition': webhook_condition, 'last_run': last_run, 'spans_limit': spans_limit, 'row_type': row_type, 'status': status, 'evals_details': evals_details, 'failed_spans': failed_spans, 'reuse_existing': reuse_existing, **(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_TASKS_CREATE, path=path, query=query, body=body, model=models.EvalTaskCreateResult, options=options)
 
     async def get(self, id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTask:
@@ -5856,13 +5856,13 @@ class AsyncEvalsTasksResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_EVALS_TASKS_GET, path=path, query=query, body=body, model=models.EvalTask, options=options)
 
-    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models._EvalTaskListResultResponse:
+    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, source_type: Literal['dataset'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models._EvalTaskListResultResponse:
         """List online evaluation tasks in the current workspace.
 
         GET /tracer/eval-task/list_eval_tasks/
         """
         path = None
-        query = {'project_id': project_id, 'name': name, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
+        query = {'project_id': project_id, 'name': name, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'source_type': source_type, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_EVALS_TASKS_LIST, path=path, query=query, body=body, model=models._EvalTaskListResultResponse, options=options)
 
@@ -5876,24 +5876,24 @@ class AsyncEvalsTasksResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_TASKS_PAUSE, path=path, query=query, body=body, model=models.EvalTaskMessageResult, options=options)
 
-    async def resume(self, *, eval_task_id: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskMessageResult:
+    async def resume(self, *, eval_task_id: str, from_now: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskMessageResult:
         """Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.
 
         POST /tracer/eval-task/unpause_eval_task/
         """
         path = None
-        query = {'eval_task_id': eval_task_id, **(extra_query or {})}
+        query = {'eval_task_id': eval_task_id, 'from_now': from_now, **(extra_query or {})}
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_TASKS_RESUME, path=path, query=query, body=body, model=models.EvalTaskMessageResult, options=options)
 
-    async def update(self, *, edit_type: Literal['edit_rerun', 'fresh_run'], eval_task_id: str, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_rate: float | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, run_type: Literal['continuous', 'historical'] | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskUpdateResult:
+    async def update(self, *, edit_type: Literal['edit_rerun', 'fresh_run'], eval_task_id: str, sampling_policy: Dict[str, Any] | None | NotGiven = NOT_GIVEN, weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN, run_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, webhook_url: str | None | NotGiven = NOT_GIVEN, webhook_condition: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sampling_rate: float | None | NotGiven = NOT_GIVEN, spans_limit: int | None | NotGiven = NOT_GIVEN, run_type: Literal['continuous', 'historical'] | None | NotGiven = NOT_GIVEN, row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN, status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN, evals: List[str] | None | NotGiven = NOT_GIVEN, eval_config_updates: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTaskUpdateResult:
         """Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.
 
         PATCH /tracer/eval-task/update_eval_task/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'edit_type': edit_type, 'eval_task_id': eval_task_id, 'sampling_policy': sampling_policy, 'name': name, 'filters': filters, 'sampling_rate': sampling_rate, 'spans_limit': spans_limit, 'run_type': run_type, 'row_type': row_type, 'status': status, 'evals': evals, **(extra_body or {})}
+        body = {'edit_type': edit_type, 'eval_task_id': eval_task_id, 'sampling_policy': sampling_policy, 'weekly_spend_limit_usd': weekly_spend_limit_usd, 'run_condition': run_condition, 'webhook_url': webhook_url, 'webhook_condition': webhook_condition, 'name': name, 'filters': filters, 'sampling_rate': sampling_rate, 'spans_limit': spans_limit, 'run_type': run_type, 'row_type': row_type, 'status': status, 'evals': evals, 'eval_config_updates': eval_config_updates, **(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_TASKS_UPDATE, path=path, query=query, body=body, model=models.EvalTaskUpdateResult, options=options)
 
 
@@ -5922,14 +5922,14 @@ class AsyncEvalsTemplatesResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_EVALS_TEMPLATES_GET, path=path, query=query, body=body, model=models.EvalTemplateDetailResponseResult, options=options)
 
-    async def list(self, *, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, owner_filter: Literal['all', 'user', 'system'] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, sort_by: Literal['name', 'updated_at', 'created_at'] | None | NotGiven = NOT_GIVEN, sort_order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateListResponseResult:
+    async def list(self, *, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, owner_filter: Literal['all', 'user', 'system'] | None | NotGiven = NOT_GIVEN, filters: Dict[str, Any] | None | NotGiven = NOT_GIVEN, filter_combinator: Literal['and', 'or'] | None | NotGiven = NOT_GIVEN, sort_by: Literal['name', 'updated_at', 'created_at'] | None | NotGiven = NOT_GIVEN, sort_order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateListResponseResult:
         """List evaluation templates using the supplied filters.
 
         POST /model-hub/eval-templates/list/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'page': page, 'page_size': page_size, 'search': search, 'owner_filter': owner_filter, 'filters': filters, 'sort_by': sort_by, 'sort_order': sort_order, **(extra_body or {})}
+        body = {'page': page, 'page_size': page_size, 'search': search, 'owner_filter': owner_filter, 'filters': filters, 'filter_combinator': filter_combinator, 'sort_by': sort_by, 'sort_order': sort_order, **(extra_body or {})}
         return await self._t.acall(_ops.OP_EVALS_TEMPLATES_LIST, path=path, query=query, body=body, model=models.EvalTemplateListResponseResult, options=options)
 
     async def update(self, template_id: str, *, jev_mapping: Dict[str, Any] | None | NotGiven = NOT_GIVEN, input_data_types: Dict[str, Any] | None | NotGiven = NOT_GIVEN, name: str | None | NotGiven = NOT_GIVEN, eval_type: Literal['llm', 'code', 'agent'] | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, output_type: Literal['pass_fail', 'percentage', 'deterministic'] | None | NotGiven = NOT_GIVEN, pass_threshold: float | None | NotGiven = NOT_GIVEN, choice_scores: Dict[str, Any] | None | NotGiven = NOT_GIVEN, multi_choice: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, tags: List[str] | None | NotGiven = NOT_GIVEN, check_internet: bool | None | NotGiven = NOT_GIVEN, code: str | None | NotGiven = NOT_GIVEN, code_language: Literal['python', 'javascript'] | None | NotGiven = NOT_GIVEN, messages: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, few_shot_examples: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, mode: Literal['auto', 'agent', 'quick'] | None | NotGiven = NOT_GIVEN, tools: Dict[str, Any] | None | NotGiven = NOT_GIVEN, knowledge_bases: List[str] | None | NotGiven = NOT_GIVEN, data_injection: Dict[str, Any] | None | NotGiven = NOT_GIVEN, summary: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_localizer_enabled: bool | None | NotGiven = NOT_GIVEN, publish: bool | None | NotGiven = NOT_GIVEN, is_draft: bool | None | NotGiven = NOT_GIVEN, template_format: Literal['mustache', 'jinja'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.EvalTemplateUpdateResponseResult:
@@ -5990,13 +5990,13 @@ class AsyncGatewayRequestLogsResource(Resource):
 
     _t: AsyncTransport
 
-    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, billing_mode: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentccRequestLog]:
+    def list(self, *, status_code: str | None | NotGiven = NOT_GIVEN, metadata_error: bool | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, account_pool_id: str | None | NotGiven = NOT_GIVEN, billing_mode: str | None | NotGiven = NOT_GIVEN, credential_type: str | None | NotGiven = NOT_GIVEN, env: str | None | NotGiven = NOT_GIVEN, request_id: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, min_status_code: int | None | NotGiven = NOT_GIVEN, max_status_code: int | None | NotGiven = NOT_GIVEN, is_error: bool | None | NotGiven = NOT_GIVEN, error_category: str | None | NotGiven = NOT_GIVEN, run_id: str | None | NotGiven = NOT_GIVEN, agent_id: str | None | NotGiven = NOT_GIVEN, step: str | None | NotGiven = NOT_GIVEN, policy_variant: str | None | NotGiven = NOT_GIVEN, error_class: str | None | NotGiven = NOT_GIVEN, cache_hit: bool | None | NotGiven = NOT_GIVEN, fallback_used: bool | None | NotGiven = NOT_GIVEN, guardrail_triggered: bool | None | NotGiven = NOT_GIVEN, is_stream: bool | None | NotGiven = NOT_GIVEN, started_after: str | None | NotGiven = NOT_GIVEN, started_before: str | None | NotGiven = NOT_GIVEN, min_latency: int | None | NotGiven = NOT_GIVEN, max_latency: int | None | NotGiven = NOT_GIVEN, min_cost: float | None | NotGiven = NOT_GIVEN, max_cost: float | None | NotGiven = NOT_GIVEN, min_tokens: int | None | NotGiven = NOT_GIVEN, max_tokens: int | None | NotGiven = NOT_GIVEN, q: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, ordering: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentccRequestLog]:
         """List request logs recorded by the AI gateway.
 
         GET /agentcc/request-logs/
         """
         path = None
-        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'billing_mode': billing_mode, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
+        query = {'status_code': status_code, 'metadata_error': metadata_error, 'limit': limit, 'user_id': user_id, 'session_id': session_id, 'api_key_id': api_key_id, 'account_pool_id': account_pool_id, 'billing_mode': billing_mode, 'credential_type': credential_type, 'env': env, 'request_id': request_id, 'model': model, 'provider': provider, 'min_status_code': min_status_code, 'max_status_code': max_status_code, 'is_error': is_error, 'error_category': error_category, 'run_id': run_id, 'agent_id': agent_id, 'step': step, 'policy_variant': policy_variant, 'error_class': error_class, 'cache_hit': cache_hit, 'fallback_used': fallback_used, 'guardrail_triggered': guardrail_triggered, 'is_stream': is_stream, 'started_after': started_after, 'started_before': started_before, 'min_latency': min_latency, 'max_latency': max_latency, 'min_cost': min_cost, 'max_cost': max_cost, 'min_tokens': min_tokens, 'max_tokens': max_tokens, 'q': q, 'search': search, 'ordering': ordering, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_GATEWAY_REQUEST_LOGS_LIST, path=path, query=query, model=models.AgentccRequestLog, options=options)
 
 
@@ -6207,14 +6207,14 @@ class AsyncSimulationEnvironmentsResource(Resource):
         query = {'limit': limit, 'agent_definition_id': agent_definition_id, 'project_id': project_id, 'search': search, 'status': status, 'agent_type': agent_type, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SIMULATION_ENVIRONMENTS_LIST, path=path, query=query, model=models.HarnessEnvironment, options=options)
 
-    async def rename(self, id: str, *, name: str, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
+    async def rename(self, id: str, *, name: str, start_command: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, allowed_egress_domains: List[str] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentDetail:
         """Rename a simulation environment (the only editable field); returns the environment.
 
         PATCH /simulate/api/harness-environments/{id}/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, **(extra_body or {})}
+        body = {'name': name, 'start_command': start_command, 'session_id': session_id, 'allowed_egress_domains': allowed_egress_domains, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RENAME, path=path, query=query, body=body, model=models.HarnessEnvironmentDetail, options=options)
 
     async def retry_build(self, id: str, *, start_over: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessEnvironmentBuildRetry:
@@ -6227,7 +6227,7 @@ class AsyncSimulationEnvironmentsResource(Resource):
         body = {'start_over': start_over, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RETRY_BUILD, path=path, query=query, body=body, model=models.HarnessEnvironmentBuildRetry, options=options)
 
-    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunCreateResponse:
+    async def run(self, id: str, *, scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, exclude_scenario_ids: List[str] | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, seed: str | None | NotGiven = NOT_GIVEN, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, max_credits: float | None | NotGiven = NOT_GIVEN, source_run_id: str | None | NotGiven = NOT_GIVEN, only: Literal['failed', 'flaky'] | None | NotGiven = NOT_GIVEN, persona_id: str | None | NotGiven = NOT_GIVEN, idempotency_key: str | None = None, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunSubmitResponse:
         """Start one run of an environment for the chosen scenario keys (scenario_ids) and trials, pinning the agent, environment and suite versions (absent picks are the defaults); seed draws the same personas and variations again. idempotency_key is sent as the Idempotency-Key header the run needs (a new one when left out); the same key gets the same run back on a retry.
 
         POST /simulate/api/harness-environments/{id}/run/
@@ -6236,7 +6236,7 @@ class AsyncSimulationEnvironmentsResource(Resource):
         query = {**(extra_query or {})}
         body = {'scenario_ids': scenario_ids, 'exclude_scenario_ids': exclude_scenario_ids, 'split': split, 'trials': trials, 'seed': seed, 'agent_version_id': agent_version_id, 'environment_version_id': environment_version_id, 'suite_version_id': suite_version_id, 'max_credits': max_credits, 'source_run_id': source_run_id, 'only': only, 'persona_id': persona_id, **(extra_body or {})}
         options = with_idempotency_key(options, idempotency_key)
-        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunCreateResponse, options=options)
+        return await self._t.acall(_ops.OP_SIMULATION_ENVIRONMENTS_RUN, path=path, query=query, body=body, model=models.HarnessRunSubmitResponse, options=options)
 
     async def run_plan(self, id: str, *, agent_version_id: str | None | NotGiven = NOT_GIVEN, environment_version_id: str | None | NotGiven = NOT_GIVEN, suite_version_id: str | None | NotGiven = NOT_GIVEN, scenario_keys: str | None | NotGiven = NOT_GIVEN, exclude_scenario_keys: str | None | NotGiven = NOT_GIVEN, split: Literal['train', 'test'] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.HarnessRunPlan:
         """Resolve the agent, environment and suite versions a run would pin, with warnings. Starts nothing.
@@ -6534,7 +6534,7 @@ class AsyncSimulationJobsResource(Resource):
         body = {'instruction': instruction, 'client_request_id': client_request_id, 'target_stage': target_stage, 'scenario_delta': scenario_delta, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_JOBS_ADJUST, path=path, query=query, body=body, model=None, options=options)
 
-    async def cancel(self, id: str, *, reason: Literal['user_canceled', 'ttl_exceeded'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def cancel(self, id: str, *, reason: Literal['user_canceled'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Request cancellation of a harness job (a build or a run). Completed work is kept; cleanup may still be pending.
 
         POST /simulate/api/harness-jobs/{id}/cancel/
@@ -6708,14 +6708,14 @@ class AsyncSimulationScenariosResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, name: str, description: str | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, kind: Literal['graph', 'script', 'dataset'] | None | NotGiven = NOT_GIVEN, script_url: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, agent_definition_version_id: str | None | NotGiven = NOT_GIVEN, custom_instruction: str | None | NotGiven = NOT_GIVEN, no_of_rows: int | None | NotGiven = NOT_GIVEN, generate_graph: bool | None | NotGiven = NOT_GIVEN, graph: Dict[str, Any] | None | NotGiven = NOT_GIVEN, source_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, prompt_version_id: str | None | NotGiven = NOT_GIVEN, add_persona_automatically: bool | None | NotGiven = NOT_GIVEN, personas: List[str] | None | NotGiven = NOT_GIVEN, custom_columns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, voice_provider: str | None | NotGiven = NOT_GIVEN, voice_name: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, llm_temperature: float | None | NotGiven = NOT_GIVEN, initial_message: str | None | NotGiven = NOT_GIVEN, max_call_duration_in_minutes: int | None | NotGiven = NOT_GIVEN, interrupt_sensitivity: float | None | NotGiven = NOT_GIVEN, conversation_speed: float | None | NotGiven = NOT_GIVEN, finished_speaking_sensitivity: float | None | NotGiven = NOT_GIVEN, initial_message_delay: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def create(self, *, name: str, description: str | None | NotGiven = NOT_GIVEN, dataset_id: str | None | NotGiven = NOT_GIVEN, selected_column_ids: List[str] | None | NotGiven = NOT_GIVEN, kind: Literal['graph', 'script', 'dataset'] | None | NotGiven = NOT_GIVEN, script_url: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, agent_definition_version_id: str | None | NotGiven = NOT_GIVEN, custom_instruction: str | None | NotGiven = NOT_GIVEN, no_of_rows: int | None | NotGiven = NOT_GIVEN, generate_graph: bool | None | NotGiven = NOT_GIVEN, graph: Dict[str, Any] | None | NotGiven = NOT_GIVEN, source_type: Literal['agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, prompt_version_id: str | None | NotGiven = NOT_GIVEN, add_persona_automatically: bool | None | NotGiven = NOT_GIVEN, personas: List[str] | None | NotGiven = NOT_GIVEN, custom_columns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_prompt: str | None | NotGiven = NOT_GIVEN, voice_provider: str | None | NotGiven = NOT_GIVEN, voice_name: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, llm_temperature: float | None | NotGiven = NOT_GIVEN, initial_message: str | None | NotGiven = NOT_GIVEN, max_call_duration_in_minutes: int | None | NotGiven = NOT_GIVEN, interrupt_sensitivity: float | None | NotGiven = NOT_GIVEN, conversation_speed: float | None | NotGiven = NOT_GIVEN, finished_speaking_sensitivity: float | None | NotGiven = NOT_GIVEN, initial_message_delay: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll simulation.scenarios.get until ready before running tests. Requires the applicable plan entitlement.
 
         POST /simulate/scenarios/create/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'description': description, 'dataset_id': dataset_id, 'kind': kind, 'script_url': script_url, 'agent_definition_id': agent_definition_id, 'agent_definition_version_id': agent_definition_version_id, 'custom_instruction': custom_instruction, 'no_of_rows': no_of_rows, 'generate_graph': generate_graph, 'graph': graph, 'source_type': source_type, 'prompt_template_id': prompt_template_id, 'prompt_version_id': prompt_version_id, 'add_persona_automatically': add_persona_automatically, 'personas': personas, 'custom_columns': custom_columns, 'agent_name': agent_name, 'agent_prompt': agent_prompt, 'voice_provider': voice_provider, 'voice_name': voice_name, 'model': model, 'llm_temperature': llm_temperature, 'initial_message': initial_message, 'max_call_duration_in_minutes': max_call_duration_in_minutes, 'interrupt_sensitivity': interrupt_sensitivity, 'conversation_speed': conversation_speed, 'finished_speaking_sensitivity': finished_speaking_sensitivity, 'initial_message_delay': initial_message_delay, **(extra_body or {})}
+        body = {'name': name, 'description': description, 'dataset_id': dataset_id, 'selected_column_ids': selected_column_ids, 'kind': kind, 'script_url': script_url, 'agent_definition_id': agent_definition_id, 'agent_definition_version_id': agent_definition_version_id, 'custom_instruction': custom_instruction, 'no_of_rows': no_of_rows, 'generate_graph': generate_graph, 'graph': graph, 'source_type': source_type, 'prompt_template_id': prompt_template_id, 'prompt_version_id': prompt_version_id, 'add_persona_automatically': add_persona_automatically, 'personas': personas, 'custom_columns': custom_columns, 'agent_name': agent_name, 'agent_prompt': agent_prompt, 'voice_provider': voice_provider, 'voice_name': voice_name, 'model': model, 'llm_temperature': llm_temperature, 'initial_message': initial_message, 'max_call_duration_in_minutes': max_call_duration_in_minutes, 'interrupt_sensitivity': interrupt_sensitivity, 'conversation_speed': conversation_speed, 'finished_speaking_sensitivity': finished_speaking_sensitivity, 'initial_message_delay': initial_message_delay, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SIMULATION_SCENARIOS_CREATE, path=path, query=query, body=body, model=None, options=options)
 
     async def get(self, scenario_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ScenarioDetailResponse:
@@ -6783,13 +6783,13 @@ class AsyncSimulationTestsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SIMULATION_TESTS_GET, path=path, query=query, body=body, model=models.RunTestResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.RunTestResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, simulation_type: Literal['', 'agent_definition', 'prompt'] | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, prompt_template_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, summary: bool | None | NotGiven = NOT_GIVEN, environment_runs: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.RunTestResponse]:
         """List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.
 
         GET /simulate/run-tests/
         """
         path = None
-        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, **(extra_query or {})}
+        query = {'search': search, 'simulation_type': simulation_type, 'agent_type': agent_type, 'prompt_template_id': prompt_template_id, 'limit': limit, 'summary': summary, 'environment_runs': environment_runs, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_SIMULATION_TESTS_LIST, path=path, query=query, model=models.RunTestResponse, options=options)
 
     def list_executions(self, run_test_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.TestExecutionItemResponse]:
@@ -6817,13 +6817,13 @@ class AsyncTracesPropertiesResource(Resource):
 
     _t: AsyncTransport
 
-    async def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
+    async def list(self, *, workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: str | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, per_eval_config: bool | None | NotGiven = NOT_GIVEN, exclude_custom_attributes: bool | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, category: Literal['', 'system_metric', 'eval_metric', 'annotation_metric', 'custom_attribute', 'custom_column', 'derived_metric', 'metric'] | None | NotGiven = NOT_GIVEN, context: Literal['sessions', 'spans', 'traces', 'users', 'task_sessions', 'task_spans', 'task_traces', 'task', 'tasks'] | None | NotGiven = NOT_GIVEN, level: Literal['span', 'trace', 'conversation', 'user'] | None | NotGiven = NOT_GIVEN, role: Literal['', 'metric', 'dimension'] | None | NotGiven = NOT_GIVEN, dashboard_query: bool | None | NotGiven = NOT_GIVEN, source: Literal['', 'traces', 'spans', 'sessions', 'users', 'voice_calls', 'prompts', 'datasets', 'simulation', 'both', 'all'] | None | NotGiven = NOT_GIVEN, page: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardMetricsCatalogResult:
         """Discover filter properties from the shared metrics catalog. Pass cursor_mode=true, page_size (at most 50), source=traces (search_traces) or source=spans (list_spans), per_eval_config=true and project_ids when known. Use role=dimension to narrow to dimensions. Use name as column_id; set filter_config.col_type by mapping category system_metric to SYSTEM_METRIC, custom_attribute to SPAN_ATTRIBUTE, eval_metric to EVAL_METRIC, and annotation_metric to ANNOTATION. Preserve property_id and source for typed attribute bindings. Follow has_more/next_cursor by passing cursor; omit page and exclude_custom_attributes in cursor mode.
 
         GET /tracer/dashboard/metrics/
         """
         path = None
-        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
+        query = {'workflow': workflow, 'project_ids': project_ids, 'agent_definition_id': agent_definition_id, 'per_eval_config': per_eval_config, 'exclude_custom_attributes': exclude_custom_attributes, 'search': search, 'category': category, 'context': context, 'level': level, 'role': role, 'dashboard_query': dashboard_query, 'source': source, 'page': page, 'page_size': page_size, 'cursor_mode': cursor_mode, 'cursor': cursor, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_TRACES_PROPERTIES_LIST, path=path, query=query, body=body, model=models.DashboardMetricsCatalogResult, options=options)
 
@@ -6903,14 +6903,14 @@ class AsyncAgentsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_AGENTS_CONNECT_AVAILABILITY, path=path, query=query, body=body, model=models.AgentConnectAvailabilityResponse, options=options)
 
-    async def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, system_prompt: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
+    async def create(self, *, agent_name: str, agent_type: Literal['voice', 'text'], commit_message: str, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, system_prompt: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, chat_transport: Dict[str, Any] | None | NotGiven = NOT_GIVEN, check_connection: bool | None | NotGiven = NOT_GIVEN, replay_session_id: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionCreateResponse:
         """Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.
 
         POST /simulate/agent-definitions/create/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'agent_name': agent_name, 'agent_type': agent_type, 'commit_message': commit_message, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'description': description, 'system_prompt': system_prompt, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'knowledge_base': knowledge_base, 'observability_enabled': observability_enabled, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'replay_session_id': replay_session_id, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'vapi_public_key': vapi_public_key, **(extra_body or {})}
+        body = {'agent_name': agent_name, 'agent_type': agent_type, 'commit_message': commit_message, 'production_project_id': production_project_id, 'production_project_name': production_project_name, 'reserve_project': reserve_project, 'confirm_move': confirm_move, 'inbound': inbound, 'target_speaks_first': target_speaks_first, 'description': description, 'system_prompt': system_prompt, 'provider': provider, 'api_key': api_key, 'assistant_id': assistant_id, 'authentication_method': authentication_method, 'language': language, 'languages': languages, 'contact_number': contact_number, 'knowledge_base': knowledge_base, 'observability_enabled': observability_enabled, 'model': model, 'model_details': model_details, 'websocket_url': websocket_url, 'websocket_headers': websocket_headers, 'chat_transport': chat_transport, 'check_connection': check_connection, 'replay_session_id': replay_session_id, 'livekit_url': livekit_url, 'livekit_api_key': livekit_api_key, 'livekit_api_secret': livekit_api_secret, 'livekit_agent_name': livekit_agent_name, 'livekit_config_json': livekit_config_json, 'livekit_max_concurrency': livekit_max_concurrency, 'vapi_public_key': vapi_public_key, **(extra_body or {})}
         return await self._t.acall(_ops.OP_AGENTS_CREATE, path=path, query=query, body=body, model=models.AgentDefinitionCreateResponse, options=options)
 
     async def find_connected(self, *, connector: Literal['vapi', 'retell', 'retell_chat', 'livekit'], assistant_id: str | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, phone_number: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ConnectedAgentResponse:
@@ -6933,13 +6933,13 @@ class AsyncAgentsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_AGENTS_GET, path=path, query=query, body=body, model=models.AgentDefinitionDetailResponse, options=options)
 
-    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | List[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN, source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone'] | List[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN, environments: Literal['with', 'without'] | List[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN, observe: Literal['linked', 'not_linked'] | List[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentDefinitionListResponse]:
+    def list(self, *, search: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | List[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN, source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint'] | List[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint']] | None | NotGiven = NOT_GIVEN, environments: Literal['with', 'without'] | List[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN, observe: Literal['linked', 'not_linked'] | List[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN, agent_definition_id: str | None | NotGiven = NOT_GIVEN, view: Literal['options'] | None | NotGiven = NOT_GIVEN, ordering: Literal['agent_name', '-agent_name', 'agent_type', '-agent_type', 'source', '-source', 'latest_version', '-latest_version', 'observe_project', '-observe_project', 'environment_count', '-environment_count', 'updated_at', '-updated_at', 'created_at', '-created_at'] | None | NotGiven = NOT_GIVEN, limit: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> AsyncPager[models.AgentDefinitionListResponse]:
         """List agent definitions in the current workspace.
 
         GET /simulate/agent-definitions/
         """
         path = None
-        query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'limit': limit, **(extra_query or {})}
+        query = {'search': search, 'agent_type': agent_type, 'source': source, 'environments': environments, 'observe': observe, 'agent_definition_id': agent_definition_id, 'view': view, 'ordering': ordering, 'limit': limit, **(extra_query or {})}
         return self._t.apaginate(_ops.OP_AGENTS_LIST, path=path, query=query, model=models.AgentDefinitionListResponse, options=options)
 
     async def update(self, agent_id: str, *, production_project_id: str | None | NotGiven = NOT_GIVEN, production_project_name: str | None | NotGiven = NOT_GIVEN, reserve_project: bool | None | NotGiven = NOT_GIVEN, confirm_move: bool | None | NotGiven = NOT_GIVEN, source_version_id: str | None | NotGiven = NOT_GIVEN, observability_enabled: bool | None | NotGiven = NOT_GIVEN, agent_name: str | None | NotGiven = NOT_GIVEN, agent_type: Literal['voice', 'text'] | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, provider: str | None | NotGiven = NOT_GIVEN, api_key: str | None | NotGiven = NOT_GIVEN, assistant_id: str | None | NotGiven = NOT_GIVEN, authentication_method: Literal['api_key'] | None | NotGiven = NOT_GIVEN, language: str | None | NotGiven = NOT_GIVEN, languages: List[str] | None | NotGiven = NOT_GIVEN, contact_number: str | None | NotGiven = NOT_GIVEN, inbound: bool | None | NotGiven = NOT_GIVEN, target_speaks_first: bool | None | NotGiven = NOT_GIVEN, knowledge_base: str | None | NotGiven = NOT_GIVEN, model: str | None | NotGiven = NOT_GIVEN, model_details: Dict[str, Any] | None | NotGiven = NOT_GIVEN, websocket_url: str | None | NotGiven = NOT_GIVEN, websocket_headers: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_url: str | None | NotGiven = NOT_GIVEN, livekit_api_key: str | None | NotGiven = NOT_GIVEN, livekit_api_secret: str | None | NotGiven = NOT_GIVEN, livekit_agent_name: str | None | NotGiven = NOT_GIVEN, livekit_config_json: Dict[str, Any] | None | NotGiven = NOT_GIVEN, livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN, vapi_public_key: str | None | NotGiven = NOT_GIVEN, epoch_constraints: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AgentDefinitionEditResponse:
@@ -6999,14 +6999,14 @@ class AsyncAnnotationQueuesResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_ANALYTICS, path=path, query=query, body=body, model=models.QueueAnalyticsResult, options=options)
 
-    async def create(self, *, name: str, label_ids: List[str], description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
+    async def create(self, *, name: str, label_ids: List[str], description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
         """Create an annotation queue with its labels and annotators.
 
         POST /model-hub/annotation-queues/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
+        body = {'name': name, 'label_ids': label_ids, 'description': description, 'instructions': instructions, 'mode': mode, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_CREATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
     async def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.QueueArchiveResult:
@@ -7019,13 +7019,13 @@ class AsyncAnnotationQueuesResource(Resource):
         body = {**(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_DELETE, path=path, query=query, body=body, model=models.QueueArchiveResult, options=options)
 
-    async def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def export(self, id: str, *, export_format: Literal['json', 'csv'] | None | NotGiven = NOT_GIVEN, status: str | None | NotGiven = NOT_GIVEN, background: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Export a queue's annotations, as JSON or, with `export_format=csv`, as CSV text.
 
         GET /model-hub/annotation-queues/{id}/export/
         """
         path = {'id': id}
-        query = {'export_format': export_format, 'status': status, **(extra_query or {})}
+        query = {'export_format': export_format, 'status': status, 'background': background, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_EXPORT, path=path, query=query, body=body, model=None, options=options)
 
@@ -7078,14 +7078,14 @@ class AsyncAnnotationQueuesResource(Resource):
         body = {'label_id': label_id, 'required': required, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_REMOVE_LABEL, path=path, query=query, body=body, model=models.QueueRemoveLabelResult, options=options)
 
-    async def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, label_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
+    async def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, instructions: str | None | NotGiven = NOT_GIVEN, mode: Literal['standard', 'pairwise'] | None | NotGiven = NOT_GIVEN, assignment_strategy: Literal['manual', 'round_robin', 'load_balanced'] | None | NotGiven = NOT_GIVEN, annotations_required: int | None | NotGiven = NOT_GIVEN, reservation_timeout_minutes: int | None | NotGiven = NOT_GIVEN, requires_review: bool | None | NotGiven = NOT_GIVEN, auto_assign: bool | None | NotGiven = NOT_GIVEN, label_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_ids: List[str] | None | NotGiven = NOT_GIVEN, annotator_roles: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
         """Update selected fields of an annotation queue.
 
         PATCH /model-hub/annotation-queues/{id}/
         """
         path = {'id': id}
         query = {**(extra_query or {})}
-        body = {'name': name, 'description': description, 'instructions': instructions, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'label_ids': label_ids, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
+        body = {'name': name, 'description': description, 'instructions': instructions, 'mode': mode, 'assignment_strategy': assignment_strategy, 'annotations_required': annotations_required, 'reservation_timeout_minutes': reservation_timeout_minutes, 'requires_review': requires_review, 'auto_assign': auto_assign, 'label_ids': label_ids, 'annotator_ids': annotator_ids, 'annotator_roles': annotator_roles, **(extra_body or {})}
         return await self._t.acall(_ops.OP_ANNOTATION_QUEUES_UPDATE, path=path, query=query, body=body, model=models.AnnotationQueue, options=options)
 
     async def update_status(self, id: str, *, status: Literal['draft', 'active', 'paused', 'completed'], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.AnnotationQueue:
@@ -7319,14 +7319,14 @@ class AsyncDashboardsResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_DASHBOARDS_LIST, path=path, query=query, body=body, model=List[models.Dashboard], options=options)
 
-    async def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
+    async def query(self, *, time_range: Dict[str, Any], metrics: List[Dict[str, Any]], workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN, project_ids: List[str] | None | NotGiven = NOT_GIVEN, granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN, query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN, filters: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, breakdowns: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, group_by: Dict[str, Any] | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, refresh: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardQueryResult:
         """Run an ad-hoc dashboard query (time_range and metrics, with optional filters and breakdowns) and return chart data without saving a widget.
 
         POST /tracer/dashboard/query/
         """
         path = None
         query = {'refresh': refresh, **(extra_query or {})}
-        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'allow_sampled': allow_sampled, **(extra_body or {})}
+        body = {'time_range': time_range, 'metrics': metrics, 'workflow': workflow, 'project_ids': project_ids, 'granularity': granularity, 'query_mode': query_mode, 'filters': filters, 'breakdowns': breakdowns, 'group_by': group_by, 'allow_sampled': allow_sampled, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DASHBOARDS_QUERY, path=path, query=query, body=body, model=models.DashboardQueryResult, options=options)
 
     async def update(self, id: str, *, name: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DashboardDetail:
@@ -7372,14 +7372,14 @@ class AsyncDatasetsResource(Resource):
         files = {'file': file}
         return await self._t.acall(_ops.OP_DATASETS_CREATE_FROM_FILE, path=path, query=query, body=body, files=files, model=models.LocalFileDatasetCreateStartedResult, options=options)
 
-    async def create_from_huggingface(self, *, huggingface_dataset_name: str, huggingface_dataset_split: str, name: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, num_rows: int | None | NotGiven = NOT_GIVEN, huggingface_dataset_config: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetCreateStartedResult:
+    async def create_from_huggingface(self, *, huggingface_dataset_name: str, huggingface_dataset_split: str, name: str | None | NotGiven = NOT_GIVEN, model_type: str | None | NotGiven = NOT_GIVEN, num_rows: int | None | NotGiven = NOT_GIVEN, huggingface_dataset_config: str | None | NotGiven = NOT_GIVEN, revision: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.DatasetCreateStartedResult:
         """Create a dataset from a Hugging Face dataset split.
 
         POST /model-hub/develops/create-dataset-from-huggingface/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'huggingface_dataset_name': huggingface_dataset_name, 'huggingface_dataset_split': huggingface_dataset_split, 'name': name, 'model_type': model_type, 'num_rows': num_rows, 'huggingface_dataset_config': huggingface_dataset_config, **(extra_body or {})}
+        body = {'huggingface_dataset_name': huggingface_dataset_name, 'huggingface_dataset_split': huggingface_dataset_split, 'name': name, 'model_type': model_type, 'num_rows': num_rows, 'huggingface_dataset_config': huggingface_dataset_config, 'revision': revision, **(extra_body or {})}
         return await self._t.acall(_ops.OP_DATASETS_CREATE_FROM_HUGGINGFACE, path=path, query=query, body=body, model=models.DatasetCreateStartedResult, options=options)
 
     async def delete(self, *, dataset_ids: List[str], extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> str:
@@ -7447,13 +7447,13 @@ class AsyncErrorClustersResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_ERROR_CLUSTERS_LIST, path=path, query=query, body=body, model=models.FeedListResponse, options=options)
 
-    async def list_traces(self, cluster_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TracesTabResponse:
+    async def list_traces(self, cluster_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, search: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TracesTabResponse:
         """List the traces grouped into a cluster with each one's score, latency, tokens and cost, alongside cluster-wide aggregates.
 
         GET /tracer/feed/issues/{cluster_id}/traces/
         """
         path = {'cluster_id': cluster_id}
-        query = {'limit': limit, 'offset': offset, **(extra_query or {})}
+        query = {'limit': limit, 'offset': offset, 'search': search, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_ERROR_CLUSTERS_LIST_TRACES, path=path, query=query, body=body, model=models.TracesTabResponse, options=options)
 
@@ -7494,23 +7494,23 @@ class AsyncExperimentsResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
+    async def create(self, *, name: str, dataset_id: str, prompt_config: List[Dict[str, Any]], user_eval_metrics: List[Dict[str, Any]], record: bool | None | NotGiven = NOT_GIVEN, start_from_experiment_id: str | None | NotGiven = NOT_GIVEN, carry_over_from_experiment_id: str | None | NotGiven = NOT_GIVEN, description: str | None | NotGiven = NOT_GIVEN, dataset_version_id: str | None | NotGiven = NOT_GIVEN, column_id: str | None | NotGiven = NOT_GIVEN, experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN, row_ids: List[str] | None | NotGiven = NOT_GIVEN, split_ids: List[str] | None | NotGiven = NOT_GIVEN, sample: Dict[str, Any] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, error_policy: Literal['zero', 'exclude'] | None | NotGiven = NOT_GIVEN, limits: Dict[str, Any] | None | NotGiven = NOT_GIVEN, trials: int | None | NotGiven = NOT_GIVEN, trial_reducer: Dict[str, Any] | None | NotGiven = NOT_GIVEN, max_concurrency: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentCreateV2Result:
         """Create and start an experiment. Returns the new experiment; pass its experiment_id to get_experiment to follow the run.
 
         POST /model-hub/experiments/v2/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'column_id': column_id, 'experiment_type': experiment_type, **(extra_body or {})}
+        body = {'name': name, 'dataset_id': dataset_id, 'prompt_config': prompt_config, 'user_eval_metrics': user_eval_metrics, 'record': record, 'start_from_experiment_id': start_from_experiment_id, 'carry_over_from_experiment_id': carry_over_from_experiment_id, 'description': description, 'dataset_version_id': dataset_version_id, 'column_id': column_id, 'experiment_type': experiment_type, 'row_ids': row_ids, 'split_ids': split_ids, 'sample': sample, 'metadata': metadata, 'error_policy': error_policy, 'limits': limits, 'trials': trials, 'trial_reducer': trial_reducer, 'max_concurrency': max_concurrency, **(extra_body or {})}
         return await self._t.acall(_ops.OP_EXPERIMENTS_CREATE, path=path, query=query, body=body, model=models.ExperimentCreateV2Result, options=options)
 
-    async def get(self, experiment_id: str, *, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
+    async def get(self, experiment_id: str, *, limit: int | None | NotGiven = NOT_GIVEN, offset: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.ExperimentDetailV2:
         """Return an experiment by its identifier.
 
         GET /model-hub/experiments/v2/{experiment_id}/
         """
         path = {'experiment_id': experiment_id}
-        query = {**(extra_query or {})}
+        query = {'limit': limit, 'offset': offset, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_EXPERIMENTS_GET, path=path, query=query, body=body, model=models.ExperimentDetailV2, options=options)
 
@@ -7593,13 +7593,13 @@ class AsyncGatewayResource(Resource):
     sessions: AsyncGatewaySessionsResource
     _children: Dict[str, type] = {'guardrail_rules': AsyncGatewayGuardrailRulesResource, 'request_logs': AsyncGatewayRequestLogsResource, 'sessions': AsyncGatewaySessionsResource}
 
-    async def analytics(self, *, start: str | None | NotGiven = NOT_GIVEN, end: str | None | NotGiven = NOT_GIVEN, granularity: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
+    async def analytics(self, *, start: str | None | NotGiven = NOT_GIVEN, end: str | None | NotGiven = NOT_GIVEN, granularity: str | None | NotGiven = NOT_GIVEN, api_key_id: str | None | NotGiven = NOT_GIVEN, cache_savings: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Return overview usage, latency, error, and cost analytics for the AI gateway.
 
         GET /agentcc/analytics/overview/
         """
         path = None
-        query = {'start': start, 'end': end, 'granularity': granularity, 'api_key_id': api_key_id, **(extra_query or {})}
+        query = {'start': start, 'end': end, 'granularity': granularity, 'api_key_id': api_key_id, 'cache_savings': cache_savings, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_GATEWAY_ANALYTICS, path=path, query=query, body=body, model=None, options=options)
 
@@ -7802,7 +7802,7 @@ class AsyncPromptsResource(Resource):
         body = {'name': name, 'description': description, 'variable_names': variable_names, 'prompt_folder': prompt_folder, 'placeholders': placeholders, **(extra_body or {})}
         return await self._t.acall(_ops.OP_PROMPTS_CREATE, path=path, query=query, body=body, model=models.PromptTemplate, options=options)
 
-    async def create_draft(self, *, name: str, prompt_config: List[Dict[str, Any]], variable_names: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evaluation_configs: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, placeholders: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.PromptTemplate:
+    async def create_draft(self, *, name: str, prompt_config: List[Dict[str, Any]], variable_names: Dict[str, Any] | None | NotGiven = NOT_GIVEN, evaluation_configs: List[Dict[str, Any]] | None | NotGiven = NOT_GIVEN, metadata: Dict[str, Any] | None | NotGiven = NOT_GIVEN, placeholders: Dict[str, Any] | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.PromptCreateDraftResult:
         """Create a prompt template together with its first draft version (messages, model configuration, variables).
 
         POST /model-hub/prompt-templates/create-draft/
@@ -7810,7 +7810,7 @@ class AsyncPromptsResource(Resource):
         path = None
         query = {**(extra_query or {})}
         body = {'name': name, 'prompt_config': prompt_config, 'variable_names': variable_names, 'evaluation_configs': evaluation_configs, 'metadata': metadata, 'placeholders': placeholders, **(extra_body or {})}
-        return await self._t.acall(_ops.OP_PROMPTS_CREATE_DRAFT, path=path, query=query, body=body, model=models.PromptTemplate, options=options)
+        return await self._t.acall(_ops.OP_PROMPTS_CREATE_DRAFT, path=path, query=query, body=body, model=models.PromptCreateDraftResult, options=options)
 
     async def delete(self, id: str, *, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> Any:
         """Delete a prompt template and all its versions.
@@ -7931,14 +7931,14 @@ class AsyncScoresResource(Resource):
 
     _t: AsyncTransport
 
-    async def create(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, label_id: str, value: Any, notes: str | None | NotGiven = NOT_GIVEN, score_source: Literal['human', 'api', 'auto', 'imported'] | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.Score:
+    async def create(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, label_id: str, value: Any, notes: str | None | NotGiven = NOT_GIVEN, score_source: Literal['human', 'api', 'auto', 'imported', 'end_user'] | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.Score:
         """Record one score (annotation value) against a source such as a span or dataset row.
 
         POST /model-hub/scores/
         """
         path = None
         query = {**(extra_query or {})}
-        body = {'source_type': source_type, 'source_id': source_id, 'label_id': label_id, 'value': value, 'notes': notes, 'score_source': score_source, 'queue_item_id': queue_item_id, **(extra_body or {})}
+        body = {'source_type': source_type, 'source_id': source_id, 'label_id': label_id, 'value': value, 'notes': notes, 'score_source': score_source, 'queue_item_id': queue_item_id, 'project_id': project_id, **(extra_body or {})}
         return await self._t.acall(_ops.OP_SCORES_CREATE, path=path, query=query, body=body, model=models.Score, options=options)
 
     async def create_bulk(self, *, source_type: Literal['dataset_row', 'trace', 'observation_span', 'prototype_run', 'call_execution', 'trace_session'], source_id: str, scores: List[Dict[str, Any]], notes: str | None | NotGiven = NOT_GIVEN, span_notes: str | None | NotGiven = NOT_GIVEN, span_notes_source_id: str | None | NotGiven = NOT_GIVEN, queue_item_id: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, extra_body: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.BulkCreateScoresResult:
@@ -7967,23 +7967,23 @@ class AsyncSessionsResource(Resource):
 
     _t: AsyncTransport
 
-    async def get(self, id: str, *, navigation_context: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionDetailResult:
+    async def get(self, id: str, *, navigation_context: str | None | NotGiven = NOT_GIVEN, navigation: Literal['list', 'none', 'only'] | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionDetailResult:
         """Return a trace session by its identifier.
 
         GET /tracer/trace-session/{id}/query/
         """
         path = {'id': id}
-        query = {'navigation_context': navigation_context, 'user_id': user_id, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
+        query = {'navigation_context': navigation_context, 'navigation': navigation, 'user_id': user_id, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SESSIONS_GET, path=path, query=query, body=body, model=models.TraceSessionDetailResult, options=options)
 
-    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionListResult:
+    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceSessionListResult:
         """List trace sessions using the supplied filters.
 
         GET /tracer/trace-session/list_sessions/
         """
         path = None
-        query = {'project_id': project_id, 'user_id': user_id, 'bookmarked': bookmarked, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'interval': interval, 'allow_sampled': allow_sampled, 'topic': topic, **(extra_query or {})}
+        query = {'project_id': project_id, 'user_id': user_id, 'bookmarked': bookmarked, 'filters': filters, 'sort_params': sort_params, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'interval': interval, 'allow_sampled': allow_sampled, 'attribute_keys': attribute_keys, 'topic': topic, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SESSIONS_LIST, path=path, query=query, body=body, model=models.TraceSessionListResult, options=options)
 
@@ -8217,13 +8217,13 @@ class AsyncSpansResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_SPANS_GET, path=path, query=query, body=body, model=models.ObservationSpanDetailResult, options=options)
 
-    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SpanObserveListResult:
+    async def list(self, *, project_id: str | None | NotGiven = NOT_GIVEN, user_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.SpanObserveListResult:
         """List observation spans using the supplied filters.
 
         GET /tracer/observation-span/list_spans_observe/
         """
         path = None
-        query = {'project_id': project_id, 'user_id': user_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'allow_sampled': allow_sampled, **(extra_query or {})}
+        query = {'project_id': project_id, 'user_id': user_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'allow_sampled': allow_sampled, 'attribute_keys': attribute_keys, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_SPANS_LIST, path=path, query=query, body=body, model=models.SpanObserveListResult, options=options)
 
@@ -8307,13 +8307,13 @@ class AsyncTracesResource(Resource):
         body = None
         return await self._t.acall(_ops.OP_TRACES_GET, path=path, query=query, body=body, model=models.TraceDetailResult, options=options)
 
-    async def list(self, *, include_skill_links: bool | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, project_version_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceObserveListResult:
+    async def list(self, *, include_skill_links: bool | None | NotGiven = NOT_GIVEN, sort_params: str | None | NotGiven = NOT_GIVEN, project_id: str | None | NotGiven = NOT_GIVEN, project_version_id: str | None | NotGiven = NOT_GIVEN, session_id: str | None | NotGiven = NOT_GIVEN, bookmarked: bool | None | NotGiven = NOT_GIVEN, filters: str | None | NotGiven = NOT_GIVEN, page_number: int | None | NotGiven = NOT_GIVEN, page_size: int | None | NotGiven = NOT_GIVEN, cursor: str | None | NotGiven = NOT_GIVEN, cursor_mode: bool | None | NotGiven = NOT_GIVEN, attribute_keys: str | None | NotGiven = NOT_GIVEN, allow_sampled: bool | None | NotGiven = NOT_GIVEN, interval: str | None | NotGiven = NOT_GIVEN, simulation_filter: Literal['exclude', 'include', 'only'] | None | NotGiven = NOT_GIVEN, topic: str | None | NotGiven = NOT_GIVEN, extra_query: Dict[str, Any] | None = None, options: RequestOptions | None = None) -> models.TraceObserveListResult:
         """Search traces using project, time range, status, and attribute filters.
 
         GET /tracer/trace/list_traces_of_session/
         """
         path = None
-        query = {'include_skill_links': include_skill_links, 'sort_params': sort_params, 'project_id': project_id, 'project_version_id': project_version_id, 'session_id': session_id, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'attribute_keys': attribute_keys, 'allow_sampled': allow_sampled, 'interval': interval, 'simulation_filter': simulation_filter, 'topic': topic, **(extra_query or {})}
+        query = {'include_skill_links': include_skill_links, 'sort_params': sort_params, 'project_id': project_id, 'project_version_id': project_version_id, 'session_id': session_id, 'bookmarked': bookmarked, 'filters': filters, 'page_number': page_number, 'page_size': page_size, 'cursor': cursor, 'cursor_mode': cursor_mode, 'attribute_keys': attribute_keys, 'allow_sampled': allow_sampled, 'interval': interval, 'simulation_filter': simulation_filter, 'topic': topic, **(extra_query or {})}
         body = None
         return await self._t.acall(_ops.OP_TRACES_LIST, path=path, query=query, body=body, model=models.TraceObserveListResult, options=options)
 

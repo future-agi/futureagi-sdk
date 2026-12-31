@@ -57,8 +57,9 @@ client.scores.create(
     label_id: str,
     value: Any,
     notes: str | None | NotGiven = NOT_GIVEN,
-    score_source: Literal['human', 'api', 'auto', 'imported'] | None | NotGiven = NOT_GIVEN,
+    score_source: Literal['human', 'api', 'auto', 'imported', 'end_user'] | None | NotGiven = NOT_GIVEN,
     queue_item_id: str | None | NotGiven = NOT_GIVEN,
+    project_id: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -74,8 +75,9 @@ export interface ScoresCreateParams {
   label_id: string;
   value: JsonValue;
   notes?: string | null;
-  score_source?: "human" | "api" | "auto" | "imported" | null;
+  score_source?: "human" | "api" | "auto" | "imported" | "end_user" | null;
   queue_item_id?: string | null;
+  project_id?: string | null;
 }
 ```
 
@@ -88,8 +90,9 @@ export interface ScoresCreateParams {
 <ParamField body="label_id" type="string" required />
 <ParamField body="value" type="any JSON value" required />
 <ParamField body="notes" type="string" optional />
-<ParamField body="score_source" type="string" optional enum={["human", "api", "auto", "imported"]} />
+<ParamField body="score_source" type="string" optional enum={["human", "api", "auto", "imported", "end_user"]} />
 <ParamField body="queue_item_id" type="string" optional />
+<ParamField body="project_id" type="string" optional />
 
 #### Returns
 

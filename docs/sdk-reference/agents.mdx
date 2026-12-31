@@ -401,6 +401,8 @@ client.agents.create(
     model_details: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     websocket_url: str | None | NotGiven = NOT_GIVEN,
     websocket_headers: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    chat_transport: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    check_connection: bool | None | NotGiven = NOT_GIVEN,
     replay_session_id: str | None | NotGiven = NOT_GIVEN,
     livekit_url: str | None | NotGiven = NOT_GIVEN,
     livekit_api_key: str | None | NotGiven = NOT_GIVEN,
@@ -443,6 +445,8 @@ export interface AgentsCreateParams {
   model_details?: Record<string, unknown> | null;
   websocket_url?: string | null;
   websocket_headers?: Record<string, unknown> | null;
+  chat_transport?: Record<string, unknown> | null;
+  check_connection?: boolean | null;
   replay_session_id?: string | null;
   livekit_url?: string | null;
   livekit_api_key?: string | null;
@@ -482,6 +486,8 @@ export interface AgentsCreateParams {
 <ParamField body="model_details" type="object" optional />
 <ParamField body="websocket_url" type="string" optional />
 <ParamField body="websocket_headers" type="object" optional />
+<ParamField body="chat_transport" type="object" optional />
+<ParamField body="check_connection" type="boolean" optional />
 <ParamField body="replay_session_id" type="string" optional />
 <ParamField body="livekit_url" type="string" optional />
 <ParamField body="livekit_api_key" type="string" optional />
@@ -633,10 +639,12 @@ client.agents.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
     agent_type: Literal['voice', 'text'] | list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
-    source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone'] | list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
+    source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint'] | list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone', 'chat_endpoint']] | None | NotGiven = NOT_GIVEN,
     environments: Literal['with', 'without'] | list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
     observe: Literal['linked', 'not_linked'] | list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
+    view: Literal['options'] | None | NotGiven = NOT_GIVEN,
+    ordering: Literal['agent_name', '-agent_name', 'agent_type', '-agent_type', 'source', '-source', 'latest_version', '-latest_version', 'observe_project', '-observe_project', 'environment_count', '-environment_count', 'updated_at', '-updated_at', 'created_at', '-created_at'] | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -649,10 +657,14 @@ client.agents.list(params: AgentsListParams = {}, options?: RequestOptions): Pag
 export interface AgentsListParams {
   search?: string | null;
   agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;
-  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | "chat_endpoint" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | "chat_endpoint"> | null;
   environments?: "with" | "without" | Array<"with" | "without"> | null;
   observe?: "linked" | "not_linked" | Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
+  /** options: only each agent's id and agent_name, for a picker. */
+  view?: "options" | null;
+  /** Agents with no value come last either way. Without it, the last updated first. */
+  ordering?: "agent_name" | "-agent_name" | "agent_type" | "-agent_type" | "source" | "-source" | "latest_version" | "-latest_version" | "observe_project" | "-observe_project" | "environment_count" | "-environment_count" | "updated_at" | "-updated_at" | "created_at" | "-created_at" | null;
   limit?: number | null;
 }
 ```
@@ -667,6 +679,12 @@ export interface AgentsListParams {
 <ParamField query="environments" type="string[]" optional />
 <ParamField query="observe" type="string[]" optional />
 <ParamField query="agent_definition_id" type="string" optional />
+<ParamField query="view" type="string" optional enum={["options"]}>
+  options: only each agent's id and agent_name, for a picker.
+</ParamField>
+<ParamField query="ordering" type="string" optional enum={["agent_name", "-agent_name", "agent_type", "-agent_type", "source", "-source", "latest_version", "-latest_version", "observe_project", "-observe_project", "environment_count", "-environment_count", "updated_at", "-updated_at", "created_at", "-created_at"]}>
+  Agents with no value come last either way. Without it, the last updated first.
+</ParamField>
 <ParamField query="limit" type="integer" optional />
 
 The pager sends `page` itself; pass `limit` to change the page size.
@@ -1026,6 +1044,7 @@ client.agents.versions.change(
     agent_id: str,
     *,
     kind: Literal['sync', 'upload', 'credentials', 'manual', 'skills', 'move'],
+    source_version_id: str | None | NotGiven = NOT_GIVEN,
     archive_artifact_id: str | None | NotGiven = NOT_GIVEN,
     prompt: str | None | NotGiven = NOT_GIVEN,
     settings: dict[str, Any] | None | NotGiven = NOT_GIVEN,
@@ -1047,6 +1066,7 @@ client.agents.versions.change(agentId: string, params: AgentsVersionsChangeParam
 
 export interface AgentsVersionsChangeParams {
   kind: "sync" | "upload" | "credentials" | "manual" | "skills" | "move";
+  source_version_id?: string | null;
   archive_artifact_id?: string | null;
   prompt?: string | null;
   settings?: Record<string, unknown> | null;
@@ -1068,6 +1088,7 @@ export interface AgentsVersionsChangeParams {
   Positional argument `agent_id`.
 </ParamField>
 <ParamField body="kind" type="string" required enum={["sync", "upload", "credentials", "manual", "skills", "move"]} />
+<ParamField body="source_version_id" type="string" optional />
 <ParamField body="archive_artifact_id" type="string" optional />
 <ParamField body="prompt" type="string" optional />
 <ParamField body="settings" type="object" optional />

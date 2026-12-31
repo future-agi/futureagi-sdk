@@ -497,6 +497,9 @@ client.simulation.environments.rename(
     id: str,
     *,
     name: str,
+    start_command: str | None | NotGiven = NOT_GIVEN,
+    session_id: str | None | NotGiven = NOT_GIVEN,
+    allowed_egress_domains: list[str] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -508,6 +511,9 @@ client.simulation.environments.rename(id: string, params: SimulationEnvironments
 
 export interface SimulationEnvironmentsRenameParams {
   name: string;
+  start_command?: string | null;
+  session_id?: string | null;
+  allowed_egress_domains?: Array<string> | null;
 }
 ```
 
@@ -519,6 +525,9 @@ export interface SimulationEnvironmentsRenameParams {
   Positional argument `id`.
 </ParamField>
 <ParamField body="name" type="string" required />
+<ParamField body="start_command" type="string" optional />
+<ParamField body="session_id" type="string" optional />
+<ParamField body="allowed_egress_domains" type="string[]" optional />
 
 #### Returns
 
@@ -620,11 +629,11 @@ client.simulation.environments.run(
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
-) -> models.HarnessRunCreateResponse
+) -> models.HarnessRunSubmitResponse
 ```
 
 ```typescript TypeScript
-client.simulation.environments.run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse>
+client.simulation.environments.run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunSubmitResponse>
 
 export interface SimulationEnvironmentsRunParams {
   scenario_ids?: Array<string> | null;
@@ -666,7 +675,7 @@ export interface SimulationEnvironmentsRunParams {
 
 #### Returns
 
-[`HarnessRunCreateResponse`](/docs/sdk/reference/simulation-models#harnessruncreateresponse).
+[`HarnessRunSubmitResponse`](/docs/sdk/reference/simulation-models#harnessrunsubmitresponse).
 
 ### simulation.environments.run_plan
 
@@ -719,7 +728,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
-  /** Trials per scenario. */
+  /** Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1). */
   trials?: number | null;
 }
 ```
@@ -744,7 +753,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   The split of the locked version the run would run; absent previews the scenarios selected.
 </ParamField>
 <ParamField query="trials" type="integer" optional>
-  Trials per scenario.
+  Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1).
 </ParamField>
 
 #### Returns
@@ -1414,7 +1423,6 @@ result = client.simulation.environments.design_review.edit(
     "your-id",
     op="remove",
     kind="table",
-    item_id="your-id",
 )
 ```
 
@@ -1422,7 +1430,6 @@ result = client.simulation.environments.design_review.edit(
 const result = await client.simulation.environments.designReview.edit("your-id", {
   op: "remove",
   kind: "table",
-  id: "your-id",
 });
 ```
 
@@ -1434,9 +1441,9 @@ const result = await client.simulation.environments.designReview.edit("your-id",
 client.simulation.environments.design_review.edit(
     id: str,
     *,
-    op: Literal['remove', 'edit'],
+    op: Literal['remove', 'edit', 'add'],
     kind: Literal['table', 'tool', 'rule', 'use_case'],
-    item_id: str,
+    item_id: str | None | NotGiven = NOT_GIVEN,
     text: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -1448,9 +1455,9 @@ client.simulation.environments.design_review.edit(
 client.simulation.environments.designReview.edit(id: string, params: SimulationEnvironmentsDesignReviewEditParams, options?: RequestOptions): Promise<models.DesignReview>
 
 export interface SimulationEnvironmentsDesignReviewEditParams {
-  op: "remove" | "edit";
+  op: "remove" | "edit" | "add";
   kind: "table" | "tool" | "rule" | "use_case";
-  id: string;
+  id?: string | null;
   text?: string | null;
 }
 ```
@@ -1462,9 +1469,9 @@ export interface SimulationEnvironmentsDesignReviewEditParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="op" type="string" required enum={["remove", "edit"]} />
+<ParamField body="op" type="string" required enum={["remove", "edit", "add"]} />
 <ParamField body="kind" type="string" required enum={["table", "tool", "rule", "use_case"]} />
-<ParamField body="id" type="string" required />
+<ParamField body="id" type="string" optional />
 <ParamField body="text" type="string" optional />
 
 #### Returns
@@ -6856,7 +6863,7 @@ const result = await client.simulation.jobs.cancel("your-id");
 client.simulation.jobs.cancel(
     id: str,
     *,
-    reason: Literal['user_canceled', 'ttl_exceeded'] | None | NotGiven = NOT_GIVEN,
+    reason: Literal['user_canceled'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -6867,7 +6874,7 @@ client.simulation.jobs.cancel(
 client.simulation.jobs.cancel(id: string, params: SimulationJobsCancelParams = {}, options?: RequestOptions): Promise<unknown>
 
 export interface SimulationJobsCancelParams {
-  reason?: "user_canceled" | "ttl_exceeded" | null;
+  reason?: "user_canceled" | null;
 }
 ```
 
@@ -6878,7 +6885,7 @@ export interface SimulationJobsCancelParams {
 <ParamField path="id" type="string" required>
   Positional argument `id`.
 </ParamField>
-<ParamField body="reason" type="string" optional enum={["user_canceled", "ttl_exceeded"]} />
+<ParamField body="reason" type="string" optional enum={["user_canceled"]} />
 
 #### Returns
 
@@ -7672,12 +7679,20 @@ client.simulation.jobs.scenarios.list(
     agent_version_id: str | None | NotGiven = NOT_GIVEN,
     environment_version_id: str | None | NotGiven = NOT_GIVEN,
     suite_version_id: str | None | NotGiven = NOT_GIVEN,
+    tags: list[str] | None | NotGiven = NOT_GIVEN,
+    tags_not: list[str] | None | NotGiven = NOT_GIVEN,
     name: list[str] | None | NotGiven = NOT_GIVEN,
     name_not: list[str] | None | NotGiven = NOT_GIVEN,
+    name__contains: list[str] | None | NotGiven = NOT_GIVEN,
+    name__not_contains: list[str] | None | NotGiven = NOT_GIVEN,
+    name__starts_with: list[str] | None | NotGiven = NOT_GIVEN,
     use_case: list[str] | None | NotGiven = NOT_GIVEN,
     use_case_not: list[str] | None | NotGiven = NOT_GIVEN,
     instruction: list[str] | None | NotGiven = NOT_GIVEN,
     instruction_not: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction__contains: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction__not_contains: list[str] | None | NotGiven = NOT_GIVEN,
+    instruction__starts_with: list[str] | None | NotGiven = NOT_GIVEN,
     persona_name: list[str] | None | NotGiven = NOT_GIVEN,
     persona_name_not: list[str] | None | NotGiven = NOT_GIVEN,
     persona_accent: list[str] | None | NotGiven = NOT_GIVEN,
@@ -7743,10 +7758,20 @@ export interface SimulationJobsScenariosListParams {
   environment_version_id?: string | null;
   /** Absent or empty: the environment's default. */
   suite_version_id?: string | null;
+  /** Only scenarios whose Tag is one of these values. */
+  tags?: Array<string> | null;
+  /** Only scenarios whose Tag is not one of these values. */
+  tags_not?: Array<string> | null;
   /** Only scenarios whose Scenario is one of these values. */
   name?: Array<string> | null;
   /** Only scenarios whose Scenario is not one of these values. */
   name_not?: Array<string> | null;
+  /** Only scenarios whose Scenario contains one of these values. */
+  name__contains?: Array<string> | null;
+  /** Only scenarios whose Scenario not contains one of these values. */
+  name__not_contains?: Array<string> | null;
+  /** Only scenarios whose Scenario starts with one of these values. */
+  name__starts_with?: Array<string> | null;
   /** Only scenarios whose Use case is one of these values. */
   use_case?: Array<string> | null;
   /** Only scenarios whose Use case is not one of these values. */
@@ -7755,6 +7780,12 @@ export interface SimulationJobsScenariosListParams {
   instruction?: Array<string> | null;
   /** Only scenarios whose Situation is not one of these values. */
   instruction_not?: Array<string> | null;
+  /** Only scenarios whose Situation contains one of these values. */
+  instruction__contains?: Array<string> | null;
+  /** Only scenarios whose Situation not contains one of these values. */
+  instruction__not_contains?: Array<string> | null;
+  /** Only scenarios whose Situation starts with one of these values. */
+  instruction__starts_with?: Array<string> | null;
   /** Only scenarios whose Name is one of these values. */
   "persona.name"?: Array<string> | null;
   /** Only scenarios whose Name is not one of these values. */
@@ -7865,11 +7896,26 @@ export interface SimulationJobsScenariosListParams {
 <ParamField query="suite_version_id" type="string" optional>
   Absent or empty: the environment's default.
 </ParamField>
+<ParamField query="tags" type="string[]" optional>
+  Only scenarios whose Tag is one of these values.
+</ParamField>
+<ParamField query="tags_not" type="string[]" optional>
+  Only scenarios whose Tag is not one of these values.
+</ParamField>
 <ParamField query="name" type="string[]" optional>
   Only scenarios whose Scenario is one of these values.
 </ParamField>
 <ParamField query="name_not" type="string[]" optional>
   Only scenarios whose Scenario is not one of these values.
+</ParamField>
+<ParamField query="name__contains" type="string[]" optional>
+  Only scenarios whose Scenario contains one of these values.
+</ParamField>
+<ParamField query="name__not_contains" type="string[]" optional>
+  Only scenarios whose Scenario not contains one of these values.
+</ParamField>
+<ParamField query="name__starts_with" type="string[]" optional>
+  Only scenarios whose Scenario starts with one of these values.
 </ParamField>
 <ParamField query="use_case" type="string[]" optional>
   Only scenarios whose Use case is one of these values.
@@ -7882,6 +7928,15 @@ export interface SimulationJobsScenariosListParams {
 </ParamField>
 <ParamField query="instruction_not" type="string[]" optional>
   Only scenarios whose Situation is not one of these values.
+</ParamField>
+<ParamField query="instruction__contains" type="string[]" optional>
+  Only scenarios whose Situation contains one of these values.
+</ParamField>
+<ParamField query="instruction__not_contains" type="string[]" optional>
+  Only scenarios whose Situation not contains one of these values.
+</ParamField>
+<ParamField query="instruction__starts_with" type="string[]" optional>
+  Only scenarios whose Situation starts with one of these values.
 </ParamField>
 <ParamField query="persona.name" type="string[]" optional>
   Only scenarios whose Name is one of these values.
@@ -8727,6 +8782,7 @@ client.simulation.scenarios.create(
     name: str,
     description: str | None | NotGiven = NOT_GIVEN,
     dataset_id: str | None | NotGiven = NOT_GIVEN,
+    selected_column_ids: list[str] | None | NotGiven = NOT_GIVEN,
     kind: Literal['graph', 'script', 'dataset'] | None | NotGiven = NOT_GIVEN,
     script_url: str | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
@@ -8766,6 +8822,7 @@ export interface SimulationScenariosCreateParams {
   name: string;
   description?: string | null;
   dataset_id?: string | null;
+  selected_column_ids?: Array<string> | null;
   kind?: "graph" | "script" | "dataset" | null;
   script_url?: string | null;
   agent_definition_id?: string | null;
@@ -8802,6 +8859,7 @@ export interface SimulationScenariosCreateParams {
 <ParamField body="name" type="string" required />
 <ParamField body="description" type="string" optional />
 <ParamField body="dataset_id" type="string" optional />
+<ParamField body="selected_column_ids" type="string[]" optional />
 <ParamField body="kind" type="string" optional enum={["graph", "script", "dataset"]} />
 <ParamField body="script_url" type="string" optional />
 <ParamField body="agent_definition_id" type="string" optional />
@@ -9220,6 +9278,7 @@ client.simulation.tests.list(
     prompt_template_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     summary: bool | None | NotGiven = NOT_GIVEN,
+    environment_runs: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> SyncPager[models.RunTestResponse]
@@ -9237,6 +9296,8 @@ export interface SimulationTestsListParams {
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
   summary?: boolean | null;
+  /** When true, return only run tests owned by a hosted harness environment. */
+  environment_runs?: boolean | null;
 }
 ```
 
@@ -9253,6 +9314,9 @@ export interface SimulationTestsListParams {
 <ParamField query="limit" type="integer" optional />
 <ParamField query="summary" type="boolean" optional>
   Return the bounded list-card representation instead of the full nested run-test detail payload.
+</ParamField>
+<ParamField query="environment_runs" type="boolean" optional>
+  When true, return only run tests owned by a hosted harness environment.
 </ParamField>
 
 The pager sends `page` itself; pass `limit` to change the page size.

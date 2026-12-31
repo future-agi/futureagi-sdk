@@ -8,6 +8,12 @@ export interface AddEvalConfigsResponse {
   warnings?: Array<string | null> | null;
 }
 
+export interface AddRunPromptColumnResult {
+  message?: string | null;
+  column_id?: string | null;
+  run_prompt_id?: string | null;
+}
+
 export interface AgentBuildPreflightCheck {
   name?: string | null;
   status?: string | null; // one of: ok, warning, pending, in_progress, blocked
@@ -100,6 +106,7 @@ export interface AgentCodeTreeResponse {
 
 export interface AgentConnectAvailabilityResponse {
   reading_enabled?: boolean | null;
+  github_app_configured?: boolean | null;
   hosted_runner_ready?: boolean | null;
   hosted_runner_blockers?: Array<HostedRunnerBlocker | null> | null;
 }
@@ -114,6 +121,7 @@ export interface AgentDefinitionCreateResponse {
   message?: string | null;
   agent?: AgentDefinitionResponse | null;
   exists?: boolean | null;
+  connection_check?: unknown | null;
 }
 
 export interface AgentDefinitionDeleteResponse {
@@ -1025,7 +1033,7 @@ export interface AgentVersionCheckFailure {
   files?: Array<string | null> | null;
   calls?: number | null;
   limit?: number | null;
-  provider_failure?: string | null; // one of: provider_busy, provider_refused
+  provider_failure?: string | null; // one of: provider_busy, provider_refused, gateway_denied
 }
 
 export interface AgentVersionCompatibilityResponse {
@@ -1110,6 +1118,7 @@ export interface AgentVersionResponse {
   environments_count?: number | null;
   reading_environment?: AgentVersionReadingEnvironment | null;
   no_code_changes_from?: number | null;
+  can_settle_connector?: boolean | null;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -1158,7 +1167,12 @@ export interface AgentccRequestLog {
   is_stream?: boolean | null;
   is_error?: boolean | null;
   error_message?: string | null;
+  error_code?: string | null;
+  error_source?: string | null;
+  error_category?: string | null;
   cache_hit?: boolean | null;
+  cache_status?: unknown | null;
+  cache_similarity?: number | null;
   fallback_used?: boolean | null;
   guardrail_triggered?: boolean | null;
   api_key_id?: string | null;
@@ -1166,9 +1180,29 @@ export interface AgentccRequestLog {
   session_id?: string | null;
   routing_strategy?: string | null;
   metadata?: unknown | null;
+  guardrail_results?: unknown | null;
   organization?: string | null;
   workspace?: string | null;
   created_at?: string | null;
+  agent_recorded?: boolean | null;
+  error_classes?: Array<string | null> | null;
+  generation_id?: string | null;
+  attempt_count?: number | null;
+  billing_mode?: string | null;
+  credential_type?: string | null;
+  cost_source?: string | null;
+  usage_estimated?: boolean | null;
+  agent_framework?: string | null;
+  agent_id?: string | null;
+  agent_run_id?: string | null;
+  agent_parent_run_id?: string | null;
+  agent_root_run_id?: string | null;
+  agent_workflow?: string | null;
+  agent_step?: string | null;
+  agent_env?: string | null;
+  policy_version?: string | null;
+  policy_variant?: string | null;
+  auto_routed?: boolean | null;
 }
 
 export interface AgentccSession {
@@ -1213,6 +1247,7 @@ export interface AnnotationQueue {
   name?: string | null;
   description?: string | null;
   instructions?: string | null;
+  mode?: string | null; // one of: standard, pairwise
   status?: string | null; // one of: draft, active, paused, completed
   assignment_strategy?: string | null; // one of: manual, round_robin, load_balanced
   annotations_required?: number | null;
@@ -1237,6 +1272,7 @@ export interface AnnotationQueue {
   created_by_name?: string | null;
   viewer_role?: string | null;
   viewer_roles?: Array<string | null> | null;
+  review?: unknown | null;
   deleted?: boolean | null;
   created_at?: string | null;
 }
@@ -1281,6 +1317,9 @@ export interface BulkAnnotationResponseResult {
 export interface BulkCreateScoresResult {
   scores?: Array<Score | null> | null;
   errors?: Array<string | null> | null;
+  failed_labels?: Array<string | null> | null;
+  failed_reasons?: unknown | null;
+  success_labels?: Array<string | null> | null;
 }
 
 export interface CallActorFacetValue {
@@ -1499,6 +1538,54 @@ export interface CallWorkersResponse {
   state?: string | null; // one of: recorded, not_kept, unreadable
 }
 
+export interface CanonicalRun {
+  run_id?: string | null;
+  dataset_id?: string | null;
+  experiment_id?: string | null;
+  experiment_name?: string | null;
+  experiment_description?: string | null;
+  dataset_version_id?: string | null;
+  comparison_group?: string | null;
+  dataset_version?: unknown | null;
+  task_kind?: string | null;
+  ordinal?: number | null;
+  label?: string | null;
+  name?: string | null;
+  status?: string | null;
+  final?: boolean | null;
+  listed?: boolean | null;
+  recorded?: boolean | null;
+  expires_at?: string | null;
+  start_from_experiment_id?: string | null;
+  kind?: string | null;
+  trials?: number | null;
+  concurrency?: number | null;
+  trial_reducer?: unknown | null;
+  error_policy?: unknown | null;
+  requested_settings?: unknown | null;
+  effective_settings?: unknown | null;
+  availability?: unknown | null;
+  counts?: unknown | null;
+  progress?: unknown | null;
+  first_error?: string | null;
+  success_rate?: unknown | null;
+  latency_p50_ms?: number | null;
+  metrics?: unknown | null;
+  eval_versions?: Array<unknown | null> | null;
+  config?: unknown | null;
+  source?: unknown | null;
+  output_column_id?: string | null;
+  prompt_config_id?: string | null;
+  agent_config_id?: string | null;
+  splits?: unknown | null;
+  sample?: unknown | null;
+  parent_run_id?: string | null;
+  iteration?: unknown | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+}
+
 export interface CapacityQueue {
   state?: string | null; // one of: waiting_for_capacity
   position?: number | null;
@@ -1594,8 +1681,8 @@ export interface Dashboard {
   name?: string | null;
   description?: string | null;
   workspace?: string | null;
-  created_by?: User | null;
-  updated_by?: User | null;
+  created_by?: SavedViewCreator | null;
+  updated_by?: SavedViewCreator | null;
   created_at?: string | null;
   updated_at?: string | null;
   widget_count?: unknown | null;
@@ -1606,8 +1693,8 @@ export interface DashboardDetail {
   name?: string | null;
   description?: string | null;
   workspace?: string | null;
-  created_by?: User | null;
-  updated_by?: User | null;
+  created_by?: SavedViewCreator | null;
+  updated_by?: SavedViewCreator | null;
   created_at?: string | null;
   updated_at?: string | null;
   widgets?: unknown | null;
@@ -1620,6 +1707,7 @@ export interface DashboardFilterValueOption {
   name?: string | null;
   email?: string | null;
   description?: string | null;
+  count?: number | null;
 }
 
 export interface DashboardFilterValuesResult {
@@ -1708,7 +1796,9 @@ export interface DashboardQueryMetricResult {
   derived_context?: DerivedMetricDashboardContext | null;
   series_total?: number | null;
   series_truncated?: boolean | null;
+  series_shown?: number | null;
   unscored_count?: number | null;
+  breakdown_values_omitted?: number | null;
   query_complete?: boolean | null;
   query_sampled?: boolean | null;
   query_status?: string | null; // one of: complete, degraded
@@ -1739,6 +1829,7 @@ export interface DashboardQueryResult {
   query_cached?: boolean | null;
   query_refresh_failed?: boolean | null;
   query_refreshing?: boolean | null;
+  query_queued?: boolean | null;
   query_snapshot_version_ceiling?: number | null;
   query_snapshot_capture_count?: number | null;
   query_snapshot_relation_count?: number | null;
@@ -1747,6 +1838,7 @@ export interface DashboardQueryResult {
 export interface DashboardQuerySeries {
   name?: string | null;
   data?: Array<DashboardQuerySeriesPoint | null> | null;
+  aggregate_value?: number | null;
 }
 
 export interface DashboardQuerySeriesPoint {
@@ -1801,6 +1893,12 @@ export interface DatasetEvalStatsItem {
   output_type?: string | null;
   result?: Array<DatasetEvalStatsMetric | null> | null;
   total_pass_rate?: number | null;
+  total_fail_rate?: number | null;
+  total_error_rate?: number | null;
+  total_unknown_rate?: number | null;
+  total_error_count?: number | null;
+  total_unknown_count?: number | null;
+  status?: string | null; // one of: ok, error, unknown
   total_avg?: unknown | null;
   total_choices_avg?: unknown | null;
   is_numeric_eval?: boolean | null;
@@ -1831,6 +1929,11 @@ export interface DatasetNameItem {
   dataset_id?: string | null;
   name?: string | null;
   model_type?: string | null;
+  row_count?: number | null;
+  kind?: string | null;
+  environment?: unknown | null;
+  datasetId?: string | null;
+  modelType?: string | null;
 }
 
 export interface DatasetNamesResult {
@@ -1892,6 +1995,17 @@ export interface DatasetOptimizationTrialTableRow {
   eval_scores?: unknown | null;
 }
 
+export interface DatasetRowReadSource {
+  type?: string | null; // one of: trace, span, session, file, huggingface, generated, copied
+  label?: string | null;
+  project_id?: string | null;
+  trace_id?: string | null;
+  span_id?: string | null;
+  session_id?: string | null;
+  file_name?: string | null;
+  expired?: boolean | null;
+}
+
 export interface DatasetRunPromptStatsPrompt {
   id?: string | null;
   name?: string | null;
@@ -1925,6 +2039,20 @@ export interface DatasetTableColumn {
   eval_tag?: Array<string | null> | null;
   metadata?: unknown | null;
   choices_map?: unknown | null;
+  role?: string | null; // one of: input, expected, metadata, id
+}
+
+export interface DatasetTableCounts {
+  failed_rows?: number | null;
+  failed_by_eval?: Array<DatasetTableFailures | null> | null;
+  status?: unknown | null;
+  tags?: unknown | null;
+}
+
+export interface DatasetTableFailures {
+  column_id?: string | null;
+  name?: string | null;
+  count?: number | null;
 }
 
 export interface DatasetTableMetadata {
@@ -1932,6 +2060,7 @@ export interface DatasetTableMetadata {
   experiment_id?: string | null;
   experiment_name?: string | null;
   total_rows?: number | null;
+  expected_rows?: number | null;
   total_pages?: number | null;
   page_size?: number | null;
   current_page_index?: number | null;
@@ -1942,6 +2071,7 @@ export interface DatasetTableMetadata {
   snapshot_bound?: boolean | null;
   error_messages?: Array<string | null> | null;
   status?: unknown | null;
+  counts?: DatasetTableCounts | null;
 }
 
 export interface DatasetTableResult {
@@ -1958,6 +2088,19 @@ export interface DatasetTableResult {
 
 export interface DatasetTableRow {
   row_id?: string | null;
+  order?: number | null;
+  row_meta?: DatasetTableRowMeta | null;
+}
+
+export interface DatasetTableRowMeta {
+  production?: unknown | null;
+  source?: DatasetRowReadSource | null;
+  metadata?: unknown | null;
+  status?: string | null; // one of: draft, needs_review, approved, archived
+  status_reason?: string | null;
+  split_ids?: Array<string | null> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface DebugAnalysisCluster {
@@ -2154,7 +2297,7 @@ export interface DesignBrief {
 
 export interface DesignEdit {
   edit_id?: string | null;
-  op?: string | null; // one of: remove, edit
+  op?: string | null; // one of: remove, edit, add
   kind?: string | null; // one of: table, tool, rule, use_case
   id?: string | null;
   text?: string | null;
@@ -2167,6 +2310,7 @@ export interface DesignImpact {
   id?: string | null;
   tools?: Array<DesignImpactTool | null> | null;
   rules?: Array<DesignImpactRule | null> | null;
+  use_cases?: Array<DesignImpactUseCase | null> | null;
 }
 
 export interface DesignImpactRule {
@@ -2177,6 +2321,11 @@ export interface DesignImpactRule {
 export interface DesignImpactTool {
   name?: string | null;
   reason?: string | null;
+}
+
+export interface DesignImpactUseCase {
+  id?: string | null;
+  text?: string | null;
 }
 
 export interface DesignReview {
@@ -2371,11 +2520,16 @@ export interface EvalTask {
   filters?: Record<string, unknown> | null;
   sampling_rate?: number | null;
   sampling_policy?: SamplingPolicy | null;
+  weekly_spend_limit_usd?: string | null;
+  run_condition?: RunCondition | null;
+  webhook_url?: string | null;
+  webhook_condition?: WebhookCondition | null;
   last_run?: string | null;
   spans_limit?: number | null;
   run_type?: string | null; // one of: continuous, historical
   row_type?: string | null; // one of: spans, traces, sessions, voiceCalls
   status?: string | null; // one of: pending, running, completed, failed, paused, deleted
+  failure_reason?: string | null;
   start_time?: string | null;
   end_time?: string | null;
   created_at?: string | null;
@@ -2385,6 +2539,7 @@ export interface EvalTask {
   failed_spans?: unknown | null;
   progress?: unknown | null;
   reuse_existing?: boolean | null;
+  webhook_configured?: boolean | null;
 }
 
 export interface EvalTaskCreateResult {
@@ -2779,6 +2934,20 @@ export interface EvidenceTurn {
   at?: string | null;
 }
 
+export interface ExperimentCarryOver {
+  carried?: number | null;
+  to_run?: number | null;
+  variants?: Array<ExperimentCarryOverVariant | null> | null;
+}
+
+export interface ExperimentCarryOverVariant {
+  variant_id?: string | null;
+  order?: number | null;
+  carried?: number | null;
+  to_run?: number | null;
+  reason?: string | null;
+}
+
 export interface ExperimentCreateV2Result {
   id?: string | null;
   experiment_id?: string | null;
@@ -2790,25 +2959,59 @@ export interface ExperimentCreateV2Result {
   experiment_type?: string | null;
   workflow_id?: string | null;
   message?: string | null;
+  carry_over?: ExperimentCarryOver | null;
 }
 
 export interface ExperimentDetailV2 {
   id?: string | null;
   name?: string | null;
+  description?: string | null;
   dataset_id?: string | null;
   column_id?: string | null;
+  source_column_id?: string | null;
+  source_column_ids?: unknown | null;
   experiment_type?: string | null; // one of: llm, tts, stt, image
   status?: string | null; // one of: NotStarted, Queued, Running, Completed, Editing, Inactive, Failed, PartialRun, ExperimentEvaluation, Uploading, PartialExtracted, Processing, Deleting, PartialCompleted, OptimizationEvaluation, Error, Cancelled
   snapshot_dataset_id?: string | null;
+  run_scope?: unknown | null;
+  record?: boolean | null;
+  start_from_experiment_id?: string | null;
+  row_ids?: Array<string | null> | null;
+  sample?: ExperimentSample | null;
+  metadata?: unknown | null;
+  error_policy?: string | null; // one of: zero, exclude
+  limits?: ExperimentLimits | null;
+  trials?: number | null;
+  trial_reducer?: ExperimentTrialReducer | null;
+  max_concurrency?: number | null;
   prompt_configs?: unknown | null;
+  inline_prompt_configs?: Array<InlinePromptConfigOutput | null> | null;
   agent_configs?: unknown | null;
+  http_configs?: Array<HttpExperimentConfigOutput | null> | null;
+  harness_configs?: unknown | null;
   user_eval_metrics?: unknown | null;
   created_at?: string | null;
+  runs?: Array<CanonicalRun | null> | null;
+  runs_total?: number | null;
+  runs_has_more?: boolean | null;
+  runs_next?: number | null;
+  runs_availability?: RunsAvailability | null;
+  results_availability?: unknown | null;
+  opens_in_full_results?: boolean | null;
+}
+
+export interface ExperimentLimits {
+  tokens?: number | null;
+  messages?: number | null;
+  cost_usd?: number | null;
+  max_cost_usd?: number | null;
+  timeout_s?: number | null;
 }
 
 export interface ExperimentListV2 {
   id?: string | null;
   name?: string | null;
+  description?: string | null;
   status?: string | null; // one of: NotStarted, Queued, Running, Completed, Editing, Inactive, Failed, PartialRun, ExperimentEvaluation, Uploading, PartialExtracted, Processing, Deleting, PartialCompleted, OptimizationEvaluation, Error, Cancelled
   experiment_type?: string | null; // one of: llm, tts, stt, image
   eval_templates_count?: unknown | null;
@@ -2816,6 +3019,17 @@ export interface ExperimentListV2 {
   models_count?: unknown | null;
   agents_count?: unknown | null;
   dataset?: string | null;
+  opens_in_full_results?: boolean | null;
+}
+
+export interface ExperimentSample {
+  size?: number | null;
+  seed?: number | null;
+}
+
+export interface ExperimentTrialReducer {
+  kind?: string | null; // one of: mean, median, mode, max, pass_at_k, pass_hat_k, at_least
+  n?: number | null;
 }
 
 export interface FacetValue {
@@ -2869,8 +3083,45 @@ export interface FeedEscalation {
   recovery_confirmation_minutes?: number | null;
 }
 
+export interface FeedListItem {
+  status_origin?: string | null; // one of: system, manual, legacy_unknown
+  status_revision?: number | null;
+  status_changed_at?: string | null;
+  escalation?: FeedEscalation | null;
+  escalation_error?: string | null; // one of: evidence_unavailable, calculation_failed
+  severity_assessment_status?: string | null;
+  severity_source?: string | null;
+  severity_reason?: string | null;
+  cluster_id?: string | null;
+  source?: string | null;
+  modality?: string | null;
+  voice_provider?: string | null;
+  error?: ErrorName | null;
+  status?: string | null;
+  severity?: string | null;
+  occurrences?: number | null;
+  trace_count?: number | null;
+  fix_layer?: string | null;
+  users_affected?: number | null;
+  sessions?: number | null;
+  first_seen?: string | null;
+  last_seen?: string | null;
+  trends?: Array<TrendPoint | null> | null;
+  assignees?: Array<string | null> | null;
+  model?: string | null;
+  model_version?: string | null;
+  project?: string | null;
+  project_id?: string | null;
+  environment?: string | null;
+  eval_score?: number | null;
+  trace_id?: string | null;
+  external_issue_url?: string | null;
+  external_issue_id?: string | null;
+  events_7d?: number | null;
+}
+
 export interface FeedListResponse {
-  data?: Array<FeedListRow | null> | null;
+  data?: Array<FeedListItem | null> | null;
   total?: number | null;
   limit?: number | null;
   offset?: number | null;
@@ -2888,6 +3139,7 @@ export interface FeedListRow {
   cluster_id?: string | null;
   source?: string | null;
   modality?: string | null;
+  voice_provider?: string | null;
   error?: ErrorName | null;
   status?: string | null;
   severity?: string | null;
@@ -2924,6 +3176,7 @@ export interface FoundAgent {
   required_env_choices?: Array<Array<string | null> | null> | null;
   estimates?: FoundAgentEstimates | null;
   instrumentation?: string | null; // one of: traceai, opentelemetry, none
+  code_project?: string | null;
   connected_agent_id?: string | null;
 }
 
@@ -2942,6 +3195,11 @@ export interface FoundAgentFramework {
   name?: string | null;
   version?: string | null;
   label?: string | null;
+}
+
+export interface GatewayConfigDelivery {
+  skipped?: boolean | null;
+  error?: string | null;
 }
 
 export interface GatewayConfigLogging {
@@ -2964,6 +3222,15 @@ export interface GatewayConfigProvider {
   default_timeout?: number | null;
   max_concurrent?: number | null;
   conn_pool_size?: number | null;
+  pass_unknown_options?: boolean | null;
+  has_api_key?: boolean | null;
+  key_hint?: GatewayConfigProviderKeyHint | null;
+}
+
+export interface GatewayConfigProviderKeyHint {
+  fragment?: string | null;
+  added_by_role?: string | null;
+  added_at?: string | null;
 }
 
 export interface GatewayConfigResult {
@@ -2992,7 +3259,22 @@ export interface GatewayConfigResult {
   updated_at?: string | null;
   providers?: unknown | null;
   logging?: GatewayConfigLogging | null;
+  guardrail_pipeline?: GatewayGuardrailPipeline | null;
+  log_retention?: GatewayLogRetention | null;
+  waiting_tag_budgets?: Array<string | null> | null;
   gateway?: GatewayStatus | null;
+}
+
+export interface GatewayGuardrailPipeline {
+  enabled?: boolean | null;
+  fail_open?: boolean | null;
+  mode?: string | null;
+}
+
+export interface GatewayLogRetention {
+  days?: number | null;
+  deletes?: boolean | null;
+  oldest_log_at?: string | null;
 }
 
 export interface GatewayStatus {
@@ -3001,6 +3283,8 @@ export interface GatewayStatus {
   mcp_enabled?: boolean | null;
   tools_enabled?: boolean | null;
   triggers_enabled?: boolean | null;
+  max_request_timeout_ms?: number | null;
+  default_request_timeout_ms?: number | null;
 }
 
 export interface GatewaySummaryResult {
@@ -3012,6 +3296,7 @@ export interface GatewaySummaryResult {
   provider_count?: number | null;
   model_count?: number | null;
   delegated_batch_available?: boolean | null;
+  config_delivery?: GatewayConfigDelivery | null;
 }
 
 export interface GroupAggregates {
@@ -3022,6 +3307,15 @@ export interface GroupAggregates {
   ai_interruptions?: number | null;
   tokens?: number | null;
   evaluations?: unknown | null;
+}
+
+export interface HandEdit {
+  id?: string | null;
+  kind?: string | null; // one of: rule, use_case, objective, tool
+  op?: string | null; // one of: add, edit, remove
+  summary?: string | null;
+  at?: string | null;
+  by?: HarnessVersionPerson | null;
 }
 
 export interface HandOffCounts {
@@ -3061,6 +3355,7 @@ export interface HarnessActor {
   max_turns?: number | null;
   max_lines?: number | null;
   scenarios?: number | null;
+  scenario_names?: Array<string | null> | null;
   review_decision?: string | null; // one of: accepted, rejected
   arrival_overrides?: Array<HarnessActorArrivalOverride | null> | null;
   provenance?: HarnessActorProvenance | null;
@@ -3682,6 +3977,7 @@ export interface HarnessCompareCall {
   harness_outcome_status?: string | null;
   source_scenario_key?: string | null;
   trial_index?: number | null;
+  attempt_number?: number | null;
   outcome?: string | null; // one of: queued, in_progress, passed, failed, inconclusive, no_score, error, cancelled
   required_evals_failed?: Array<string | null> | null;
   outcome_reason?: string | null;
@@ -3707,6 +4003,9 @@ export interface HarnessCompareCall {
   csat_reason?: string | null;
   failure_domain?: string | null; // one of: agent, simulator, environment, connectivity, infrastructure, grading, platform_sync, artifact, policy, trainer
   failure_code?: string | null;
+  background_noise?: string | null;
+  background_noise_label?: string | null;
+  background_noise_on?: boolean | null;
   diff?: HarnessCompareCallDiff | null;
 }
 
@@ -3995,6 +4294,7 @@ export interface HarnessDraftItem {
   parent_label?: string | null;
   default_label?: string | null;
   changes?: unknown | null;
+  hand_edits?: Array<HandEdit | null> | null;
 }
 
 export interface HarnessDraftReview {
@@ -4056,6 +4356,7 @@ export interface HarnessEnvironment {
   created_at?: string | null;
   agent?: HarnessEnvironmentAgentRef | null;
   last_run?: HarnessRunSummary | null;
+  last_completed_run?: HarnessRunSummary | null;
   epoch_pickable?: boolean | null;
 }
 
@@ -4431,6 +4732,7 @@ export interface HarnessEnvironmentSelectedEval {
   runnable?: boolean | null;
   editable?: boolean | null;
   required?: boolean | null;
+  optional?: boolean | null;
   pass_threshold?: number | null;
 }
 
@@ -4624,7 +4926,6 @@ export interface HarnessLockPreview {
 
 export interface HarnessLockedVersion {
   id?: string | null;
-  label?: string | null;
   environment_version_id?: string | null;
   environment_label?: string | null;
   suite_version_id?: string | null;
@@ -4637,6 +4938,7 @@ export interface HarnessLockedVersion {
   test?: number | null;
   ready_release?: HarnessReadyRelease | null;
   comparable_with_ready?: boolean | null;
+  label?: string | null;
 }
 
 export interface HarnessNegativeControl {
@@ -4991,23 +5293,6 @@ export interface HarnessRunCostEstimate {
   max_allowed?: number | null;
 }
 
-export interface HarnessRunCreateResponse {
-  environment_id?: string | null;
-  job_id?: string | null;
-  run_id?: string | null;
-  run_test_id?: string | null;
-  test_execution_id?: string | null;
-  scenario_count?: number | null;
-  trials?: number | null;
-  total_calls?: number | null;
-  state?: string | null;
-  stage?: string | null;
-  max_credits?: number | null;
-  versions?: HarnessRunPinnedVersions | null;
-  warnings?: Array<HarnessRunWarning | null> | null;
-  selection?: HarnessRunReadinessSelection | null;
-}
-
 export interface HarnessRunHeldBack {
   count?: number | null;
   keys?: Array<string | null> | null;
@@ -5036,10 +5321,26 @@ export interface HarnessRunPlan {
   held_back?: number | null;
   scenario_keys?: Array<string | null> | null;
   selection?: HarnessRunPlanSelection | null;
+  conversations?: number | null;
+  readiness_lines?: Array<HarnessRunPlanReadinessLine | null> | null;
+  blockers?: Array<HarnessRunPlanBlocker | null> | null;
   trials?: number | null;
   calls?: number | null;
   max_executions?: number | null;
   cost?: HarnessRunCostEstimate | null;
+}
+
+export interface HarnessRunPlanBlocker {
+  code?: string | null;
+  field?: string | null;
+  message?: string | null;
+  fix?: string | null;
+}
+
+export interface HarnessRunPlanReadinessLine {
+  check?: string | null;
+  status?: string | null; // one of: supported, partial, blocked, unavailable, untested, stale
+  detail?: string | null;
 }
 
 export interface HarnessRunPlanSelection {
@@ -5058,6 +5359,25 @@ export interface HarnessRunReadinessSelection {
   held_back?: HarnessRunHeldBack | null;
   reasons?: unknown | null;
   next?: string | null; // one of: validate_first, run_unvalidated
+}
+
+export interface HarnessRunSubmitResponse {
+  environment_id?: string | null;
+  job_id?: string | null;
+  run_id?: string | null;
+  run_test_id?: string | null;
+  test_execution_id?: string | null;
+  scenario_count?: number | null;
+  trials?: number | null;
+  total_calls?: number | null;
+  state?: string | null;
+  stage?: string | null;
+  max_credits?: number | null;
+  versions?: HarnessRunPinnedVersions | null;
+  warnings?: Array<HarnessRunWarning | null> | null;
+  selection?: HarnessRunReadinessSelection | null;
+  code?: string | null; // one of: run_submit_unconfirmed
+  idempotency_key?: string | null;
 }
 
 export interface HarnessRunSummary {
@@ -5085,6 +5405,8 @@ export interface HarnessRunSummary {
   run_test_name?: string | null;
   run_number?: number | null;
   status?: string | null;
+  stop?: RunStop | null;
+  status_reason?: string | null; // one of: stopped, timed_out, usage_limit, platform_error, could_not_start
   environment?: RunEnvironmentRef | null;
   agent_version?: AgentVersionRef | null;
   environment_version?: EnvironmentVersionRef | null;
@@ -5405,6 +5727,49 @@ export interface HostedRunnerBlocker {
   docs_path?: unknown | null;
 }
 
+export interface HttpExperimentConfigOutput {
+  id?: string | null;
+  name?: string | null;
+  target_type?: string | null; // one of: http
+  http?: HttpExperimentSettings | null;
+  variable_mapping?: unknown | null;
+  order?: number | null;
+}
+
+export interface HttpExperimentHeader {
+  name?: string | null;
+  value?: string | null;
+  secret?: string | null;
+  secret_ref?: string | null;
+  scheme?: string | null; // one of: bearer
+}
+
+export interface HttpExperimentSettings {
+  url?: string | null;
+  method?: string | null; // one of: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS
+  headers?: Array<HttpExperimentHeader | null> | null;
+  body_template?: string | null;
+  output_path?: string | null;
+  streaming?: boolean | null;
+  audio?: string | null; // one of: text
+  timeout_seconds?: number | null;
+  protocol?: string | null; // one of: a2a, voice, mcp_tool
+  mcp_tool?: unknown | null;
+  agent_definition_id?: string | null;
+  scenario_id?: string | null;
+}
+
+export interface InlinePromptConfigOutput {
+  name?: string | null;
+  prompt_index?: number | null;
+  model?: string | null;
+  model_display_name?: string | null;
+  model_params?: unknown | null;
+  configuration?: unknown | null;
+  output_format?: string | null;
+  messages?: Array<unknown | null> | null;
+}
+
 export interface IntegrationConnectionList {
   id?: string | null;
   platform?: string | null; // one of: langfuse, datadog, posthog, pagerduty, mixpanel, cloud_storage, message_queue, linear, slack, github
@@ -5675,6 +6040,8 @@ export interface OverviewResponse {
   pattern_summary?: PatternSummary | null;
   representative_traces?: Array<RepresentativeTrace | null> | null;
   representative_total?: number | null;
+  users_in_window?: number | null;
+  voice_provider?: string | null;
 }
 
 export interface PaginationMetadata {
@@ -5683,6 +6050,17 @@ export interface PaginationMetadata {
   page_size?: number | null;
   total_pages?: number | null;
   next_page?: number | null;
+}
+
+export interface PairwiseVote {
+  id?: string | null;
+  annotator?: string | null;
+  annotator_name?: string | null;
+  annotator_email?: string | null;
+  choice?: string | null; // one of: A, B, tie
+  comment?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface PatternInsight {
@@ -5777,6 +6155,32 @@ export interface ProjectDetailResult {
   sampling_rate?: number | null;
   linked_agent?: LinkedAgentRef | null;
   has_traces?: boolean | null;
+  has_voice_calls?: boolean | null;
+}
+
+export interface PromptCreateDraftResult {
+  id?: string | null;
+  template_version?: string | null;
+  output?: unknown | null;
+  prompt_config_snapshot?: unknown | null;
+  template_name?: string | null;
+  original_template?: string | null;
+  metadata?: unknown | null;
+  variable_names?: unknown | null;
+  evaluation_results?: unknown | null;
+  evaluation_configs?: unknown | null;
+  created_at?: string | null;
+  is_default?: boolean | null;
+  commit_message?: string | null;
+  updated_at?: string | null;
+  is_draft?: boolean | null;
+  labels?: unknown | null;
+  placeholders?: unknown | null;
+  prompt_base_template?: string | null;
+  created_version?: string | null;
+  name?: string | null;
+  description?: string | null;
+  root_template?: string | null;
 }
 
 export interface PromptHistoryExecution {
@@ -5887,6 +6291,8 @@ export interface QueueAddLabelResult {
 export interface QueueAgreementAnnotatorPair {
   annotator_1_id?: string | null;
   annotator_2_id?: string | null;
+  annotator_1_name?: string | null;
+  annotator_2_name?: string | null;
   agreement_pct?: number | null;
   total_comparisons?: number | null;
 }
@@ -5937,6 +6343,8 @@ export interface QueueAnnotateDetailResult {
   queue?: unknown | null;
   labels?: Array<unknown | null> | null;
   annotations?: Array<unknown | null> | null;
+  pairwise_votes?: Array<PairwiseVote | null> | null;
+  pairwise_vote_refusal?: string | null;
   review_comments?: Array<unknown | null> | null;
   review_threads?: Array<unknown | null> | null;
   existing_notes?: string | null;
@@ -5968,6 +6376,45 @@ export interface QueueAssignItemsResult {
 
 export interface QueueBulkRemoveItemsResult {
   removed?: number | null;
+  answers_removed?: number | null;
+  answers_kept?: number | null;
+}
+
+export interface QueueExportAnnotation {
+  label_id?: string | null;
+  label_name?: string | null;
+  value?: unknown | null;
+  notes?: string | null;
+  annotator_id?: string | null;
+  annotator_name?: string | null;
+  annotator_email?: string | null;
+  score_source?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface QueueExportReview {
+  requires_review?: boolean | null;
+  status?: string | null;
+  notes?: string | null;
+  reviewed_at?: string | null;
+  reviewed_by_id?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_by_email?: string | null;
+}
+
+export interface QueueExportRow {
+  item_id?: string | null;
+  source_type?: string | null;
+  source_id?: string | null;
+  status?: string | null;
+  order?: number | null;
+  review?: QueueExportReview | null;
+  item_notes?: string | null;
+  annotations?: Array<QueueExportAnnotation | null> | null;
+  annotation_metrics?: unknown | null;
+  evals?: unknown | null;
+  source?: unknown | null;
 }
 
 export interface QueueExportToDatasetResult {
@@ -5975,6 +6422,8 @@ export interface QueueExportToDatasetResult {
   dataset_name?: string | null;
   rows_created?: number | null;
   columns?: Array<string | null> | null;
+  rows_refused?: number | null;
+  refused_item_ids?: Array<string | null> | null;
 }
 
 export interface QueueImportAnnotationsResult {
@@ -6003,6 +6452,8 @@ export interface QueueItem {
   reviewed_by_name?: string | null;
   reviewed_at?: string | null;
   review_notes?: string | null;
+  source_a?: unknown | null;
+  source_b?: unknown | null;
   source_preview?: unknown | null;
   comment_count?: number | null;
   open_feedback_count?: number | null;
@@ -6101,6 +6552,7 @@ export interface RcaTrailStep {
   synthesis?: string | null;
   fix?: string | null;
   confidence?: string | null;
+  suggested_questions?: Array<string | null> | null;
 }
 
 export interface Reliability {
@@ -6443,6 +6895,13 @@ export interface RunAnalyticsV3Response {
   trends?: Array<Trend | null> | null;
 }
 
+export interface RunCondition {
+  eval_config_id?: string | null;
+  operator?: string | null; // one of: gt, lt, eq, fail
+  value?: unknown | null;
+  task_id?: string | null;
+}
+
 export interface RunCostSummary {
   credits?: number | null;
   basis?: string | null; // one of: list_rate
@@ -6675,6 +7134,7 @@ export interface RunExecution {
   status?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
+  evals_updated_at?: string | null;
   ordinal?: number | null;
   agent_version?: string | null;
   environment_version?: RunVersionLabel | null;
@@ -6707,6 +7167,21 @@ export interface RunExecution {
   scenarios_not_scored?: number | null;
   scenario_pass_rate?: number | null;
   cost?: RunCostSummary | null;
+}
+
+export interface RunExecutionCostSummary {
+  credits?: number | null;
+  basis?: string | null; // one of: list_rate
+  state?: string | null; // one of: running, provisional, final
+  max_credits?: number | null;
+  limit_reached_at?: string | null;
+  stopped_by?: string | null; // one of: run_limit, org_limit
+  not_started?: number | null;
+  final_credits?: number | null;
+  cost_final_at?: string | null;
+  cost_adjusted_at?: string | null;
+  late_usage_credits?: number | null;
+  reason?: string | null; // one of: billing_off, pricing_unavailable
 }
 
 export interface RunFacets {
@@ -6768,6 +7243,7 @@ export interface RunResume {
   finished?: number | null;
   unfinished?: number | null;
   history?: Array<RunResumeEntry | null> | null;
+  retried_count?: number | null;
 }
 
 export interface RunResumeEntry {
@@ -6806,6 +7282,7 @@ export interface RunTestExecutionResponse {
   status?: string | null;
   total_scenarios?: number | null;
   total_calls?: number | null;
+  skipped_dataset_row_count?: number | null;
   scenario_ids?: Array<string | null> | null;
   max_credits?: number | null;
 }
@@ -6871,6 +7348,12 @@ export interface RunVersionLabel {
   label?: string | null;
   git_ref?: string | null;
   commit_sha?: string | null;
+}
+
+export interface RunsAvailability {
+  available?: boolean | null;
+  status?: number | null;
+  reason?: string | null;
 }
 
 export interface RuntimeUsageResult {
@@ -6999,6 +7482,12 @@ export interface SamplingWindow {
   end?: string | null;
 }
 
+export interface SavedViewCreator {
+  id?: string | null;
+  name?: string | null;
+  email?: string | null;
+}
+
 export interface ScenarioDetailResponse {
   id?: string | null;
   name?: string | null;
@@ -7013,6 +7502,7 @@ export interface ScenarioDetailResponse {
   deleted?: boolean | null;
   deleted_at?: string | null;
   status?: string | null; // one of: NotStarted, Queued, Running, Completed, Editing, Inactive, Failed, PartialRun, ExperimentEvaluation, Uploading, PartialExtracted, Processing, Deleting, PartialCompleted, OptimizationEvaluation, Error, Cancelled
+  failure_reason?: string | null;
   agent_type?: string | null;
   graph?: unknown | null;
   prompts?: Array<ScenarioPromptItem | null> | null;
@@ -7076,7 +7566,7 @@ export interface Score {
   label_allow_notes?: boolean | null;
   value?: unknown | null;
   value_history?: unknown | null;
-  score_source?: string | null; // one of: human, api, auto, imported
+  score_source?: string | null; // one of: human, api, auto, imported, end_user
   notes?: string | null;
   annotator?: string | null;
   annotator_name?: string | null;
@@ -7179,6 +7669,8 @@ export interface SimulateRunV3EvaluationResult {
   reason?: string | null;
   status?: string | null; // one of: pending, succeeded, failed, timed_out, skipped
   required?: boolean | null;
+  optional?: boolean | null;
+  pass_threshold?: number | null;
   subject?: string | null;
   subject_kind?: string | null; // one of: task, worker
   worker_id?: string | null;
@@ -7853,6 +8345,7 @@ export interface StoredAgent {
   name?: string | null;
   provider_ref?: StoredProviderRef | null;
   behaviour?: Array<StoredBehaviourUnit | null> | null;
+  flow_entry?: string | null;
   tools?: Array<StoredTool | null> | null;
   model?: StoredModel | null;
   voice?: StoredVoice | null;
@@ -8082,6 +8575,8 @@ export interface TestExecutionItemResponse {
   capacity_queue?: CapacityQueue | null;
   run_number?: number | null;
   default_baseline?: DefaultBaselineResponse | null;
+  total_tokens?: number | null;
+  cost?: RunExecutionCostSummary | null;
 }
 
 export interface TotalMetricStats {
@@ -8102,6 +8597,8 @@ export interface TraceDetailResult {
   summary?: unknown | null;
   cost_coverage?: CostCoverage | null;
   capture_coverage?: CaptureCoverage | null;
+  spans_truncated?: boolean | null;
+  trace_span_count?: number | null;
   graph?: unknown | null;
   issues?: Array<TraceErrorFeedIssue | null> | null;
   active_cluster_id?: string | null;
@@ -8148,6 +8645,28 @@ export interface TraceEvidence {
   score?: number | null;
 }
 
+export interface TraceListTableRow {
+  trace_id?: string | null;
+  project_id?: string | null;
+  trace_name?: string | null;
+  start_time?: string | null;
+  created_at?: string | null;
+  latency?: number | null;
+  status?: string | null;
+  node_type?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  user_id?: string | null;
+  session_id?: string | null;
+  cost?: number | null;
+  total_tokens?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  tags?: unknown | null;
+  input?: unknown | null;
+  output?: unknown | null;
+}
+
 export interface TraceObserveColumnConfig {
   id?: string | null;
   name?: string | null;
@@ -8167,6 +8686,7 @@ export interface TraceObserveColumnConfig {
   property_id?: string | null;
   property_kind?: string | null;
   property_source?: string | null;
+  sortable?: boolean | null;
 }
 
 export interface TraceObserveListMetadata {
@@ -8174,6 +8694,7 @@ export interface TraceObserveListMetadata {
   total_rows?: number | null;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean | null;
+  bookmark_filter_truncated?: boolean | null;
   has_more?: boolean | null;
   next_cursor?: string | null;
   next_cursor_fingerprint?: string | null;
@@ -8194,7 +8715,7 @@ export interface TraceObserveListMetadata {
 export interface TraceObserveListResult {
   trace_capture_coverage?: unknown | null;
   metadata?: TraceObserveListMetadata | null;
-  table?: Array<unknown | null> | null;
+  table?: Array<TraceListTableRow | null> | null;
   config?: Array<TraceObserveColumnConfig | null> | null;
 }
 
@@ -8217,6 +8738,7 @@ export interface TraceSessionListMetadata {
   total_rows?: number | null;
   total_rows_exact?: number | null;
   total_rows_is_lower_bound?: boolean | null;
+  bookmark_filter_truncated?: boolean | null;
   has_more?: boolean | null;
   next_cursor?: string | null;
   next_cursor_fingerprint?: string | null;
@@ -8296,6 +8818,7 @@ export interface TracesTabResponse {
   aggregates?: TracesAggregates | null;
   traces?: Array<TracesListRow | null> | null;
   total?: number | null;
+  total_exact?: boolean | null;
 }
 
 export interface Trend {
@@ -8367,10 +8890,21 @@ export interface UsageOverviewResult {
   plan_display_name?: string | null;
   platform_fee?: number | null;
   period?: string | null;
+  period_end?: string | null;
+  is_multi_month_range?: boolean | null;
+  months_in_range?: number | null;
   billing_period_start?: string | null;
   billing_period_end?: string | null;
+  is_annual_prepaid?: boolean | null;
+  prepaid_minimum_usd?: number | null;
+  prepaid_minimum_covered_usd?: number | null;
   total_estimated_cost?: number | null;
   total_with_platform?: number | null;
+  free_tier_savings_usd?: number | null;
+  billed_families?: Array<unknown | null> | null;
+  billed_families_total?: number | null;
+  active_billed_families?: number | null;
+  is_billing_admin?: boolean | null;
   dimensions?: Array<UsageOverviewDimension | null> | null;
   pending_cancel?: boolean | null;
   cancel_at?: string | null;
@@ -8388,7 +8922,7 @@ export interface User {
   id?: string | null;
   email?: string | null;
   name?: string | null;
-  organization_role?: string | null; // one of: Owner, Admin, Member, Viewer, workspace_admin, workspace_member, workspace_viewer
+  organization_role?: string | null; // one of: Owner, Admin, Member, Operator, Viewer, workspace_admin, workspace_member, workspace_operator, workspace_viewer
   organization?: Organization | null;
   created_at?: string | null;
   status?: unknown | null;
@@ -8413,6 +8947,8 @@ export interface UserAlertMonitorListItem {
   no_of_alerts?: number | null;
   last_triggered?: string | null;
   is_mute?: boolean | null;
+  threshold_type?: string | null; // one of: static, percentage_change, anomaly_detection
+  threshold_rule?: string | null; // one of: earlier, current
   trends?: Array<UserAlertMonitorTrend | null> | null;
 }
 
@@ -8479,11 +9015,20 @@ export interface UserInfoResponse {
   org_2fa_required?: boolean | null;
   org_2fa_grace_ends_at?: string | null;
   restrict_simulate_to_environments?: boolean | null;
+  waitlist_status?: string | null; // one of: waitlisted, priority_review, granted
+  profiling_step?: string | null; // one of: role, goals, building, done
+  org_setup_pending?: boolean | null;
 }
 
 export interface UserInfoTwoFactorMethods {
   totp?: boolean | null;
   passkey?: boolean | null;
+}
+
+export interface WebhookCondition {
+  eval_config_id?: string | null;
+  operator?: string | null; // one of: gt, lt, eq, fail
+  value?: unknown | null;
 }
 
 export interface WorkerBoundary {
@@ -8547,6 +9092,7 @@ export interface _EvalTaskListRowResponse {
   name?: string | null;
   project_name?: string | null;
   status?: string | null;
+  failure_reason?: string | null;
   run_type?: string | null;
   row_type?: string | null;
   filters_applied?: unknown | null;

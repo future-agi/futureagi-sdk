@@ -106,6 +106,10 @@ export interface AgentsCreateParams {
   websocket_url?: string | null;
   /** Websocket headers */
   websocket_headers?: Record<string, unknown> | null;
+  /** Chat transport */
+  chat_transport?: Record<string, unknown> | null;
+  /** Check connection */
+  check_connection?: boolean | null;
   /** Replay session id */
   replay_session_id?: string | null;
   /** Livekit url */
@@ -135,10 +139,14 @@ export interface AgentsFindConnectedParams {
 export interface AgentsListParams {
   search?: string | null;
   agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;
-  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | "chat_endpoint" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | "chat_endpoint"> | null;
   environments?: "with" | "without" | Array<"with" | "without"> | null;
   observe?: "linked" | "not_linked" | Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
+  /** options: only each agent's id and agent_name, for a picker. */
+  view?: "options" | null;
+  /** Agents with no value come last either way. Without it, the last updated first. */
+  ordering?: "agent_name" | "-agent_name" | "agent_type" | "-agent_type" | "source" | "-source" | "latest_version" | "-latest_version" | "observe_project" | "-observe_project" | "environment_count" | "-environment_count" | "updated_at" | "-updated_at" | "created_at" | "-created_at" | null;
   limit?: number | null;
 }
 
@@ -229,6 +237,8 @@ export interface AgentsScansCreateParams {
 export interface AgentsVersionsChangeParams {
   /** Kind */
   kind: "sync" | "upload" | "credentials" | "manual" | "skills" | "move";
+  /** Source version id */
+  source_version_id?: string | null;
   /** Archive artifact id */
   archive_artifact_id?: string | null;
   /** Prompt */
@@ -336,6 +346,8 @@ export interface AlertsRulesListParams {
   project_id?: Array<string> | null;
   status?: Array<"triggered" | "healthy"> | null;
   metric_type?: Array<string> | null;
+  /** Only evaluation monitors on a config of this eval template. */
+  eval_template_id?: string | null;
   sort_by?: string | null;
   sort_direction?: "asc" | "desc" | null;
 }
@@ -355,6 +367,8 @@ export interface AnnotationQueuesCreateParams {
   description?: string | null;
   /** Instructions */
   instructions?: string | null;
+  /** Mode */
+  mode?: "standard" | "pairwise" | null;
   /** Assignment strategy */
   assignment_strategy?: "manual" | "round_robin" | "load_balanced" | null;
   /** Annotations required */
@@ -373,6 +387,8 @@ export interface AnnotationQueuesCreateParams {
 export interface AnnotationQueuesExportParams {
   export_format?: "json" | "csv" | null;
   status?: string | null;
+  /** For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413. */
+  background?: boolean | null;
 }
 
 export interface AnnotationQueuesExportToDatasetParams {
@@ -409,6 +425,8 @@ export interface AnnotationQueuesUpdateParams {
   description?: string | null;
   /** Instructions */
   instructions?: string | null;
+  /** Mode */
+  mode?: "standard" | "pairwise" | null;
   /** Assignment strategy */
   assignment_strategy?: "manual" | "round_robin" | "load_balanced" | null;
   /** Annotations required */
@@ -481,6 +499,8 @@ export interface AnnotationQueuesItemsListParams {
 
 export interface AnnotationQueuesItemsRemoveParams {
   item_ids: Array<string>;
+  /** Dry run */
+  dry_run?: boolean | null;
 }
 
 export interface AnnotationQueuesItemsSkipParams {
@@ -620,6 +640,7 @@ export interface DashboardsQueryParams {
   query_mode?: "time_series" | "distribution" | null;
   filters?: Array<Record<string, unknown>> | null;
   breakdowns?: Array<Record<string, unknown>> | null;
+  group_by?: Record<string, unknown> | null;
   /** Allow sampled */
   allow_sampled?: boolean | null;
   refresh?: boolean | null;
@@ -645,6 +666,7 @@ export interface DashboardsMetricsListParams {
   /** Filter by the active definition's source grain, before projection. */
   level?: "span" | "trace" | "conversation" | "user" | null;
   role?: "" | "metric" | "dimension" | null;
+  dashboard_query?: boolean | null;
   source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
@@ -728,6 +750,8 @@ export interface DatasetsCreateFromHuggingfaceParams {
   num_rows?: number | null;
   /** Huggingface dataset config */
   huggingface_dataset_config?: string | null;
+  /** Revision */
+  revision?: string | null;
 }
 
 export interface DatasetsDeleteParams {
@@ -773,6 +797,8 @@ export interface DatasetsColumnsAddStaticParams {
   column_type: string;
   /** Source */
   source?: string | null;
+  /** Role */
+  role?: "input" | "expected" | "metadata" | "id" | "none" | null;
 }
 
 export interface DatasetsColumnsRenameParams {
@@ -801,6 +827,8 @@ export interface DatasetsEvalsAddParams {
   save_as_template?: boolean | null;
   /** Experiment id */
   experiment_id?: string | null;
+  /** Pinned version id */
+  pinned_version_id?: string | null;
   /** Composite weight overrides */
   composite_weight_overrides?: Record<string, unknown> | null;
 }
@@ -824,6 +852,13 @@ export interface DatasetsEvalsRunParams {
   failed_only?: boolean | null;
 }
 
+export interface DatasetsEvalsStatsParams {
+  /** Comma-separated split ids. Only rows in these splits are summarized. */
+  split_ids?: string | null;
+  /** Saved dataset version, by id or number. */
+  version?: string | null;
+}
+
 export interface DatasetsPromptsAddParams {
   /** Dataset id */
   dataset_id: string;
@@ -839,6 +874,13 @@ export interface DatasetsPromptsRunParams {
   selected_all_rows?: boolean | null;
 }
 
+export interface DatasetsPromptsStatsParams {
+  /** Comma-separated split ids. Only rows in these splits are summarized. */
+  split_ids?: string | null;
+  /** Saved dataset version, by id or number. */
+  version?: string | null;
+}
+
 export interface DatasetsPromptsUpdateParams {
   /** Dataset id */
   dataset_id: string;
@@ -847,6 +889,8 @@ export interface DatasetsPromptsUpdateParams {
   /** Name */
   name?: string | null;
   config?: Record<string, unknown> | null;
+  /** Scope */
+  scope?: "all" | "changed" | "failed" | null;
 }
 
 export interface DatasetsRowsAddParams {
@@ -876,6 +920,7 @@ export interface ErrorClustersListParams {
 export interface ErrorClustersListTracesParams {
   limit?: number | null;
   offset?: number | null;
+  search?: string | null;
 }
 
 export interface ErrorClustersOverviewParams {
@@ -953,6 +998,8 @@ export interface EvalsConfigsCreateParams {
   kb_id?: string | null;
   /** Model */
   model?: string | null;
+  /** Pinned version */
+  pinned_version?: string | null;
 }
 
 export interface EvalsConfigsListParams {
@@ -983,6 +1030,12 @@ export interface EvalsTasksCreateParams {
   /** Filters */
   filters?: Record<string, unknown> | null;
   sampling_policy?: Record<string, unknown> | null;
+  /** Weekly spend limit usd */
+  weekly_spend_limit_usd?: string | null;
+  run_condition?: Record<string, unknown> | null;
+  /** Webhook url */
+  webhook_url?: string | null;
+  webhook_condition?: Record<string, unknown> | null;
   /** Last run */
   last_run?: string | null;
   /** Spans limit */
@@ -1006,6 +1059,7 @@ export interface EvalsTasksListParams {
   sort_params?: string | null;
   page_number?: number | null;
   page_size?: number | null;
+  source_type?: "dataset" | null;
 }
 
 export interface EvalsTasksPauseParams {
@@ -1014,6 +1068,8 @@ export interface EvalsTasksPauseParams {
 
 export interface EvalsTasksResumeParams {
   eval_task_id: string;
+  /** For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too. */
+  from_now?: boolean | null;
 }
 
 export interface EvalsTasksUpdateParams {
@@ -1022,6 +1078,12 @@ export interface EvalsTasksUpdateParams {
   /** Eval task id */
   eval_task_id: string;
   sampling_policy?: Record<string, unknown> | null;
+  /** Weekly spend limit usd */
+  weekly_spend_limit_usd?: string | null;
+  run_condition?: Record<string, unknown> | null;
+  /** Webhook url */
+  webhook_url?: string | null;
+  webhook_condition?: Record<string, unknown> | null;
   /** Name */
   name?: string | null;
   /** Filters */
@@ -1037,6 +1099,7 @@ export interface EvalsTasksUpdateParams {
   /** Status */
   status?: "pending" | "running" | "completed" | "failed" | "paused" | "deleted" | null;
   evals?: Array<string> | null;
+  eval_config_updates?: Array<Record<string, unknown>> | null;
 }
 
 export interface EvalsTemplatesCreateParams {
@@ -1098,6 +1161,8 @@ export interface EvalsTemplatesListParams {
   /** Owner filter */
   owner_filter?: "all" | "user" | "system" | null;
   filters?: Record<string, unknown> | null;
+  /** Filter combinator */
+  filter_combinator?: "and" | "or" | null;
   /** Sort by */
   sort_by?: "name" | "updated_at" | "created_at" | null;
   /** Sort order */
@@ -1162,10 +1227,38 @@ export interface ExperimentsCreateParams {
   dataset_id: string;
   prompt_config: Array<Record<string, unknown>>;
   user_eval_metrics: Array<Record<string, unknown>>;
+  /** Record */
+  record?: boolean | null;
+  /** Start from experiment id */
+  start_from_experiment_id?: string | null;
+  /** Carry over from experiment id */
+  carry_over_from_experiment_id?: string | null;
+  /** Description */
+  description?: string | null;
+  /** Dataset version id */
+  dataset_version_id?: string | null;
   /** Column id */
   column_id?: string | null;
   /** Experiment type */
   experiment_type?: "llm" | "tts" | "stt" | "image" | null;
+  row_ids?: Array<string> | null;
+  split_ids?: Array<string> | null;
+  sample?: Record<string, unknown> | null;
+  /** Metadata */
+  metadata?: Record<string, unknown> | null;
+  /** Error policy */
+  error_policy?: "zero" | "exclude" | null;
+  limits?: Record<string, unknown> | null;
+  /** Trials */
+  trials?: number | null;
+  trial_reducer?: Record<string, unknown> | null;
+  /** Max concurrency */
+  max_concurrency?: number | null;
+}
+
+export interface ExperimentsGetParams {
+  limit?: number | null;
+  offset?: number | null;
 }
 
 export interface ExperimentsListParams {
@@ -1223,6 +1316,8 @@ export interface GatewayAnalyticsParams {
   granularity?: string | null;
   /** Gateway key id (not the API key's UUID primary key). */
   api_key_id?: string | null;
+  /** Answer only what the answers served from the cache had cost, without the other figures. */
+  cache_savings?: boolean | null;
 }
 
 export interface GatewayGuardrailRulesListParams {
@@ -1246,6 +1341,10 @@ export interface GatewayRequestLogsListParams {
   account_pool_id?: string | null;
   /** Comma-separated billing modes (managed, byok). */
   billing_mode?: string | null;
+  /** Comma-separated credential types (managed, byok). */
+  credential_type?: string | null;
+  /** Comma-separated agent environments. */
+  env?: string | null;
   request_id?: string | null;
   /** Comma-separated model names. */
   model?: string | null;
@@ -1254,6 +1353,18 @@ export interface GatewayRequestLogsListParams {
   min_status_code?: number | null;
   max_status_code?: number | null;
   is_error?: boolean | null;
+  /** Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id. */
+  error_category?: string | null;
+  /** Comma-separated agent run ids (x-agentcc-run-id). */
+  run_id?: string | null;
+  /** Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id. */
+  agent_id?: string | null;
+  /** Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id. */
+  step?: string | null;
+  /** Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id. */
+  policy_variant?: string | null;
+  /** Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id. */
+  error_class?: string | null;
   cache_hit?: boolean | null;
   fallback_used?: boolean | null;
   guardrail_triggered?: boolean | null;
@@ -1552,9 +1663,11 @@ export interface ScoresCreateParams {
   /** Notes */
   notes?: string | null;
   /** Score source */
-  score_source?: "human" | "api" | "auto" | "imported" | null;
+  score_source?: "human" | "api" | "auto" | "imported" | "end_user" | null;
   /** Queue item id */
   queue_item_id?: string | null;
+  /** Project id */
+  project_id?: string | null;
 }
 
 export interface ScoresCreateBulkParams {
@@ -1588,6 +1701,8 @@ export interface ScoresListForSourceParams {
 
 export interface SessionsGetParams {
   navigation_context?: string | null;
+  /** What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces. */
+  navigation?: "list" | "none" | "only" | null;
   user_id?: string | null;
   filters?: string | null;
   sort_params?: string | null;
@@ -1610,7 +1725,9 @@ export interface SessionsListParams {
   interval?: string | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
-  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  /** JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id). */
+  attribute_keys?: string | null;
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window. */
   topic?: string | null;
 }
 
@@ -1648,6 +1765,11 @@ export interface SimulationEnvironmentsListParams {
 export interface SimulationEnvironmentsRenameParams {
   /** Name */
   name: string;
+  /** Start command */
+  start_command?: string | null;
+  /** Session id */
+  session_id?: string | null;
+  allowed_egress_domains?: Array<string> | null;
 }
 
 export interface SimulationEnvironmentsRetryBuildParams {
@@ -1692,7 +1814,7 @@ export interface SimulationEnvironmentsRunPlanParams {
   exclude_scenario_keys?: string | null;
   /** The split of the locked version the run would run; absent previews the scenarios selected. */
   split?: "train" | "test" | null;
-  /** Trials per scenario. */
+  /** Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1). */
   trials?: number | null;
 }
 
@@ -1765,11 +1887,11 @@ export interface SimulationEnvironmentsDesignReviewApproveParams {
 
 export interface SimulationEnvironmentsDesignReviewEditParams {
   /** Op */
-  op: "remove" | "edit";
+  op: "remove" | "edit" | "add";
   /** Kind */
   kind: "table" | "tool" | "rule" | "use_case";
   /** Id */
-  id: string;
+  id?: string | null;
   /** Text */
   text?: string | null;
 }
@@ -2254,7 +2376,7 @@ export interface SimulationJobsAdjustParams {
 
 export interface SimulationJobsCancelParams {
   /** Reason */
-  reason?: "user_canceled" | "ttl_exceeded" | null;
+  reason?: "user_canceled" | null;
 }
 
 export interface SimulationJobsCreateParams {
@@ -2409,10 +2531,20 @@ export interface SimulationJobsScenariosListParams {
   environment_version_id?: string | null;
   /** Absent or empty: the environment's default. */
   suite_version_id?: string | null;
+  /** Only scenarios whose Tag is one of these values. */
+  tags?: Array<string> | null;
+  /** Only scenarios whose Tag is not one of these values. */
+  tags_not?: Array<string> | null;
   /** Only scenarios whose Scenario is one of these values. */
   name?: Array<string> | null;
   /** Only scenarios whose Scenario is not one of these values. */
   name_not?: Array<string> | null;
+  /** Only scenarios whose Scenario contains one of these values. */
+  name__contains?: Array<string> | null;
+  /** Only scenarios whose Scenario not contains one of these values. */
+  name__not_contains?: Array<string> | null;
+  /** Only scenarios whose Scenario starts with one of these values. */
+  name__starts_with?: Array<string> | null;
   /** Only scenarios whose Use case is one of these values. */
   use_case?: Array<string> | null;
   /** Only scenarios whose Use case is not one of these values. */
@@ -2421,6 +2553,12 @@ export interface SimulationJobsScenariosListParams {
   instruction?: Array<string> | null;
   /** Only scenarios whose Situation is not one of these values. */
   instruction_not?: Array<string> | null;
+  /** Only scenarios whose Situation contains one of these values. */
+  instruction__contains?: Array<string> | null;
+  /** Only scenarios whose Situation not contains one of these values. */
+  instruction__not_contains?: Array<string> | null;
+  /** Only scenarios whose Situation starts with one of these values. */
+  instruction__starts_with?: Array<string> | null;
   /** Only scenarios whose Name is one of these values. */
   "persona.name"?: Array<string> | null;
   /** Only scenarios whose Name is not one of these values. */
@@ -2659,6 +2797,7 @@ export interface SimulationScenariosCreateParams {
   description?: string | null;
   /** Dataset id */
   dataset_id?: string | null;
+  selected_column_ids?: Array<string> | null;
   /** Kind */
   kind?: "graph" | "script" | "dataset" | null;
   /** Script url */
@@ -2761,6 +2900,8 @@ export interface SimulationTestsListParams {
   limit?: number | null;
   /** Return the bounded list-card representation instead of the full nested run-test detail payload. */
   summary?: boolean | null;
+  /** When true, return only run tests owned by a hosted harness environment. */
+  environment_runs?: boolean | null;
 }
 
 export interface SimulationTestsListExecutionsParams {
@@ -2980,6 +3121,8 @@ export interface SpansListParams {
   cursor_mode?: boolean | null;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean | null;
+  /** JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute. */
+  attribute_keys?: string | null;
 }
 
 export interface SqlCancelParams {
@@ -3028,6 +3171,8 @@ export interface TracesListParams {
   project_id?: string | null;
   project_version_id?: string | null;
   session_id?: string | null;
+  /** true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces. */
+  bookmarked?: boolean | null;
   filters?: string | null;
   /** Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range. */
   page_number?: number | null;
@@ -3042,7 +3187,7 @@ export interface TracesListParams {
   interval?: string | null;
   /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
   simulation_filter?: "exclude" | "include" | "only" | null;
-  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window. */
+  /** A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window. */
   topic?: string | null;
 }
 
@@ -3059,6 +3204,7 @@ export interface TracesPropertiesListParams {
   /** Filter by the active definition's source grain, before projection. */
   level?: "span" | "trace" | "conversation" | "user" | null;
   role?: "" | "metric" | "dimension" | null;
+  dashboard_query?: boolean | null;
   source?: "" | "traces" | "spans" | "sessions" | "users" | "voice_calls" | "prompts" | "datasets" | "simulation" | "both" | "all" | null;
   page?: number | null;
   page_size?: number | null;
@@ -3949,7 +4095,7 @@ export class SimulationJobsScenariosResource extends Resource {
    * GET /simulate/api/harness-jobs/{id}/scenarios/
    */
   list(id: string, params: SimulationJobsScenariosListParams = {}, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, { path: { id: id }, query: { page: params.page, limit: params.limit, search: params.search, ordering: params.ordering, group_by: params.group_by, lifecycle: params.lifecycle, must_pass: params.must_pass, named_suite_id: params.named_suite_id, quality_review: params.quality_review, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, name: params.name, name_not: params.name_not, use_case: params.use_case, use_case_not: params.use_case_not, instruction: params.instruction, instruction_not: params.instruction_not, "persona.name": params["persona.name"], "persona.name_not": params["persona.name_not"], "persona.accent": params["persona.accent"], "persona.accent_not": params["persona.accent_not"], "persona.languages": params["persona.languages"], "persona.languages_not": params["persona.languages_not"], "persona.age_group": params["persona.age_group"], "persona.age_group_not": params["persona.age_group_not"], "persona.gender": params["persona.gender"], "persona.gender_not": params["persona.gender_not"], "persona.location": params["persona.location"], "persona.location_not": params["persona.location_not"], "persona.personality": params["persona.personality"], "persona.personality_not": params["persona.personality_not"], "persona.communication_style": params["persona.communication_style"], "persona.communication_style_not": params["persona.communication_style_not"], background_noise: params.background_noise, background_noise_not: params.background_noise_not, actors: params.actors, actors_not: params.actors_not, "coverage.overlay": params["coverage.overlay"], "coverage.overlay_not": params["coverage.overlay_not"], "coverage.overlay_intensity": params["coverage.overlay_intensity"], "coverage.overlay_intensity_not": params["coverage.overlay_intensity_not"], "coverage.task": params["coverage.task"], "coverage.task_not": params["coverage.task_not"], sub_goals: params.sub_goals, sub_goals_not: params.sub_goals_not, keywords: params.keywords, keywords_not: params.keywords_not, status: params.status, status_not: params.status_not } }, options);
+    return this._t.call<unknown>(ops.OP_SIMULATION_JOBS_SCENARIOS_LIST, { path: { id: id }, query: { page: params.page, limit: params.limit, search: params.search, ordering: params.ordering, group_by: params.group_by, lifecycle: params.lifecycle, must_pass: params.must_pass, named_suite_id: params.named_suite_id, quality_review: params.quality_review, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, tags: params.tags, tags_not: params.tags_not, name: params.name, name_not: params.name_not, name__contains: params.name__contains, name__not_contains: params.name__not_contains, name__starts_with: params.name__starts_with, use_case: params.use_case, use_case_not: params.use_case_not, instruction: params.instruction, instruction_not: params.instruction_not, instruction__contains: params.instruction__contains, instruction__not_contains: params.instruction__not_contains, instruction__starts_with: params.instruction__starts_with, "persona.name": params["persona.name"], "persona.name_not": params["persona.name_not"], "persona.accent": params["persona.accent"], "persona.accent_not": params["persona.accent_not"], "persona.languages": params["persona.languages"], "persona.languages_not": params["persona.languages_not"], "persona.age_group": params["persona.age_group"], "persona.age_group_not": params["persona.age_group_not"], "persona.gender": params["persona.gender"], "persona.gender_not": params["persona.gender_not"], "persona.location": params["persona.location"], "persona.location_not": params["persona.location_not"], "persona.personality": params["persona.personality"], "persona.personality_not": params["persona.personality_not"], "persona.communication_style": params["persona.communication_style"], "persona.communication_style_not": params["persona.communication_style_not"], background_noise: params.background_noise, background_noise_not: params.background_noise_not, actors: params.actors, actors_not: params.actors_not, "coverage.overlay": params["coverage.overlay"], "coverage.overlay_not": params["coverage.overlay_not"], "coverage.overlay_intensity": params["coverage.overlay_intensity"], "coverage.overlay_intensity_not": params["coverage.overlay_intensity_not"], "coverage.task": params["coverage.task"], "coverage.task_not": params["coverage.task_not"], sub_goals: params.sub_goals, sub_goals_not: params.sub_goals_not, keywords: params.keywords, keywords_not: params.keywords_not, status: params.status, status_not: params.status_not } }, options);
   }
 }
 
@@ -4057,7 +4203,7 @@ export class AgentsVersionsResource extends Resource {
    * POST /simulate/agent-definitions/{agent_id}/versions/change/
    */
   change(agentId: string, params: AgentsVersionsChangeParams, options?: RequestOptions): Promise<models.AgentVersionChangeResponse> {
-    return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, provider: params.provider, assistant_id: params.assistant_id, secret_values: params.secret_values, remove_names: params.remove_names, files: params.files, attach: params.attach, detach: params.detach } }, options);
+    return this._t.call<models.AgentVersionChangeResponse>(ops.OP_AGENTS_VERSIONS_CHANGE, { path: { agent_id: agentId }, query: {}, body: { kind: params.kind, source_version_id: params.source_version_id, archive_artifact_id: params.archive_artifact_id, prompt: params.prompt, settings: params.settings, provider: params.provider, assistant_id: params.assistant_id, secret_values: params.secret_values, remove_names: params.remove_names, files: params.files, attach: params.attach, detach: params.detach } }, options);
   }
 
   /**
@@ -4168,7 +4314,7 @@ export class AlertsRulesResource extends Resource {
    * GET /tracer/user-alerts/list_monitors/
    */
   list(params: AlertsRulesListParams = {}, options?: RequestOptions): Promise<models.UserAlertMonitorListResult> {
-    return this._t.call<models.UserAlertMonitorListResult>(ops.OP_ALERTS_RULES_LIST, { path: {}, query: { page_number: params.page_number, page_size: params.page_size, search_text: params.search_text, project_id: params.project_id, status: params.status, metric_type: params.metric_type, sort_by: params.sort_by, sort_direction: params.sort_direction } }, options);
+    return this._t.call<models.UserAlertMonitorListResult>(ops.OP_ALERTS_RULES_LIST, { path: {}, query: { page_number: params.page_number, page_size: params.page_size, search_text: params.search_text, project_id: params.project_id, status: params.status, metric_type: params.metric_type, eval_template_id: params.eval_template_id, sort_by: params.sort_by, sort_direction: params.sort_direction } }, options);
   }
 }
 
@@ -4246,7 +4392,7 @@ export class AnnotationQueuesItemsResource extends Resource {
    * POST /model-hub/annotation-queues/{queue_id}/items/bulk-remove/
    */
   remove(queueId: string, params: AnnotationQueuesItemsRemoveParams, options?: RequestOptions): Promise<models.QueueBulkRemoveItemsResult> {
-    return this._t.call<models.QueueBulkRemoveItemsResult>(ops.OP_ANNOTATION_QUEUES_ITEMS_REMOVE, { path: { queue_id: queueId }, query: {}, body: { item_ids: params.item_ids } }, options);
+    return this._t.call<models.QueueBulkRemoveItemsResult>(ops.OP_ANNOTATION_QUEUES_ITEMS_REMOVE, { path: { queue_id: queueId }, query: {}, body: { item_ids: params.item_ids, dry_run: params.dry_run } }, options);
   }
 
   /**
@@ -4321,7 +4467,7 @@ export class DashboardsMetricsResource extends Resource {
    * GET /tracer/dashboard/metrics/
    */
   list(params: DashboardsMetricsListParams = {}, options?: RequestOptions): Promise<models.DashboardMetricsCatalogResult> {
-    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_DASHBOARDS_METRICS_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
+    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_DASHBOARDS_METRICS_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, dashboard_query: params.dashboard_query, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
   }
 }
 
@@ -4411,7 +4557,7 @@ export class DatasetsColumnsResource extends Resource {
    * POST /model-hub/develops/{dataset_id}/add_static_column/
    */
   addStatic(datasetId: string, params: DatasetsColumnsAddStaticParams, options?: RequestOptions): Promise<string> {
-    return this._t.call<string>(ops.OP_DATASETS_COLUMNS_ADD_STATIC, { path: { dataset_id: datasetId }, query: {}, body: { new_column_name: params.new_column_name, column_type: params.column_type, source: params.source } }, options);
+    return this._t.call<string>(ops.OP_DATASETS_COLUMNS_ADD_STATIC, { path: { dataset_id: datasetId }, query: {}, body: { new_column_name: params.new_column_name, column_type: params.column_type, source: params.source, role: params.role } }, options);
   }
 
   /**
@@ -4435,7 +4581,7 @@ export class DatasetsEvalsResource extends Resource {
    * POST /model-hub/develops/{dataset_id}/add_user_eval/
    */
   add(datasetId: string, params: DatasetsEvalsAddParams, options?: RequestOptions): Promise<string> {
-    return this._t.call<string>(ops.OP_DATASETS_EVALS_ADD, { path: { dataset_id: datasetId }, query: {}, body: { name: params.name, template_id: params.template_id, config: params.config, kb_id: params.kb_id, error_localizer: params.error_localizer, model: params.model, eval_type: params.eval_type, run: params.run, save_as_template: params.save_as_template, experiment_id: params.experiment_id, composite_weight_overrides: params.composite_weight_overrides } }, options);
+    return this._t.call<string>(ops.OP_DATASETS_EVALS_ADD, { path: { dataset_id: datasetId }, query: {}, body: { name: params.name, template_id: params.template_id, config: params.config, kb_id: params.kb_id, error_localizer: params.error_localizer, model: params.model, eval_type: params.eval_type, run: params.run, save_as_template: params.save_as_template, experiment_id: params.experiment_id, pinned_version_id: params.pinned_version_id, composite_weight_overrides: params.composite_weight_overrides } }, options);
   }
 
   /**
@@ -4461,8 +4607,8 @@ export class DatasetsEvalsResource extends Resource {
    *
    * GET /model-hub/dataset/{dataset_id}/eval-stats/
    */
-  stats(datasetId: string, options?: RequestOptions): Promise<Array<models.DatasetEvalStatsItem>> {
-    return this._t.call<Array<models.DatasetEvalStatsItem>>(ops.OP_DATASETS_EVALS_STATS, { path: { dataset_id: datasetId }, query: {} }, options);
+  stats(datasetId: string, params: DatasetsEvalsStatsParams = {}, options?: RequestOptions): Promise<Array<models.DatasetEvalStatsItem>> {
+    return this._t.call<Array<models.DatasetEvalStatsItem>>(ops.OP_DATASETS_EVALS_STATS, { path: { dataset_id: datasetId }, query: { split_ids: params.split_ids, version: params.version } }, options);
   }
 }
 
@@ -4476,8 +4622,8 @@ export class DatasetsPromptsResource extends Resource {
    *
    * POST /model-hub/develops/add_run_prompt_column/
    */
-  add(params: DatasetsPromptsAddParams, options?: RequestOptions): Promise<string> {
-    return this._t.call<string>(ops.OP_DATASETS_PROMPTS_ADD, { path: {}, query: {}, body: { dataset_id: params.dataset_id, name: params.name, config: params.config } }, options);
+  add(params: DatasetsPromptsAddParams, options?: RequestOptions): Promise<models.AddRunPromptColumnResult> {
+    return this._t.call<models.AddRunPromptColumnResult>(ops.OP_DATASETS_PROMPTS_ADD, { path: {}, query: {}, body: { dataset_id: params.dataset_id, name: params.name, config: params.config } }, options);
   }
 
   /**
@@ -4494,8 +4640,8 @@ export class DatasetsPromptsResource extends Resource {
    *
    * GET /model-hub/dataset/{dataset_id}/run-prompt-stats/
    */
-  stats(datasetId: string, options?: RequestOptions): Promise<models.DatasetRunPromptStatsResult> {
-    return this._t.call<models.DatasetRunPromptStatsResult>(ops.OP_DATASETS_PROMPTS_STATS, { path: { dataset_id: datasetId }, query: {} }, options);
+  stats(datasetId: string, params: DatasetsPromptsStatsParams = {}, options?: RequestOptions): Promise<models.DatasetRunPromptStatsResult> {
+    return this._t.call<models.DatasetRunPromptStatsResult>(ops.OP_DATASETS_PROMPTS_STATS, { path: { dataset_id: datasetId }, query: { split_ids: params.split_ids, version: params.version } }, options);
   }
 
   /**
@@ -4504,7 +4650,7 @@ export class DatasetsPromptsResource extends Resource {
    * POST /model-hub/develops/edit_run_prompt_column/
    */
   update(params: DatasetsPromptsUpdateParams, options?: RequestOptions): Promise<string> {
-    return this._t.call<string>(ops.OP_DATASETS_PROMPTS_UPDATE, { path: {}, query: {}, body: { dataset_id: params.dataset_id, column_id: params.column_id, name: params.name, config: params.config } }, options);
+    return this._t.call<string>(ops.OP_DATASETS_PROMPTS_UPDATE, { path: {}, query: {}, body: { dataset_id: params.dataset_id, column_id: params.column_id, name: params.name, config: params.config, scope: params.scope } }, options);
   }
 }
 
@@ -4536,7 +4682,7 @@ export class EvalsConfigsResource extends Resource {
    * POST /tracer/custom-eval-config/
    */
   create(params: EvalsConfigsCreateParams, options?: RequestOptions): Promise<models.EvalsConfigsCreateResult> {
-    return this._t.call<models.EvalsConfigsCreateResult>(ops.OP_EVALS_CONFIGS_CREATE, { path: {}, query: {}, body: { eval_template: params.eval_template, project: params.project, name: params.name, config: params.config, mapping: params.mapping, filters: params.filters, error_localizer: params.error_localizer, kb_id: params.kb_id, model: params.model } }, options);
+    return this._t.call<models.EvalsConfigsCreateResult>(ops.OP_EVALS_CONFIGS_CREATE, { path: {}, query: {}, body: { eval_template: params.eval_template, project: params.project, name: params.name, config: params.config, mapping: params.mapping, filters: params.filters, error_localizer: params.error_localizer, kb_id: params.kb_id, model: params.model, pinned_version: params.pinned_version } }, options);
   }
 
   /**
@@ -4584,7 +4730,7 @@ export class EvalsTasksResource extends Resource {
    * POST /tracer/eval-task/
    */
   create(params: EvalsTasksCreateParams, options?: RequestOptions): Promise<models.EvalTaskCreateResult> {
-    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, sampling_policy: params.sampling_policy, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, evals_details: params.evals_details, failed_spans: params.failed_spans, reuse_existing: params.reuse_existing } }, options);
+    return this._t.call<models.EvalTaskCreateResult>(ops.OP_EVALS_TASKS_CREATE, { path: {}, query: {}, body: { project: params.project, name: params.name, sampling_rate: params.sampling_rate, run_type: params.run_type, evals: params.evals, filters: params.filters, sampling_policy: params.sampling_policy, weekly_spend_limit_usd: params.weekly_spend_limit_usd, run_condition: params.run_condition, webhook_url: params.webhook_url, webhook_condition: params.webhook_condition, last_run: params.last_run, spans_limit: params.spans_limit, row_type: params.row_type, status: params.status, evals_details: params.evals_details, failed_spans: params.failed_spans, reuse_existing: params.reuse_existing } }, options);
   }
 
   /**
@@ -4602,7 +4748,7 @@ export class EvalsTasksResource extends Resource {
    * GET /tracer/eval-task/list_eval_tasks/
    */
   list(params: EvalsTasksListParams = {}, options?: RequestOptions): Promise<models._EvalTaskListResultResponse> {
-    return this._t.call<models._EvalTaskListResultResponse>(ops.OP_EVALS_TASKS_LIST, { path: {}, query: { project_id: params.project_id, name: params.name, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size } }, options);
+    return this._t.call<models._EvalTaskListResultResponse>(ops.OP_EVALS_TASKS_LIST, { path: {}, query: { project_id: params.project_id, name: params.name, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size, source_type: params.source_type } }, options);
   }
 
   /**
@@ -4620,7 +4766,7 @@ export class EvalsTasksResource extends Resource {
    * POST /tracer/eval-task/unpause_eval_task/
    */
   resume(params: EvalsTasksResumeParams, options?: RequestOptions): Promise<models.EvalTaskMessageResult> {
-    return this._t.call<models.EvalTaskMessageResult>(ops.OP_EVALS_TASKS_RESUME, { path: {}, query: { eval_task_id: params.eval_task_id }, body: {} }, options);
+    return this._t.call<models.EvalTaskMessageResult>(ops.OP_EVALS_TASKS_RESUME, { path: {}, query: { eval_task_id: params.eval_task_id, from_now: params.from_now }, body: {} }, options);
   }
 
   /**
@@ -4629,7 +4775,7 @@ export class EvalsTasksResource extends Resource {
    * PATCH /tracer/eval-task/update_eval_task/
    */
   update(params: EvalsTasksUpdateParams, options?: RequestOptions): Promise<models.EvalTaskUpdateResult> {
-    return this._t.call<models.EvalTaskUpdateResult>(ops.OP_EVALS_TASKS_UPDATE, { path: {}, query: {}, body: { edit_type: params.edit_type, eval_task_id: params.eval_task_id, sampling_policy: params.sampling_policy, name: params.name, filters: params.filters, sampling_rate: params.sampling_rate, spans_limit: params.spans_limit, run_type: params.run_type, row_type: params.row_type, status: params.status, evals: params.evals } }, options);
+    return this._t.call<models.EvalTaskUpdateResult>(ops.OP_EVALS_TASKS_UPDATE, { path: {}, query: {}, body: { edit_type: params.edit_type, eval_task_id: params.eval_task_id, sampling_policy: params.sampling_policy, weekly_spend_limit_usd: params.weekly_spend_limit_usd, run_condition: params.run_condition, webhook_url: params.webhook_url, webhook_condition: params.webhook_condition, name: params.name, filters: params.filters, sampling_rate: params.sampling_rate, spans_limit: params.spans_limit, run_type: params.run_type, row_type: params.row_type, status: params.status, evals: params.evals, eval_config_updates: params.eval_config_updates } }, options);
   }
 }
 
@@ -4662,7 +4808,7 @@ export class EvalsTemplatesResource extends Resource {
    * POST /model-hub/eval-templates/list/
    */
   list(params: EvalsTemplatesListParams = {}, options?: RequestOptions): Promise<models.EvalTemplateListResponseResult> {
-    return this._t.call<models.EvalTemplateListResponseResult>(ops.OP_EVALS_TEMPLATES_LIST, { path: {}, query: {}, body: { page: params.page, page_size: params.page_size, search: params.search, owner_filter: params.owner_filter, filters: params.filters, sort_by: params.sort_by, sort_order: params.sort_order } }, options);
+    return this._t.call<models.EvalTemplateListResponseResult>(ops.OP_EVALS_TEMPLATES_LIST, { path: {}, query: {}, body: { page: params.page, page_size: params.page_size, search: params.search, owner_filter: params.owner_filter, filters: params.filters, filter_combinator: params.filter_combinator, sort_by: params.sort_by, sort_order: params.sort_order } }, options);
   }
 
   /**
@@ -4725,7 +4871,7 @@ export class GatewayRequestLogsResource extends Resource {
    * GET /agentcc/request-logs/
    */
   list(params: GatewayRequestLogsListParams = {}, options?: RequestOptions): Pager<models.AgentccRequestLog> {
-    return this._t.paginate<models.AgentccRequestLog>(ops.OP_GATEWAY_REQUEST_LOGS_LIST, { path: {}, query: { status_code: params.status_code, metadata_error: params.metadata_error, limit: params.limit, user_id: params.user_id, session_id: params.session_id, api_key_id: params.api_key_id, account_pool_id: params.account_pool_id, billing_mode: params.billing_mode, request_id: params.request_id, model: params.model, provider: params.provider, min_status_code: params.min_status_code, max_status_code: params.max_status_code, is_error: params.is_error, cache_hit: params.cache_hit, fallback_used: params.fallback_used, guardrail_triggered: params.guardrail_triggered, is_stream: params.is_stream, started_after: params.started_after, started_before: params.started_before, min_latency: params.min_latency, max_latency: params.max_latency, min_cost: params.min_cost, max_cost: params.max_cost, min_tokens: params.min_tokens, max_tokens: params.max_tokens, q: params.q, search: params.search, ordering: params.ordering } }, options);
+    return this._t.paginate<models.AgentccRequestLog>(ops.OP_GATEWAY_REQUEST_LOGS_LIST, { path: {}, query: { status_code: params.status_code, metadata_error: params.metadata_error, limit: params.limit, user_id: params.user_id, session_id: params.session_id, api_key_id: params.api_key_id, account_pool_id: params.account_pool_id, billing_mode: params.billing_mode, credential_type: params.credential_type, env: params.env, request_id: params.request_id, model: params.model, provider: params.provider, min_status_code: params.min_status_code, max_status_code: params.max_status_code, is_error: params.is_error, error_category: params.error_category, run_id: params.run_id, agent_id: params.agent_id, step: params.step, policy_variant: params.policy_variant, error_class: params.error_class, cache_hit: params.cache_hit, fallback_used: params.fallback_used, guardrail_triggered: params.guardrail_triggered, is_stream: params.is_stream, started_after: params.started_after, started_before: params.started_before, min_latency: params.min_latency, max_latency: params.max_latency, min_cost: params.min_cost, max_cost: params.max_cost, min_tokens: params.min_tokens, max_tokens: params.max_tokens, q: params.q, search: params.search, ordering: params.ordering } }, options);
   }
 }
 
@@ -4950,7 +5096,7 @@ export class SimulationEnvironmentsResource extends Resource {
    * PATCH /simulate/api/harness-environments/{id}/
    */
   rename(id: string, params: SimulationEnvironmentsRenameParams, options?: RequestOptions): Promise<models.HarnessEnvironmentDetail> {
-    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_RENAME, { path: { id: id }, query: {}, body: { name: params.name } }, options);
+    return this._t.call<models.HarnessEnvironmentDetail>(ops.OP_SIMULATION_ENVIRONMENTS_RENAME, { path: { id: id }, query: {}, body: { name: params.name, start_command: params.start_command, session_id: params.session_id, allowed_egress_domains: params.allowed_egress_domains } }, options);
   }
 
   /**
@@ -4967,8 +5113,8 @@ export class SimulationEnvironmentsResource extends Resource {
    *
    * POST /simulate/api/harness-environments/{id}/run/
    */
-  run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunCreateResponse> {
-    return this._t.call<models.HarnessRunCreateResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, max_credits: params.max_credits, source_run_id: params.source_run_id, only: params.only, persona_id: params.persona_id } }, withIdempotencyKey(options, params.idempotencyKey));
+  run(id: string, params: SimulationEnvironmentsRunParams = {}, options?: RequestOptions): Promise<models.HarnessRunSubmitResponse> {
+    return this._t.call<models.HarnessRunSubmitResponse>(ops.OP_SIMULATION_ENVIRONMENTS_RUN, { path: { id: id }, query: {}, body: { scenario_ids: params.scenario_ids, exclude_scenario_ids: params.exclude_scenario_ids, split: params.split, trials: params.trials, seed: params.seed, agent_version_id: params.agent_version_id, environment_version_id: params.environment_version_id, suite_version_id: params.suite_version_id, max_credits: params.max_credits, source_run_id: params.source_run_id, only: params.only, persona_id: params.persona_id } }, withIdempotencyKey(options, params.idempotencyKey));
   }
 
   /**
@@ -5423,7 +5569,7 @@ export class SimulationScenariosResource extends Resource {
    * POST /simulate/scenarios/create/
    */
   create(params: SimulationScenariosCreateParams, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_SIMULATION_SCENARIOS_CREATE, { path: {}, query: {}, body: { name: params.name, description: params.description, dataset_id: params.dataset_id, kind: params.kind, script_url: params.script_url, agent_definition_id: params.agent_definition_id, agent_definition_version_id: params.agent_definition_version_id, custom_instruction: params.custom_instruction, no_of_rows: params.no_of_rows, generate_graph: params.generate_graph, graph: params.graph, source_type: params.source_type, prompt_template_id: params.prompt_template_id, prompt_version_id: params.prompt_version_id, add_persona_automatically: params.add_persona_automatically, personas: params.personas, custom_columns: params.custom_columns, agent_name: params.agent_name, agent_prompt: params.agent_prompt, voice_provider: params.voice_provider, voice_name: params.voice_name, model: params.model, llm_temperature: params.llm_temperature, initial_message: params.initial_message, max_call_duration_in_minutes: params.max_call_duration_in_minutes, interrupt_sensitivity: params.interrupt_sensitivity, conversation_speed: params.conversation_speed, finished_speaking_sensitivity: params.finished_speaking_sensitivity, initial_message_delay: params.initial_message_delay } }, options);
+    return this._t.call<unknown>(ops.OP_SIMULATION_SCENARIOS_CREATE, { path: {}, query: {}, body: { name: params.name, description: params.description, dataset_id: params.dataset_id, selected_column_ids: params.selected_column_ids, kind: params.kind, script_url: params.script_url, agent_definition_id: params.agent_definition_id, agent_definition_version_id: params.agent_definition_version_id, custom_instruction: params.custom_instruction, no_of_rows: params.no_of_rows, generate_graph: params.generate_graph, graph: params.graph, source_type: params.source_type, prompt_template_id: params.prompt_template_id, prompt_version_id: params.prompt_version_id, add_persona_automatically: params.add_persona_automatically, personas: params.personas, custom_columns: params.custom_columns, agent_name: params.agent_name, agent_prompt: params.agent_prompt, voice_provider: params.voice_provider, voice_name: params.voice_name, model: params.model, llm_temperature: params.llm_temperature, initial_message: params.initial_message, max_call_duration_in_minutes: params.max_call_duration_in_minutes, interrupt_sensitivity: params.interrupt_sensitivity, conversation_speed: params.conversation_speed, finished_speaking_sensitivity: params.finished_speaking_sensitivity, initial_message_delay: params.initial_message_delay } }, options);
   }
 
   /**
@@ -5492,7 +5638,7 @@ export class SimulationTestsResource extends Resource {
    * GET /simulate/run-tests/
    */
   list(params: SimulationTestsListParams = {}, options?: RequestOptions): Pager<models.RunTestResponse> {
-    return this._t.paginate<models.RunTestResponse>(ops.OP_SIMULATION_TESTS_LIST, { path: {}, query: { search: params.search, simulation_type: params.simulation_type, agent_type: params.agent_type, prompt_template_id: params.prompt_template_id, limit: params.limit, summary: params.summary } }, options);
+    return this._t.paginate<models.RunTestResponse>(ops.OP_SIMULATION_TESTS_LIST, { path: {}, query: { search: params.search, simulation_type: params.simulation_type, agent_type: params.agent_type, prompt_template_id: params.prompt_template_id, limit: params.limit, summary: params.summary, environment_runs: params.environment_runs } }, options);
   }
 
   /**
@@ -5525,7 +5671,7 @@ export class TracesPropertiesResource extends Resource {
    * GET /tracer/dashboard/metrics/
    */
   list(params: TracesPropertiesListParams = {}, options?: RequestOptions): Promise<models.DashboardMetricsCatalogResult> {
-    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_TRACES_PROPERTIES_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
+    return this._t.call<models.DashboardMetricsCatalogResult>(ops.OP_TRACES_PROPERTIES_LIST, { path: {}, query: { workflow: params.workflow, project_ids: params.project_ids, agent_definition_id: params.agent_definition_id, per_eval_config: params.per_eval_config, exclude_custom_attributes: params.exclude_custom_attributes, search: params.search, category: params.category, context: params.context, level: params.level, role: params.role, dashboard_query: params.dashboard_query, source: params.source, page: params.page, page_size: params.page_size, cursor_mode: params.cursor_mode, cursor: params.cursor } }, options);
   }
 }
 
@@ -5610,7 +5756,7 @@ export class AgentsResource extends Resource {
    * POST /simulate/agent-definitions/create/
    */
   create(params: AgentsCreateParams, options?: RequestOptions): Promise<models.AgentDefinitionCreateResponse> {
-    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, system_prompt: params.system_prompt, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, vapi_public_key: params.vapi_public_key } }, options);
+    return this._t.call<models.AgentDefinitionCreateResponse>(ops.OP_AGENTS_CREATE, { path: {}, query: {}, body: { agent_name: params.agent_name, agent_type: params.agent_type, commit_message: params.commit_message, production_project_id: params.production_project_id, production_project_name: params.production_project_name, reserve_project: params.reserve_project, confirm_move: params.confirm_move, inbound: params.inbound, target_speaks_first: params.target_speaks_first, description: params.description, system_prompt: params.system_prompt, provider: params.provider, api_key: params.api_key, assistant_id: params.assistant_id, authentication_method: params.authentication_method, language: params.language, languages: params.languages, contact_number: params.contact_number, knowledge_base: params.knowledge_base, observability_enabled: params.observability_enabled, model: params.model, model_details: params.model_details, websocket_url: params.websocket_url, websocket_headers: params.websocket_headers, chat_transport: params.chat_transport, check_connection: params.check_connection, replay_session_id: params.replay_session_id, livekit_url: params.livekit_url, livekit_api_key: params.livekit_api_key, livekit_api_secret: params.livekit_api_secret, livekit_agent_name: params.livekit_agent_name, livekit_config_json: params.livekit_config_json, livekit_max_concurrency: params.livekit_max_concurrency, vapi_public_key: params.vapi_public_key } }, options);
   }
 
   /**
@@ -5637,7 +5783,7 @@ export class AgentsResource extends Resource {
    * GET /simulate/agent-definitions/
    */
   list(params: AgentsListParams = {}, options?: RequestOptions): Pager<models.AgentDefinitionListResponse> {
-    return this._t.paginate<models.AgentDefinitionListResponse>(ops.OP_AGENTS_LIST, { path: {}, query: { search: params.search, agent_type: params.agent_type, source: params.source, environments: params.environments, observe: params.observe, agent_definition_id: params.agent_definition_id, limit: params.limit } }, options);
+    return this._t.paginate<models.AgentDefinitionListResponse>(ops.OP_AGENTS_LIST, { path: {}, query: { search: params.search, agent_type: params.agent_type, source: params.source, environments: params.environments, observe: params.observe, agent_definition_id: params.agent_definition_id, view: params.view, ordering: params.ordering, limit: params.limit } }, options);
   }
 
   /**
@@ -5708,7 +5854,7 @@ export class AnnotationQueuesResource extends Resource {
    * POST /model-hub/annotation-queues/
    */
   create(params: AnnotationQueuesCreateParams, options?: RequestOptions): Promise<models.AnnotationQueue> {
-    return this._t.call<models.AnnotationQueue>(ops.OP_ANNOTATION_QUEUES_CREATE, { path: {}, query: {}, body: { name: params.name, label_ids: params.label_ids, description: params.description, instructions: params.instructions, assignment_strategy: params.assignment_strategy, annotations_required: params.annotations_required, reservation_timeout_minutes: params.reservation_timeout_minutes, requires_review: params.requires_review, auto_assign: params.auto_assign, annotator_ids: params.annotator_ids, annotator_roles: params.annotator_roles } }, options);
+    return this._t.call<models.AnnotationQueue>(ops.OP_ANNOTATION_QUEUES_CREATE, { path: {}, query: {}, body: { name: params.name, label_ids: params.label_ids, description: params.description, instructions: params.instructions, mode: params.mode, assignment_strategy: params.assignment_strategy, annotations_required: params.annotations_required, reservation_timeout_minutes: params.reservation_timeout_minutes, requires_review: params.requires_review, auto_assign: params.auto_assign, annotator_ids: params.annotator_ids, annotator_roles: params.annotator_roles } }, options);
   }
 
   /**
@@ -5726,7 +5872,7 @@ export class AnnotationQueuesResource extends Resource {
    * GET /model-hub/annotation-queues/{id}/export/
    */
   export(id: string, params: AnnotationQueuesExportParams = {}, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_ANNOTATION_QUEUES_EXPORT, { path: { id: id }, query: { export_format: params.export_format, status: params.status } }, options);
+    return this._t.call<unknown>(ops.OP_ANNOTATION_QUEUES_EXPORT, { path: { id: id }, query: { export_format: params.export_format, status: params.status, background: params.background } }, options);
   }
 
   /**
@@ -5780,7 +5926,7 @@ export class AnnotationQueuesResource extends Resource {
    * PATCH /model-hub/annotation-queues/{id}/
    */
   update(id: string, params: AnnotationQueuesUpdateParams = {}, options?: RequestOptions): Promise<models.AnnotationQueue> {
-    return this._t.call<models.AnnotationQueue>(ops.OP_ANNOTATION_QUEUES_UPDATE, { path: { id: id }, query: {}, body: { name: params.name, description: params.description, instructions: params.instructions, assignment_strategy: params.assignment_strategy, annotations_required: params.annotations_required, reservation_timeout_minutes: params.reservation_timeout_minutes, requires_review: params.requires_review, auto_assign: params.auto_assign, label_ids: params.label_ids, annotator_ids: params.annotator_ids, annotator_roles: params.annotator_roles } }, options);
+    return this._t.call<models.AnnotationQueue>(ops.OP_ANNOTATION_QUEUES_UPDATE, { path: { id: id }, query: {}, body: { name: params.name, description: params.description, instructions: params.instructions, mode: params.mode, assignment_strategy: params.assignment_strategy, annotations_required: params.annotations_required, reservation_timeout_minutes: params.reservation_timeout_minutes, requires_review: params.requires_review, auto_assign: params.auto_assign, label_ids: params.label_ids, annotator_ids: params.annotator_ids, annotator_roles: params.annotator_roles } }, options);
   }
 
   /**
@@ -6009,7 +6155,7 @@ export class DashboardsResource extends Resource {
    * POST /tracer/dashboard/query/
    */
   query(params: DashboardsQueryParams, options?: RequestOptions): Promise<models.DashboardQueryResult> {
-    return this._t.call<models.DashboardQueryResult>(ops.OP_DASHBOARDS_QUERY, { path: {}, query: { refresh: params.refresh }, body: { time_range: params.time_range, metrics: params.metrics, workflow: params.workflow, project_ids: params.project_ids, granularity: params.granularity, query_mode: params.query_mode, filters: params.filters, breakdowns: params.breakdowns, allow_sampled: params.allow_sampled } }, options);
+    return this._t.call<models.DashboardQueryResult>(ops.OP_DASHBOARDS_QUERY, { path: {}, query: { refresh: params.refresh }, body: { time_range: params.time_range, metrics: params.metrics, workflow: params.workflow, project_ids: params.project_ids, granularity: params.granularity, query_mode: params.query_mode, filters: params.filters, breakdowns: params.breakdowns, group_by: params.group_by, allow_sampled: params.allow_sampled } }, options);
   }
 
   /**
@@ -6065,7 +6211,7 @@ export class DatasetsResource extends Resource {
    * POST /model-hub/develops/create-dataset-from-huggingface/
    */
   createFromHuggingface(params: DatasetsCreateFromHuggingfaceParams, options?: RequestOptions): Promise<models.DatasetCreateStartedResult> {
-    return this._t.call<models.DatasetCreateStartedResult>(ops.OP_DATASETS_CREATE_FROM_HUGGINGFACE, { path: {}, query: {}, body: { huggingface_dataset_name: params.huggingface_dataset_name, huggingface_dataset_split: params.huggingface_dataset_split, name: params.name, model_type: params.model_type, num_rows: params.num_rows, huggingface_dataset_config: params.huggingface_dataset_config } }, options);
+    return this._t.call<models.DatasetCreateStartedResult>(ops.OP_DATASETS_CREATE_FROM_HUGGINGFACE, { path: {}, query: {}, body: { huggingface_dataset_name: params.huggingface_dataset_name, huggingface_dataset_split: params.huggingface_dataset_split, name: params.name, model_type: params.model_type, num_rows: params.num_rows, huggingface_dataset_config: params.huggingface_dataset_config, revision: params.revision } }, options);
   }
 
   /**
@@ -6134,7 +6280,7 @@ export class ErrorClustersResource extends Resource {
    * GET /tracer/feed/issues/{cluster_id}/traces/
    */
   listTraces(clusterId: string, params: ErrorClustersListTracesParams = {}, options?: RequestOptions): Promise<models.TracesTabResponse> {
-    return this._t.call<models.TracesTabResponse>(ops.OP_ERROR_CLUSTERS_LIST_TRACES, { path: { cluster_id: clusterId }, query: { limit: params.limit, offset: params.offset } }, options);
+    return this._t.call<models.TracesTabResponse>(ops.OP_ERROR_CLUSTERS_LIST_TRACES, { path: { cluster_id: clusterId }, query: { limit: params.limit, offset: params.offset, search: params.search } }, options);
   }
 
   /**
@@ -6185,7 +6331,7 @@ export class ExperimentsResource extends Resource {
    * POST /model-hub/experiments/v2/
    */
   create(params: ExperimentsCreateParams, options?: RequestOptions): Promise<models.ExperimentCreateV2Result> {
-    return this._t.call<models.ExperimentCreateV2Result>(ops.OP_EXPERIMENTS_CREATE, { path: {}, query: {}, body: { name: params.name, dataset_id: params.dataset_id, prompt_config: params.prompt_config, user_eval_metrics: params.user_eval_metrics, column_id: params.column_id, experiment_type: params.experiment_type } }, options);
+    return this._t.call<models.ExperimentCreateV2Result>(ops.OP_EXPERIMENTS_CREATE, { path: {}, query: {}, body: { name: params.name, dataset_id: params.dataset_id, prompt_config: params.prompt_config, user_eval_metrics: params.user_eval_metrics, record: params.record, start_from_experiment_id: params.start_from_experiment_id, carry_over_from_experiment_id: params.carry_over_from_experiment_id, description: params.description, dataset_version_id: params.dataset_version_id, column_id: params.column_id, experiment_type: params.experiment_type, row_ids: params.row_ids, split_ids: params.split_ids, sample: params.sample, metadata: params.metadata, error_policy: params.error_policy, limits: params.limits, trials: params.trials, trial_reducer: params.trial_reducer, max_concurrency: params.max_concurrency } }, options);
   }
 
   /**
@@ -6193,8 +6339,8 @@ export class ExperimentsResource extends Resource {
    *
    * GET /model-hub/experiments/v2/{experiment_id}/
    */
-  get(experimentId: string, options?: RequestOptions): Promise<models.ExperimentDetailV2> {
-    return this._t.call<models.ExperimentDetailV2>(ops.OP_EXPERIMENTS_GET, { path: { experiment_id: experimentId }, query: {} }, options);
+  get(experimentId: string, params: ExperimentsGetParams = {}, options?: RequestOptions): Promise<models.ExperimentDetailV2> {
+    return this._t.call<models.ExperimentDetailV2>(ops.OP_EXPERIMENTS_GET, { path: { experiment_id: experimentId }, query: { limit: params.limit, offset: params.offset } }, options);
   }
 
   /**
@@ -6285,7 +6431,7 @@ export class GatewayResource extends Resource {
    * GET /agentcc/analytics/overview/
    */
   analytics(params: GatewayAnalyticsParams = {}, options?: RequestOptions): Promise<unknown> {
-    return this._t.call<unknown>(ops.OP_GATEWAY_ANALYTICS, { path: {}, query: { start: params.start, end: params.end, granularity: params.granularity, api_key_id: params.api_key_id } }, options);
+    return this._t.call<unknown>(ops.OP_GATEWAY_ANALYTICS, { path: {}, query: { start: params.start, end: params.end, granularity: params.granularity, api_key_id: params.api_key_id, cache_savings: params.cache_savings } }, options);
   }
 
   /**
@@ -6487,8 +6633,8 @@ export class PromptsResource extends Resource {
    *
    * POST /model-hub/prompt-templates/create-draft/
    */
-  createDraft(params: PromptsCreateDraftParams, options?: RequestOptions): Promise<models.PromptTemplate> {
-    return this._t.call<models.PromptTemplate>(ops.OP_PROMPTS_CREATE_DRAFT, { path: {}, query: {}, body: { name: params.name, prompt_config: params.prompt_config, variable_names: params.variable_names, evaluation_configs: params.evaluation_configs, metadata: params.metadata, placeholders: params.placeholders } }, options);
+  createDraft(params: PromptsCreateDraftParams, options?: RequestOptions): Promise<models.PromptCreateDraftResult> {
+    return this._t.call<models.PromptCreateDraftResult>(ops.OP_PROMPTS_CREATE_DRAFT, { path: {}, query: {}, body: { name: params.name, prompt_config: params.prompt_config, variable_names: params.variable_names, evaluation_configs: params.evaluation_configs, metadata: params.metadata, placeholders: params.placeholders } }, options);
   }
 
   /**
@@ -6608,7 +6754,7 @@ export class ScoresResource extends Resource {
    * POST /model-hub/scores/
    */
   create(params: ScoresCreateParams, options?: RequestOptions): Promise<models.Score> {
-    return this._t.call<models.Score>(ops.OP_SCORES_CREATE, { path: {}, query: {}, body: { source_type: params.source_type, source_id: params.source_id, label_id: params.label_id, value: params.value, notes: params.notes, score_source: params.score_source, queue_item_id: params.queue_item_id } }, options);
+    return this._t.call<models.Score>(ops.OP_SCORES_CREATE, { path: {}, query: {}, body: { source_type: params.source_type, source_id: params.source_id, label_id: params.label_id, value: params.value, notes: params.notes, score_source: params.score_source, queue_item_id: params.queue_item_id, project_id: params.project_id } }, options);
   }
 
   /**
@@ -6641,7 +6787,7 @@ export class SessionsResource extends Resource {
    * GET /tracer/trace-session/{id}/query/
    */
   get(id: string, params: SessionsGetParams = {}, options?: RequestOptions): Promise<models.TraceSessionDetailResult> {
-    return this._t.call<models.TraceSessionDetailResult>(ops.OP_SESSIONS_GET, { path: { id: id }, query: { navigation_context: params.navigation_context, user_id: params.user_id, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size } }, options);
+    return this._t.call<models.TraceSessionDetailResult>(ops.OP_SESSIONS_GET, { path: { id: id }, query: { navigation_context: params.navigation_context, navigation: params.navigation, user_id: params.user_id, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size } }, options);
   }
 
   /**
@@ -6650,7 +6796,7 @@ export class SessionsResource extends Resource {
    * GET /tracer/trace-session/list_sessions/
    */
   list(params: SessionsListParams = {}, options?: RequestOptions): Promise<models.TraceSessionListResult> {
-    return this._t.call<models.TraceSessionListResult>(ops.OP_SESSIONS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, bookmarked: params.bookmarked, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, interval: params.interval, allow_sampled: params.allow_sampled, topic: params.topic } }, options);
+    return this._t.call<models.TraceSessionListResult>(ops.OP_SESSIONS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, bookmarked: params.bookmarked, filters: params.filters, sort_params: params.sort_params, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, interval: params.interval, allow_sampled: params.allow_sampled, attribute_keys: params.attribute_keys, topic: params.topic } }, options);
   }
 }
 
@@ -6883,7 +7029,7 @@ export class SpansResource extends Resource {
    * GET /tracer/observation-span/list_spans_observe/
    */
   list(params: SpansListParams = {}, options?: RequestOptions): Promise<models.SpanObserveListResult> {
-    return this._t.call<models.SpanObserveListResult>(ops.OP_SPANS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, allow_sampled: params.allow_sampled } }, options);
+    return this._t.call<models.SpanObserveListResult>(ops.OP_SPANS_LIST, { path: {}, query: { project_id: params.project_id, user_id: params.user_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, allow_sampled: params.allow_sampled, attribute_keys: params.attribute_keys } }, options);
   }
 }
 
@@ -6999,7 +7145,7 @@ export class TracesResource extends Resource {
    * GET /tracer/trace/list_traces_of_session/
    */
   list(params: TracesListParams = {}, options?: RequestOptions): Promise<models.TraceObserveListResult> {
-    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter, topic: params.topic } }, options);
+    return this._t.call<models.TraceObserveListResult>(ops.OP_TRACES_LIST, { path: {}, query: { include_skill_links: params.include_skill_links, sort_params: params.sort_params, project_id: params.project_id, project_version_id: params.project_version_id, session_id: params.session_id, bookmarked: params.bookmarked, filters: params.filters, page_number: params.page_number, page_size: params.page_size, cursor: params.cursor, cursor_mode: params.cursor_mode, attribute_keys: params.attribute_keys, allow_sampled: params.allow_sampled, interval: params.interval, simulation_filter: params.simulation_filter, topic: params.topic } }, options);
   }
 }
 

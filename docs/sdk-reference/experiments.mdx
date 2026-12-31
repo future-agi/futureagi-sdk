@@ -90,8 +90,22 @@ client.experiments.create(
     dataset_id: str,
     prompt_config: list[dict[str, Any]],
     user_eval_metrics: list[dict[str, Any]],
+    record: bool | None | NotGiven = NOT_GIVEN,
+    start_from_experiment_id: str | None | NotGiven = NOT_GIVEN,
+    carry_over_from_experiment_id: str | None | NotGiven = NOT_GIVEN,
+    description: str | None | NotGiven = NOT_GIVEN,
+    dataset_version_id: str | None | NotGiven = NOT_GIVEN,
     column_id: str | None | NotGiven = NOT_GIVEN,
     experiment_type: Literal['llm', 'tts', 'stt', 'image'] | None | NotGiven = NOT_GIVEN,
+    row_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    split_ids: list[str] | None | NotGiven = NOT_GIVEN,
+    sample: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    metadata: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    error_policy: Literal['zero', 'exclude'] | None | NotGiven = NOT_GIVEN,
+    limits: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    trials: int | None | NotGiven = NOT_GIVEN,
+    trial_reducer: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    max_concurrency: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -106,8 +120,22 @@ export interface ExperimentsCreateParams {
   dataset_id: string;
   prompt_config: Array<Record<string, unknown>>;
   user_eval_metrics: Array<Record<string, unknown>>;
+  record?: boolean | null;
+  start_from_experiment_id?: string | null;
+  carry_over_from_experiment_id?: string | null;
+  description?: string | null;
+  dataset_version_id?: string | null;
   column_id?: string | null;
   experiment_type?: "llm" | "tts" | "stt" | "image" | null;
+  row_ids?: Array<string> | null;
+  split_ids?: Array<string> | null;
+  sample?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | null;
+  error_policy?: "zero" | "exclude" | null;
+  limits?: Record<string, unknown> | null;
+  trials?: number | null;
+  trial_reducer?: Record<string, unknown> | null;
+  max_concurrency?: number | null;
 }
 ```
 
@@ -119,8 +147,22 @@ export interface ExperimentsCreateParams {
 <ParamField body="dataset_id" type="string" required />
 <ParamField body="prompt_config" type="object[]" required />
 <ParamField body="user_eval_metrics" type="object[]" required />
+<ParamField body="record" type="boolean" optional />
+<ParamField body="start_from_experiment_id" type="string" optional />
+<ParamField body="carry_over_from_experiment_id" type="string" optional />
+<ParamField body="description" type="string" optional />
+<ParamField body="dataset_version_id" type="string" optional />
 <ParamField body="column_id" type="string" optional />
 <ParamField body="experiment_type" type="string" optional enum={["llm", "tts", "stt", "image"]} />
+<ParamField body="row_ids" type="string[]" optional />
+<ParamField body="split_ids" type="string[]" optional />
+<ParamField body="sample" type="object" optional />
+<ParamField body="metadata" type="object" optional />
+<ParamField body="error_policy" type="string" optional enum={["zero", "exclude"]} />
+<ParamField body="limits" type="object" optional />
+<ParamField body="trials" type="integer" optional />
+<ParamField body="trial_reducer" type="object" optional />
+<ParamField body="max_concurrency" type="integer" optional />
 
 #### Returns
 
@@ -152,13 +194,20 @@ const result = await client.experiments.get("your-experiment-id");
 client.experiments.get(
     experiment_id: str,
     *,
+    limit: int | None | NotGiven = NOT_GIVEN,
+    offset: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.ExperimentDetailV2
 ```
 
 ```typescript TypeScript
-client.experiments.get(experimentId: string, options?: RequestOptions): Promise<models.ExperimentDetailV2>
+client.experiments.get(experimentId: string, params: ExperimentsGetParams = {}, options?: RequestOptions): Promise<models.ExperimentDetailV2>
+
+export interface ExperimentsGetParams {
+  limit?: number | null;
+  offset?: number | null;
+}
 ```
 
 </Expandable>
@@ -168,6 +217,8 @@ client.experiments.get(experimentId: string, options?: RequestOptions): Promise<
 <ParamField path="experiment_id" type="string" required>
   Positional argument `experiment_id`.
 </ParamField>
+<ParamField query="limit" type="integer" optional />
+<ParamField query="offset" type="integer" optional />
 
 #### Returns
 

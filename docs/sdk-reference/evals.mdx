@@ -205,6 +205,7 @@ client.evals.configs.create(
     error_localizer: bool | None | NotGiven = NOT_GIVEN,
     kb_id: str | None | NotGiven = NOT_GIVEN,
     model: str | None | NotGiven = NOT_GIVEN,
+    pinned_version: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -224,6 +225,7 @@ export interface EvalsConfigsCreateParams {
   error_localizer?: boolean | null;
   kb_id?: string | null;
   model?: string | null;
+  pinned_version?: string | null;
 }
 ```
 
@@ -240,6 +242,7 @@ export interface EvalsConfigsCreateParams {
 <ParamField body="error_localizer" type="boolean" optional />
 <ParamField body="kb_id" type="string" optional />
 <ParamField body="model" type="string" optional />
+<ParamField body="pinned_version" type="string" optional />
 
 #### Returns
 
@@ -462,6 +465,10 @@ client.evals.tasks.create(
     evals: list[str],
     filters: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     sampling_policy: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN,
+    run_condition: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    webhook_url: str | None | NotGiven = NOT_GIVEN,
+    webhook_condition: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     last_run: str | None | NotGiven = NOT_GIVEN,
     spans_limit: int | None | NotGiven = NOT_GIVEN,
     row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN,
@@ -486,6 +493,10 @@ export interface EvalsTasksCreateParams {
   evals: Array<string>;
   filters?: Record<string, unknown> | null;
   sampling_policy?: Record<string, unknown> | null;
+  weekly_spend_limit_usd?: string | null;
+  run_condition?: Record<string, unknown> | null;
+  webhook_url?: string | null;
+  webhook_condition?: Record<string, unknown> | null;
   last_run?: string | null;
   spans_limit?: number | null;
   row_type?: "spans" | "traces" | "sessions" | "voiceCalls" | null;
@@ -507,6 +518,10 @@ export interface EvalsTasksCreateParams {
 <ParamField body="evals" type="string[]" required />
 <ParamField body="filters" type="object" optional />
 <ParamField body="sampling_policy" type="object" optional />
+<ParamField body="weekly_spend_limit_usd" type="string" optional />
+<ParamField body="run_condition" type="object" optional />
+<ParamField body="webhook_url" type="string" optional />
+<ParamField body="webhook_condition" type="object" optional />
 <ParamField body="last_run" type="string" optional />
 <ParamField body="spans_limit" type="integer" optional />
 <ParamField body="row_type" type="string" optional enum={["spans", "traces", "sessions", "voiceCalls"]} />
@@ -597,6 +612,7 @@ client.evals.tasks.list(
     sort_params: str | None | NotGiven = NOT_GIVEN,
     page_number: int | None | NotGiven = NOT_GIVEN,
     page_size: int | None | NotGiven = NOT_GIVEN,
+    source_type: Literal['dataset'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models._EvalTaskListResultResponse
@@ -612,6 +628,7 @@ export interface EvalsTasksListParams {
   sort_params?: string | null;
   page_number?: number | null;
   page_size?: number | null;
+  source_type?: "dataset" | null;
 }
 ```
 
@@ -625,6 +642,7 @@ export interface EvalsTasksListParams {
 <ParamField query="sort_params" type="string" optional />
 <ParamField query="page_number" type="integer" optional />
 <ParamField query="page_size" type="integer" optional />
+<ParamField query="source_type" type="string" optional enum={["dataset"]} />
 
 #### Returns
 
@@ -706,6 +724,7 @@ const result = await client.evals.tasks.resume({ eval_task_id: "your-eval-task-i
 client.evals.tasks.resume(
     *,
     eval_task_id: str,
+    from_now: bool | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -717,6 +736,8 @@ client.evals.tasks.resume(params: EvalsTasksResumeParams, options?: RequestOptio
 
 export interface EvalsTasksResumeParams {
   eval_task_id: string;
+  /** For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too. */
+  from_now?: boolean | null;
 }
 ```
 
@@ -725,6 +746,9 @@ export interface EvalsTasksResumeParams {
 #### Parameters
 
 <ParamField query="eval_task_id" type="string" required />
+<ParamField query="from_now" type="boolean" optional>
+  For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.
+</ParamField>
 
 #### Returns
 
@@ -761,6 +785,10 @@ client.evals.tasks.update(
     edit_type: Literal['edit_rerun', 'fresh_run'],
     eval_task_id: str,
     sampling_policy: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    weekly_spend_limit_usd: str | None | NotGiven = NOT_GIVEN,
+    run_condition: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    webhook_url: str | None | NotGiven = NOT_GIVEN,
+    webhook_condition: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     name: str | None | NotGiven = NOT_GIVEN,
     filters: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     sampling_rate: float | None | NotGiven = NOT_GIVEN,
@@ -769,6 +797,7 @@ client.evals.tasks.update(
     row_type: Literal['spans', 'traces', 'sessions', 'voiceCalls'] | None | NotGiven = NOT_GIVEN,
     status: Literal['pending', 'running', 'completed', 'failed', 'paused', 'deleted'] | None | NotGiven = NOT_GIVEN,
     evals: list[str] | None | NotGiven = NOT_GIVEN,
+    eval_config_updates: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -782,6 +811,10 @@ export interface EvalsTasksUpdateParams {
   edit_type: "edit_rerun" | "fresh_run";
   eval_task_id: string;
   sampling_policy?: Record<string, unknown> | null;
+  weekly_spend_limit_usd?: string | null;
+  run_condition?: Record<string, unknown> | null;
+  webhook_url?: string | null;
+  webhook_condition?: Record<string, unknown> | null;
   name?: string | null;
   filters?: Record<string, unknown> | null;
   sampling_rate?: number | null;
@@ -790,6 +823,7 @@ export interface EvalsTasksUpdateParams {
   row_type?: "spans" | "traces" | "sessions" | "voiceCalls" | null;
   status?: "pending" | "running" | "completed" | "failed" | "paused" | "deleted" | null;
   evals?: Array<string> | null;
+  eval_config_updates?: Array<Record<string, unknown>> | null;
 }
 ```
 
@@ -800,6 +834,10 @@ export interface EvalsTasksUpdateParams {
 <ParamField body="edit_type" type="string" required enum={["edit_rerun", "fresh_run"]} />
 <ParamField body="eval_task_id" type="string" required />
 <ParamField body="sampling_policy" type="object" optional />
+<ParamField body="weekly_spend_limit_usd" type="string" optional />
+<ParamField body="run_condition" type="object" optional />
+<ParamField body="webhook_url" type="string" optional />
+<ParamField body="webhook_condition" type="object" optional />
 <ParamField body="name" type="string" optional />
 <ParamField body="filters" type="object" optional />
 <ParamField body="sampling_rate" type="number" optional />
@@ -808,6 +846,7 @@ export interface EvalsTasksUpdateParams {
 <ParamField body="row_type" type="string" optional enum={["spans", "traces", "sessions", "voiceCalls"]} />
 <ParamField body="status" type="string" optional enum={["pending", "running", "completed", "failed", "paused", "deleted"]} />
 <ParamField body="evals" type="string[]" optional />
+<ParamField body="eval_config_updates" type="object[]" optional />
 
 #### Returns
 
@@ -1016,6 +1055,7 @@ client.evals.templates.list(
     search: str | None | NotGiven = NOT_GIVEN,
     owner_filter: Literal['all', 'user', 'system'] | None | NotGiven = NOT_GIVEN,
     filters: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    filter_combinator: Literal['and', 'or'] | None | NotGiven = NOT_GIVEN,
     sort_by: Literal['name', 'updated_at', 'created_at'] | None | NotGiven = NOT_GIVEN,
     sort_order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -1033,6 +1073,7 @@ export interface EvalsTemplatesListParams {
   search?: string | null;
   owner_filter?: "all" | "user" | "system" | null;
   filters?: Record<string, unknown> | null;
+  filter_combinator?: "and" | "or" | null;
   sort_by?: "name" | "updated_at" | "created_at" | null;
   sort_order?: "asc" | "desc" | null;
 }
@@ -1047,6 +1088,7 @@ export interface EvalsTemplatesListParams {
 <ParamField body="search" type="string" optional />
 <ParamField body="owner_filter" type="string" optional enum={["all", "user", "system"]} />
 <ParamField body="filters" type="object" optional />
+<ParamField body="filter_combinator" type="string" optional enum={["and", "or"]} />
 <ParamField body="sort_by" type="string" optional enum={["name", "updated_at", "created_at"]} />
 <ParamField body="sort_order" type="string" optional enum={["asc", "desc"]} />
 

@@ -13,14 +13,6 @@
     },
     "version": "v1"
   },
-  "security": [
-    {
-      "X-Api-Key": []
-    },
-    {
-      "X-Secret-Key": []
-    }
-  ],
   "securityDefinitions": {
     "ContextCredential": {
       "type": "apiKey",
@@ -39,93 +31,15 @@
       "name": "X-Secret-Key"
     }
   },
-  "x-contract-sources": {
-    "sql": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
-      "tools": [
-        "cancel_sql",
-        "get_sql_catalog",
-        "get_sql_result",
-        "run_sql"
-      ]
+  "security": [
+    {
+      "X-Api-Key": []
     },
-    "epoch": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
-      "tools": [
-        "add_evidence_import_cases",
-        "create_evidence_import",
-        "discard_evidence_import",
-        "draft_evidence_import",
-        "get_debug_failures",
-        "get_epoch",
-        "get_epoch_attempt_verdict",
-        "get_epoch_candidate_patch",
-        "get_epoch_coding_agent_brief",
-        "get_epoch_launch_options",
-        "get_evidence_import",
-        "get_issue_epoch",
-        "get_issue_epoch_plan",
-        "launch_epoch",
-        "list_epochs",
-        "list_evidence_imports",
-        "list_issue_epochs",
-        "make_epoch_candidate_default",
-        "open_epoch_candidate_pull_request",
-        "retry_epoch",
-        "run_debug_failures",
-        "run_issue_epoch",
-        "start_issue_epoch",
-        "stop_epoch",
-        "stop_issue_epoch",
-        "submit_epoch_attempt"
-      ]
-    },
-    "skills": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
-      "tools": [
-        "get_agent_context",
-        "get_agent_context_snapshot",
-        "get_latest_skill_load",
-        "get_skill",
-        "get_skill_usage",
-        "list_agent_context_versions",
-        "list_agent_contexts",
-        "list_skill_versions",
-        "list_skills",
-        "preview_skill_release_request",
-        "publish_skill",
-        "read_skill_file",
-        "replace_skill_version_labels",
-        "set_skill_label",
-        "submit_skill_release_request",
-        "update_skill_tags"
-      ]
-    },
-    "rl": {
-      "backend_commit": "b68e1236398f7499ec75453460c24ff18e8f849b",
-      "openapi_sha256": "4575e6d62a94fb583e321c5183c27a497db077e231d9b521659805c40ae60719",
-      "mcp_sha256": "a6a0fd8a35b6d6e8a9ea0b25bd51f909fa0beb4a5f0a62f0c9c8dfde854ba5c4",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
-      "tools": [
-        "create_rl_run",
-        "list_rl_run_episodes"
-      ]
-    },
-    "other": {
-      "sdk_commit": "d1480fe43cacf2c2a80d8805f7ac9426e01e90d0",
-      "slice_sha256": "da38ed5d8a10821c5523831ebaa5d538c227df3144df1926cc5837010db71b14",
-      "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
+    {
+      "X-Secret-Key": []
     }
-  },
+  ],
+  "x-source-sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
   "paths": {
     "/accounts/user-info/": {
       "parameters": [],
@@ -400,6 +314,13 @@
             "required": false,
             "type": "string",
             "maxLength": 255
+          },
+          {
+            "name": "cache_savings",
+            "in": "query",
+            "description": "Answer only what the answers served from the cache had cost, without the other figures.",
+            "required": false,
+            "type": "boolean"
           }
         ],
         "responses": {
@@ -564,6 +485,22 @@
             "type": "string"
           },
           {
+            "name": "credential_type",
+            "in": "query",
+            "description": "Comma-separated credential types (managed, byok).",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "name": "env",
+            "in": "query",
+            "description": "Comma-separated agent environments.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          },
+          {
             "name": "request_id",
             "in": "query",
             "required": false,
@@ -602,6 +539,48 @@
             "in": "query",
             "required": false,
             "type": "boolean"
+          },
+          {
+            "name": "error_category",
+            "in": "query",
+            "description": "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "description": "Comma-separated agent run ids (x-agentcc-run-id).",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "agent_id",
+            "in": "query",
+            "description": "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "description": "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "policy_variant",
+            "in": "query",
+            "description": "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "error_class",
+            "in": "query",
+            "description": "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.",
+            "required": false,
+            "type": "string"
           },
           {
             "name": "cache_hit",
@@ -1642,6 +1621,14 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "background",
+            "in": "query",
+            "description": "For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413.",
+            "required": false,
+            "type": "boolean",
+            "default": false
           }
         ],
         "responses": {
@@ -1649,6 +1636,12 @@
             "description": "",
             "schema": {
               "$ref": "#/definitions/QueueExportAnnotationsResponse"
+            }
+          },
+          "202": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/QueueExportScheduledResponse"
             }
           },
           "413": {
@@ -3328,7 +3321,24 @@
       "get": {
         "operationId": "model-hub_dataset_eval-stats_list",
         "description": "",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "split_ids",
+            "in": "query",
+            "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Saved dataset version, by id or number.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -3375,7 +3385,9 @@
         },
         "tags": [
           "model-hub"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/model-hub/dataset/{dataset_id}/run-prompt-stats/": {
@@ -3390,7 +3402,24 @@
       "get": {
         "operationId": "model-hub_dataset_run-prompt-stats_list",
         "description": "",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "split_ids",
+            "in": "query",
+            "description": "Comma-separated split ids. Only rows in these splits are summarized.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Saved dataset version, by id or number.",
+            "required": false,
+            "type": "string",
+            "minLength": 1
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -3437,7 +3466,9 @@
         },
         "tags": [
           "model-hub"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/model-hub/develops/add_run_prompt_column/": {
@@ -3459,7 +3490,7 @@
           "200": {
             "description": "",
             "schema": {
-              "$ref": "#/definitions/DevelopDatasetMessageResponse"
+              "$ref": "#/definitions/AddRunPromptColumnResponse"
             }
           },
           "400": {
@@ -5337,7 +5368,25 @@
       "get": {
         "operationId": "model-hub_experiments_v2_read",
         "description": "",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "maximum": 500,
+            "minimum": 1
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "default": 0,
+            "maximum": 1000000,
+            "minimum": 0
+          }
+        ],
         "responses": {
           "200": {
             "description": "",
@@ -5384,7 +5433,9 @@
         },
         "tags": [
           "model-hub"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/model-hub/kb/": {
@@ -6944,15 +6995,45 @@
             "in": "body",
             "required": true,
             "schema": {
-              "$ref": "#/definitions/PromptTemplate"
+              "$ref": "#/definitions/PromptCreateDraftRequest"
             }
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "description": "",
             "schema": {
-              "$ref": "#/definitions/PromptTemplate"
+              "$ref": "#/definitions/PromptCreateDraftResponse"
+            }
+          },
+          "400": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ModelHubErrorResponse"
+            }
+          },
+          "403": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ModelHubErrorResponse"
+            }
+          },
+          "404": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ModelHubErrorResponse"
+            }
+          },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ModelHubErrorResponse"
+            }
+          },
+          "500": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ModelHubErrorResponse"
             }
           },
           "default": {
@@ -6964,7 +7045,9 @@
         },
         "tags": [
           "model-hub"
-        ]
+        ],
+        "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
       }
     },
     "/model-hub/prompt-templates/generate-prompt/": {
@@ -11494,7 +11577,8 @@
                 "retell",
                 "bland",
                 "eleven_labs",
-                "phone"
+                "phone",
+                "chat_endpoint"
               ]
             },
             "collectionFormat": "multi"
@@ -11534,6 +11618,41 @@
             "type": "string",
             "format": "uuid",
             "x-nullable": true
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "options: only each agent's id and agent_name, for a picker.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "options"
+            ]
+          },
+          {
+            "name": "ordering",
+            "in": "query",
+            "description": "Agents with no value come last either way. Without it, the last updated first.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "agent_name",
+              "-agent_name",
+              "agent_type",
+              "-agent_type",
+              "source",
+              "-source",
+              "latest_version",
+              "-latest_version",
+              "observe_project",
+              "-observe_project",
+              "environment_count",
+              "-environment_count",
+              "updated_at",
+              "-updated_at",
+              "created_at",
+              "-created_at"
+            ]
           },
           {
             "name": "page",
@@ -14254,8 +14373,7 @@
       },
       "patch": {
         "operationId": "simulate_api_harness-environments_partial_update",
-        "summary": "Rename an environment.",
-        "description": "The name is the only editable field: everything else on an environment\nrecords how it was built, and editing that would make the provenance the\ncontract tab shows a claim rather than a record.",
+        "description": "Rename an environment or patch a single inline blocker setting (start_command / session_id).",
         "parameters": [
           {
             "name": "data",
@@ -16249,6 +16367,12 @@
               "$ref": "#/definitions/SimulateEvalConfigResponse"
             }
           },
+          "409": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/ApiTextErrorResponse"
+            }
+          },
           "default": {
             "description": "Default error response",
             "schema": {
@@ -16706,7 +16830,7 @@
           {
             "name": "trials",
             "in": "query",
-            "description": "Trials per scenario.",
+            "description": "Repeat trials per scenario used to calculate total conversations and credit estimate (1..20, default 1).",
             "required": false,
             "type": "integer",
             "default": 1,
@@ -16774,13 +16898,19 @@
           "202": {
             "description": "",
             "schema": {
-              "$ref": "#/definitions/HarnessRunCreateResponse"
+              "$ref": "#/definitions/HarnessRunSubmitResponse"
             }
           },
           "422": {
             "description": "",
             "schema": {
               "$ref": "#/definitions/RunLimitRefusal"
+            }
+          },
+          "503": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/RunNotCreatedError"
             }
           },
           "default": {
@@ -18539,6 +18669,26 @@
             "type": "string"
           },
           {
+            "name": "tags",
+            "in": "query",
+            "description": "Only scenarios whose Tag is one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tags_not",
+            "in": "query",
+            "description": "Only scenarios whose Tag is not one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
             "name": "name",
             "in": "query",
             "description": "Only scenarios whose Scenario is one of these values.",
@@ -18552,6 +18702,36 @@
             "name": "name_not",
             "in": "query",
             "description": "Only scenarios whose Scenario is not one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name__contains",
+            "in": "query",
+            "description": "Only scenarios whose Scenario contains one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name__not_contains",
+            "in": "query",
+            "description": "Only scenarios whose Scenario not contains one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name__starts_with",
+            "in": "query",
+            "description": "Only scenarios whose Scenario starts with one of these values.",
             "required": false,
             "type": "array",
             "items": {
@@ -18592,6 +18772,36 @@
             "name": "instruction_not",
             "in": "query",
             "description": "Only scenarios whose Situation is not one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instruction__contains",
+            "in": "query",
+            "description": "Only scenarios whose Situation contains one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instruction__not_contains",
+            "in": "query",
+            "description": "Only scenarios whose Situation not contains one of these values.",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instruction__starts_with",
+            "in": "query",
+            "description": "Only scenarios whose Situation starts with one of these values.",
             "required": false,
             "type": "array",
             "items": {
@@ -19558,7 +19768,7 @@
       "parameters": [],
       "get": {
         "operationId": "simulate_run-tests_list",
-        "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation",
+        "description": "Get paginated list of run tests for the user's organization\nQuery Parameters:\n- search: search string to filter run tests by name\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- simulation_type: filter by source type (RunTest.SourceTypes values:\n    'agent_definition' or 'prompt')\n- prompt_template_id: filter by prompt template ID (used when\n    simulation_type is 'prompt')\n- agent_type: filter by agent type ('voice' or 'text'); 'text' also\n    matches prompt simulations\n- summary: return the bounded list-card representation\n- environment_runs: when true, return only run tests owned by a hosted\n    harness environment",
         "parameters": [
           {
             "name": "search",
@@ -19619,6 +19829,14 @@
             "name": "summary",
             "in": "query",
             "description": "Return the bounded list-card representation instead of the full nested run-test detail payload.",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          },
+          {
+            "name": "environment_runs",
+            "in": "query",
+            "description": "When true, return only run tests owned by a hosted harness environment.",
             "required": false,
             "type": "boolean",
             "default": false
@@ -21394,6 +21612,13 @@
             "default": ""
           },
           {
+            "name": "dashboard_query",
+            "in": "query",
+            "required": false,
+            "type": "boolean",
+            "default": false
+          },
+          {
             "name": "source",
             "in": "query",
             "required": false,
@@ -21972,6 +22197,15 @@
             "default": 30,
             "maximum": 100,
             "minimum": 1
+          },
+          {
+            "name": "source_type",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "dataset"
+            ]
           }
         ],
         "responses": {
@@ -22094,6 +22328,14 @@
             "required": true,
             "type": "string",
             "format": "uuid"
+          },
+          {
+            "name": "from_now",
+            "in": "query",
+            "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.",
+            "required": false,
+            "type": "boolean",
+            "default": false
           }
         ],
         "responses": {
@@ -22552,6 +22794,13 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "maxLength": 200
           }
         ],
         "responses": {
@@ -22667,6 +22916,13 @@
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
             "required": false,
             "type": "boolean"
+          },
+          {
+            "name": "attribute_keys",
+            "in": "query",
+            "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+            "required": false,
+            "type": "string"
           }
         ],
         "responses": {
@@ -23334,9 +23590,16 @@
             "type": "boolean"
           },
           {
+            "name": "attribute_keys",
+            "in": "query",
+            "description": "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+            "required": false,
+            "type": "string"
+          },
+          {
             "name": "topic",
             "in": "query",
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
             "required": false,
             "type": "string",
             "maxLength": 128
@@ -23405,6 +23668,19 @@
             "in": "query",
             "required": false,
             "type": "string"
+          },
+          {
+            "name": "navigation",
+            "in": "query",
+            "description": "What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "list",
+              "none",
+              "only"
+            ],
+            "default": "list"
           },
           {
             "name": "user_id",
@@ -23515,6 +23791,14 @@
             "format": "uuid"
           },
           {
+            "name": "bookmarked",
+            "in": "query",
+            "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+            "required": false,
+            "type": "boolean",
+            "x-nullable": true
+          },
+          {
             "name": "filters",
             "in": "query",
             "required": false,
@@ -23592,7 +23876,7 @@
           {
             "name": "topic",
             "in": "query",
-            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
             "required": false,
             "type": "string",
             "maxLength": 128
@@ -23865,6 +24149,14 @@
             }
           },
           {
+            "name": "eval_template_id",
+            "in": "query",
+            "description": "Only evaluation monitors on a config of this eval template.",
+            "required": false,
+            "type": "string",
+            "format": "uuid"
+          },
+          {
             "name": "sort_by",
             "in": "query",
             "required": false,
@@ -23990,6 +24282,65 @@
     }
   },
   "definitions": {
+    "A2aExperimentSettings": {
+      "required": [
+        "card",
+        "text_column"
+      ],
+      "type": "object",
+      "properties": {
+        "card_url": {
+          "title": "Card url",
+          "type": "string",
+          "maxLength": 4096
+        },
+        "card": {
+          "title": "Card",
+          "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "skill_id": {
+          "title": "Skill id",
+          "type": "string",
+          "maxLength": 255,
+          "x-nullable": true
+        },
+        "text_column": {
+          "title": "Text column",
+          "type": "string",
+          "format": "uuid"
+        },
+        "data_columns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 64
+        },
+        "context_column": {
+          "title": "Context column",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "auth": {
+          "title": "Auth",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        }
+      }
+    },
     "AccountsErrorResponse": {
       "type": "object",
       "properties": {
@@ -24440,6 +24791,47 @@
         }
       }
     },
+    "AddRunPromptColumnResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/AddRunPromptColumnResult"
+        }
+      }
+    },
+    "AddRunPromptColumnResult": {
+      "required": [
+        "message",
+        "column_id",
+        "run_prompt_id"
+      ],
+      "type": "object",
+      "properties": {
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        },
+        "column_id": {
+          "title": "Column id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_prompt_id": {
+          "title": "Run prompt id",
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
     "AgentBuildPreflightCheck": {
       "type": "object",
       "properties": {
@@ -24863,6 +25255,11 @@
           "type": "boolean",
           "readOnly": true
         },
+        "github_app_configured": {
+          "title": "Github app configured",
+          "type": "boolean",
+          "readOnly": true
+        },
         "hosted_runner_ready": {
           "title": "Hosted runner ready",
           "type": "boolean",
@@ -25187,6 +25584,18 @@
           "type": "object",
           "x-nullable": true
         },
+        "chat_transport": {
+          "title": "Chat transport",
+          "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+          "type": "object",
+          "x-nullable": true
+        },
+        "check_connection": {
+          "title": "Check connection",
+          "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+          "type": "boolean",
+          "default": false
+        },
         "replay_session_id": {
           "title": "Replay session id",
           "type": "string",
@@ -25249,6 +25658,12 @@
         "exists": {
           "title": "Exists",
           "type": "boolean",
+          "readOnly": true
+        },
+        "connection_check": {
+          "title": "Connection check",
+          "description": "Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.",
+          "type": "object",
           "readOnly": true
         }
       }
@@ -26434,8 +26849,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -26488,8 +26904,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -27228,9 +27645,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
-          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+          "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "files": {
@@ -28054,8 +28471,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -28311,8 +28729,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
@@ -30691,6 +31110,11 @@
             "move"
           ]
         },
+        "source_version_id": {
+          "title": "Source version id",
+          "type": "string",
+          "format": "uuid"
+        },
         "archive_artifact_id": {
           "title": "Archive artifact id",
           "type": "string",
@@ -30863,7 +31287,8 @@
           "type": "string",
           "enum": [
             "provider_busy",
-            "provider_refused"
+            "provider_refused",
+            "gateway_denied"
           ]
         }
       },
@@ -31314,6 +31739,11 @@
           "readOnly": true,
           "x-nullable": true
         },
+        "can_settle_connector": {
+          "title": "Can settle connector",
+          "type": "boolean",
+          "readOnly": true
+        },
         "created_at": {
           "title": "Created at",
           "type": "string",
@@ -31332,6 +31762,19 @@
             "$ref": "#/definitions/HarnessEnvironmentWorker"
           },
           "readOnly": true
+        },
+        "chat_transport": {
+          "title": "Chat transport",
+          "description": "How a chat endpoint is talked to; null for any other agent.",
+          "type": "string",
+          "enum": [
+            "http",
+            "sse",
+            "websocket",
+            "process"
+          ],
+          "readOnly": true,
+          "x-nullable": true
         }
       }
     },
@@ -31554,6 +31997,11 @@
           "type": "integer",
           "readOnly": true,
           "x-nullable": true
+        },
+        "can_settle_connector": {
+          "title": "Can settle connector",
+          "type": "boolean",
+          "readOnly": true
         },
         "source": {
           "$ref": "#/definitions/AgentVersionSource"
@@ -31835,6 +32283,11 @@
           "type": "integer",
           "readOnly": true,
           "x-nullable": true
+        },
+        "can_settle_connector": {
+          "title": "Can settle connector",
+          "type": "boolean",
+          "readOnly": true
         },
         "created_at": {
           "title": "Created at",
@@ -32164,10 +32617,45 @@
           "readOnly": true,
           "minLength": 1
         },
+        "error_code": {
+          "title": "Error code",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error_source": {
+          "title": "Error source",
+          "description": "Whose words the error message is: gateway, provider or client.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error_category": {
+          "title": "Error category",
+          "description": "Who stopped a failed request: denied, budget, rate_limit or provider.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "cache_hit": {
           "title": "Cache hit",
           "type": "boolean",
           "readOnly": true
+        },
+        "cache_status": {
+          "title": "Cache status",
+          "type": "string",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "cache_similarity": {
+          "title": "Cache similarity",
+          "type": "number",
+          "readOnly": true,
+          "x-nullable": true
         },
         "fallback_used": {
           "title": "Fallback used",
@@ -32208,6 +32696,12 @@
           "type": "object",
           "readOnly": true
         },
+        "guardrail_results": {
+          "title": "Guardrail results",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "organization": {
           "title": "Organization",
           "type": "string",
@@ -32226,6 +32720,140 @@
           "type": "string",
           "format": "date-time",
           "readOnly": true
+        },
+        "agent_recorded": {
+          "title": "Agent recorded",
+          "description": "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "error_classes": {
+          "description": "The classes its failed upstream attempts had, each once.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "readOnly": true
+        },
+        "generation_id": {
+          "title": "Generation id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "attempt_count": {
+          "title": "Attempt count",
+          "type": "integer",
+          "readOnly": true
+        },
+        "billing_mode": {
+          "title": "Billing mode",
+          "description": "managed or byok, as the gateway stamped it.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "credential_type": {
+          "title": "Credential type",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "cost_source": {
+          "title": "Cost source",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "usage_estimated": {
+          "title": "Usage estimated",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "agent_framework": {
+          "title": "Agent framework",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_id": {
+          "title": "Agent id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_run_id": {
+          "title": "Agent run id",
+          "description": "The x-agentcc-run-id it came with.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_parent_run_id": {
+          "title": "Agent parent run id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_root_run_id": {
+          "title": "Agent root run id",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_workflow": {
+          "title": "Agent workflow",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_step": {
+          "title": "Agent step",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "agent_env": {
+          "title": "Agent env",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "policy_version": {
+          "title": "Policy version",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "policy_variant": {
+          "title": "Policy variant",
+          "description": "The routing policy variant that served it: stable or candidate.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "auto_routed": {
+          "title": "Auto routed",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
         }
       }
     },
@@ -32457,6 +33085,14 @@
           "type": "string",
           "x-nullable": true
         },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "enum": [
+            "standard",
+            "pairwise"
+          ]
+        },
         "status": {
           "title": "Status",
           "type": "string",
@@ -32617,6 +33253,19 @@
             "minLength": 1
           },
           "readOnly": true
+        },
+        "review": {
+          "title": "Review",
+          "description": "The experiment runs this queue reviews; null for other queues.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "readOnly": true,
+          "x-nullable": true
         },
         "deleted": {
           "title": "Deleted",
@@ -33486,7 +34135,8 @@
             "human",
             "api",
             "auto",
-            "imported"
+            "imported",
+            "end_user"
           ],
           "default": "human"
         }
@@ -33572,7 +34222,10 @@
     "BulkCreateScoresResult": {
       "required": [
         "scores",
-        "errors"
+        "errors",
+        "failed_labels",
+        "failed_reasons",
+        "success_labels"
       ],
       "type": "object",
       "properties": {
@@ -33583,6 +34236,28 @@
           }
         },
         "errors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "failed_labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "failed_reasons": {
+          "title": "Failed reasons",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "success_labels": {
           "type": "array",
           "items": {
             "type": "string",
@@ -33604,6 +34279,12 @@
             "format": "uuid"
           },
           "minItems": 1
+        },
+        "dry_run": {
+          "title": "Dry run",
+          "description": "Only count the items and answers a removal takes; remove nothing.",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -34215,6 +34896,7 @@
         },
         "max_credits": {
           "title": "Max credits",
+          "description": "Credit limit of one run at list rates. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "number",
           "format": "decimal",
           "maximum": 2147483647.0,
@@ -34262,7 +34944,10 @@
         "csat_status",
         "csat_reason",
         "failure_domain",
-        "failure_code"
+        "failure_code",
+        "background_noise",
+        "background_noise_label",
+        "background_noise_on"
       ],
       "type": "object",
       "properties": {
@@ -34321,6 +35006,18 @@
           "minimum": -2147483648,
           "x-nullable": true
         },
+        "reported_duration_ms": {
+          "title": "Reported duration ms",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "text_timeline_source": {
+          "title": "Text timeline source",
+          "type": "string",
+          "readOnly": true,
+          "x-nullable": true
+        },
         "start_time": {
           "title": "Start time",
           "type": "string",
@@ -34335,7 +35032,8 @@
           "title": "Scenario",
           "type": "string",
           "readOnly": true,
-          "minLength": 1
+          "minLength": 1,
+          "x-nullable": true
         },
         "overall_score": {
           "title": "Overall score",
@@ -34678,6 +35376,14 @@
           "type": "string",
           "readOnly": true
         },
+        "provider_label": {
+          "title": "Provider label",
+          "description": "The provider's display name, on a single call's detail only.",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "phone_number": {
           "title": "Phone number",
           "description": "Phone number called (null for TEXT/chat simulations)",
@@ -34745,7 +35451,7 @@
           ]
         },
         "required_evals_failed": {
-          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
           "type": "array",
           "items": {
             "type": "string",
@@ -34876,6 +35582,23 @@
           "title": "Failure code",
           "type": "string",
           "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise": {
+          "title": "Background noise",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_label": {
+          "title": "Background noise label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_on": {
+          "title": "Background noise on",
+          "type": "boolean",
           "x-nullable": true
         }
       }
@@ -35712,6 +36435,279 @@
         }
       }
     },
+    "CanonicalRun": {
+      "required": [
+        "run_id",
+        "dataset_id",
+        "experiment_id",
+        "experiment_name",
+        "experiment_description",
+        "dataset_version_id",
+        "dataset_version",
+        "task_kind",
+        "ordinal",
+        "label",
+        "name",
+        "status",
+        "final",
+        "listed",
+        "recorded",
+        "expires_at",
+        "start_from_experiment_id",
+        "kind",
+        "trials",
+        "concurrency",
+        "trial_reducer",
+        "error_policy",
+        "requested_settings",
+        "effective_settings",
+        "availability",
+        "counts",
+        "progress",
+        "metrics",
+        "eval_versions",
+        "started_at",
+        "completed_at",
+        "created_at"
+      ],
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "dataset_id": {
+          "title": "Dataset id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "experiment_id": {
+          "title": "Experiment id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "experiment_name": {
+          "title": "Experiment name",
+          "type": "string",
+          "x-nullable": true
+        },
+        "experiment_description": {
+          "title": "Experiment description",
+          "type": "string",
+          "x-nullable": true
+        },
+        "dataset_version_id": {
+          "title": "Dataset version id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "comparison_group": {
+          "title": "Comparison group",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "dataset_version": {
+          "title": "Dataset version",
+          "type": "object"
+        },
+        "task_kind": {
+          "title": "Task kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "ordinal": {
+          "title": "Ordinal",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "x-nullable": true
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "final": {
+          "title": "Final",
+          "type": "boolean"
+        },
+        "listed": {
+          "title": "Listed",
+          "type": "boolean"
+        },
+        "recorded": {
+          "title": "Recorded",
+          "type": "boolean"
+        },
+        "expires_at": {
+          "title": "Expires at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "start_from_experiment_id": {
+          "title": "Start from experiment id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "trials": {
+          "title": "Trials",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "concurrency": {
+          "title": "Concurrency",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "trial_reducer": {
+          "title": "Trial reducer",
+          "type": "object",
+          "x-nullable": true
+        },
+        "error_policy": {
+          "title": "Error policy",
+          "type": "object",
+          "x-nullable": true
+        },
+        "requested_settings": {
+          "title": "Requested settings",
+          "type": "object",
+          "x-nullable": true
+        },
+        "effective_settings": {
+          "title": "Effective settings",
+          "type": "object",
+          "x-nullable": true
+        },
+        "availability": {
+          "title": "Availability",
+          "type": "object"
+        },
+        "counts": {
+          "title": "Counts",
+          "type": "object"
+        },
+        "progress": {
+          "title": "Progress",
+          "type": "object"
+        },
+        "first_error": {
+          "title": "First error",
+          "type": "string",
+          "x-nullable": true
+        },
+        "success_rate": {
+          "title": "Success rate",
+          "type": "object",
+          "x-nullable": true
+        },
+        "latency_p50_ms": {
+          "title": "Latency p50 ms",
+          "type": "number",
+          "x-nullable": true
+        },
+        "metrics": {
+          "title": "Metrics",
+          "type": "object"
+        },
+        "eval_versions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "x-nullable": true
+            }
+          }
+        },
+        "config": {
+          "title": "Config",
+          "type": "object",
+          "x-nullable": true
+        },
+        "source": {
+          "title": "Source",
+          "type": "object",
+          "x-nullable": true
+        },
+        "output_column_id": {
+          "title": "Output column id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "prompt_config_id": {
+          "title": "Prompt config id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "agent_config_id": {
+          "title": "Agent config id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "splits": {
+          "title": "Splits",
+          "type": "object",
+          "x-nullable": true
+        },
+        "sample": {
+          "title": "Sample",
+          "type": "object",
+          "x-nullable": true
+        },
+        "parent_run_id": {
+          "title": "Parent run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "iteration": {
+          "title": "Iteration",
+          "type": "object",
+          "x-nullable": true
+        },
+        "started_at": {
+          "title": "Started at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "completed_at": {
+          "title": "Completed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "x-nullable": true
+    },
     "CapacityQueue": {
       "required": [
         "state",
@@ -36327,12 +37323,20 @@
             "human",
             "api",
             "auto",
-            "imported"
+            "imported",
+            "end_user"
           ],
           "default": "human"
         },
         "queue_item_id": {
           "title": "Queue item id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "project_id": {
+          "title": "Project id",
+          "description": "Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy.",
           "type": "string",
           "format": "uuid",
           "x-nullable": true
@@ -36406,9 +37410,9 @@
         },
         "pinned_version": {
           "title": "Pinned version",
+          "description": "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
           "type": "string",
           "format": "uuid",
-          "readOnly": true,
           "x-nullable": true
         }
       }
@@ -36442,10 +37446,10 @@
           "readOnly": true
         },
         "created_by": {
-          "$ref": "#/definitions/User"
+          "$ref": "#/definitions/SavedViewCreator"
         },
         "updated_by": {
-          "$ref": "#/definitions/User"
+          "$ref": "#/definitions/SavedViewCreator"
         },
         "created_at": {
           "title": "Created at",
@@ -36616,10 +37620,10 @@
           "readOnly": true
         },
         "created_by": {
-          "$ref": "#/definitions/User"
+          "$ref": "#/definitions/SavedViewCreator"
         },
         "updated_by": {
-          "$ref": "#/definitions/User"
+          "$ref": "#/definitions/SavedViewCreator"
         },
         "created_at": {
           "title": "Created at",
@@ -36685,6 +37689,11 @@
           "title": "Description",
           "type": "string",
           "minLength": 1
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -36841,6 +37850,36 @@
           ]
         }
       }
+    },
+    "DashboardGroupBy": {
+      "required": [
+        "type",
+        "key"
+      ],
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "attribute",
+            "tag"
+          ]
+        },
+        "key": {
+          "title": "Key",
+          "type": "string",
+          "minLength": 1
+        },
+        "limit": {
+          "title": "Limit",
+          "type": "integer",
+          "default": 5,
+          "maximum": 10,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
     },
     "DashboardMetric": {
       "required": [
@@ -37015,7 +38054,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -37492,7 +38531,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -37540,6 +38579,9 @@
             "$ref": "#/definitions/DashboardBreakdown"
           },
           "default": []
+        },
+        "group_by": {
+          "$ref": "#/definitions/DashboardGroupBy"
         },
         "allow_sampled": {
           "title": "Allow sampled",
@@ -37630,10 +38672,20 @@
           "title": "Series truncated",
           "type": "boolean"
         },
+        "series_shown": {
+          "title": "Series shown",
+          "type": "integer",
+          "minimum": 0
+        },
         "unscored_count": {
           "title": "Unscored count",
           "type": "integer",
           "minimum": 0
+        },
+        "breakdown_values_omitted": {
+          "title": "Breakdown values omitted",
+          "type": "integer",
+          "minimum": 1
         },
         "query_complete": {
           "title": "Query complete",
@@ -37808,6 +38860,10 @@
           "title": "Query refreshing",
           "type": "boolean"
         },
+        "query_queued": {
+          "title": "Query queued",
+          "type": "boolean"
+        },
         "query_snapshot_version_ceiling": {
           "title": "Query snapshot version ceiling",
           "type": "integer",
@@ -37841,6 +38897,11 @@
           "items": {
             "$ref": "#/definitions/DashboardQuerySeriesPoint"
           }
+        },
+        "aggregate_value": {
+          "title": "Aggregate value",
+          "type": "number",
+          "x-nullable": true
         }
       }
     },
@@ -37942,6 +39003,11 @@
           "title": "Custom end",
           "type": "string",
           "format": "date-time"
+        },
+        "timezone": {
+          "title": "Timezone",
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false
@@ -37980,8 +39046,8 @@
         "height": {
           "title": "Height",
           "type": "integer",
-          "maximum": 2147483647,
-          "minimum": -2147483648
+          "maximum": 10000,
+          "minimum": 1
         },
         "query_config": {
           "title": "Query config",
@@ -37990,7 +39056,7 @@
         },
         "chart_config": {
           "title": "Chart config",
-          "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+          "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
           "type": "object"
         },
         "created_by": {
@@ -38190,6 +39256,41 @@
         "total_pass_rate": {
           "title": "Total pass rate",
           "type": "number",
+          "x-nullable": true
+        },
+        "total_fail_rate": {
+          "title": "Total fail rate",
+          "type": "number",
+          "x-nullable": true
+        },
+        "total_error_rate": {
+          "title": "Total error rate",
+          "type": "number",
+          "x-nullable": true
+        },
+        "total_unknown_rate": {
+          "title": "Total unknown rate",
+          "type": "number",
+          "x-nullable": true
+        },
+        "total_error_count": {
+          "title": "Total error count",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "total_unknown_count": {
+          "title": "Total unknown count",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "ok",
+            "error",
+            "unknown"
+          ],
           "x-nullable": true
         },
         "total_avg": {
@@ -38457,6 +39558,37 @@
         },
         "model_type": {
           "title": "Model type",
+          "type": "string"
+        },
+        "row_count": {
+          "title": "Row count",
+          "type": "integer"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "minLength": 1
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "datasetId": {
+          "title": "Datasetid",
+          "description": "Legacy SDK alias",
+          "type": "string",
+          "format": "uuid"
+        },
+        "modelType": {
+          "title": "Modeltype",
+          "description": "Legacy SDK alias",
           "type": "string"
         }
       }
@@ -38949,6 +40081,62 @@
       },
       "additionalProperties": false
     },
+    "DatasetRowReadSource": {
+      "required": [
+        "type",
+        "label"
+      ],
+      "type": "object",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string",
+          "enum": [
+            "trace",
+            "span",
+            "session",
+            "file",
+            "huggingface",
+            "generated",
+            "copied"
+          ]
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "trace_id": {
+          "title": "Trace id",
+          "type": "string",
+          "minLength": 1
+        },
+        "span_id": {
+          "title": "Span id",
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "title": "Session id",
+          "type": "string",
+          "minLength": 1
+        },
+        "file_name": {
+          "title": "File name",
+          "type": "string",
+          "minLength": 1
+        },
+        "expired": {
+          "title": "Expired",
+          "type": "boolean"
+        }
+      }
+    },
     "DatasetRowRequest": {
       "type": "object",
       "properties": {
@@ -39072,6 +40260,19 @@
         "source": {
           "title": "Source",
           "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "description": "The role the column plays; \"none\" or null leaves it unmarked.",
+          "type": "string",
+          "enum": [
+            "input",
+            "expected",
+            "metadata",
+            "id",
+            "none"
+          ],
+          "x-nullable": true
         }
       }
     },
@@ -39179,6 +40380,80 @@
         "choices_map": {
           "title": "Choices map",
           "type": "object"
+        },
+        "role": {
+          "title": "Role",
+          "description": "The role a data column was marked with; null when it has none.",
+          "type": "string",
+          "enum": [
+            "input",
+            "expected",
+            "metadata",
+            "id"
+          ],
+          "x-nullable": true
+        }
+      }
+    },
+    "DatasetTableCounts": {
+      "description": "On the first page of an unfiltered read only, and never on a read with an API key.",
+      "required": [
+        "failed_rows",
+        "failed_by_eval",
+        "status",
+        "tags"
+      ],
+      "type": "object",
+      "properties": {
+        "failed_rows": {
+          "title": "Failed rows",
+          "description": "Shown rows with a stored failed result.",
+          "type": "integer"
+        },
+        "failed_by_eval": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DatasetTableFailures"
+          }
+        },
+        "status": {
+          "title": "Status",
+          "description": "Rows per row status, archived rows included.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "tags": {
+          "title": "Tags",
+          "description": "Shown rows per tag.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "DatasetTableFailures": {
+      "required": [
+        "column_id",
+        "name",
+        "count"
+      ],
+      "type": "object",
+      "properties": {
+        "column_id": {
+          "title": "Column id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer"
         }
       }
     },
@@ -39205,6 +40480,11 @@
         },
         "total_rows": {
           "title": "Total rows",
+          "type": "integer"
+        },
+        "expected_rows": {
+          "title": "Expected rows",
+          "description": "How many rows there will be, only while more are on their way.",
           "type": "integer"
         },
         "total_pages": {
@@ -39260,6 +40540,9 @@
           "title": "Status",
           "type": "object",
           "x-nullable": true
+        },
+        "counts": {
+          "$ref": "#/definitions/DatasetTableCounts"
         }
       }
     },
@@ -39339,6 +40622,78 @@
           "title": "Row id",
           "type": "string",
           "format": "uuid"
+        },
+        "order": {
+          "title": "Order",
+          "type": "integer"
+        },
+        "row_meta": {
+          "$ref": "#/definitions/DatasetTableRowMeta"
+        }
+      }
+    },
+    "DatasetTableRowMeta": {
+      "description": "Not part of an exact snapshot page or of a read with an API key.",
+      "type": "object",
+      "properties": {
+        "production": {
+          "title": "Production",
+          "description": "Imported failure context; not trusted source provenance.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "source": {
+          "$ref": "#/definitions/DatasetRowReadSource"
+        },
+        "metadata": {
+          "title": "Metadata",
+          "description": "User metadata, including tags; never trusted provenance.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "draft",
+            "needs_review",
+            "approved",
+            "archived"
+          ]
+        },
+        "status_reason": {
+          "title": "Status reason",
+          "type": "string",
+          "x-nullable": true
+        },
+        "split_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "description": "When the row, or one of its data cells, was last changed.",
+          "type": "string",
+          "format": "date-time"
         }
       }
     },
@@ -40465,7 +41820,8 @@
           "type": "string",
           "enum": [
             "remove",
-            "edit"
+            "edit",
+            "add"
           ]
         },
         "kind": {
@@ -40502,8 +41858,7 @@
     "DesignEditRequest": {
       "required": [
         "op",
-        "kind",
-        "id"
+        "kind"
       ],
       "type": "object",
       "properties": {
@@ -40512,7 +41867,8 @@
           "type": "string",
           "enum": [
             "remove",
-            "edit"
+            "edit",
+            "add"
           ]
         },
         "kind": {
@@ -40528,8 +41884,7 @@
         "id": {
           "title": "Id",
           "type": "string",
-          "maxLength": 255,
-          "minLength": 1
+          "maxLength": 255
         },
         "text": {
           "title": "Text",
@@ -40544,7 +41899,8 @@
         "kind",
         "id",
         "tools",
-        "rules"
+        "rules",
+        "use_cases"
       ],
       "type": "object",
       "properties": {
@@ -40571,6 +41927,12 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/DesignImpactRule"
+          }
+        },
+        "use_cases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DesignImpactUseCase"
           }
         }
       }
@@ -40608,6 +41970,25 @@
         },
         "reason": {
           "title": "Reason",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "DesignImpactUseCase": {
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "title": "Text",
           "type": "string",
           "minLength": 1
         }
@@ -41179,6 +42560,17 @@
         },
         "config": {
           "$ref": "#/definitions/PromptConfig"
+        },
+        "scope": {
+          "title": "Scope",
+          "description": "Rows to re-run on save: every row, only rows whose inputs or execution settings changed since their output was generated, or only rows whose output failed.",
+          "type": "string",
+          "enum": [
+            "all",
+            "changed",
+            "failed"
+          ],
+          "default": "all"
         }
       }
     },
@@ -41365,7 +42757,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -41525,6 +42917,60 @@
           "title": "Editable",
           "type": "boolean",
           "readOnly": true
+        }
+      }
+    },
+    "EvalConfigUpdateItem": {
+      "required": [
+        "id"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "eval_template": {
+          "title": "Eval template",
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "x-nullable": true
+        },
+        "mapping": {
+          "title": "Mapping",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
+        },
+        "config": {
+          "title": "Config",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
+        },
+        "error_localizer": {
+          "title": "Error localizer",
+          "type": "boolean"
+        },
+        "pinned_version": {
+          "title": "Pinned version",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
         }
       }
     },
@@ -41732,7 +43178,9 @@
             "enum": [
               "llm",
               "code",
-              "agent"
+              "agent",
+              "dag",
+              "remote"
             ]
           }
         },
@@ -41743,7 +43191,9 @@
             "enum": [
               "llm",
               "code",
-              "agent"
+              "agent",
+              "dag",
+              "remote"
             ]
           }
         },
@@ -41868,6 +43318,15 @@
         "filters": {
           "$ref": "#/definitions/EvalListFilters"
         },
+        "filter_combinator": {
+          "title": "Filter combinator",
+          "type": "string",
+          "enum": [
+            "and",
+            "or"
+          ],
+          "default": "and"
+        },
         "sort_by": {
           "title": "Sort by",
           "type": "string",
@@ -41975,6 +43434,12 @@
         "composite_weight_overrides": {
           "title": "Composite weight overrides",
           "type": "object",
+          "x-nullable": true
+        },
+        "pinned_version_id": {
+          "title": "Pinned version id",
+          "type": "string",
+          "format": "uuid",
           "x-nullable": true
         }
       }
@@ -42246,7 +43711,7 @@
                     "properties": {
                       "filter_type": {
                         "type": "string",
-                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                       },
                       "filter_op": {
                         "type": "string",
@@ -42323,7 +43788,7 @@
                     "properties": {
                       "filter_type": {
                         "type": "string",
-                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                       },
                       "filter_op": {
                         "type": "string",
@@ -42376,6 +43841,26 @@
         "sampling_policy": {
           "$ref": "#/definitions/SamplingPolicy"
         },
+        "weekly_spend_limit_usd": {
+          "title": "Weekly spend limit usd",
+          "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+          "type": "string",
+          "format": "decimal",
+          "x-nullable": true
+        },
+        "run_condition": {
+          "$ref": "#/definitions/RunCondition"
+        },
+        "webhook_url": {
+          "title": "Webhook url",
+          "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        },
+        "webhook_condition": {
+          "$ref": "#/definitions/WebhookCondition"
+        },
         "last_run": {
           "title": "Last run",
           "type": "string",
@@ -42419,6 +43904,13 @@
             "paused",
             "deleted"
           ],
+          "x-nullable": true
+        },
+        "failure_reason": {
+          "title": "Failure reason",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
           "x-nullable": true
         },
         "start_time": {
@@ -42473,6 +43965,11 @@
         "reuse_existing": {
           "title": "Reuse existing",
           "type": "boolean"
+        },
+        "webhook_configured": {
+          "title": "Webhook configured",
+          "type": "boolean",
+          "readOnly": true
         }
       }
     },
@@ -42665,6 +44162,26 @@
         "sampling_policy": {
           "$ref": "#/definitions/SamplingPolicy"
         },
+        "weekly_spend_limit_usd": {
+          "title": "Weekly spend limit usd",
+          "description": "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
+          "type": "string",
+          "format": "decimal",
+          "x-nullable": true
+        },
+        "run_condition": {
+          "$ref": "#/definitions/RunCondition"
+        },
+        "webhook_url": {
+          "title": "Webhook url",
+          "description": "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        },
+        "webhook_condition": {
+          "$ref": "#/definitions/WebhookCondition"
+        },
         "name": {
           "title": "Name",
           "type": "string",
@@ -42774,7 +44291,7 @@
                     "properties": {
                       "filter_type": {
                         "type": "string",
-                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                       },
                       "filter_op": {
                         "type": "string",
@@ -42851,7 +44368,7 @@
                     "properties": {
                       "filter_type": {
                         "type": "string",
-                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                        "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                       },
                       "filter_op": {
                         "type": "string",
@@ -42944,6 +44461,12 @@
           "items": {
             "type": "string",
             "format": "uuid"
+          }
+        },
+        "eval_config_updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvalConfigUpdateItem"
           }
         },
         "edit_type": {
@@ -45768,10 +47291,72 @@
         },
         "max_credits": {
           "title": "Max credits",
+          "description": "Credit limit of one run at list rates. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "number",
           "format": "decimal",
           "maximum": 2147483647.0,
           "minimum": 0.01,
+          "x-nullable": true
+        }
+      }
+    },
+    "ExperimentCarryOver": {
+      "description": "Only when carry_over_from_experiment_id was sent: how many results each variant kept and how many rows it runs.",
+      "required": [
+        "carried",
+        "to_run",
+        "variants"
+      ],
+      "type": "object",
+      "properties": {
+        "carried": {
+          "title": "Carried",
+          "type": "integer"
+        },
+        "to_run": {
+          "title": "To run",
+          "type": "integer"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExperimentCarryOverVariant"
+          }
+        }
+      }
+    },
+    "ExperimentCarryOverVariant": {
+      "required": [
+        "variant_id",
+        "order",
+        "carried",
+        "to_run",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "variant_id": {
+          "title": "Variant id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "order": {
+          "title": "Order",
+          "description": "The variant's place in the request's prompt_config, from 0.",
+          "type": "integer"
+        },
+        "carried": {
+          "title": "Carried",
+          "type": "integer"
+        },
+        "to_run": {
+          "title": "To run",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "minLength": 1,
           "x-nullable": true
         }
       }
@@ -45785,14 +47370,42 @@
       ],
       "type": "object",
       "properties": {
+        "record": {
+          "title": "Record",
+          "type": "boolean"
+        },
+        "start_from_experiment_id": {
+          "title": "Start from experiment id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "carry_over_from_experiment_id": {
+          "title": "Carry over from experiment id",
+          "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
         "name": {
           "title": "Name",
           "type": "string",
           "maxLength": 255,
           "minLength": 1
         },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "maxLength": 4000
+        },
         "dataset_id": {
           "title": "Dataset id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "dataset_version_id": {
+          "title": "Dataset version id",
+          "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
           "type": "string",
           "format": "uuid"
         },
@@ -45824,6 +47437,65 @@
           "items": {
             "$ref": "#/definitions/EvalMetricEntry"
           }
+        },
+        "row_ids": {
+          "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 100000
+        },
+        "split_ids": {
+          "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "maxItems": 100
+        },
+        "sample": {
+          "$ref": "#/definitions/ExperimentSample"
+        },
+        "metadata": {
+          "title": "Metadata",
+          "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "error_policy": {
+          "title": "Error policy",
+          "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+          "type": "string",
+          "enum": [
+            "zero",
+            "exclude"
+          ]
+        },
+        "limits": {
+          "$ref": "#/definitions/ExperimentLimits"
+        },
+        "trials": {
+          "title": "Trials",
+          "description": "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+          "type": "integer",
+          "maximum": 10,
+          "minimum": 1
+        },
+        "trial_reducer": {
+          "$ref": "#/definitions/ExperimentTrialReducer"
+        },
+        "max_concurrency": {
+          "title": "Max concurrency",
+          "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+          "type": "integer",
+          "maximum": 50,
+          "minimum": 1
         }
       }
     },
@@ -45904,6 +47576,9 @@
           "title": "Message",
           "type": "string",
           "minLength": 1
+        },
+        "carry_over": {
+          "$ref": "#/definitions/ExperimentCarryOver"
         }
       }
     },
@@ -45925,6 +47600,11 @@
           "maxLength": 255,
           "minLength": 1
         },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "maxLength": 4000
+        },
         "dataset_id": {
           "title": "Dataset id",
           "type": "string",
@@ -45937,6 +47617,23 @@
           "format": "uuid",
           "readOnly": true,
           "x-nullable": true
+        },
+        "source_column_id": {
+          "title": "Source column id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "source_column_ids": {
+          "title": "Source column ids",
+          "description": "Exact snapshot-to-source identities for copied evaluator mappings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          },
+          "readOnly": true
         },
         "experiment_type": {
           "title": "Experiment type",
@@ -45979,13 +47676,96 @@
           "readOnly": true,
           "x-nullable": true
         },
+        "run_scope": {
+          "title": "Run scope",
+          "type": "object",
+          "readOnly": true
+        },
+        "record": {
+          "title": "Record",
+          "type": "boolean",
+          "readOnly": true
+        },
+        "start_from_experiment_id": {
+          "title": "Start from experiment id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "row_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "sample": {
+          "$ref": "#/definitions/ExperimentSample"
+        },
+        "metadata": {
+          "title": "Metadata",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "readOnly": true
+        },
+        "error_policy": {
+          "title": "Error policy",
+          "type": "string",
+          "enum": [
+            "zero",
+            "exclude"
+          ],
+          "readOnly": true
+        },
+        "limits": {
+          "$ref": "#/definitions/ExperimentLimits"
+        },
+        "trials": {
+          "title": "Trials",
+          "type": "integer",
+          "readOnly": true
+        },
+        "trial_reducer": {
+          "$ref": "#/definitions/ExperimentTrialReducer"
+        },
+        "max_concurrency": {
+          "title": "Max concurrency",
+          "type": "integer",
+          "readOnly": true
+        },
         "prompt_configs": {
           "title": "Prompt configs",
           "type": "string",
           "readOnly": true
         },
+        "inline_prompt_configs": {
+          "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InlinePromptConfigOutput"
+          },
+          "readOnly": true
+        },
         "agent_configs": {
           "title": "Agent configs",
+          "type": "string",
+          "readOnly": true
+        },
+        "http_configs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HttpExperimentConfigOutput"
+          },
+          "readOnly": true
+        },
+        "harness_configs": {
+          "title": "Harness configs",
           "type": "string",
           "readOnly": true
         },
@@ -45999,6 +47779,88 @@
           "type": "string",
           "format": "date-time",
           "readOnly": true
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CanonicalRun"
+          },
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "runs_total": {
+          "title": "Runs total",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "runs_has_more": {
+          "title": "Runs has more",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "runs_next": {
+          "title": "Runs next",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "runs_availability": {
+          "$ref": "#/definitions/RunsAvailability"
+        },
+        "results_availability": {
+          "title": "Results availability",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          },
+          "readOnly": true
+        },
+        "opens_in_full_results": {
+          "title": "Opens in full results",
+          "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
+          "type": "boolean",
+          "readOnly": true,
+          "x-nullable": true
+        }
+      }
+    },
+    "ExperimentLimits": {
+      "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "title": "Tokens",
+          "type": "integer",
+          "maximum": 10000000,
+          "minimum": 1
+        },
+        "messages": {
+          "title": "Messages",
+          "type": "integer",
+          "maximum": 100000,
+          "minimum": 1
+        },
+        "cost_usd": {
+          "title": "Cost usd",
+          "type": "number",
+          "maximum": 100000,
+          "minimum": 1e-06
+        },
+        "max_cost_usd": {
+          "title": "Max cost usd",
+          "description": "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+          "type": "number",
+          "maximum": 100000,
+          "minimum": 1e-06
+        },
+        "timeout_s": {
+          "title": "Timeout s",
+          "type": "integer",
+          "maximum": 43200,
+          "minimum": 1
         }
       }
     },
@@ -46020,6 +47882,11 @@
           "type": "string",
           "maxLength": 255,
           "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "maxLength": 4000
         },
         "status": {
           "title": "Status",
@@ -46080,6 +47947,63 @@
           "title": "Dataset",
           "type": "string",
           "format": "uuid"
+        },
+        "opens_in_full_results": {
+          "title": "Opens in full results",
+          "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
+          "type": "boolean",
+          "readOnly": true
+        }
+      }
+    },
+    "ExperimentSample": {
+      "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      "required": [
+        "size",
+        "seed"
+      ],
+      "type": "object",
+      "properties": {
+        "size": {
+          "title": "Size",
+          "type": "integer",
+          "maximum": 100000,
+          "minimum": 1
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0
+        }
+      }
+    },
+    "ExperimentTrialReducer": {
+      "description": "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+      "required": [
+        "kind"
+      ],
+      "type": "object",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "mean",
+            "median",
+            "mode",
+            "max",
+            "pass_at_k",
+            "pass_hat_k",
+            "at_least"
+          ]
+        },
+        "n": {
+          "title": "N",
+          "description": "With at_least: how many of the row's trials must pass.",
+          "type": "integer",
+          "maximum": 10,
+          "minimum": 1
         }
       }
     },
@@ -46366,6 +48290,223 @@
         }
       }
     },
+    "FeedListItem": {
+      "required": [
+        "cluster_id",
+        "source",
+        "modality",
+        "error",
+        "status",
+        "severity",
+        "occurrences",
+        "trace_count",
+        "fix_layer",
+        "users_affected",
+        "sessions",
+        "first_seen",
+        "last_seen",
+        "trends",
+        "assignees",
+        "model",
+        "model_version",
+        "project",
+        "project_id",
+        "environment",
+        "eval_score",
+        "trace_id",
+        "external_issue_url",
+        "external_issue_id",
+        "events_7d"
+      ],
+      "type": "object",
+      "properties": {
+        "status_origin": {
+          "title": "Status origin",
+          "type": "string",
+          "enum": [
+            "system",
+            "manual",
+            "legacy_unknown"
+          ]
+        },
+        "status_revision": {
+          "title": "Status revision",
+          "type": "integer"
+        },
+        "status_changed_at": {
+          "title": "Status changed at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "escalation": {
+          "$ref": "#/definitions/FeedEscalation"
+        },
+        "escalation_error": {
+          "title": "Escalation error",
+          "description": "Why the latest automatic escalation check failed; null when it succeeded.",
+          "type": "string",
+          "enum": [
+            "evidence_unavailable",
+            "calculation_failed"
+          ],
+          "x-nullable": true
+        },
+        "severity_assessment_status": {
+          "title": "Severity assessment status",
+          "type": "string",
+          "minLength": 1
+        },
+        "severity_source": {
+          "title": "Severity source",
+          "type": "string",
+          "minLength": 1
+        },
+        "severity_reason": {
+          "title": "Severity reason",
+          "type": "string"
+        },
+        "cluster_id": {
+          "title": "Cluster id",
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "title": "Source",
+          "type": "string",
+          "minLength": 1
+        },
+        "modality": {
+          "title": "Modality",
+          "type": "string",
+          "minLength": 1
+        },
+        "voice_provider": {
+          "title": "Voice provider",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "error": {
+          "$ref": "#/definitions/ErrorName"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "severity": {
+          "title": "Severity",
+          "type": "string",
+          "minLength": 1
+        },
+        "occurrences": {
+          "title": "Occurrences",
+          "type": "integer"
+        },
+        "trace_count": {
+          "title": "Trace count",
+          "type": "integer"
+        },
+        "fix_layer": {
+          "title": "Fix layer",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "users_affected": {
+          "title": "Users affected",
+          "type": "integer"
+        },
+        "sessions": {
+          "title": "Sessions",
+          "type": "integer"
+        },
+        "first_seen": {
+          "title": "First seen",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "last_seen": {
+          "title": "Last seen",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "trends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TrendPoint"
+          }
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "model_version": {
+          "title": "Model version",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "project": {
+          "title": "Project",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "environment": {
+          "title": "Environment",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "eval_score": {
+          "title": "Eval score",
+          "type": "number",
+          "x-nullable": true
+        },
+        "trace_id": {
+          "title": "Trace id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "external_issue_url": {
+          "title": "External issue url",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "external_issue_id": {
+          "title": "External issue id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "events_7d": {
+          "title": "Events 7d",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "FeedListResponse": {
       "required": [
         "data",
@@ -46378,7 +48519,7 @@
         "data": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/FeedListRow"
+            "$ref": "#/definitions/FeedListItem"
           }
         },
         "total": {
@@ -46484,6 +48625,12 @@
           "title": "Modality",
           "type": "string",
           "minLength": 1
+        },
+        "voice_provider": {
+          "title": "Voice provider",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "error": {
           "$ref": "#/definitions/ErrorName"
@@ -46692,6 +48839,13 @@
           "readOnly": true,
           "default": "none"
         },
+        "code_project": {
+          "title": "Code project",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        },
         "connected_agent_id": {
           "title": "Connected agent id",
           "type": "string",
@@ -46768,6 +48922,28 @@
           "title": "Label",
           "type": "string",
           "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
+        }
+      }
+    },
+    "GatewayConfigDelivery": {
+      "description": "Whether the gateway skipped the organization's active config.",
+      "required": [
+        "skipped",
+        "error"
+      ],
+      "type": "object",
+      "properties": {
+        "skipped": {
+          "title": "Skipped",
+          "description": "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+          "type": "boolean"
+        },
+        "error": {
+          "title": "Error",
+          "description": "Why the config was skipped, or null.",
+          "type": "string",
           "minLength": 1,
           "x-nullable": true
         }
@@ -46873,8 +49049,47 @@
           "title": "Conn pool size",
           "type": "integer",
           "x-nullable": true
+        },
+        "pass_unknown_options": {
+          "title": "Pass unknown options",
+          "description": "Every field of a picture, speech or transcription request goes to this provider as it came. Left out when this is off.",
+          "type": "boolean"
+        },
+        "has_api_key": {
+          "title": "Has api key",
+          "type": "boolean"
+        },
+        "key_hint": {
+          "$ref": "#/definitions/GatewayConfigProviderKeyHint"
         }
       }
+    },
+    "GatewayConfigProviderKeyHint": {
+      "required": [
+        "fragment"
+      ],
+      "type": "object",
+      "properties": {
+        "fragment": {
+          "title": "Fragment",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "added_by_role": {
+          "title": "Added by role",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "added_at": {
+          "title": "Added at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "GatewayConfigResponse": {
       "required": [
@@ -47008,8 +49223,43 @@
         "logging": {
           "$ref": "#/definitions/GatewayConfigLogging"
         },
+        "guardrail_pipeline": {
+          "$ref": "#/definitions/GatewayGuardrailPipeline"
+        },
+        "log_retention": {
+          "$ref": "#/definitions/GatewayLogRetention"
+        },
+        "waiting_tag_budgets": {
+          "description": "The tag budgets of budgets.tags that count every request with their tag, but block or throttle by that only after somebody has saved them again.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "gateway": {
           "$ref": "#/definitions/GatewayStatus"
+        }
+      }
+    },
+    "GatewayGuardrailPipeline": {
+      "required": [
+        "enabled"
+      ],
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "fail_open": {
+          "title": "Fail open",
+          "type": "boolean"
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -47029,6 +49279,34 @@
           "items": {
             "$ref": "#/definitions/GatewaySummaryResult"
           }
+        }
+      }
+    },
+    "GatewayLogRetention": {
+      "required": [
+        "days",
+        "deletes",
+        "oldest_log_at"
+      ],
+      "type": "object",
+      "properties": {
+        "days": {
+          "title": "Days",
+          "description": "privacy.retention.request_log_days of the settings, or null.",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "deletes": {
+          "title": "Deletes",
+          "description": "Whether gateway logs older than these days are deleted every night. False for a number that was entered before logs were deleted by it, until somebody saves it again.",
+          "type": "boolean"
+        },
+        "oldest_log_at": {
+          "title": "Oldest log at",
+          "description": "When the oldest gateway log is from.",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
         }
       }
     },
@@ -47062,6 +49340,16 @@
         "triggers_enabled": {
           "title": "Triggers enabled",
           "type": "boolean"
+        },
+        "max_request_timeout_ms": {
+          "title": "Max request timeout ms",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "default_request_timeout_ms": {
+          "title": "Default request timeout ms",
+          "type": "integer",
+          "x-nullable": true
         }
       }
     },
@@ -47114,6 +49402,9 @@
           "title": "Delegated batch available",
           "description": "Whether this console can submit a batch job through the gateway.",
           "type": "boolean"
+        },
+        "config_delivery": {
+          "$ref": "#/definitions/GatewayConfigDelivery"
         }
       }
     },
@@ -47164,6 +49455,60 @@
         "evaluations": {
           "title": "Evaluations",
           "type": "object"
+        }
+      }
+    },
+    "HandEdit": {
+      "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+      "required": [
+        "id",
+        "kind",
+        "op",
+        "summary",
+        "at",
+        "by"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "description": "Send it to undo the edit.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "minLength": 1
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string",
+          "enum": [
+            "rule",
+            "use_case",
+            "objective",
+            "tool"
+          ]
+        },
+        "op": {
+          "title": "Op",
+          "type": "string",
+          "enum": [
+            "add",
+            "edit",
+            "remove"
+          ]
+        },
+        "summary": {
+          "title": "Summary",
+          "description": "The edit in words.",
+          "type": "string",
+          "minLength": 1
+        },
+        "at": {
+          "title": "At",
+          "type": "string",
+          "format": "date-time"
+        },
+        "by": {
+          "$ref": "#/definitions/HarnessVersionPerson"
         }
       }
     },
@@ -47233,6 +49578,7 @@
         "max_turns",
         "max_lines",
         "scenarios",
+        "scenario_names",
         "arrival_overrides",
         "provenance",
         "removable",
@@ -47386,6 +49732,14 @@
           "description": "Scenarios that include the actor.",
           "type": "integer"
         },
+        "scenario_names": {
+          "description": "The keys of the scenarios that include the actor; `scenarios` counts them.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "review_decision": {
           "title": "Review decision",
           "description": "The decision taken on the actor in the draft's change review; null when none holds.",
@@ -47411,6 +49765,7 @@
           "type": "boolean"
         },
         "removal_blocked_by": {
+          "description": "Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
           "type": "array",
           "items": {
             "type": "string",
@@ -49341,7 +51696,7 @@
           "title": "Secret refs",
           "type": "object",
           "additionalProperties": {
-            "$ref": "#/definitions/SecretReference"
+            "$ref": "#/definitions/HarnessAgentSecretReference"
           },
           "default": {}
         }
@@ -49425,6 +51780,49 @@
         },
         "agent_version": {
           "$ref": "#/definitions/HarnessVersion"
+        }
+      }
+    },
+    "HarnessAgentSecretReference": {
+      "required": [
+        "manager",
+        "key",
+        "purpose"
+      ],
+      "type": "object",
+      "properties": {
+        "manager": {
+          "title": "Manager",
+          "type": "string",
+          "enum": [
+            "platform-vault",
+            "platform-config",
+            "harness_environment_file"
+          ]
+        },
+        "key": {
+          "title": "Key",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "version": {
+          "title": "Version",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "purpose": {
+          "title": "Purpose",
+          "type": "string",
+          "enum": [
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login"
+          ]
         }
       }
     },
@@ -51502,6 +53900,9 @@
         "csat_reason",
         "failure_domain",
         "failure_code",
+        "background_noise",
+        "background_noise_label",
+        "background_noise_on",
         "diff"
       ],
       "type": "object",
@@ -51584,6 +53985,11 @@
           "type": "integer",
           "x-nullable": true
         },
+        "attempt_number": {
+          "title": "Attempt number",
+          "type": "integer",
+          "default": 1
+        },
         "outcome": {
           "title": "Outcome",
           "type": "string",
@@ -51599,7 +54005,7 @@
           ]
         },
         "required_evals_failed": {
-          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
           "type": "array",
           "items": {
             "type": "string",
@@ -51750,6 +54156,23 @@
           "title": "Failure code",
           "type": "string",
           "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise": {
+          "title": "Background noise",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_label": {
+          "title": "Background noise label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_on": {
+          "title": "Background noise on",
+          "type": "boolean",
           "x-nullable": true
         },
         "diff": {
@@ -52531,6 +54954,73 @@
         }
       }
     },
+    "HarnessConfig": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "maxLength": 200
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "maxLength": 200
+        },
+        "sandbox": {
+          "title": "Sandbox",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "mcp_servers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "x-json-value": true,
+              "description": "Any valid JSON value."
+            }
+          },
+          "maxItems": 64
+        },
+        "user_sim": {
+          "title": "User sim",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "limits": {
+          "$ref": "#/definitions/HarnessLimits"
+        },
+        "instructions": {
+          "title": "Instructions",
+          "type": "string",
+          "maxLength": 200000
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "x-json-value": true,
+              "description": "Any valid JSON value."
+            }
+          },
+          "maxItems": 64
+        }
+      }
+    },
     "HarnessConsumption": {
       "required": [
         "text_sim_tokens",
@@ -53191,7 +55681,8 @@
         "updated_at",
         "parent_label",
         "default_label",
-        "changes"
+        "changes",
+        "hand_edits"
       ],
       "type": "object",
       "properties": {
@@ -53430,6 +55921,13 @@
           "type": "object",
           "additionalProperties": {
             "type": "integer"
+          }
+        },
+        "hand_edits": {
+          "description": "The environment draft's hand edits, oldest first; always empty for the suite and a set-aside draft. An undo answers whether one still applies.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HandEdit"
           }
         }
       },
@@ -53900,6 +56398,9 @@
           "$ref": "#/definitions/HarnessEnvironmentAgentRef"
         },
         "last_run": {
+          "$ref": "#/definitions/HarnessRunSummary"
+        },
+        "last_completed_run": {
           "$ref": "#/definitions/HarnessRunSummary"
         },
         "epoch_pickable": {
@@ -55406,7 +57907,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -55564,7 +58065,8 @@
         "total_pages",
         "current_page",
         "results",
-        "status_counts"
+        "status_counts",
+        "listed_total"
       ],
       "type": "object",
       "properties": {
@@ -55600,6 +58102,11 @@
         },
         "status_counts": {
           "$ref": "#/definitions/HarnessEnvironmentStatusCounts"
+        },
+        "listed_total": {
+          "title": "Listed total",
+          "description": "Every environment the list shows, before search and filters.",
+          "type": "integer"
         }
       }
     },
@@ -55996,16 +58503,37 @@
       "x-nullable": true
     },
     "HarnessEnvironmentRename": {
-      "required": [
-        "name"
-      ],
       "type": "object",
       "properties": {
         "name": {
           "title": "Name",
+          "description": "Updated display name for the environment.",
           "type": "string",
           "maxLength": 255,
           "minLength": 1
+        },
+        "start_command": {
+          "title": "Start command",
+          "description": "Command that starts the agent server (fixes runtime_native_command_missing).",
+          "type": "string",
+          "maxLength": 1000,
+          "minLength": 1
+        },
+        "session_id": {
+          "title": "Session id",
+          "description": "Session ID field name used to keep conversation context across turns.",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "allowed_egress_domains": {
+          "description": "Public hostnames allowed for outbound network access during agent runs.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+            "minLength": 1
+          }
         }
       }
     },
@@ -56503,6 +59031,7 @@
         "runnable",
         "editable",
         "required",
+        "optional",
         "pass_threshold"
       ],
       "type": "object",
@@ -56584,6 +59113,11 @@
         },
         "required": {
           "title": "Required",
+          "type": "boolean"
+        },
+        "optional": {
+          "title": "Optional",
+          "description": "A failing score never fails the call: another evaluation is required and this one is not.",
           "type": "boolean"
         },
         "pass_threshold": {
@@ -57818,8 +60352,7 @@
           "title": "Reason",
           "type": "string",
           "enum": [
-            "user_canceled",
-            "ttl_exceeded"
+            "user_canceled"
           ],
           "default": "user_canceled"
         }
@@ -58439,6 +60972,29 @@
         }
       }
     },
+    "HarnessLimits": {
+      "type": "object",
+      "properties": {
+        "max_turns": {
+          "title": "Max turns",
+          "type": "integer",
+          "maximum": 10000,
+          "minimum": 1
+        },
+        "timeout_s": {
+          "title": "Timeout s",
+          "type": "integer",
+          "maximum": 86400,
+          "minimum": 1
+        },
+        "max_cost_usd": {
+          "title": "Max cost usd",
+          "type": "number",
+          "maximum": 100000,
+          "minimum": 0
+        }
+      }
+    },
     "HarnessLockPreview": {
       "required": [
         "environment_version_id",
@@ -58597,7 +61153,6 @@
     "HarnessLockedVersion": {
       "required": [
         "id",
-        "label",
         "environment_version_id",
         "environment_label",
         "suite_version_id",
@@ -58609,7 +61164,8 @@
         "train",
         "test",
         "ready_release",
-        "comparable_with_ready"
+        "comparable_with_ready",
+        "label"
       ],
       "type": "object",
       "properties": {
@@ -58617,11 +61173,6 @@
           "title": "Id",
           "type": "string",
           "format": "uuid"
-        },
-        "label": {
-          "title": "Label",
-          "type": "string",
-          "minLength": 1
         },
         "environment_version_id": {
           "title": "Environment version id",
@@ -58678,6 +61229,11 @@
           "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
           "type": "boolean",
           "x-nullable": true
+        },
+        "label": {
+          "title": "Label",
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -61136,7 +63692,7 @@
         },
         "max_credits": {
           "title": "Max credits",
-          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "number",
           "format": "decimal",
           "maximum": 2147483647.0,
@@ -61164,95 +63720,6 @@
           "type": "string",
           "format": "uuid",
           "x-nullable": true
-        }
-      }
-    },
-    "HarnessRunCreateResponse": {
-      "required": [
-        "environment_id",
-        "job_id",
-        "run_id",
-        "run_test_id",
-        "test_execution_id",
-        "scenario_count",
-        "trials",
-        "total_calls",
-        "state",
-        "stage",
-        "versions",
-        "warnings",
-        "selection"
-      ],
-      "type": "object",
-      "properties": {
-        "environment_id": {
-          "title": "Environment id",
-          "type": "string",
-          "format": "uuid"
-        },
-        "job_id": {
-          "title": "Job id",
-          "type": "string",
-          "format": "uuid"
-        },
-        "run_id": {
-          "title": "Run id",
-          "type": "string",
-          "format": "uuid"
-        },
-        "run_test_id": {
-          "title": "Run test id",
-          "type": "string",
-          "format": "uuid"
-        },
-        "test_execution_id": {
-          "title": "Test execution id",
-          "type": "string",
-          "format": "uuid"
-        },
-        "scenario_count": {
-          "title": "Scenario count",
-          "type": "integer",
-          "minimum": 1
-        },
-        "trials": {
-          "title": "Trials",
-          "type": "integer",
-          "maximum": 20,
-          "minimum": 1
-        },
-        "total_calls": {
-          "title": "Total calls",
-          "type": "integer",
-          "minimum": 1
-        },
-        "state": {
-          "title": "State",
-          "type": "string",
-          "minLength": 1
-        },
-        "stage": {
-          "title": "Stage",
-          "type": "string",
-          "minLength": 1
-        },
-        "max_credits": {
-          "title": "Max credits",
-          "description": "Resolved per-run credit limit at list rates; null when unlimited.",
-          "type": "integer",
-          "x-nullable": true
-        },
-        "versions": {
-          "$ref": "#/definitions/HarnessRunPinnedVersions"
-        },
-        "warnings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/HarnessRunWarning"
-          }
-        },
-        "selection": {
-          "$ref": "#/definitions/HarnessRunReadinessSelection"
         }
       }
     },
@@ -61424,6 +63891,26 @@
         "selection": {
           "$ref": "#/definitions/HarnessRunPlanSelection"
         },
+        "conversations": {
+          "title": "Conversations",
+          "description": "Total conversations this run will execute (runnable scenarios multiplied by trials).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "readiness_lines": {
+          "description": "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessRunPlanReadinessLine"
+          }
+        },
+        "blockers": {
+          "description": "Actionable preflight blockers surfaced with optional inline field repair metadata.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessRunPlanBlocker"
+          }
+        },
         "trials": {
           "title": "Trials",
           "description": "Trials per scenario, as asked.",
@@ -61441,6 +63928,84 @@
         },
         "cost": {
           "$ref": "#/definitions/HarnessRunCostEstimate"
+        }
+      }
+    },
+    "HarnessRunPlanBlocker": {
+      "description": "Actionable preflight blockers surfaced with optional inline field repair metadata.",
+      "required": [
+        "code",
+        "field",
+        "message",
+        "fix"
+      ],
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "description": "Machine-readable blocker code (e.g. runtime_native_command_missing).",
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "field": {
+          "title": "Field",
+          "description": "Inline editable agent field name (e.g. start_command, session_id), or null.",
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "message": {
+          "title": "Message",
+          "description": "Plain-English explanation of what blocks this run.",
+          "type": "string",
+          "maxLength": 500,
+          "minLength": 1
+        },
+        "fix": {
+          "title": "Fix",
+          "description": "Actionable fix instruction shown beside the inline control, or null.",
+          "type": "string",
+          "maxLength": 500,
+          "x-nullable": true
+        }
+      }
+    },
+    "HarnessRunPlanReadinessLine": {
+      "description": "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+      "required": [
+        "check",
+        "status",
+        "detail"
+      ],
+      "type": "object",
+      "properties": {
+        "check": {
+          "title": "Check",
+          "description": "Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        },
+        "status": {
+          "title": "Status",
+          "description": "Measured readiness status for this check.",
+          "type": "string",
+          "enum": [
+            "supported",
+            "partial",
+            "blocked",
+            "unavailable",
+            "untested",
+            "stale"
+          ]
+        },
+        "detail": {
+          "title": "Detail",
+          "description": "Plain-English status detail displayed in the run plan.",
+          "type": "string",
+          "maxLength": 500
         }
       }
     },
@@ -61536,6 +64101,110 @@
         }
       },
       "x-nullable": true
+    },
+    "HarnessRunSubmitResponse": {
+      "required": [
+        "environment_id",
+        "job_id",
+        "run_id",
+        "run_test_id",
+        "test_execution_id",
+        "scenario_count",
+        "trials",
+        "total_calls",
+        "state",
+        "stage",
+        "versions",
+        "warnings",
+        "selection"
+      ],
+      "type": "object",
+      "properties": {
+        "environment_id": {
+          "title": "Environment id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "job_id": {
+          "title": "Job id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_id": {
+          "title": "Run id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "run_test_id": {
+          "title": "Run test id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "test_execution_id": {
+          "title": "Test execution id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "scenario_count": {
+          "title": "Scenario count",
+          "type": "integer",
+          "minimum": 1
+        },
+        "trials": {
+          "title": "Trials",
+          "type": "integer",
+          "maximum": 20,
+          "minimum": 1
+        },
+        "total_calls": {
+          "title": "Total calls",
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "title": "State",
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "title": "Stage",
+          "type": "string",
+          "minLength": 1
+        },
+        "max_credits": {
+          "title": "Max credits",
+          "description": "Resolved per-run credit limit at list rates; null when unlimited.",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "versions": {
+          "$ref": "#/definitions/HarnessRunPinnedVersions"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HarnessRunWarning"
+          }
+        },
+        "selection": {
+          "$ref": "#/definitions/HarnessRunReadinessSelection"
+        },
+        "code": {
+          "title": "Code",
+          "description": "Present only when dispatch confirmation timed out: look the run up by idempotency key.",
+          "type": "string",
+          "enum": [
+            "run_submit_unconfirmed"
+          ]
+        },
+        "idempotency_key": {
+          "title": "Idempotency key",
+          "description": "Present only when code is run_submit_unconfirmed: the value to pass to GET .../runs/by-idempotency-key/?key=.",
+          "type": "string",
+          "maxLength": 255,
+          "minLength": 1
+        }
+      }
     },
     "HarnessRunSummary": {
       "required": [
@@ -61710,6 +64379,22 @@
           "title": "Status",
           "type": "string",
           "minLength": 1
+        },
+        "stop": {
+          "$ref": "#/definitions/RunStop"
+        },
+        "status_reason": {
+          "title": "Status reason",
+          "description": "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+          "type": "string",
+          "enum": [
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start"
+          ],
+          "x-nullable": true
         },
         "environment": {
           "$ref": "#/definitions/RunEnvironmentRef"
@@ -63069,7 +65754,8 @@
           "title": "Stale",
           "type": "boolean"
         }
-      }
+      },
+      "x-nullable": true
     },
     "HarnessScenarioRecentRun": {
       "description": "Up to 3 newest completed runs that executed this scenario.",
@@ -63565,13 +66251,13 @@
       "type": "object",
       "properties": {
         "tags": {
-          "description": "The scenario's tags; an empty list clears them.",
+          "description": "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
           "type": "array",
           "items": {
             "type": "string",
             "maxLength": 64
           },
-          "maxItems": 20
+          "maxItems": 100
         }
       }
     },
@@ -65241,6 +67927,183 @@
         }
       }
     },
+    "HttpExperimentConfigOutput": {
+      "required": [
+        "target_type",
+        "http"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "maxLength": 2000
+        },
+        "target_type": {
+          "title": "Target type",
+          "type": "string",
+          "enum": [
+            "http"
+          ]
+        },
+        "http": {
+          "$ref": "#/definitions/HttpExperimentSettings"
+        },
+        "variable_mapping": {
+          "title": "Variable mapping",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "default": {}
+        },
+        "order": {
+          "title": "Order",
+          "type": "integer",
+          "readOnly": true
+        }
+      }
+    },
+    "HttpExperimentHeader": {
+      "required": [
+        "name"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+          "maxLength": 255,
+          "minLength": 1
+        },
+        "value": {
+          "title": "Value",
+          "type": "string",
+          "maxLength": 16384
+        },
+        "secret": {
+          "title": "Secret",
+          "type": "string",
+          "maxLength": 255
+        },
+        "secret_ref": {
+          "title": "Secret ref",
+          "type": "string",
+          "maxLength": 255
+        },
+        "scheme": {
+          "title": "Scheme",
+          "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+          "type": "string",
+          "enum": [
+            "bearer"
+          ]
+        }
+      }
+    },
+    "HttpExperimentSettings": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "title": "Url",
+          "type": "string",
+          "maxLength": 4096,
+          "minLength": 1
+        },
+        "method": {
+          "title": "Method",
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "HEAD",
+            "OPTIONS"
+          ],
+          "default": "POST"
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HttpExperimentHeader"
+          },
+          "default": []
+        },
+        "body_template": {
+          "title": "Body template",
+          "type": "string",
+          "default": "",
+          "maxLength": 2097152
+        },
+        "output_path": {
+          "title": "Output path",
+          "type": "string",
+          "default": "$.reply"
+        },
+        "streaming": {
+          "title": "Streaming",
+          "type": "boolean",
+          "default": false
+        },
+        "audio": {
+          "title": "Audio",
+          "type": "string",
+          "enum": [
+            "text"
+          ],
+          "default": "text"
+        },
+        "timeout_seconds": {
+          "title": "Timeout seconds",
+          "type": "integer",
+          "maximum": 30,
+          "minimum": 1
+        },
+        "protocol": {
+          "title": "Protocol",
+          "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+          "type": "string",
+          "enum": [
+            "a2a",
+            "voice",
+            "mcp_tool"
+          ]
+        },
+        "mcp_tool": {
+          "title": "Mcp tool",
+          "description": "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "agent_definition_id": {
+          "title": "Agent definition id",
+          "description": "voice only: the voice agent definition each row's call goes to.",
+          "type": "string",
+          "format": "uuid"
+        },
+        "scenario_id": {
+          "title": "Scenario id",
+          "description": "voice only: the scenario the simulated caller follows.",
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
     "HuggingFaceDatasetCreateRequest": {
       "required": [
         "huggingface_dataset_name",
@@ -65276,6 +68139,12 @@
           "title": "Huggingface dataset split",
           "type": "string",
           "minLength": 1
+        },
+        "revision": {
+          "title": "Revision",
+          "description": "Hub branch, tag or commit to read; send the resolved commit.",
+          "type": "string",
+          "maxLength": 200
         }
       }
     },
@@ -65321,6 +68190,72 @@
           "title": "Annotator id",
           "type": "string",
           "format": "uuid"
+        }
+      }
+    },
+    "InlinePromptConfigOutput": {
+      "required": [
+        "name",
+        "prompt_index",
+        "model",
+        "model_display_name",
+        "model_params",
+        "configuration",
+        "output_format",
+        "messages"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_index": {
+          "title": "Prompt index",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "minLength": 1
+        },
+        "model_display_name": {
+          "title": "Model display name",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "model_params": {
+          "title": "Model params",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
+        },
+        "configuration": {
+          "title": "Configuration",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "x-nullable": true
+          }
+        },
+        "output_format": {
+          "title": "Output format",
+          "type": "string",
+          "minLength": 1
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "x-nullable": true
+            }
+          }
         }
       }
     },
@@ -66589,6 +69524,114 @@
         }
       }
     },
+    "McpToolExperimentSettings": {
+      "required": [
+        "server",
+        "tool"
+      ],
+      "type": "object",
+      "properties": {
+        "server": {
+          "$ref": "#/definitions/McpToolServer"
+        },
+        "tool": {
+          "title": "Tool",
+          "type": "string",
+          "maxLength": 255
+        },
+        "arguments": {
+          "title": "Arguments",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "default": {}
+        },
+        "side_effects": {
+          "title": "Side effects",
+          "type": "string",
+          "enum": [
+            "real",
+            "stubs",
+            "dry_run"
+          ]
+        },
+        "auth": {
+          "title": "Auth",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          },
+          "x-nullable": true
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HttpExperimentHeader"
+          },
+          "default": []
+        }
+      }
+    },
+    "McpToolServer": {
+      "type": "object",
+      "properties": {
+        "transport": {
+          "title": "Transport",
+          "type": "string",
+          "enum": [
+            "http",
+            "stdio"
+          ],
+          "default": "http"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string",
+          "default": "",
+          "maxLength": 4096
+        },
+        "command": {
+          "title": "Command",
+          "type": "string",
+          "default": "",
+          "maxLength": 4096
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "maxLength": 255,
+          "x-nullable": true
+        },
+        "known": {
+          "title": "Known",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "env_secret": {
+          "title": "Env secret",
+          "type": "string",
+          "maxLength": 255,
+          "x-nullable": true
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "x-json-value": true,
+              "description": "Any valid JSON value."
+            }
+          },
+          "maxItems": 64
+        }
+      }
+    },
     "MessageItem": {
       "required": [
         "role",
@@ -67357,6 +70400,17 @@
           "title": "Representative total",
           "type": "integer",
           "default": 0
+        },
+        "users_in_window": {
+          "title": "Users in window",
+          "type": "integer",
+          "default": 0
+        },
+        "voice_provider": {
+          "title": "Voice provider",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -67465,6 +70519,66 @@
           "title": "Next page",
           "type": "integer",
           "x-nullable": true
+        }
+      }
+    },
+    "PairwiseVote": {
+      "required": [
+        "annotator"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "annotator": {
+          "title": "Annotator",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "annotator_name": {
+          "title": "Annotator name",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "annotator_email": {
+          "title": "Annotator email",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "choice": {
+          "title": "Choice",
+          "type": "string",
+          "enum": [
+            "A",
+            "B",
+            "tie"
+          ],
+          "readOnly": true
+        },
+        "comment": {
+          "title": "Comment",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
         }
       }
     },
@@ -68734,6 +71848,11 @@
           "title": "Has traces",
           "type": "boolean",
           "x-nullable": true
+        },
+        "has_voice_calls": {
+          "title": "Has voice calls",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -68887,6 +72006,39 @@
           "title": "Name",
           "type": "string"
         },
+        "target_type": {
+          "title": "Target type",
+          "type": "string",
+          "enum": [
+            "prompt",
+            "agent",
+            "http",
+            "a2a",
+            "mcp_tool",
+            "harness"
+          ]
+        },
+        "harness_config": {
+          "$ref": "#/definitions/HarnessConfig"
+        },
+        "http": {
+          "$ref": "#/definitions/HttpExperimentSettings"
+        },
+        "variable_mapping": {
+          "title": "Variable mapping",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "a2a": {
+          "$ref": "#/definitions/A2aExperimentSettings"
+        },
+        "mcp_tool": {
+          "$ref": "#/definitions/McpToolExperimentSettings"
+        },
         "prompt_id": {
           "title": "Prompt id",
           "type": "string",
@@ -68898,6 +72050,9 @@
           "type": "string",
           "format": "uuid",
           "x-nullable": true
+        },
+        "copy_of": {
+          "$ref": "#/definitions/PromptCopyOf"
         },
         "agent_id": {
           "title": "Agent id",
@@ -68983,6 +72138,229 @@
       },
       "default": {},
       "additionalProperties": true
+    },
+    "PromptCopyOf": {
+      "required": [
+        "experiment_id",
+        "prompt_index"
+      ],
+      "type": "object",
+      "properties": {
+        "experiment_id": {
+          "title": "Experiment id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "prompt_index": {
+          "title": "Prompt index",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PromptCreateDraftRequest": {
+      "required": [
+        "prompt_config"
+      ],
+      "type": "object",
+      "properties": {
+        "prompt_config": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "default": "",
+          "x-nullable": true
+        },
+        "is_draft": {
+          "title": "Is draft",
+          "type": "boolean",
+          "default": true
+        },
+        "variable_names": {
+          "title": "Variable names",
+          "type": "object",
+          "default": {},
+          "x-nullable": true
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "default": "",
+          "x-nullable": true
+        },
+        "metadata": {
+          "title": "Metadata",
+          "type": "object",
+          "default": {},
+          "x-nullable": true
+        },
+        "prompt_base_template": {
+          "title": "Prompt base template",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "prompt_folder": {
+          "title": "Prompt folder",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        }
+      }
+    },
+    "PromptCreateDraftResponse": {
+      "required": [
+        "status",
+        "result"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "#/definitions/PromptCreateDraftResult"
+        }
+      }
+    },
+    "PromptCreateDraftResult": {
+      "required": [
+        "template_version",
+        "created_version",
+        "name",
+        "description",
+        "root_template"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "template_version": {
+          "title": "Template version",
+          "type": "string",
+          "maxLength": 50,
+          "minLength": 1
+        },
+        "output": {
+          "title": "Output",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "prompt_config_snapshot": {
+          "title": "Prompt config snapshot",
+          "description": "\nGet prompt_config_snapshot with backward compatibility for modelDetail.\nIf modelDetail is missing from configuration, generate it from the model name.\n",
+          "type": "object",
+          "readOnly": true
+        },
+        "template_name": {
+          "title": "Template name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "original_template": {
+          "title": "Original template",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "metadata": {
+          "title": "Metadata",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "variable_names": {
+          "title": "Variable names",
+          "type": "object",
+          "readOnly": true
+        },
+        "evaluation_results": {
+          "title": "Evaluation results",
+          "type": "object",
+          "x-nullable": true
+        },
+        "evaluation_configs": {
+          "title": "Evaluation configs",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "is_default": {
+          "title": "Is default",
+          "type": "boolean"
+        },
+        "commit_message": {
+          "title": "Commit message",
+          "type": "string",
+          "x-nullable": true
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "format": "date-time",
+          "readOnly": true
+        },
+        "is_draft": {
+          "title": "Is draft",
+          "type": "boolean"
+        },
+        "labels": {
+          "title": "Labels",
+          "type": "object",
+          "readOnly": true
+        },
+        "placeholders": {
+          "title": "Placeholders",
+          "type": "object",
+          "x-nullable": true
+        },
+        "prompt_base_template": {
+          "title": "Prompt base template",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "created_version": {
+          "title": "Created version",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "title": "Description",
+          "type": "string",
+          "x-nullable": true
+        },
+        "root_template": {
+          "title": "Root template",
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     "PromptHistoryExecution": {
       "required": [
@@ -69699,6 +73077,18 @@
           "type": "string",
           "minLength": 1
         },
+        "annotator_1_name": {
+          "title": "Annotator 1 name",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "annotator_2_name": {
+          "title": "Annotator 2 name",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "agreement_pct": {
           "title": "Agreement pct",
           "type": "number"
@@ -69973,6 +73363,18 @@
             "type": "object"
           }
         },
+        "pairwise_votes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PairwiseVote"
+          }
+        },
+        "pairwise_vote_refusal": {
+          "title": "Pairwise vote refusal",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
         "review_comments": {
           "type": "array",
           "items": {
@@ -70150,13 +73552,98 @@
     },
     "QueueBulkRemoveItemsResult": {
       "required": [
-        "removed"
+        "removed",
+        "answers_removed",
+        "answers_kept"
       ],
       "type": "object",
       "properties": {
         "removed": {
           "title": "Removed",
           "type": "integer"
+        },
+        "answers_removed": {
+          "title": "Answers removed",
+          "description": "Answers given in this queue, which go with their items.",
+          "type": "integer"
+        },
+        "answers_kept": {
+          "title": "Answers kept",
+          "description": "Answers that stay on their trace, session or row.",
+          "type": "integer"
+        }
+      }
+    },
+    "QueueExportAnnotation": {
+      "required": [
+        "label_id",
+        "label_name",
+        "value",
+        "notes",
+        "annotator_id",
+        "annotator_name",
+        "annotator_email",
+        "score_source",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object",
+      "properties": {
+        "label_id": {
+          "title": "Label id",
+          "type": "string",
+          "minLength": 1
+        },
+        "label_name": {
+          "title": "Label name",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "value": {
+          "title": "Value",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        },
+        "notes": {
+          "title": "Notes",
+          "type": "string",
+          "x-nullable": true
+        },
+        "annotator_id": {
+          "title": "Annotator id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "annotator_name": {
+          "title": "Annotator name",
+          "type": "string",
+          "x-nullable": true
+        },
+        "annotator_email": {
+          "title": "Annotator email",
+          "type": "string",
+          "x-nullable": true
+        },
+        "score_source": {
+          "title": "Score source",
+          "type": "string",
+          "x-nullable": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "updated_at": {
+          "title": "Updated at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         }
       }
     },
@@ -70174,7 +73661,7 @@
         "result": {
           "type": "array",
           "items": {
-            "type": "object"
+            "$ref": "#/definitions/QueueExportRow"
           }
         }
       }
@@ -70202,6 +73689,175 @@
       },
       "default": {
         "enabled": true
+      }
+    },
+    "QueueExportReview": {
+      "required": [
+        "requires_review",
+        "status",
+        "notes",
+        "reviewed_at",
+        "reviewed_by_id",
+        "reviewed_by_name",
+        "reviewed_by_email"
+      ],
+      "type": "object",
+      "properties": {
+        "requires_review": {
+          "title": "Requires review",
+          "type": "boolean"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "x-nullable": true
+        },
+        "notes": {
+          "title": "Notes",
+          "type": "string",
+          "x-nullable": true
+        },
+        "reviewed_at": {
+          "title": "Reviewed at",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "reviewed_by_id": {
+          "title": "Reviewed by id",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "reviewed_by_name": {
+          "title": "Reviewed by name",
+          "type": "string",
+          "x-nullable": true
+        },
+        "reviewed_by_email": {
+          "title": "Reviewed by email",
+          "type": "string",
+          "x-nullable": true
+        }
+      }
+    },
+    "QueueExportRow": {
+      "required": [
+        "item_id",
+        "source_type",
+        "source_id",
+        "status",
+        "order",
+        "review",
+        "item_notes",
+        "annotations",
+        "annotation_metrics",
+        "evals",
+        "source"
+      ],
+      "type": "object",
+      "properties": {
+        "item_id": {
+          "title": "Item id",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_type": {
+          "title": "Source type",
+          "type": "string",
+          "minLength": 1
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "order": {
+          "title": "Order",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "review": {
+          "$ref": "#/definitions/QueueExportReview"
+        },
+        "item_notes": {
+          "title": "Item notes",
+          "type": "string",
+          "x-nullable": true
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/QueueExportAnnotation"
+          }
+        },
+        "annotation_metrics": {
+          "title": "Annotation metrics",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "evals": {
+          "title": "Evals",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "x-json-value": true,
+            "description": "Any valid JSON value."
+          }
+        },
+        "source": {
+          "title": "Source",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        }
+      }
+    },
+    "QueueExportScheduledResponse": {
+      "required": [
+        "status",
+        "job_id",
+        "workflow_id",
+        "export_format",
+        "message"
+      ],
+      "type": "object",
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "minLength": 1
+        },
+        "job_id": {
+          "title": "Job id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "workflow_id": {
+          "title": "Workflow id",
+          "type": "string",
+          "minLength": 1
+        },
+        "export_format": {
+          "title": "Export format",
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "title": "Message",
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "QueueExportToDatasetRequest": {
@@ -70251,7 +73907,9 @@
         "dataset_id",
         "dataset_name",
         "rows_created",
-        "columns"
+        "columns",
+        "rows_refused",
+        "refused_item_ids"
       ],
       "type": "object",
       "properties": {
@@ -70274,6 +73932,18 @@
           "items": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "rows_refused": {
+          "title": "Rows refused",
+          "description": "Items not written because their full input or output is unavailable (only a preview is stored).",
+          "type": "integer"
+        },
+        "refused_item_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       }
@@ -70445,6 +74115,18 @@
         "review_notes": {
           "title": "Review notes",
           "type": "string",
+          "x-nullable": true
+        },
+        "source_a": {
+          "title": "Source a",
+          "type": "object",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "source_b": {
+          "title": "Source b",
+          "type": "object",
+          "readOnly": true,
           "x-nullable": true
         },
         "source_preview": {
@@ -70975,7 +74657,8 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/RcaTrailStep"
-          }
+          },
+          "x-nullable": true
         }
       },
       "x-nullable": true
@@ -71031,8 +74714,16 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "suggested_questions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
-      }
+      },
+      "x-nullable": true
     },
     "RecordSkipped": {
       "required": [
@@ -72565,7 +76256,7 @@
         },
         "max_credits": {
           "title": "Max credits",
-          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. Here 1 credit is always $1.00.",
           "type": "number",
           "format": "decimal",
           "maximum": 2147483647.0,
@@ -73059,7 +76750,10 @@
         "csat_status",
         "csat_reason",
         "failure_domain",
-        "failure_code"
+        "failure_code",
+        "background_noise",
+        "background_noise_label",
+        "background_noise_on"
       ],
       "type": "object",
       "properties": {
@@ -73141,6 +76835,11 @@
           "type": "integer",
           "x-nullable": true
         },
+        "attempt_number": {
+          "title": "Attempt number",
+          "type": "integer",
+          "default": 1
+        },
         "outcome": {
           "title": "Outcome",
           "type": "string",
@@ -73156,7 +76855,7 @@
           ]
         },
         "required_evals_failed": {
-          "description": "Names of the required evaluations this call failed; any one fails the call.",
+          "description": "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
           "type": "array",
           "items": {
             "type": "string",
@@ -73308,6 +77007,23 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "background_noise": {
+          "title": "Background noise",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_label": {
+          "title": "Background noise label",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "background_noise_on": {
+          "title": "Background noise on",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -73404,6 +77120,45 @@
           }
         }
       }
+    },
+    "RunCondition": {
+      "description": "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+      "required": [
+        "eval_config_id",
+        "operator",
+        "task_id"
+      ],
+      "type": "object",
+      "properties": {
+        "eval_config_id": {
+          "title": "Eval config id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "operator": {
+          "title": "Operator",
+          "type": "string",
+          "enum": [
+            "gt",
+            "lt",
+            "eq",
+            "fail"
+          ]
+        },
+        "value": {
+          "title": "Value",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        },
+        "task_id": {
+          "title": "Task id",
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "x-nullable": true
     },
     "RunCostByAction": {
       "required": [
@@ -74719,6 +78474,12 @@
           "format": "date-time",
           "x-nullable": true
         },
+        "evals_updated_at": {
+          "title": "Evals updated at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
         "ordinal": {
           "title": "Ordinal",
           "type": "integer",
@@ -74872,6 +78633,106 @@
           "$ref": "#/definitions/RunCostSummary"
         }
       }
+    },
+    "RunExecutionCostSummary": {
+      "description": "Header-level run cost summary at list rates matching Run Detail; null when unavailable.",
+      "required": [
+        "credits",
+        "basis",
+        "state",
+        "limit_reached_at",
+        "stopped_by",
+        "not_started",
+        "final_credits",
+        "cost_final_at",
+        "cost_adjusted_at",
+        "late_usage_credits"
+      ],
+      "type": "object",
+      "properties": {
+        "credits": {
+          "title": "Credits",
+          "type": "number",
+          "minimum": 0,
+          "x-nullable": true
+        },
+        "basis": {
+          "title": "Basis",
+          "type": "string",
+          "enum": [
+            "list_rate"
+          ]
+        },
+        "state": {
+          "title": "State",
+          "type": "string",
+          "enum": [
+            "running",
+            "provisional",
+            "final"
+          ]
+        },
+        "max_credits": {
+          "title": "Max credits",
+          "type": "number",
+          "format": "decimal",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "limit_reached_at": {
+          "title": "Limit reached at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "stopped_by": {
+          "title": "Stopped by",
+          "type": "string",
+          "enum": [
+            "run_limit",
+            "org_limit"
+          ],
+          "x-nullable": true
+        },
+        "not_started": {
+          "title": "Not started",
+          "type": "integer",
+          "minimum": 0
+        },
+        "final_credits": {
+          "title": "Final credits",
+          "type": "number",
+          "minimum": 0,
+          "x-nullable": true
+        },
+        "cost_final_at": {
+          "title": "Cost final at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "cost_adjusted_at": {
+          "title": "Cost adjusted at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "late_usage_credits": {
+          "title": "Late usage credits",
+          "type": "number",
+          "x-nullable": true
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "enum": [
+            "billing_off",
+            "pricing_unavailable"
+          ],
+          "x-nullable": true
+        }
+      },
+      "x-nullable": true
     },
     "RunFacets": {
       "required": [
@@ -75099,6 +78960,30 @@
       },
       "x-nullable": true
     },
+    "RunNotCreatedError": {
+      "required": [
+        "code",
+        "detail"
+      ],
+      "type": "object",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "description": "Stable refusal code confirming nothing was persisted or charged.",
+          "type": "string",
+          "enum": [
+            "run_not_created"
+          ]
+        },
+        "detail": {
+          "title": "Detail",
+          "description": "Plain-English message explaining why the run was not created.",
+          "type": "string",
+          "maxLength": 500,
+          "minLength": 1
+        }
+      }
+    },
     "RunPromptForRowsRequest": {
       "required": [
         "run_prompt_ids"
@@ -75196,27 +79081,41 @@
       "properties": {
         "resumable": {
           "title": "Resumable",
+          "description": "True when the run ended early with at least one unbilled unfinished trial.",
           "type": "boolean"
         },
         "finished": {
           "title": "Finished",
+          "description": "Count of finished trials that will not be re-run or re-charged; null unless resumable.",
           "type": "integer",
+          "minimum": 0,
           "x-nullable": true
         },
         "unfinished": {
           "title": "Unfinished",
+          "description": "Count of unfinished trials eligible to resume; null unless resumable.",
           "type": "integer",
+          "minimum": 0,
           "x-nullable": true
         },
         "history": {
+          "description": "Chronological history of prior resume actions on this run.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/RunResumeEntry"
           }
+        },
+        "retried_count": {
+          "title": "Retried count",
+          "description": "Count of trials retried in place across resumes on this run.",
+          "type": "integer",
+          "default": 0,
+          "minimum": 0
         }
       }
     },
     "RunResumeEntry": {
+      "description": "Chronological history of prior resume actions on this run.",
       "required": [
         "at",
         "by",
@@ -75226,18 +79125,22 @@
       "properties": {
         "at": {
           "title": "At",
+          "description": "Timestamp when the run was resumed.",
           "type": "string",
           "format": "date-time"
         },
         "by": {
           "title": "By",
+          "description": "User ID who triggered the resume, or null when system-initiated.",
           "type": "string",
           "format": "uuid",
           "x-nullable": true
         },
         "calls": {
           "title": "Calls",
-          "type": "integer"
+          "description": "Number of unfinished calls queued by this resume.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -75381,23 +79284,27 @@
         },
         "provider": {
           "title": "Provider",
+          "description": "Provider display name when kind is provider or LiveKit; null otherwise.",
           "type": "string",
           "minLength": 1,
           "x-nullable": true
         },
         "requested_at": {
           "title": "Requested at",
+          "description": "Timestamp when the stop was requested.",
           "type": "string",
           "format": "date-time"
         },
         "confirmed_at": {
           "title": "Confirmed at",
+          "description": "Timestamp when stop confirmation completed, or null while pending.",
           "type": "string",
           "format": "date-time",
           "x-nullable": true
         },
         "confirmed_by": {
           "title": "Confirmed by",
+          "description": "Mechanism or outcome that settled the stop confirmation, or null while pending.",
           "type": "string",
           "enum": [
             "sandbox_absent",
@@ -75589,6 +79496,11 @@
         },
         "total_calls": {
           "title": "Total calls",
+          "type": "integer",
+          "readOnly": true
+        },
+        "skipped_dataset_row_count": {
+          "title": "Skipped dataset row count",
           "type": "integer",
           "readOnly": true
         },
@@ -76039,6 +79951,29 @@
         }
       },
       "x-nullable": true
+    },
+    "RunsAvailability": {
+      "required": [
+        "available",
+        "status",
+        "reason"
+      ],
+      "type": "object",
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "status": {
+          "title": "Status",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string",
+          "x-nullable": true
+        }
+      }
     },
     "RuntimeUsageResult": {
       "required": [
@@ -76865,6 +80800,30 @@
         }
       }
     },
+    "SavedViewCreator": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid",
+          "readOnly": true
+        },
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1
+        },
+        "email": {
+          "title": "Email",
+          "type": "string",
+          "format": "email",
+          "readOnly": true,
+          "minLength": 1
+        }
+      }
+    },
     "ScenarioCreateRequest": {
       "required": [
         "name"
@@ -76885,6 +80844,14 @@
           "title": "Dataset id",
           "type": "string",
           "format": "uuid"
+        },
+        "selected_column_ids": {
+          "description": "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
         },
         "kind": {
           "title": "Kind",
@@ -77002,7 +80969,7 @@
         "model": {
           "title": "Model",
           "type": "string",
-          "default": "gpt-4",
+          "default": "gpt-4o",
           "maxLength": 100,
           "minLength": 1
         },
@@ -77169,6 +81136,13 @@
             "Cancelled"
           ],
           "readOnly": true
+        },
+        "failure_reason": {
+          "title": "Failure reason",
+          "type": "string",
+          "readOnly": true,
+          "minLength": 1,
+          "x-nullable": true
         },
         "agent_type": {
           "title": "Agent type",
@@ -77793,7 +81767,8 @@
             "human",
             "api",
             "auto",
-            "imported"
+            "imported",
+            "end_user"
           ],
           "default": "human"
         },
@@ -78248,7 +82223,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -78504,7 +82479,7 @@
                 "properties": {
                   "filter_type": {
                     "type": "string",
-                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
+                    "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id."
                   },
                   "filter_op": {
                     "type": "string",
@@ -78662,7 +82637,9 @@
         "passed",
         "reason",
         "status",
-        "required"
+        "required",
+        "optional",
+        "pass_threshold"
       ],
       "type": "object",
       "properties": {
@@ -78717,6 +82694,17 @@
           "description": "Marked required on the environment: a failing score fails the call.",
           "type": "boolean"
         },
+        "optional": {
+          "title": "Optional",
+          "description": "A failing score never fails the call: another evaluation is required and this one is not.",
+          "type": "boolean"
+        },
+        "pass_threshold": {
+          "title": "Pass threshold",
+          "description": "The score, 0-1, it had to reach; null when it is not judged by one.",
+          "type": "number",
+          "x-nullable": true
+        },
         "subject": {
           "title": "Subject",
           "type": "string",
@@ -78769,6 +82757,11 @@
         },
         "start_time_ms": {
           "title": "Start time ms",
+          "type": "integer"
+        },
+        "observed_start_time_ms": {
+          "title": "Observed start time ms",
+          "description": "Delivery offset before display clamping.",
           "type": "integer"
         },
         "ok": {
@@ -84243,6 +88236,7 @@
         "name",
         "provider_ref",
         "behaviour",
+        "flow_entry",
         "tools",
         "model",
         "voice",
@@ -84284,6 +88278,13 @@
           "items": {
             "$ref": "#/definitions/StoredBehaviourUnit"
           }
+        },
+        "flow_entry": {
+          "title": "Flow entry",
+          "description": "Id of the agent the conversation starts at; null when the code does not say.",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
         },
         "tools": {
           "type": "array",
@@ -85810,6 +89811,16 @@
         },
         "default_baseline": {
           "$ref": "#/definitions/DefaultBaselineResponse"
+        },
+        "total_tokens": {
+          "title": "Total tokens",
+          "description": "Sum of per-call total_tokens across non-deleted calls in the run; null when no call recorded tokens.",
+          "type": "integer",
+          "readOnly": true,
+          "x-nullable": true
+        },
+        "cost": {
+          "$ref": "#/definitions/RunExecutionCostSummary"
         }
       }
     },
@@ -85947,6 +89958,16 @@
         },
         "capture_coverage": {
           "$ref": "#/definitions/CaptureCoverage"
+        },
+        "spans_truncated": {
+          "title": "Spans truncated",
+          "description": "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+          "type": "boolean"
+        },
+        "trace_span_count": {
+          "title": "Trace span count",
+          "description": "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+          "type": "integer"
         },
         "graph": {
           "title": "Graph",
@@ -86178,6 +90199,118 @@
         }
       }
     },
+    "TraceListTableRow": {
+      "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
+      "type": "object",
+      "properties": {
+        "trace_id": {
+          "title": "Trace id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "project_id": {
+          "title": "Project id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "trace_name": {
+          "title": "Trace name",
+          "type": "string",
+          "x-nullable": true
+        },
+        "start_time": {
+          "title": "Start time",
+          "type": "string",
+          "x-nullable": true
+        },
+        "created_at": {
+          "title": "Created at",
+          "type": "string",
+          "x-nullable": true
+        },
+        "latency": {
+          "title": "Latency",
+          "type": "number",
+          "x-nullable": true
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "x-nullable": true
+        },
+        "node_type": {
+          "title": "Node type",
+          "type": "string",
+          "x-nullable": true
+        },
+        "model": {
+          "title": "Model",
+          "type": "string",
+          "x-nullable": true
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string",
+          "x-nullable": true
+        },
+        "user_id": {
+          "title": "User id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "session_id": {
+          "title": "Session id",
+          "type": "string",
+          "x-nullable": true
+        },
+        "cost": {
+          "title": "Cost",
+          "type": "number",
+          "x-nullable": true
+        },
+        "total_tokens": {
+          "title": "Total tokens",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "prompt_tokens": {
+          "title": "Prompt tokens",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "completion_tokens": {
+          "title": "Completion tokens",
+          "type": "integer",
+          "x-nullable": true
+        },
+        "tags": {
+          "title": "Tags",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        },
+        "input": {
+          "title": "Input",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        },
+        "output": {
+          "title": "Output",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        }
+      },
+      "additionalProperties": {
+        "x-json-value": true,
+        "description": "Any valid JSON value.",
+        "x-nullable": true
+      }
+    },
     "TraceObserveColumnConfig": {
       "required": [
         "id",
@@ -86297,6 +90430,10 @@
           "type": "string",
           "minLength": 1,
           "x-nullable": true
+        },
+        "sortable": {
+          "title": "Sortable",
+          "type": "boolean"
         }
       }
     },
@@ -86321,6 +90458,10 @@
         },
         "total_rows_is_lower_bound": {
           "title": "Total rows is lower bound",
+          "type": "boolean"
+        },
+        "bookmark_filter_truncated": {
+          "title": "Bookmark filter truncated",
           "type": "boolean"
         },
         "has_more": {
@@ -86447,13 +90588,7 @@
           "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "x-nullable": true,
-              "x-json-value": true,
-              "description": "Any valid JSON value."
-            }
+            "$ref": "#/definitions/TraceListTableRow"
           }
         },
         "config": {
@@ -86518,6 +90653,7 @@
       "properties": {
         "session_metadata": {
           "title": "Session metadata",
+          "description": "The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.",
           "type": "object",
           "additionalProperties": true
         },
@@ -86561,6 +90697,10 @@
         },
         "total_rows_is_lower_bound": {
           "title": "Total rows is lower bound",
+          "type": "boolean"
+        },
+        "bookmark_filter_truncated": {
+          "title": "Bookmark filter truncated",
           "type": "boolean"
         },
         "has_more": {
@@ -86968,7 +91108,8 @@
       "required": [
         "aggregates",
         "traces",
-        "total"
+        "total",
+        "total_exact"
       ],
       "type": "object",
       "properties": {
@@ -86984,6 +91125,10 @@
         "total": {
           "title": "Total",
           "type": "integer"
+        },
+        "total_exact": {
+          "title": "Total exact",
+          "type": "boolean"
         }
       }
     },
@@ -87777,6 +91922,19 @@
           "type": "string",
           "minLength": 1
         },
+        "period_end": {
+          "title": "Period end",
+          "type": "string",
+          "minLength": 1
+        },
+        "is_multi_month_range": {
+          "title": "Is multi month range",
+          "type": "boolean"
+        },
+        "months_in_range": {
+          "title": "Months in range",
+          "type": "integer"
+        },
         "billing_period_start": {
           "title": "Billing period start",
           "type": "string",
@@ -87787,6 +91945,18 @@
           "type": "string",
           "minLength": 1
         },
+        "is_annual_prepaid": {
+          "title": "Is annual prepaid",
+          "type": "boolean"
+        },
+        "prepaid_minimum_usd": {
+          "title": "Prepaid minimum usd",
+          "type": "number"
+        },
+        "prepaid_minimum_covered_usd": {
+          "title": "Prepaid minimum covered usd",
+          "type": "number"
+        },
         "total_estimated_cost": {
           "title": "Total estimated cost",
           "type": "number"
@@ -87794,6 +91964,32 @@
         "total_with_platform": {
           "title": "Total with platform",
           "type": "number"
+        },
+        "free_tier_savings_usd": {
+          "title": "Free tier savings usd",
+          "type": "number"
+        },
+        "billed_families": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "x-nullable": true
+            }
+          }
+        },
+        "billed_families_total": {
+          "title": "Billed families total",
+          "type": "integer"
+        },
+        "active_billed_families": {
+          "title": "Active billed families",
+          "type": "integer"
+        },
+        "is_billing_admin": {
+          "title": "Is billing admin",
+          "type": "boolean"
         },
         "dimensions": {
           "type": "array",
@@ -87872,9 +92068,11 @@
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer"
           ],
           "x-nullable": true
@@ -87944,6 +92142,8 @@
         "no_of_alerts",
         "last_triggered",
         "is_mute",
+        "threshold_type",
+        "threshold_rule",
         "trends"
       ],
       "type": "object",
@@ -88001,6 +92201,23 @@
         "is_mute": {
           "title": "Is mute",
           "type": "boolean"
+        },
+        "threshold_type": {
+          "title": "Threshold type",
+          "type": "string",
+          "enum": [
+            "static",
+            "percentage_change",
+            "anomaly_detection"
+          ]
+        },
+        "threshold_rule": {
+          "title": "Threshold rule",
+          "type": "string",
+          "enum": [
+            "earlier",
+            "current"
+          ]
         },
         "trends": {
           "type": "array",
@@ -88213,6 +92430,11 @@
           "type": "string",
           "format": "uuid"
         },
+        "pinned_version_id": {
+          "title": "Pinned version id",
+          "type": "string",
+          "x-nullable": true
+        },
         "composite_weight_overrides": {
           "title": "Composite weight overrides",
           "type": "object",
@@ -88270,7 +92492,10 @@
         "org_level",
         "ws_level",
         "effective_level",
-        "restrict_simulate_to_environments"
+        "restrict_simulate_to_environments",
+        "waitlist_status",
+        "profiling_step",
+        "org_setup_pending"
       ],
       "type": "object",
       "properties": {
@@ -88395,6 +92620,31 @@
         "restrict_simulate_to_environments": {
           "title": "Restrict simulate to environments",
           "type": "boolean"
+        },
+        "waitlist_status": {
+          "title": "Waitlist status",
+          "type": "string",
+          "enum": [
+            "waitlisted",
+            "priority_review",
+            "granted"
+          ],
+          "x-nullable": true
+        },
+        "profiling_step": {
+          "title": "Profiling step",
+          "type": "string",
+          "enum": [
+            "role",
+            "goals",
+            "building",
+            "done"
+          ]
+        },
+        "org_setup_pending": {
+          "title": "Org setup pending",
+          "type": "boolean",
+          "x-nullable": true
         }
       }
     },
@@ -88495,6 +92745,39 @@
           "type": "string"
         }
       }
+    },
+    "WebhookCondition": {
+      "description": "Which results are sent. Required while a webhook URL is set; null clears it.",
+      "required": [
+        "eval_config_id",
+        "operator"
+      ],
+      "type": "object",
+      "properties": {
+        "eval_config_id": {
+          "title": "Eval config id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "operator": {
+          "title": "Operator",
+          "type": "string",
+          "enum": [
+            "gt",
+            "lt",
+            "eq",
+            "fail"
+          ]
+        },
+        "value": {
+          "title": "Value",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        }
+      },
+      "x-nullable": true
     },
     "WebsiteSource": {
       "required": [
@@ -88933,6 +93216,12 @@
         },
         "status": {
           "title": "Status",
+          "type": "string",
+          "minLength": 1,
+          "x-nullable": true
+        },
+        "failure_reason": {
+          "title": "Failure reason",
           "type": "string",
           "minLength": 1,
           "x-nullable": true

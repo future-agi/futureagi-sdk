@@ -186,6 +186,7 @@ client.error_clusters.list_traces(
     *,
     limit: int | None | NotGiven = NOT_GIVEN,
     offset: int | None | NotGiven = NOT_GIVEN,
+    search: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
 ) -> models.TracesTabResponse
@@ -197,6 +198,7 @@ client.errorClusters.listTraces(clusterId: string, params: ErrorClustersListTrac
 export interface ErrorClustersListTracesParams {
   limit?: number | null;
   offset?: number | null;
+  search?: string | null;
 }
 ```
 
@@ -209,6 +211,7 @@ export interface ErrorClustersListTracesParams {
 </ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="offset" type="integer" optional />
+<ParamField query="search" type="string" optional />
 
 #### Returns
 
