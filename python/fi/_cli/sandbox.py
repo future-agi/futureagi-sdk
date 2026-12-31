@@ -1,4 +1,4 @@
-"""`futureagi sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list."""
+"""`futureagi-py sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list."""
 
 from __future__ import annotations
 
@@ -75,12 +75,12 @@ def _next_step(error: BaseException, args: argparse.Namespace) -> str:
     if cmd in ("fork", "logs", "pause"):
         if isinstance(error, SandboxNotFoundError):
             if getattr(args, "snapshot_id", None):
-                return ". Check the snapshot id with: futureagi sandbox snapshot list SANDBOX_ID"
-            return ". Check the sandbox id with: futureagi sandbox list"
+                return ". Check the snapshot id with: futureagi-py sandbox snapshot list SANDBOX_ID"
+            return ". Check the sandbox id with: futureagi-py sandbox list"
         if isinstance(error, SandboxHibernatedError):
             return ". Resume the sandbox first"
     if isinstance(error, SandboxHibernatedError) and getattr(args, "id", None):
-        return f". It is hibernated; start it first with: futureagi sandbox resume {args.id}"
+        return f". It is hibernated; start it first with: futureagi-py sandbox resume {args.id}"
     return ""
 
 
@@ -129,7 +129,7 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
     # argparse takes everything after the id as the command, also `--timeout 5` in `exec ID --timeout 5 -- ls`.
     if cmd_parts and cmd_parts[0].startswith("--") and cmd_parts[0] != "--":
-        options = argparse.ArgumentParser(prog="futureagi sandbox exec SANDBOX_ID")
+        options = argparse.ArgumentParser(prog="futureagi-py sandbox exec SANDBOX_ID")
         options.add_argument("--json", action="store_true", help="output JSON")
         _add_exec_arguments(options)
         args = options.parse_args(cmd_parts, args)

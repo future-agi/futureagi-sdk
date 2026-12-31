@@ -290,11 +290,14 @@ class ReleaseProvenanceTests(unittest.TestCase):
             tar.extractall(extract_dir, filter="data")
 
         cli_root = extract_dir / "futureagi-cli"
-        launcher = cli_root / "bin" / "futureagi"
-        self.assertTrue(launcher.is_file())
+        launcher = cli_root / "bin" / "futureagi-py"
+        self.assertEqual(list(launcher.parent.iterdir()), [launcher])
         self.assertTrue(
-            os.access(launcher, os.X_OK), "bin/futureagi must be executable"
+            os.access(launcher, os.X_OK), "bin/futureagi-py must be executable"
         )
+        manifest = json.loads((cli_root / "cli-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["binaries"], ["futureagi-py"])
+        self.assertTrue((cli_root / manifest["entrypoint"]).samefile(launcher))
 
         isolated_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
@@ -308,7 +311,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(res_launcher.returncode, 0, res_launcher.stderr)
-        self.assertIn("futureagi", res_launcher.stdout)
+        self.assertIn("usage: futureagi-py ", res_launcher.stdout)
         self.assertIn("sandbox", res_launcher.stdout)
         self.assertIn("evals", res_launcher.stdout)
 
@@ -336,7 +339,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(res_mod.returncode, 0, res_mod.stderr)
-        self.assertIn("futureagi", res_mod.stdout)
+        self.assertIn("usage: futureagi-py ", res_mod.stdout)
 
         # 4. Direct main.py execution in isolated mode
         res_main = subprocess.run(
@@ -353,7 +356,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(res_main.returncode, 0, res_main.stderr)
-        self.assertIn("futureagi", res_main.stdout)
+        self.assertIn("usage: futureagi-py ", res_main.stdout)
 
     def test_cli_archive_bundles_complete_fi_closure_and_runtime_docs(self) -> None:
         bundle_dir_a = self.root / "cli-closure-a"
@@ -466,7 +469,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
             tar.extractall(extract_dir, filter="data")
 
         cli_root = extract_dir / "futureagi-cli"
-        launcher = cli_root / "bin" / "futureagi"
+        launcher = cli_root / "bin" / "futureagi-py"
         clean_env = {
             k: v
             for k, v in os.environ.items()
@@ -517,7 +520,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
 
         cli_root = extract_dir / "futureagi-cli"
         extracted_python = (cli_root / "python").resolve()
-        launcher = (cli_root / "bin" / "futureagi").resolve()
+        launcher = (cli_root / "bin" / "futureagi-py").resolve()
         third_party_site_dirs = [
             p
             for p in site.getsitepackages()
@@ -565,7 +568,7 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertEqual(res_import.returncode, 0, res_import.stderr)
         self.assertIn("CLEAN_IMPORT_OK:", res_import.stdout)
 
-        # 2. Real subcommand execution via extracted bin/futureagi under -S (ZERO editable repo visibility)
+        # 2. Real subcommand execution via extracted bin/futureagi-py under -S (ZERO editable repo visibility)
         for subcmd_args, expected_rc, expected_err in (
             (["sandbox", "list"], 1, "FI_API_KEY"),
             (["evals", "run", "--dataset", "ds-1", "--eval", "ev-1"], 1, "FI_API_KEY"),

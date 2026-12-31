@@ -1,4 +1,4 @@
-"""Arguments, failed copies and incomplete commands of the `futureagi` command line."""
+"""Arguments, failed copies and incomplete commands of the `futureagi-py` command line."""
 
 from __future__ import annotations
 
@@ -94,7 +94,7 @@ def test_a_group_without_an_action_shows_its_actions(group, action, capsys) -> N
     assert main(group) == 0
     printed = capsys.readouterr()
     assert printed.err == ""
-    assert f"usage: futureagi {' '.join(group)}" in printed.out
+    assert f"usage: futureagi-py {' '.join(group)}" in printed.out
     assert action in printed.out
 
 
@@ -102,4 +102,4 @@ def test_version(capsys) -> None:
     with pytest.raises(SystemExit) as stopped:
         main(["--version"])
     assert stopped.value.code == 0
-    assert capsys.readouterr().out == f"futureagi {fi.__version__}\n"
+    assert capsys.readouterr().out == f"futureagi-py {fi.__version__}\n"

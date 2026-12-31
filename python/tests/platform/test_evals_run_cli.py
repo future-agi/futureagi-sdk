@@ -1,4 +1,4 @@
-"""Unit tests for Python client.evals.run (sync & async) and CLI `futureagi evals run`."""
+"""Unit tests for Python client.evals.run (sync & async) and CLI `futureagi-py evals run`."""
 
 from __future__ import annotations
 

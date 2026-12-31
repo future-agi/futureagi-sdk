@@ -69,7 +69,7 @@ export FI_SECRET_KEY="your_secret"
 
 Active packages for Future AGI SDK workflows:
 
-- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi` CLI (`futureagi sandbox`, `futureagi evals`).
+- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi-py` command (`futureagi-py sandbox`, `futureagi-py evals`, `futureagi-py experiments`). The command `futureagi` belongs to the [Future AGI CLI](https://github.com/future-agi/futureagi-cli) (`@future-agi/cli` on npm).
 - **TypeScript SDK (`@future-agi/sdk`):** unified package for platform APIs, datasets (`ModelTypes`, `Dataset`), prompts, experiments, sandboxes, and telemetry.
 - **Agent Learning Kit (`agent-learning-kit` / `@future-agi/agent-learning-kit`):** local agent evaluations (`fi.evals`), optimization, and environment evaluation workflows.
 
@@ -77,7 +77,7 @@ Legacy packages superseded by the packages above:
 
 | Legacy Package | Ecosystem | Status | Replacement |
 | --- | --- | --- | --- |
-| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi evals run`) |
+| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi-py evals run`) |
 | `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
 | `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
 | `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
@@ -308,7 +308,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi-py sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -345,7 +345,7 @@ async def main():
 asyncio.run(main())
 ```
 
-A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi sandbox templates`, lists the templates and sizes the server has.
+A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi-py sandbox templates`, lists the templates and sizes the server has.
 
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
@@ -362,7 +362,7 @@ await sbx.delete();
 ```
 
 ```bash
-futureagi sandbox --help
+futureagi-py sandbox --help
 ```
 
 Sandbox requests go to `platform_base_url`, or to `/omega/api` under `base_url`. Without either argument the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox`, `AsyncSandbox` and the command line use the same rule. A client that you pass as `client=` is used as it is.
