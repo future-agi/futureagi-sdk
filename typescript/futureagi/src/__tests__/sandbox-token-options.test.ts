@@ -44,10 +44,19 @@ test("a change is sent once", async () => {
   expect(failed.sent).toHaveLength(1);
 });
 
-test("a long wait named by the server is left to the caller", async () => {
-  const { sandboxes, sent } = open([429], {}, { "retry-after": "600" });
-  await expect(sandboxes.list()).rejects.toThrow("server words");
-  expect(sent).toHaveLength(1);
+test("a read waits as long as the server asks, 60 seconds at most", async () => {
+  jest.useFakeTimers();
+  try {
+    const { sandboxes, sent } = open([429], {}, { "retry-after": "600" });
+    const answer = sandboxes.list();
+    await jest.advanceTimersByTimeAsync(59_000);
+    expect(sent).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1_000);
+    await answer;
+    expect(sent).toHaveLength(2);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("the idempotency key of the call is sent", async () => {

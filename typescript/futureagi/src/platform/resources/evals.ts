@@ -15,6 +15,7 @@
 //
 //   const scores = await client.evals.scoreTraces({ project: "my-app", traceIds, evalTemplate: "is_json" });
 
+import { EvalsTasks } from "./eval-tasks";
 import { APIError, isRecord } from "../errors";
 import type * as models from "../models";
 import type { RequestOptions } from "../transport";
@@ -369,6 +370,8 @@ async function waitScores(s: Scoring, timeoutMs: number, pollIntervalMs: number,
 
 /** `client.evals`: every generated `evals.*` method, plus the hand-written additions in this file. */
 export class Evals extends EvalsResource {
+  override tasks: EvalsTasks = new EvalsTasks(this._t);
+
   /** Attach missing templates and return a complete snapshot of scores, or a pending/failed status. */
   run(params: EvalRunParams, options?: RequestOptions): Promise<EvalRunResult> {
     return runDatasetEvals(this._t, this, params, options);

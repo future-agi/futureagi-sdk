@@ -268,7 +268,8 @@ function canRetry(op: Operation, status: number | null, replaySafe = false): boo
   return RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method);
 }
 
-const MAX_RETRY_AFTER_SECONDS = 30;
+/** The longest wait before the next try, also when the server asks for a longer one. */
+const MAX_RETRY_AFTER_SECONDS = 60;
 
 function parseRetryAfterSeconds(retryAfter: string | null): number | null {
   if (!retryAfter) {
@@ -281,11 +282,6 @@ function parseRetryAfterSeconds(retryAfter: string | null): number | null {
   return null;
 }
 
-function retryAfterExceedsBudget(retryAfter: string | null): boolean {
-  const seconds = parseRetryAfterSeconds(retryAfter);
-  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
-}
-
 function backoffMs(attempt: number, retryAfter: string | null): number {
   const seconds = parseRetryAfterSeconds(retryAfter);
   if (seconds !== null) {
@@ -296,9 +292,6 @@ function backoffMs(attempt: number, retryAfter: string | null): number {
 
 /** Milliseconds until the next try of a call that may be tried again, or undefined when there is none. */
 function limitedRetryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
-  if (retryAfterExceedsBudget(retryAfter)) {
-    return undefined;
-  }
   const left = limit ? limit.until - Date.now() : Infinity;
   if (left <= 0) {
     limit!.reached = true;
@@ -312,7 +305,7 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 /** Milliseconds to wait before a request is sent again, or null when it is not. `status` is null without an answer. */
 export function retryDelay(method: string, status: number | null, retryAfter: string | null, attempt: number, maxRetries: number): number | null {
-  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status) && !retryAfterExceedsBudget(retryAfter);
+  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status);
   return repeat ? backoffMs(attempt, retryAfter) : null;
 }
 

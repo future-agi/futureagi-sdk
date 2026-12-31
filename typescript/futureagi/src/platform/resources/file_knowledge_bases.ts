@@ -26,7 +26,11 @@ export class FileKnowledgeBases extends FileKnowledgeBasesResource {
     return this._t.call<models.LegacyKnowledgeBaseCreateResult>(op, { path: {}, query: {}, body: { name: params.name }, files: params.file?.length ? { file: params.file } : undefined }, options);
   }
 
+  /** All file knowledge bases, or one page of them when `extraQuery` names a `page_size` or a `page_number` (from 0). */
   async list(options?: RequestOptions): Promise<models.LegacyKnowledgeBaseTableResult> {
+    const { page_size, page_number } = options?.extraQuery ?? {};
+    if (page_size != null || page_number != null) return super.list(options);
+
     let firstPage: models.LegacyKnowledgeBaseTableResult | null = null;
     const allRows: Array<models.LegacyKnowledgeBaseTableRow | null> = [];
     const seenIds = new Set<string>();
