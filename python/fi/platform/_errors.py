@@ -135,10 +135,11 @@ def _with_problems(message: str | None, problems: Any) -> str | None:
     return f"{message}{' ' if message.endswith(('.', '!', '?', ':')) else '. '}{listed}"
 
 
-def error_from_response(response: httpx.Response, *, strict_json: bool = False) -> APIError:
+def error_from_response(response: httpx.Response, *, strict_json: bool = False, route: str | None = None) -> APIError:
     """The typed error for a non-2xx answer. With `strict_json` (the operation's policy), a
     body holding NaN or Infinity is read as text: the status and subclass stay, but no
-    envelope field (type, code, detail, message) is taken from it."""
+    envelope field (type, code, detail, message) is taken from it. `route` (`GET /path/`) is
+    named when a 404 has no JSON body, which is how the backend answers a route it does not have."""
     try:
         body: Any = response.json(parse_constant=_not_json) if strict_json else response.json()
     except ValueError:
@@ -149,6 +150,11 @@ def error_from_response(response: httpx.Response, *, strict_json: bool = False) 
         if message is not None and not isinstance(message, str):
             message = json.dumps(message, default=str)  # DRF field errors: {"field": ["..."]}
         message = _with_problems(message, body.get("problems"))
+    if route and response.status_code == 404 and isinstance(body, str):
+        message = (
+            f"The server has no route for {route}. It may be an older release than this SDK expects, "
+            "or an id in the path may be malformed."
+        )
     if not isinstance(message, str):
         message = f"HTTP {response.status_code}"
     cls = _BY_STATUS.get(response.status_code) or (InternalServerError if response.status_code >= 500 else APIError)

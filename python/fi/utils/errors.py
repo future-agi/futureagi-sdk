@@ -1,3 +1,4 @@
+import copyreg
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from enum import Enum, unique
@@ -45,6 +46,10 @@ class SDKException(Exception):
         self.custom_message = message  # Store custom message if provided
         self.__cause__ = cause
         super().__init__(message or self.get_message()) # Use get_message if no specific message is passed
+
+    def __reduce__(self):
+        # The default rebuilds with ``cls(*args)``, which fails for subclasses whose arguments are not one message.
+        return copyreg.__newobj__, (type(self), *self.args), self.__dict__
 
     def __str__(self) -> str:
         """Default string representation for all exceptions."""

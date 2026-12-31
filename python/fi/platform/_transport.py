@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import math
 import os
 import random
 import time
@@ -19,6 +18,8 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import trimmed, unusable_header_text
+from fi.utils._retry_after import retry_after_seconds
 
 from ._errors import (
     APIConnectionError,
@@ -338,6 +339,7 @@ class Config:
     allow_insecure_http: Optional[bool] = None
 
     def __post_init__(self) -> None:
+        self.api_key, self.secret_key = trimmed(self.api_key), trimmed(self.secret_key)
         if self.auth is not None:
             if not isinstance(self.auth, (ApiKeyAuth, ContextAuth)):
                 raise TypeError("auth must be ApiKeyAuth or ContextAuth")
@@ -544,16 +546,10 @@ _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
 def _parse_retry_after(response: httpx.Response | None) -> float | None:
-    retry_after = response.headers.get("retry-after") if response is not None else None
-    if not retry_after:
+    """The wait the server asks for. A date later than the longest wait is left out: the normal backoff applies."""
+    if response is None:
         return None
-    try:
-        parsed = float(retry_after)
-    except ValueError:
-        return None
-    if math.isfinite(parsed) and parsed >= 0:
-        return parsed
-    return None
+    return retry_after_seconds(response.headers.get("retry-after"), latest=_MAX_RETRY_AFTER_SECONDS)
 
 
 def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
@@ -600,6 +596,8 @@ class SyncTransport:
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := unusable_header_text(exc, request.headers):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
@@ -632,7 +630,7 @@ class SyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:  # a redirect without a target is not a result
-                raise error_from_response(response, strict_json=op.strict_json)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
@@ -680,6 +678,8 @@ class AsyncTransport:
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := unusable_header_text(exc, request.headers):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
@@ -712,7 +712,7 @@ class AsyncTransport:
                 attempt += 1
                 continue
             if response.status_code >= 300:
-                raise error_from_response(response, strict_json=op.strict_json)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     async def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:

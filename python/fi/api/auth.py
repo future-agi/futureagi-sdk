@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import math
 import os
 import random
 import threading as _threading
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import Dict, Generic, Optional, TypeVar, Union
 
 
@@ -33,6 +30,8 @@ from fi.utils.constants import (
 from fi.utils.errors import MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import trimmed as _trimmed, unusable_header_text as _unusable_header_text
+from fi.utils._retry_after import retry_after_seconds as _retry_after_seconds
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
@@ -41,28 +40,17 @@ _redirect_origin = _guard.redirect_origin_or_unreadable
 _MAX_RETRY_AFTER_SECONDS = 60.0
 
 
+def _refuse_unusable_header(exc: Exception, headers) -> None:
+    """Raise ``InvalidHeader`` without the header value when ``exc`` quotes one that cannot be sent."""
+    text = _unusable_header_text(exc, headers) if isinstance(exc, ValueError) else None
+    if text is not None:
+        raise _requests.exceptions.InvalidHeader(text) from None
+
+
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
     """Parse an HTTP Retry-After header (seconds or HTTP-date) clamped to [0, 60]s."""
-    if not header_value:
-        return None
-    raw = str(header_value).strip()
-    if not raw:
-        return None
-    try:
-        seconds = float(raw)
-        if not math.isfinite(seconds) or seconds < 0:
-            return None
-        return min(seconds, _MAX_RETRY_AFTER_SECONDS)
-    except ValueError:
-        pass
-    try:
-        target = parsedate_to_datetime(raw)
-        if target.tzinfo is None:
-            target = target.replace(tzinfo=timezone.utc)
-        delta = (target - datetime.now(timezone.utc)).total_seconds()
-        return min(max(delta, 0.0), _MAX_RETRY_AFTER_SECONDS)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    seconds = _retry_after_seconds(header_value, past=0.0)
+    return None if seconds is None else min(seconds, _MAX_RETRY_AFTER_SECONDS)
 
 
 def _rate_limit_delay(response: Response, attempt: int, base_delay: float) -> float:
@@ -266,6 +254,7 @@ class HttpClient:
         except Exception as exc:
             if judging is not None and judging.answered:
                 _mark_answered(exc)
+            _refuse_unusable_header(exc, headers)
             raise
 
     def request(
@@ -354,6 +343,7 @@ class APIKeyAuth(HttpClient):
         secret_key = fi_secret_key or os.environ.get(SECRET_KEY_ENVVAR_NAME)
         if api_key is None or secret_key is None:
             raise MissingAuthError(api_key, secret_key)
+        api_key, secret_key = _trimmed(api_key), _trimmed(secret_key)
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 
@@ -443,6 +433,9 @@ def _prepare(session: _requests.Session, request: _requests.Request, allow_insec
         return session.prepare_request(request)
     except _requests.exceptions.InvalidURL:
         _guard.requires_direct(request.url, True, allow_insecure_http, ValueError)
+        raise
+    except _requests.exceptions.InvalidHeader as exc:
+        _refuse_unusable_header(exc, request.headers or {})
         raise
 
 
@@ -580,7 +573,11 @@ def _send_prepared(
     _judge_session_sends(session)
     hooks.insert(0, _guard.requests_redirect_check(keyed, allow_insecure_http, session))
     hooks.insert(0, _judged_connection_hook(allow_insecure_http))
-    return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    try:
+        return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    except ValueError as exc:
+        _refuse_unusable_header(exc, prepared.headers)
+        raise
 
 
 def _may_add_key_later(session: _requests.Session, url: str, hooks=None) -> bool:
