@@ -344,8 +344,16 @@ def _value_notes(
     if doubtful:
         notes.append(f"Eval template {name!r} runs without a value for {quoted(doubtful)}. Add it to mapping if the score needs it.")
     if lost:
+        # A cell is a text, so a column is no way to give a list.
+        ways = ["add it to mapping"] if columns is None or all(isinstance(inputs.with_default[key], str) for key in lost) else []
+        ways += ["write the value into the code"] if evaluator_settings else ['give the value in config={"params": {...}}']
         notes.append(f"The code of eval template {name!r} runs with None for {quoted(lost)}, and not with the default in the code. "
-                     f"Add it to mapping{'' if evaluator_settings else ', or its value to params,'} if the score needs it.")
+                     f"If the score needs it, {' or '.join(ways)}.")
+    undefined = [key for key in inputs.names if inputs.own_defaults and key in asked and asked[key] is None
+                 and key not in {*mapping, *inputs.optional, *inputs.may_be_none}]
+    if undefined:
+        notes.append(f"JavaScript code gets undefined for {quoted(undefined)}, and not null, so a comparison with === null is false in "
+                     f"eval template {name!r}.")
     if not has_mapping:  # else the caller left it out
         default_counts(by_column(key for key in (*without, *others) if key not in {*doubtful, *lost}), "Add it to mapping to use the column.")
 
@@ -359,14 +367,17 @@ def _value_notes(
                          "Pass mapping, or mapping={} if it needs none.")
 
     around = inputs.contexts - {*mapping, *given, *asked}
+    never_given = inputs.own_defaults and "context" in around  # the runner makes ``context`` for Python code only
     if columns is None:
-        if around and not whole_row:
+        if around and (never_given or not whole_row):
             flags = {key: True for key in sorted(around) if key in ("span_context", "trace_context", "session_context")}
+            has_inputs = around == {"context"} and not never_given
             notes.append(f"The code of eval template {name!r} reads {quoted(sorted(around))}, which has "
-                         f"{'only the inputs of the mapping' if around == {'context'} else 'no value'} here."
+                         f"{'only the inputs of the mapping' if has_inputs else 'no value'} here."
                          + (f' Pass config={{"run_config": {{"data_injection": {flags}}}}}.' if flags else ""))
     else:
-        if around & {"context", "row_context"} and not whole_row and "row_context" not in {*mapping, *given}:
+        lacks_row = around & {"context", "row_context"} and not whole_row and "row_context" not in {*mapping, *given}
+        if never_given or lacks_row:
             notes.append(f"Eval template {name!r} runs without the row. {_no_row(inputs)}")
         elsewhere = sorted(around - {"context", "row_context"})
         if elsewhere:
@@ -378,10 +389,11 @@ def _value_notes(
         default_counts(texts, "Add it to mapping to use the column.")
         default_counts([key for key in open_settings if key not in texts],
                        'A cell comes as text, where "false" counts as true. Give its value in config={"params": {...}}.')
-    as_text = [key for key, default in inputs.settings.items() if key in mapping and default is not None and not isinstance(default, str)]
-    if has_mapping and as_text:
-        notes.append(f'Eval template {name!r} gets the mapped value of {quoted(as_text)} as text: "false" counts as true, and "5" is no '
-                     'number. Give one value for all rows in config={"params": {...}}.')
+    as_text = [key for key, default in {**inputs.settings, **inputs.with_default}.items()
+               if key in mapping and default is not None and not isinstance(default, str)]
+    if has_mapping and as_text and columns is not None:
+        notes.append(f'Eval template {name!r} gets the mapped value of {quoted(as_text)} as text: "false" counts as true, "5" is no '
+                     'number and "[1]" no list. Give one value for all rows in config={"params": {...}}.')
     # For an empty text, the server fills in the default of the evaluator.
     replaced = {key: evaluator_settings[key] for key, value in asked.items() if key not in mapping and _is_blank(value)
                 and evaluator_settings.get(key) is not None and not _is_blank(evaluator_settings[key])}
@@ -1117,7 +1129,7 @@ def _complete_mapping(name, columns, inputs, mapping, given, needed, is_kept: bo
             f"column of that name. {_mapping_hint(columns, missing[0])}"
         )
         # Only for a default of None: of any other one, such as labels=["a"], the code would get None.
-        may_miss = [key for key in missing if key not in inputs.required | inputs.unsure | inputs.with_default]
+        may_miss = [key for key in missing if key not in {*inputs.required, *inputs.unsure, *inputs.with_default}]
         if may_miss:
             message += f" A mapping that leaves out {quoted(may_miss)} runs without it."
         if takes_params:
@@ -1236,7 +1248,10 @@ def _own_code_mapping(name, columns, inputs, whole_row, mapping, stored, params,
 
 def _no_row(inputs: EvalInputs) -> str:
     reads = sorted(inputs.contexts & {"context", "row_context"})
-    alone = " On its own, context has only the inputs of the mapping." if "context" in reads and not inputs.own_defaults else ""
+    if inputs.own_defaults and "context" in reads:
+        return ("JavaScript code does not get context. Map it, or read row_context and pass "
+                'config={"run_config": {"data_injection": {"full_row": True}}}.')
+    alone = " On its own, context has only the inputs of the mapping." if "context" in reads else ""
     return (
         f"The code reads {' and '.join(reads)}, but the evaluator does not ask for the row: "
         'pass config={"run_config": {"data_injection": {"full_row": True}}}. '
@@ -1503,7 +1518,8 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                 left_out = {key: value for key, value in lacking.items() if key in (settings.get("params") or {})}
                 if left_out and not inputs.own_defaults:
                     warnings.warn(f"The evaluation has None for {quoted(left_out)}. Eval template {name!r} runs with the default in "
-                                  f"its code: {_settings_text(left_out)}.", UserWarning, stacklevel=4)
+                                  f"its code: {_settings_text(left_out)}. To run with None, give None in config={{\"params\": {{...}}}}.",
+                                  UserWarning, stacklevel=4)
                 settings["params"] = {**(settings.get("params") or {}), **lacking}
         settings["mapping"] = used_mapping
         before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}

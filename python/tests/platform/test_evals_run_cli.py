@@ -916,7 +916,8 @@ ONLY_OUTPUT = {"mapping": {"output": "output-id"}}
     ("def evaluate(output, row_context=None):\n    return row_context == output\n", "python", "runs without the row. The code reads row_context"),
     ("def evaluate(output, context):\n    return context['row'] == output\n", "python", "context has only the inputs of the mapping"),
     ("def evaluate(output, **kwargs):\n    return kwargs['row_context']['a']\n", "python", "The function must take row_context or **kwargs."),
-    ("function evaluate({ output, context }) { return context?.row?.a; }", "javascript", "The function must take row_context."),
+    ("function evaluate({ output, context }) { return context?.row?.a; }", "javascript", "JavaScript code does not get context. Map it, or read row_context"),
+    ("function evaluate({ output, row_context }) { return row_context?.a; }", "javascript", "The function must take row_context."),
     ("def evaluate(output, span_context=None):\n    return span_context == output\n", "python", "reads 'span_context', which a dataset does not have"),
     # An older function in a comment is not the one that runs.
     ("// function evaluate({ output }) { return 1; }\n" + JS_GOLD, "javascript", "runs without a value for 'gold'"),
@@ -961,11 +962,40 @@ def test_a_mapping_in_the_call_may_leave_out_an_input_with_none_as_default(recwa
     assert not recwarn.list
 
 
-def test_the_mapped_value_of_a_number_or_a_boolean_is_named_as_text() -> None:
-    server = _CodeEvalServer("def evaluate(output, strict=True, word='a'):\n    return strict\n", columns=("output", "strict", "word"))
-    with pytest.warns(UserWarning, match="gets the mapped value of 'strict' as text") as caught:
-        server.run(mapping={"output": "output", "strict": "strict", "word": "word"})
+def test_the_mapped_value_of_a_number_a_boolean_or_a_list_is_named_as_text() -> None:
+    code = "def evaluate(output, strict=True, word='a', labels=['a']):\n    return strict and labels\n"
+    server = _CodeEvalServer(code, columns=("output", "strict", "word", "labels"))
+    with pytest.warns(UserWarning, match="gets the mapped value of 'strict', 'labels' as text") as caught:
+        server.run(mapping={"output": "output", "strict": "strict", "word": "word", "labels": "labels"})
     assert len(caught) == 1
+
+
+@pytest.mark.parametrize("code,template,ways", [
+    ("def evaluate(output, labels=['a']):\n    return labels\n", {}, 'If the score needs it, give the value in config={"params": {...}}.'),
+    ("def evaluate(output, labels=['a']):\n    return labels\n", SETTINGS, "If the score needs it, write the value into the code."),
+    ("def evaluate(output, expected='a'):\n    return expected\n", {}, 'If the score needs it, add it to mapping or give the value in config='),
+])
+def test_a_column_is_no_way_to_give_a_list(code, template, ways) -> None:
+    with pytest.warns(UserWarning) as caught:
+        _CodeEvalServer(code, template=template).run(mapping={"output": "output"})
+    assert ways in str(caught[0].message) and len(caught) == 1
+
+
+@pytest.mark.parametrize("config", [WHOLE_ROW, {}])
+def test_javascript_code_never_gets_context(config) -> None:
+    code = "function evaluate({ output, context, row_context }) { return context?.row ?? row_context; }"
+    with pytest.warns(UserWarning, match="JavaScript code does not get context") as caught:
+        _CodeEvalServer(code, language="javascript").run(config=config)
+    assert len(caught) == 1
+
+
+def test_a_none_in_params_is_undefined_in_javascript(recwarn) -> None:
+    code = JSON_JS.replace("== null", "=== null").replace(", ...kwargs", "")
+    _CodeEvalServer(POSITIONAL).run(config=_own(code, {"expected": None}, "javascript"), mapping={"output": "output"})
+    assert "JavaScript code gets undefined for 'expected', and not null" in str(recwarn.pop(UserWarning).message)
+    recwarn.clear()
+    _CodeEvalServer(POSITIONAL).run(config=_own(JSON_JS, {"expected": None}, "javascript"), mapping={"output": "output"})
+    assert not recwarn.list
 
 
 @pytest.mark.parametrize("code,language,attached", [
