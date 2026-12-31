@@ -133,7 +133,7 @@ jobs:
             --version "$version" \
             --package futureagi \
             --commit "${{ needs.verify.outputs.sha }}" \
-            --binaries futureagi
+            --binaries futureagi-py
           python .github/scripts/release_provenance.py verify \
             --artifacts python/dist/*.whl python/dist/*.tar.gz "$bundle_dir"/futureagi-cli-*.tar.gz \
             --out-dir "$bundle_dir"

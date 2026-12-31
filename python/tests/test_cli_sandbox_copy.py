@@ -1,4 +1,4 @@
-"""`futureagi sandbox cp` with files of any size. The service limits a command to 16 KiB and its output to 1 MB."""
+"""`futureagi-py sandbox cp` with files of any size. The service limits a command to 16 KiB and its output to 1 MB."""
 
 from __future__ import annotations
 

@@ -92,7 +92,8 @@ Repository = "https://github.com/future-agi/futureagi-sdk"
 Issues = "https://github.com/future-agi/futureagi-sdk/issues"
 
 [tool.poetry.scripts]
-futureagi = "fi._cli.main:main"
+# `futureagi` is a command of the npm package @future-agi/cli.
+futureagi-py = "fi._cli.main:main"
 
 [tool.poetry.group.dev.dependencies]
 # These are floors for local development. CI installs the exact tool

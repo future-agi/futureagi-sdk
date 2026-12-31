@@ -1,4 +1,4 @@
-"""Root `futureagi` CLI entry point."""
+"""Entry point of the `futureagi-py` command. `futureagi` is the command of the npm package @future-agi/cli."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ else:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="futureagi",
+        prog="futureagi-py",
         description=(
             "Future AGI platform command-line interface. Targets the Future AGI "
             "platform (FI_BASE_URL) using a personal API key (FI_API_KEY and "
@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _show_help_without_an_action(parser: argparse.ArgumentParser) -> None:
-    """Give every command group, such as `futureagi sandbox`, its own help."""
+    """Give every command group, such as `futureagi-py sandbox`, its own help."""
     for action in parser._actions:
         if not isinstance(action, argparse._SubParsersAction):
             continue

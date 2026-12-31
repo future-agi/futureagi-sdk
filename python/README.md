@@ -434,7 +434,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi-py sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -471,7 +471,7 @@ async def main():
 asyncio.run(main())
 ```
 
-A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi sandbox templates`, lists the templates and sizes the server has.
+A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi-py sandbox templates`, lists the templates and sizes the server has.
 
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
@@ -488,7 +488,7 @@ await sbx.delete();
 ```
 
 ```bash
-futureagi sandbox --help
+futureagi-py sandbox --help
 ```
 
 Sandbox requests go to `platform_base_url`, or to `/omega/api` under `base_url`. Without either argument the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox`, `AsyncSandbox` and the command line use the same rule. A client that you pass as `client=` is used as it is.
@@ -658,8 +658,8 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 
 | Surface | Target Service | Credentials |
 |---|---|---|
-| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi-py evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi-py sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
 Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
 

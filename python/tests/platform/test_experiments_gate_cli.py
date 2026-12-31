@@ -1,4 +1,4 @@
-"""Tests for `futureagi experiments gate` CLI subcommand."""
+"""Tests for `futureagi-py experiments gate` CLI subcommand."""
 
 from __future__ import annotations
 
