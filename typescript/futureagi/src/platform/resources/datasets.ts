@@ -8,6 +8,7 @@
 
 import { DatasetsResource } from "./base";
 import { RequestOptions } from "../transport";
+import { isResultColumn, storedValue } from "../../datasets/types";
 import { asList, oneList } from "../../utils/lists";
 import {
   ExperimentEvalInput,
@@ -536,7 +537,8 @@ export class Datasets extends DatasetsResource {
   /**
    * Fetch dataset rows as `{ row_id, values }` records for local SDK runners.
    * The table endpoint is paginated; callers can pass `limit` or omit it to
-   * consume every available page.
+   * consume every available page. An evaluation without a result is null, as in
+   * `Dataset.download`.
    */
   async getExamples(
     datasetId: string,
@@ -572,11 +574,21 @@ export class Datasets extends DatasetsResource {
           ? data.columns.filter(isRecord)
           : [];
       const idToName = new Map<string, string>();
+      const resultColumns = new Map<string, { source: unknown; data_type: unknown }>();
       for (const col of config) {
         const cid = String(col.id ?? "").trim();
         const name = String(col.name ?? cid).trim();
         if (cid && name) idToName.set(cid, name);
+        const column = { source: col.origin_type ?? col.source, data_type: col.data_type };
+        if (name && isResultColumn(column)) resultColumns.set(name, column);
       }
+      // The cell of a stopped or running evaluation still holds the result of the run before.
+      const valueOf = (name: string, value: unknown, cell: unknown): unknown => {
+        const column = resultColumns.get(name);
+        if (!column) return value;
+        const status = isRecord(cell) ? cell.status : undefined;
+        return storedValue(column, { value: value === cell && status !== undefined ? null : value, status });
+      };
       for (const raw of rawRows) {
         if (!isRecord(raw)) continue;
         const rowId = String(raw.row_id ?? raw.rowId ?? raw.example_id ?? raw.id ?? "").trim();
@@ -589,16 +601,16 @@ export class Datasets extends DatasetsResource {
             const cid = String(cell.column_id ?? cell.columnId ?? "").trim();
             const name = String(cell.column_name ?? cell.columnName ?? idToName.get(cid) ?? cid).trim();
             if (!name) continue;
-            values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? null;
+            values[name] = valueOf(name, cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? null, cell);
           }
         } else if (isRecord(cells)) {
           for (const [key, cell] of Object.entries(cells)) {
             const name = idToName.get(key) ?? key;
             if (isRecord(cell)) {
               const empty = ["value", "cell_value", "cellValue", "output"].some((k) => k in cell) ? null : cell;
-              values[name] = cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? empty;
+              values[name] = valueOf(name, cell.value ?? cell.cell_value ?? cell.cellValue ?? cell.output ?? empty, cell);
             } else {
-              values[name] = cell;
+              values[name] = valueOf(name, cell, cell);
             }
           }
         } else if (isRecord(raw.values)) {
@@ -608,9 +620,9 @@ export class Datasets extends DatasetsResource {
             if (["id", "row_id", "rowId", "order", "dataset_id", "workspace_id", "cells"].includes(key)) continue;
             const name = idToName.get(key) ?? key;
             if (isRecord(value) && ("value" in value || "cell_value" in value || "cellValue" in value)) {
-              values[name] = value.value ?? value.cell_value ?? value.cellValue ?? null;
+              values[name] = valueOf(name, value.value ?? value.cell_value ?? value.cellValue ?? null, value);
             } else {
-              values[name] = value;
+              values[name] = valueOf(name, value, value);
             }
           }
         }

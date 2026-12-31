@@ -55,7 +55,8 @@ export function compileMessages(
     plainText && role === 'system' && typeof content === 'string' && content.trim() === '';
 
   const compiled: CompiledMessage[] = [];
-  for (const msg of messages) {
+  // A fallback that is a plain object can lack its messages.
+  for (const msg of messages ?? []) {
     // Placeholder message support: { type: 'placeholder', name: 'messagesVar' }
     if ((msg as any).type === 'placeholder') {
       const ph = msg as any;

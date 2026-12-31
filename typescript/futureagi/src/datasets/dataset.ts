@@ -697,10 +697,17 @@ export class Dataset extends APIKeyAuth {
             EvalInfoResponseHandler
         ) as Array<Record<string, any>>;
 
-        const matchedListItem = allTemplates.find((tpl: any) => {
-            const tplName: string = tpl.name || tpl.eval_name || tpl.template_name || "";
-            return tplName.toLowerCase() === evalTemplate.toLowerCase();
-        });
+        const nameOf = (tpl: any): string => tpl.name || tpl.eval_name || tpl.template_name || "";
+        const alike = allTemplates.filter((tpl: any) => nameOf(tpl).toLowerCase() === evalTemplate.toLowerCase());
+        const exact = alike.find((tpl: any) => nameOf(tpl) === evalTemplate);
+        const names = [...new Set(alike.map(nameOf))];
+        if (!exact && names.length > 1) {
+            throw new DatasetValidationError(
+                `Evaluation template '${evalTemplate}' fits more than one evaluator: ${names.map(n => `'${n}'`).join(', ')}. ` +
+                `Nothing was added. Use the exact name.`
+            );
+        }
+        const matchedListItem = exact ?? alike[0];
 
         if (!matchedListItem) {
             throw new DatasetValidationError(`Unknown or unsupported evaluation template: ${evalTemplate}`);

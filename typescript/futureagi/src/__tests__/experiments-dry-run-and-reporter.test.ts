@@ -459,6 +459,8 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
         nan: NaN, infinite: Infinity, nothing: null, inside: { score: NaN, reason: "r" }, good: 0.5,
         silent: { passed: null, reason: "the judge did not answer" }, running: { status: "running" }, skipped: "N/A",
         failed: "Failed", verdict: { passed: "Failed" }, passed: { passed: true }, unsure: { score: 0.5, passed: "N/A" },
+        divided: { score: 0 / 0, passed: false, reason: "r" }, lenient: { score: NaN, passed: true }, endless: { score: Infinity, passed: "Passed" },
+        word: { score: "N/A", passed: true }, both: { score: 0.5, passed: true },
       };
       recordElsewhere("t", () => ({ scores }));
       reporter.onTestCaseResult({ id: "x", name: "t" });
@@ -478,9 +480,16 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
         verdict: { score: 0, passed: false },
         passed: { score: 1, passed: true },
         unsure: { score: 0.5 },
+        // A broken score is no result, whatever verdict was made from it.
+        divided: { score: null, reason: "r" },
+        lenient: { score: null },
+        endless: { score: null },
+        word: { score: null },
+        both: { score: 0.5, passed: true },
       });
       const { summary } = reporter.getReport();
-      expect(summary.meanScore).toBeCloseTo((0.5 + 0 + 0 + 1 + 0.5) / 5);
+      expect(summary.meanScore).toBeCloseTo((0.5 + 0 + 0 + 1 + 0.5 + 0.5) / 6);
+      expect(summary.perEvaluator).toMatchObject({ divided: { meanScore: null, count: 0 }, lenient: { meanScore: null, count: 0 } });
       expect(summary.perEvaluator).toMatchObject({ nothing: { meanScore: null, count: 0 }, failed: { meanScore: 0, count: 1 } });
     });
 

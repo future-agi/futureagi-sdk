@@ -28,7 +28,7 @@ export function readScore(raw: unknown): { score: number | null; passed?: boolea
   const { score, passed } = raw as { score?: unknown; passed?: unknown };
   const said = verdictOf(passed);
   if (score === undefined || score === null) return said === undefined ? { score: null } : { score: Number(said), passed: said };
-  // The verdict does not take the place of a score that is given and is none, such as NaN.
   const read = typeof score === "object" ? { score: null } : readScore(score);
-  return said === undefined ? read : { ...read, passed: said };
+  // A score that is given and is none, such as NaN, is no result, and the verdict made from it is none either.
+  return said === undefined || read.score === null ? read : { ...read, passed: said };
 }
