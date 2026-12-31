@@ -31,9 +31,23 @@ export function configure(options: { skillsTracing?: Mode; tracerProvider?: Trac
   // Do not publish the provider, install an exporter or require OTel on import.
   try { globals[CONFIG_KEY] = modeReader; } catch { /* locked host global: keep local behavior */ }
 }
+// A set but blank variable is the same as an unset one.
+const MODES = new Map<string, Mode>([
+  ["", "on"], ["on", "on"], ["true", "on"], ["1", "on"], ["yes", "on"],
+  ["load_only", "load_only"],
+  ["off", "off"], ["false", "off"], ["0", "off"], ["no", "off"],
+]);
+let unknownModeWarned = false;
 function localMode(): Mode {
   const value = configuredMode ?? (typeof process !== "undefined" ? process.env.FI_SKILLS_TRACING : undefined);
-  return value === "off" || value === "load_only" ? value : "on";
+  const known = MODES.get(String(value ?? "").trim().toLowerCase());
+  if (known) return known;
+  if (!unknownModeWarned) {
+    unknownModeWarned = true;
+    console.warn("futureagi.telemetry: unknown tracing mode, so skill tracing stays on. "
+      + "Set FI_SKILLS_TRACING or skillsTracing to on, load_only or off.");
+  }
+  return "on";
 }
 const modeReader: ModeReader = Object.freeze({ v: 1, mode: localMode });
 export function mode(): Mode {
