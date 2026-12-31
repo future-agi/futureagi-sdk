@@ -6,7 +6,14 @@ import { DatasetsColumnsResource, DatasetsResource } from "../resources/base";
 import { Datasets } from "../resources/datasets";
 import { resetStabilityWarnings } from "../stability";
 import type { FetchLike, Transport } from "../transport";
+import { Annotation } from "../../annotations";
 import { APIKeyAuth } from "../../api/auth";
+import { HttpMethod } from "../../api/types";
+import { Dataset } from "../../datasets";
+import { KnowledgeBase } from "../../kb";
+import { Prompt, PromptTemplate, UserMessage } from "../../prompt";
+import { AnnotationQueue } from "../../queues";
+import { SDKException } from "../../utils/errors";
 
 const ok: FetchLike = async () => new Response(JSON.stringify({ status: true, result: { ids: ["s1"] } }), { status: 200 });
 
@@ -27,7 +34,7 @@ describe("configuration", () => {
     expect(calls[0][1].headers).toMatchObject({ "X-Api-Key": "env-key", "X-Secret-Key": "env-secret" });
   });
 
-  test("an empty FI_BASE_URL is the cloud with one warning, only spaces are refused, and an address in the code wins", () => {
+  test("an empty FI_BASE_URL is the cloud with one warning, and an address in the code wins", () => {
     const keys = { apiKey: "k", secretKey: "s" };
     const address = (baseUrl?: string) => new Client({ ...keys, fetch: ok, baseUrl }).transport.config.baseUrl;
     const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -42,13 +49,50 @@ describe("configuration", () => {
       expect(warn.mock.calls).toEqual([
         ["[futureagi] FI_BASE_URL is empty, so requests go to https://api.futureagi.com. Set it to the address of your server, or remove the variable."],
       ]);
-      process.env.FI_BASE_URL = "  ";
-      expect(address("https://own.test")).toBe("https://own.test");
-      expect(() => address()).toThrow(/FI_BASE_URL is empty/);
-      expect(() => new APIKeyAuth({ fiApiKey: "k", fiSecretKey: "s" })).toThrow(/FI_BASE_URL is empty/);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  describe("only spaces in FI_BASE_URL", () => {
+    const NAMES_THE_VARIABLE = /^FI_BASE_URL is empty\. Set it to the address of your server/;
+    const keys = { fiApiKey: "k", fiSecretKey: "s" };
+    const template = () => new PromptTemplate({ name: "greeting", messages: [new UserMessage("hi {{who}}")] });
+    beforeEach(() => {
+      process.env.FI_API_KEY = "k";
+      process.env.FI_SECRET_KEY = "s";
+      process.env.FI_BASE_URL = "  ";
+    });
+
+    test("what needs no server works", () => {
+      for (const create of [() => new Client(), () => new KnowledgeBase(), () => new AnnotationQueue(), () => new Annotation()]) {
+        expect(create).not.toThrow();
+      }
+      expect(new Prompt(template()).compile({ who: "you" })).toEqual([{ role: "user", content: "hi you" }]);
+    });
+
+    // The classes are those of 0.4.0: the TypeError of `new URL`, or the SDKException a client puts around it.
+    test.each<[string, () => Promise<unknown>, new (...args: any[]) => Error]>([
+      ["client.request", () => new Client().request("GET", "/x/"), TypeError],
+      ["client.datasets.list", () => new Client().datasets.list().toArray(), TypeError],
+      ["Prompt.getTemplateByName", () => Prompt.getTemplateByName("x"), TypeError],
+      ["Dataset.open", () => Dataset.open("x"), TypeError],
+      ["AnnotationQueue.list", () => new AnnotationQueue().list(), TypeError],
+      ["APIKeyAuth.request with a path", () => new APIKeyAuth(keys).request({ method: HttpMethod.GET, url: "x/" }), TypeError],
+      ["KnowledgeBase.createKb", () => new KnowledgeBase().createKb("x"), SDKException],
+      ["KnowledgeBase.ready", () => new KnowledgeBase("x").ready, TypeError],
+      ["Annotation.getLabels", () => new Annotation().getLabels(), SDKException],
+    ])("the request of %s names the variable", async (_name, call, kind) => {
+      const error = await call().then(() => undefined, (reason: unknown) => reason) as Error & { code?: string };
+      expect(error).toBeInstanceOf(kind);
+      expect(error.message).toMatch(NAMES_THE_VARIABLE);
+      if (kind === TypeError) expect(error.code).toBe("ERR_INVALID_URL");
+    });
+
+    test("an address in the code wins, and a blank one there is not called FI_BASE_URL", async () => {
+      expect(new Client({ baseUrl: "https://own.test" }).transport.config.baseUrl).toBe("https://own.test");
+      await expect(new Client({ baseUrl: "" }).request("GET", "/x/")).rejects.toThrow("Invalid URL");
+    });
   });
 
   test("fails fast without keys", () => {

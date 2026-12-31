@@ -38,7 +38,7 @@ export function get_base_url(): string {
 
     An empty FI_BASE_URL also means the cloud address, with one warning for each
     process, because the API keys of someone who runs their own server go there.
-    Throws when the variable holds only spaces.
+    Only spaces are returned as they are: see refuseBlankBaseUrl in blank-base-url.ts.
     */
     const baseUrl = process.env.FI_BASE_URL ?? CLOUD_BASE_URL;
     if (baseUrl === "") {
@@ -47,9 +47,6 @@ export function get_base_url(): string {
             console.warn(`[futureagi] FI_BASE_URL is empty, so requests go to ${CLOUD_BASE_URL}. Set it to the address of your server, or remove the variable.`);
         }
         return CLOUD_BASE_URL;
-    }
-    if (!baseUrl.trim()) {
-        throw new Error("FI_BASE_URL is empty. Set it to the address of your server, or remove the variable to use " + CLOUD_BASE_URL + ".");
     }
     return baseUrl;
 }

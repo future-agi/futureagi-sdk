@@ -19,6 +19,7 @@ import {
     DEFAULT_SETTINGS, 
     get_base_url 
 } from '../utils/constants';
+import { refuseBlankBaseUrl } from '../utils/blank-base-url';
 import { RequestConfig, HttpMethod, ModelProvider } from './types';
 import { carriesKey, isCredentialHeader, directHttpAgent, flattenHeaders, hasUserinfo, insecureHttpAllowed, insecureHttpCause, insecureHttpError, isLoopback, isTunnelRefusal, ownProxyAuthorization, plainHttpRoute, proxyFor, tlsSettingsOf, tunnelAgent } from '../utils/plain-http';
 
@@ -850,6 +851,7 @@ export class HttpClient {
         config: RequestConfig, 
         responseHandler?: typeof ResponseHandler
     ): Promise<T | AxiosResponse> {
+        if (!config.url?.includes('://')) refuseBlankBaseUrl(this._baseUrl); // a whole address needs no base URL
         const requestConfig: AxiosRequestConfig = {
             method: config.method,
             url: config.url,

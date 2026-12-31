@@ -4,6 +4,7 @@
 import { APIConnectionError, APIError, RedirectNotFollowedError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
+import { refuseBlankBaseUrl } from "../utils/blank-base-url";
 import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
 
 /** What generated code passes in for each call (emitted from the catalog). */
@@ -308,6 +309,7 @@ function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, opti
   for (const [name, value] of Object.entries(args.path ?? {})) {
     path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
+  refuseBlankBaseUrl(config.baseUrl);
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
     if (value === undefined || value === null) {
@@ -493,6 +495,7 @@ export class Transport {
     if (config.auth !== undefined) {
       validateAuth(config.auth);
       if (config.apiKey !== undefined || config.secretKey !== undefined) throw new Error("auth cannot be combined with apiKey or secretKey");
+      refuseBlankBaseUrl(config.baseUrl);
       const url = new URL(config.baseUrl);
       if (url.username || url.password) throw new Error("explicit auth does not allow URL credentials");
       const copy = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
