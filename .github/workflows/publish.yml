@@ -113,7 +113,19 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel-check"
           "$RUNNER_TEMP/wheel-check/bin/pip" install --quiet python/dist/*.whl
           "$RUNNER_TEMP/wheel-check/bin/python" -I -c "import fi, fi.platform, fi.gateway, fi.skills, fi.context, fi.telemetry; print('futureagi', fi.__version__)"
+      - name: Check for the release signing key
+        id: signing-key
+        env:
+          # Presence only; this step never receives the private key.
+          CONFIGURED: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [ "$CONFIGURED" != true ]; then
+            echo "Signed verification bundle for $TAG: skipped, RELEASE_SIGNING_PRIVATE_KEY is not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::$TAG is published without the signed verification bundle: RELEASE_SIGNING_PRIVATE_KEY is not configured."
+          fi
       - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
+        if: steps.signing-key.outputs.configured == 'true'
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
@@ -138,25 +150,26 @@ jobs:
             --artifacts python/dist/*.whl python/dist/*.tar.gz "$bundle_dir"/futureagi-cli-*.tar.gz \
             --out-dir "$bundle_dir"
       - name: Upload Python verification bundle artifact
+        if: steps.signing-key.outputs.configured == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-provenance-${{ env.TAG }}
           path: ${{ runner.temp }}/python-provenance
           if-no-files-found: error
-      - name: Attach verification bundle to GitHub Release
+      - name: Attach the packages and any verification bundle to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ steps.signing-key.outputs.configured }}
         run: |
-          bundle_dir="$RUNNER_TEMP/python-provenance"
+          assets=(python/dist/*.whl python/dist/*.tar.gz)
+          if [ "$SIGNED" = true ]; then
+            assets+=("$RUNNER_TEMP"/python-provenance/*)
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
-          gh release upload "$TAG" \
-            python/dist/*.whl \
-            python/dist/*.tar.gz \
-            "$bundle_dir"/* \
-            --clobber
+          gh release upload "$TAG" "${assets[@]}" --clobber
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: python/dist
@@ -231,7 +244,19 @@ jobs:
           mkdir "$RUNNER_TEMP/npm-dist"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-dist"
           python3 "$GITHUB_WORKSPACE/.github/scripts/check_package_contents.py" --npm-tarball "$RUNNER_TEMP"/npm-dist/*.tgz
+      - name: Check for the release signing key
+        id: signing-key
+        env:
+          # Presence only; this step never receives the private key.
+          CONFIGURED: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [ "$CONFIGURED" != true ]; then
+            echo "Signed verification bundle for $TAG: skipped, RELEASE_SIGNING_PRIVATE_KEY is not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::$TAG is published without the signed verification bundle: RELEASE_SIGNING_PRIVATE_KEY is not configured."
+          fi
       - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
+        if: steps.signing-key.outputs.configured == 'true'
         env:
           RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
         run: |
@@ -250,24 +275,26 @@ jobs:
             --artifacts "$RUNNER_TEMP"/npm-dist/*.tgz \
             --out-dir "$bundle_dir"
       - name: Upload npm verification bundle artifact
+        if: steps.signing-key.outputs.configured == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-provenance-${{ env.TAG }}
           path: ${{ runner.temp }}/npm-provenance
           if-no-files-found: error
-      - name: Attach verification bundle to GitHub Release
+      - name: Attach the packages and any verification bundle to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SIGNED: ${{ steps.signing-key.outputs.configured }}
         run: |
-          bundle_dir="$RUNNER_TEMP/npm-provenance"
+          assets=("$RUNNER_TEMP"/npm-dist/*.tgz)
+          if [ "$SIGNED" = true ]; then
+            assets+=("$RUNNER_TEMP"/npm-provenance/*)
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
           fi
-          gh release upload "$TAG" \
-            "$RUNNER_TEMP"/npm-dist/*.tgz \
-            "$bundle_dir"/* \
-            --clobber
+          gh release upload "$TAG" "${assets[@]}" --clobber
       - name: Publish through the npm trusted publisher
         run: |
           name=$(node -p "require('./package.json').name")
