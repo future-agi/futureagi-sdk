@@ -26434,8 +26434,9 @@
         },
         "budget_credits": {
           "title": "Budget credits",
+          "description": "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           "type": "integer",
-          "maximum": 500,
+          "maximum": 50000,
           "minimum": 1
         },
         "max_minutes": {
