@@ -48,7 +48,7 @@ def _mock_sandbox_api(
         calls.append((request.method, path))
         if request.method == "GET" and path == "/workspace/sandboxes/settings":
             body = templates_payload or {
-                "capabilities": {
+                "caps": {
                     "templates": [{"id": "python-3.12"}, {"id": "node-22"}],
                     "sizes": [{"id": "small"}, {"id": "large"}],
                 }
