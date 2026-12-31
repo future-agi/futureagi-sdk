@@ -37,6 +37,33 @@ def _add_evaluation(monkeypatch, code, mapping, *more_answers, config=None, lang
     )
 
 
+@pytest.mark.parametrize("listed,asked,attached", [
+    (["tts_accuracy", "TTS_accuracy"], "TTS_accuracy", "TTS_accuracy"),
+    (["TTS_accuracy", "tts_accuracy"], "tts_accuracy", "tts_accuracy"),
+    (["other", "Same"], "same", "Same"),
+    (["Same", "Same"], "same", "Same"),
+    (["Same", "SAME"], "same", None),
+])
+def test_an_evaluator_is_taken_by_its_exact_name_first(monkeypatch, listed, asked, attached):
+    dataset = _dataset()
+    monkeypatch.setattr(dataset, "get_column_id", COLUMNS.get)
+    evaluators = [{"name": name, "eval_id": 0, "id": f"id-of-{name}", "config": {"required_keys": ["output"]}} for name in listed]
+    sent = _sent(monkeypatch, dataset, answers=[evaluators])
+
+    def add():
+        dataset.add_evaluation(name="e", eval_template=asked, required_keys_to_column_names={"output": "answer"}, model="m")
+
+    if attached:
+        add()
+        assert sent[-1].json["template_id"] == f"id-of-{attached}"
+        return
+    with pytest.raises(DatasetValidationError) as refused:
+        add()
+    assert str(refused.value) == (
+        "Evaluation template 'same' fits more than one evaluator: 'SAME', 'Same'. Nothing was added. Use the exact name.")
+    assert len(sent) == 1
+
+
 NAMED = {"output": "id-of-answer"}
 FULL_ROW = {"data_injection": {"full_row": True}}
 

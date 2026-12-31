@@ -132,6 +132,29 @@ def test_one_evaluation_without_a_result_is_empty_and_the_column_keeps_its_type(
         assert [value if value is None else str(value) for value in _values(name)] == [str(values[0]), None, str(values[1])]
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}, {"parse_json": True}, EXCEL], ids=str)
+@pytest.mark.parametrize("data_type,good", [("boolean", "Passed"), ("float", "0.9"), ("text", "good")])
+def test_a_table_with_evaluations_without_a_result_comes_with_one_warning(monkeypatch, workdir, caplog, data_type, good, kwargs):  # noqa: F811
+    """An empty cell of a row counts as true in an ``if`` with pandas 3."""
+    table = _table(data_type, (good, STOPPED, good, good), origin="evaluation")
+    for row, state in zip(table["table"], ("pass", "error", "running", "pass")):
+        row[COLUMN]["status"] = state
+    dataset = _answer(monkeypatch, _dataset(ID_A, "a"), table)
+    dataset.download("out.csv")
+    assert caplog.records == []
+
+    dataset.download(load_to_pandas=True, **kwargs)
+    [record] = [record for record in caplog.records if "without a result" in record.getMessage()]
+    assert "evaluations without a result, of 4 rows: 'value' in 2." in record.getMessage()
+    assert "Check .isna() before you use the values." in record.getMessage()
+
+
+def test_a_table_without_a_missing_result_comes_without_a_warning(monkeypatch, workdir, caplog):  # noqa: F811
+    for origin, cells in (("evaluation", ("Passed", "Failed")), ("OTHERS", ("true", ""))):
+        _answer(monkeypatch, _dataset(ID_A, "a"), _table("boolean", cells, origin=origin)).download(load_to_pandas=True)
+    assert caplog.records == []
+
+
 @pytest.mark.parametrize("data_type", ["text", "array"])
 def test_a_choice_of_an_evaluation_that_was_stopped_is_empty(monkeypatch, workdir, data_type):  # noqa: F811
     table = _table(data_type, ("good", STOPPED, "bad"), origin="evaluation")

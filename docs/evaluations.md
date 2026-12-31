@@ -66,9 +66,9 @@ A run that completes can still have scored something else than you meant. Each t
 
 ## Rows without a Result
 
-A run of `client.evals.run` that fails, or does not end in time, has no rows. `error` in its result says why.
+A run of `client.evals.run` that breaks for every row, that somebody stops, or that does not end in time, has no rows. `error` in its result says why.
 
-When an evaluation broke or was stopped for some rows, `status` is `partial`. The result has all rows, and `error` names those without a result. Such a row has not passed and has not failed: `passed` and the score are `None` (`null` in TypeScript).
+When an evaluation broke for some rows, `status` is `partial`. The result has all rows, and `error` names those without a result. When no row has a verdict and at least one has no result, for example with an evaluator that gives choices without scores, `status` is `failed`; the rows and their `results` are there. A row without a result has not passed and has not failed: `passed` and the score are `None` (`null` in TypeScript).
 
 | Cell of the evaluation on the platform | `passed` | Score | Counts as |
 |---|---|---|---|
@@ -100,6 +100,7 @@ A name in `eval_templates` (`evalTemplates`) can be the one of an evaluation tha
 
 The inputs are read from the text of the code; the code is not run for it. A score can be wrong without a warning in these cases:
 
+- **A score above 1 or below 0.** The platform stores a score above 1 as 1, which passes, and one below 0 as 0. An evaluator that returns 70 for 70 % passes every row: return 0.7.
 - **The mapping leaves something out on purpose, or by mistake.** When the call has a `mapping`, an input whose default is `None` or `null` counts as left out on purpose. The same holds for names that the code reads from `**kwargs` or `...rest` in a way that cannot be read, for example when it hands them on to another function. Map every input that the score needs.
 - **Several things change at once.** The evaluation was attached earlier, its evaluator has new code, that code cannot be read (for example `evaluate = score`, a lambda or a decorator), and a column that it needs is missing or not mapped. There is a warning that inputs may be missing, but it cannot name them. Pass `mapping` again after such a change.
 - **The code catches the missing value itself.** Code such as `kwargs.get("limit", 5)` or `rest.limit ?? 5` runs with its own default when nothing has that name. There is a warning when the dataset has a column with that name and the call has no `mapping`, and when an earlier version of the evaluator had a setting with that name, whose default the platform still hands over.
