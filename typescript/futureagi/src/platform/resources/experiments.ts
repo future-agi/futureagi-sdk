@@ -1266,6 +1266,29 @@ export class ExperimentRun {
   }
 }
 
+// Arguments kept for compatibility: the server has no field for them and answers 400.
+const RECORD_RUN_REFUSED: Record<string, string> = {
+  items: "Send outputs to a run with uploadResults().",
+  outputs: "Send outputs to a run with uploadResults().",
+  scores: "Score a run with runEvaluations(), or evaluateExternalRun() for uploaded results.",
+  judgements: "Save a judgement with pairwisePreference().",
+  status: "Only a finished run can be recorded, and it keeps its own status.",
+  metadata: "Give metadata to uploadResults() when the run is created.",
+};
+const TRACE_RUN_REFUSED: Record<string, string> = {
+  traceIds:
+    "Choose the traces with projectId and, if needed, window and filters. A trace belongs to a row when its root span " +
+    "has the row's example id in the attribute named by matchKey.",
+};
+
+function refuseArguments(method: string, refused: Record<string, string>, given: Record<string, unknown>): void {
+  for (const [name, value] of Object.entries(given)) {
+    if (value !== undefined && value !== null) {
+      throw new Error(`${method}() cannot send '${name}': the server does not take it. ${refused[name] ?? ""}`.trim());
+    }
+  }
+}
+
 function buildTraceRunPreview(
   datasetId: string,
   params: {
@@ -1294,7 +1317,6 @@ function buildTraceRunPreview(
   body.match_key = params.matchKey ?? "example_id";
   if (params.window !== undefined) body.window = { ...params.window };
   if (params.filters !== undefined) body.filters = params.filters.map((f) => ({ ...f }));
-  if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
   const metricIds: string[] = [...(params.evaluatorMetricIds ?? [])];
   if (metricIds.length === 0 && params.evaluations?.length) {
     for (const ev of params.evaluations) {
@@ -1726,6 +1748,10 @@ export class Experiments extends ExperimentsResource {
     return this.createTraceRun(datasetId, params, options);
   }
 
+  /**
+   * Start a dataset trace-run experiment from existing traces: those of `projectId`, limited by `window` and `filters`.
+   * A trace belongs to a row when its root span has the row's example id in the attribute named by `matchKey`.
+   */
   async createTraceRun(
     datasetId: string,
     params: {
@@ -1742,11 +1768,13 @@ export class Experiments extends ExperimentsResource {
       readonly noUpload?: boolean;
       readonly evaluations?: ReadonlyArray<ExperimentEvalInput | string>;
       readonly name?: string;
+      /** @deprecated The server does not take it, so passing it is an error. Use `projectId`, `window` and `filters`. */
       readonly traceIds?: ReadonlyArray<string>;
       readonly extra?: Record<string, unknown>;
     } = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    refuseArguments("createTraceRun", TRACE_RUN_REFUSED, { traceIds: params.traceIds });
     if (params.preview || params.dryRun || params.noUpload) {
       return buildTraceRunPreview(datasetId, params);
     }
@@ -1756,7 +1784,6 @@ export class Experiments extends ExperimentsResource {
     delete body.name;
     delete body.user_eval_metrics;
     body.dataset_version_id = resolvedVerId;
-    if (params.traceIds !== undefined) body.trace_ids = [...params.traceIds];
     if (params.projectId !== undefined) body.project_id = params.projectId;
     body.match_key = params.matchKey ?? "example_id";
     if (params.window !== undefined) body.window = { ...params.window };
@@ -2068,20 +2095,21 @@ export class Experiments extends ExperimentsResource {
     return isRecord(data) ? { ...data } : { result: data };
   }
 
+  /**
+   * Mark a finished experiment run as recorded and listed. The server takes no `payload` (such as `items`, `scores` or
+   * `status`): passing a field is an error that names the call to use instead.
+   */
   async recordRun(
     experimentId: string,
     runId: string,
     payload: Record<string, unknown> = {},
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
-    const body: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(payload)) {
-      if (v !== undefined) body[k] = v;
-    }
+    refuseArguments("recordRun", RECORD_RUN_REFUSED, payload);
     const res = await this._raw(
       "POST",
       `/model-hub/experiments/v2/${encodeURIComponent(experimentId)}/runs/${encodeURIComponent(runId)}/record/`,
-      { body },
+      { body: {} },
       options,
     );
     const data = extractResult(res);

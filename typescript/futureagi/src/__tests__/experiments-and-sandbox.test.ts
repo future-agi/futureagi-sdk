@@ -396,7 +396,7 @@ describe("Sandbox TypeScript client exports", () => {
     ]);
     expect(createBody.prompt_config[3].http.protocol).toBe("voice");
 
-    expect((await exps.createTraceRun("ds-1", { traceIds: ["tr-a"] })).trace_run_id).toBe("tr-ts-1");
+    expect((await exps.createTraceRun("ds-1", { projectId: "proj-1" })).trace_run_id).toBe("tr-ts-1");
     const qt = await exps.quickTest("ds-1", { sources: [sources[0]!], rowId: "r-1" });
     expect(qt.runId).toBe("run-qt");
     expect((await exps.carryOverPreview({ startFromExperimentId: "exp-prev", datasetId: "ds-1", sources: [sources[0]!] })).carried_over).toBe(3);
@@ -410,7 +410,7 @@ describe("Sandbox TypeScript client exports", () => {
     expect((await exps.controlRun("run-ts-777", "pause")).action).toBe("pause");
     expect((await exps.getSchedule("exp-ts-99")).frequency).toBe("daily");
     expect((await exps.setSchedule("exp-ts-99", { frequency: "weekly" })).frequency).toBe("weekly");
-    expect((await exps.recordRun("exp-ts-99", "child-ts-2", { items: [{ row_id: "r-1" }], scores: [] })).recorded).toBe(true);
+    expect((await exps.recordRun("exp-ts-99", "child-ts-2")).recorded).toBe(true);
 
     const exprWaited = await ds.runExpressionColumn("ds-1", { name: "len", expression: "len(output)", wait: true, pollIntervalMs: 1, sleep: async () => {} });
     expect(exprWaited.column_id).toBe("expr-ts-1");

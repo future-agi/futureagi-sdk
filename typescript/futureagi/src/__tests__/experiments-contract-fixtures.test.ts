@@ -25,37 +25,35 @@ function makeFixtureTransport(
 }
 
 describe("Experiments contract-fixture regressions", () => {
-  test("recordRun preserves items, outputs, scores, judgements, status, and metadata while supporting empty body", async () => {
+  test.each([
+    ["items", [{ row_id: "r-1", output: "hello" }], "uploadResults"],
+    ["outputs", [], "uploadResults"],
+    ["scores", [{ name: "accuracy", score: 0.95 }], "runEvaluations"],
+    ["judgements", [{ winner: "a" }], "pairwisePreference"],
+    ["status", "completed", "finished run"],
+    ["metadata", { source: "ci" }, "uploadResults"],
+    ["label", "nightly", "does not take it"],
+  ])("recordRun refuses %s, which the server does not take, before any request", async (name, value, instead) => {
+    const { calls, transport } = makeFixtureTransport(() => ({}));
+    const error: any = await new Experiments(transport as never).recordRun("exp-1", "run-1", { [name]: value }).catch((e) => e);
+    expect(error.message).toContain(`recordRun() cannot send '${name}'`);
+    expect(error.message).toContain(instead);
+    expect(calls).toEqual([]);
+  });
+
+  test("recordRun sends an empty body", async () => {
     const { calls, transport } = makeFixtureTransport((method, path) => {
       expect(method).toBe("POST");
       expect(path).toBe("/model-hub/experiments/v2/exp-1/runs/run-1/record/");
       return { status: true, result: { recorded: true, run_id: "run-1" } };
     });
-
     const exps = new Experiments(transport as never);
-    const res = await exps.recordRun("exp-1", "run-1", {
-      items: [{ row_id: "r-1", output: "hello" }],
-      outputs: [{ row_id: "r-1", text: "hello" }],
-      scores: [{ name: "accuracy", score: 0.95 }],
-      judgements: [{ winner: "a", reason: "clearer" }],
-      status: "completed",
-      metadata: { source: "ci" },
-    });
-    expect(res.recorded).toBe(true);
-    expect(calls[0]!.body).toEqual({
-      items: [{ row_id: "r-1", output: "hello" }],
-      outputs: [{ row_id: "r-1", text: "hello" }],
-      scores: [{ name: "accuracy", score: 0.95 }],
-      judgements: [{ winner: "a", reason: "clearer" }],
-      status: "completed",
-      metadata: { source: "ci" },
-    });
-
+    expect((await exps.recordRun("exp-1", "run-1", { status: undefined })).recorded).toBe(true);
     await exps.recordRun("exp-1", "run-1");
-    expect(calls[1]!.body).toEqual({});
+    expect(calls.map((call) => call.body)).toEqual([{}, {}]);
   });
 
-  test("pairwiseJudge enforces strict run_a/run_b/judge_version contract while createTraceRun preserves trace_ids", async () => {
+  test("pairwiseJudge enforces strict run_a/run_b/judge_version contract and createTraceRun refuses traceIds", async () => {
     const { calls, transport } = makeFixtureTransport((method, path) => {
       if (method === "GET" && path === "/model-hub/datasets/ds-1/versions/") {
         return { status: true, result: { versions: [{ id: "ver-1" }] } };
@@ -97,13 +95,16 @@ describe("Experiments contract-fixture regressions", () => {
       judge_version: "judge-v2",
     });
 
-    const tr = await exps.createTraceRun("ds-1", { traceIds: ["tr-a", "tr-b"] });
+    const before = calls.length;
+    for (const params of [{ traceIds: ["tr-a"] }, { traceIds: ["tr-a"], preview: true }]) {
+      await expect(exps.createTraceRun("ds-1", params)).rejects.toThrow(/cannot send 'traceIds'.*projectId.*matchKey/);
+      await expect(exps.runOnTraces("ds-1", params)).rejects.toThrow("cannot send 'traceIds'");
+    }
+    expect(calls).toHaveLength(before);
+    const tr = await exps.createTraceRun("ds-1", { projectId: "proj-1" });
     expect(tr.trace_run_id).toBe("tr-1");
     const trCall = calls.find((c) => c.path === "/model-hub/datasets/ds-1/trace-runs/")!;
-    expect(trCall.body).toMatchObject({
-      dataset_version_id: "ver-1",
-      trace_ids: ["tr-a", "tr-b"],
-    });
+    expect(trCall.body).toEqual({ dataset_version_id: "ver-1", project_id: "proj-1", match_key: "example_id" });
   });
 
   test("a2aSource allows card_url-only construction in camelCase and snake_case, and quickTest derives a2a config", async () => {
