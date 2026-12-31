@@ -235,7 +235,12 @@ def test_experiments_upload_results_batches_and_returns_run_id():
     assert res["uploaded_count"] == 230
     assert res["batch_count"] == 3
     assert exps.get_external_run("run-55")["run_id"] == "run-55"
-    assert exps.evaluate_external_run("run-55", evaluator_metric_id="metric-1")["status"] == "started"
+    assert exps.evaluate_external_run(
+        "run-55",
+        evaluator_metric_id="metric-1",
+        item_ids=["r-1"],
+        mapping={"output": "output"},
+    )["status"] == "started"
     batch_lens = [len(c[3]["items"]) for c in t.calls if c[1].endswith("/results/")]
     assert batch_lens == [100, 100, 30]
 

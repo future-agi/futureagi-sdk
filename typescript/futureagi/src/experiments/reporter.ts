@@ -489,7 +489,6 @@ export class ExperimentTestReporter {
       output: r.output,
       ...(r.error !== undefined ? { error: r.error } : {}),
       latency_ms: r.durationMs,
-      scores: r.scores,
       metadata: {
         test_id: r.testId,
         name: r.name,

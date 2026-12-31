@@ -59,6 +59,11 @@ describe("runExperiment local code-first runner and Experiments aliases", () => 
     expect(res.summary.passed).toBe(false);
     expect(res.uploadResult).toEqual({ run_id: "ext-run-1", uploaded: 2 });
     expect(uploaded).toHaveLength(1);
+    expect(
+      (uploaded[0] as { items: Array<Record<string, unknown>> }).items.every(
+        (item) => !("scores" in item),
+      ),
+    ).toBe(true);
   });
 
   test("Experiments.runOnTraces, rescore, and download({ format, filePath }) work end-to-end", async () => {

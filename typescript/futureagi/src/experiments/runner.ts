@@ -351,7 +351,6 @@ export async function runExperiment<TOutput = unknown>(
         row_id: r.rowId,
         output: r.output,
         error: r.error,
-        scores: r.scores,
         latency_ms: r.latencyMs,
       })),
       {

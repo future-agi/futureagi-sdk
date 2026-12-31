@@ -267,6 +267,7 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
         status: "completed",
         output: "Paris",
       });
+      expect(uploadItems[0]).not.toHaveProperty("scores");
     } finally {
       if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
     }

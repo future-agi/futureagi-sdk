@@ -145,7 +145,6 @@ class ExperimentReport:
                 "status": item_status,
                 "output": rec.output,
                 "latency_ms": rec.duration_ms,
-                "scores": {k: dict(v) for k, v in rec.scores.items()},
                 "metadata": {
                     "test_id": rec.test_id,
                     "name": rec.name,

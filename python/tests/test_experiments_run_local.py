@@ -68,6 +68,19 @@ def test_run_local_uploads_numpy_and_missing_outputs() -> None:
     assert items[1]["latency_ms"] == 2.0
 
 
+def test_run_local_strips_local_score_fields_before_upload() -> None:
+    transport = _Transport()
+
+    Experiments(transport).run_local(
+        "ds-1",
+        lambda values: {"output": "ok", "score": 0.0, "scores": {"local": 0.0}, "passed": False},
+        wait=False,
+    )
+
+    uploaded = transport.calls[-1][3]["items"]
+    assert all(not any(key in item for key in ("score", "scores", "passed")) for item in uploaded)
+
+
 class _Message(BaseModel):
     role: str
     at: datetime

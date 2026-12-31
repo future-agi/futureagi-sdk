@@ -455,9 +455,17 @@ def _upload_missing_results(
     The server refuses a whole batch when one of its rows already has a result, and its
     run header does not name those rows, so the rows of a refused batch are sent one by one.
     """
+    upload_rows = [
+        {
+            key: value
+            for key, value in row.items()
+            if key not in {"score", "scores", "passed"}
+        }
+        for row in rows
+    ]
     uploaded: Dict[str, Any] = {}
     kept = 0
-    batches = [rows[start : start + 100] for start in range(0, len(rows), 100)]
+    batches = [upload_rows[start : start + 100] for start in range(0, len(upload_rows), 100)]
     while batches:
         batch = batches.pop(0)
         try:
@@ -845,7 +853,17 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                         )
                     else:
                         uploaded = dict(
-                            platform_client.experiments.upload_results(row_results, **upload_kwargs)
+                            platform_client.experiments.upload_results(
+                                [
+                                    {
+                                        key: value
+                                        for key, value in row.items()
+                                        if key not in {"score", "scores", "passed"}
+                                    }
+                                    for row in row_results
+                                ],
+                                **upload_kwargs,
+                            )
                         )
                     if attach_run_id and not uploaded.get("app_url"):
                         header = _read_run_header(platform_client, run_id)

@@ -67,8 +67,14 @@ ONE_VALUE = {
     "run evaluations": (lambda c, x: _run(c, evaluations=x), METRIC),
     "run row_ids": (lambda c, x: _run(c, row_ids=x), V),
     "run split_ids": (lambda c, x: _run(c, split_ids=x), V),
-    "messages of a source": (lambda c, x: _run(c, sources=[InlineMessagesSource(messages=x, model="m")]), MESSAGE),
-    "messages of a mapping": (lambda c, x: _run(c, sources=[{"messages": x, "model": "m"}]), MESSAGE),
+    "messages of a source": (
+        lambda c, x: _run(c, sources=[InlineMessagesSource(messages=x, model="m")], experiment_type="tts"),
+        MESSAGE,
+    ),
+    "messages of a mapping": (
+        lambda c, x: _run(c, sources=[{"messages": x, "model": "m"}], experiment_type="tts"),
+        MESSAGE,
+    ),
     "data_columns of a source": (lambda c, x: _run(c, sources=[A2ASource(card_url="https://a.test", data_columns=x)]), "answer"),
     "data_columns of a mapping": (lambda c, x: _run(c, sources=[{"card_url": "https://a.test", "data_columns": x}]), "answer"),
     "delete": (lambda c, x: c.experiments.delete(x), V),
@@ -97,7 +103,9 @@ ONE_VALUE = {
     "set_schedule notification_emails": (
         lambda c, x: c.experiments.set_schedule(U, frequency="daily", notification_emails=x), "a@b.test"),
     "evaluate_external_run item_ids": (
-        lambda c, x: c.experiments.evaluate_external_run(U, evaluator_metric_id=U, eval_run_id=U, item_ids=x), V),
+        lambda c, x: c.experiments.evaluate_external_run(
+            U, evaluator_metric_id=U, eval_run_id=U, item_ids=x, mapping={"output": "output"}
+        ), V),
     "upload_results items": (lambda c, x: c.experiments.upload_results(x, run_id=U), {"example_id": V}),
     "upload_results expected_items": (lambda c, x: _upload(c, expected_items=x), {"example_id": "planned"}),
     "upload_results evaluator_metric_ids": (lambda c, x: _upload(c, evaluator_metric_ids=x), "metric"),

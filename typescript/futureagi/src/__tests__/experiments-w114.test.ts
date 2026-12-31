@@ -1,5 +1,5 @@
 import { BadRequestError, ConflictError } from "../platform/errors";
-import { Experiments } from "../platform/resources/experiments";
+import { evalMetric, Experiments, inlineMessagesSource } from "../platform/resources/experiments";
 
 class FakeTransport {
   public calls: Array<{ method: string; path: string; body?: unknown; query?: unknown }> = [];
@@ -14,6 +14,51 @@ class FakeTransport {
 }
 
 describe("Experiments uploadResults, external runs, pairwiseJudge, and result reviews", () => {
+  it.each(["score", "scores", "passed"])("rejects inline %s fields before upload", async (field) => {
+    const transport = new FakeTransport(() => {
+      throw new Error("network should not be called");
+    });
+    await expect(
+      new Experiments(transport as never).uploadResults(
+        [{ example_id: "row-1", [field]: false }],
+        { runId: "run-1", create: false },
+      ),
+    ).rejects.toThrow(/does not accept inline/);
+    expect(transport.calls).toHaveLength(0);
+  });
+
+  it("requires itemIds and mapping when evaluatorVersionId is omitted", async () => {
+    const transport = new FakeTransport(() => ({ status: true, result: { status: "started" } }));
+    const exps = new Experiments(transport as never);
+    await expect(exps.evaluateExternalRun("run-1", { evaluatorMetricId: "metric-1" })).rejects.toThrow(
+      /evaluatorVersionId.*itemIds.*mapping/,
+    );
+    expect(transport.calls).toHaveLength(0);
+    await exps.evaluateExternalRun("run-1", {
+      evaluatorMetricId: "metric-1",
+      itemIds: ["row-1"],
+      mapping: { output: "output" },
+    });
+    expect((transport.calls[0]!.body as Record<string, unknown>).item_ids).toEqual(["row-1"]);
+  });
+
+  it("rejects inline messages for llm and keeps them valid for tts", async () => {
+    const transport = new FakeTransport(() => ({
+      status: true,
+      result: { experiment_id: "exp-1", run_id: "run-1", status: "started" },
+    }));
+    const exps = new Experiments(transport as never);
+    const args = {
+      name: "inline-source",
+      datasetId: "ds-1",
+      sources: [inlineMessagesSource({ messages: [{ role: "user", content: "hi" }], model: "m" })],
+      evaluations: [evalMetric({ templateId: "metric-1", name: "quality" })],
+    };
+    await expect(exps.run(args)).rejects.toThrow(/inlineMessagesSource.*llm/);
+    const run = await exps.run({ ...args, experimentType: "tts" });
+    expect(run.experimentId).toBe("exp-1");
+  });
+
   it("uploads per-row results with automatic <=100 batching and dataset_id auto-snapshot", async () => {
     let pollRun = 0;
     const transport = new FakeTransport((method, path, opts) => {
@@ -59,7 +104,13 @@ describe("Experiments uploadResults, external runs, pairwiseJudge, and result re
     expect(batchSizes).toEqual([100, 25]);
 
     expect((await exps.getExternalRun("run-ts-1")).run_id).toBe("run-ts-1");
-    expect((await exps.evaluateExternalRun("run-ts-1", { evaluatorMetricId: "metric-1" })).status).toBe("started");
+    expect(
+      (await exps.evaluateExternalRun("run-ts-1", {
+        evaluatorMetricId: "metric-1",
+        itemIds: ["r-0"],
+        mapping: { output: "output" },
+      })).status,
+    ).toBe("started");
   });
 
   it.each([
