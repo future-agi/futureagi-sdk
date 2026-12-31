@@ -502,9 +502,9 @@ function outcome(rows: EvalRowScore[], names: string[]): [EvalRunStatus, string 
   });
   if (!missing.length) return ["completed", null];
   if (rows.some(row => names.some(name => row.passed[name] !== null))) {
-    return ["partial", `Some rows have no result: ${missing.join("; ")}. The others are in the result.`];
+    return ["partial", `Some rows have no result: ${missing.join(", ")}. The others are in the result.`];
   }
-  return ["failed", `No row has a result: ${missing.join("; ")}.`];
+  return ["failed", `No row has a result: ${missing.join(", ")}.`];
 }
 
 export async function runDatasetEvals(

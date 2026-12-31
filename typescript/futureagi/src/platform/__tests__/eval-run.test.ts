@@ -151,6 +151,13 @@ test.each(["Completed", "PartialCompleted"])("a run without any result has faile
   expect(summary).toMatchObject({ passed: 0, failed: 0, noResult: 1, skipped: 1, passRate: null });
 });
 
+test("the error names each evaluation with missing results", async () => {
+  const { status, error } = await ended([PASS, BROKEN], { more: [BROKEN, PASS] });
+  expect({ status, error }).toEqual({
+    status: "partial", error: "Some rows have no result: 'quality' for 1 of 2 rows (r1), 'tone' for 1 of 2 rows (r0). The others are in the result.",
+  });
+});
+
 test("a row with several evaluations", async () => {
   const { error, summary } = await ended([PASS, PASS, PASS, NOT_APPLICABLE, FAIL], { more: [PASS, BROKEN, NOT_APPLICABLE, NOT_APPLICABLE, BROKEN] });
   expect(summary).toMatchObject({ passed: 2, failed: 1, noResult: 1, skipped: 1, passRate: 0.6667 });
