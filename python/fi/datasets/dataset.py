@@ -78,6 +78,29 @@ DEFAULT_API_TIMEOUT = 30  # seconds
 IMPORT_TIMEOUT = 120  # seconds to wait for the server to import an uploaded file
 IMPORT_POLL_INTERVAL = 1  # seconds
 
+# From 3.1 on, pandas reads every digit of a CSV file by itself, and warns about float_precision and convert_dates.
+_PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
+_CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
+
+
+def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
+    """The dtype ``read_json`` gives a column by default: numbers for text that is a number in every cell, and
+    integers for numbers that are all whole."""
+    numbers = cells
+    if pd.api.types.is_string_dtype(cells.dtype):
+        try:
+            numbers = cells.astype("float64")
+        except (TypeError, ValueError):
+            pass
+    if len(cells) and numbers.dtype in ("float64", "object"):
+        try:
+            integers = cells.astype("int64")
+            if (integers == numbers).all():
+                return integers
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return numbers
+
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
     """A ``DatasetError`` for ``message`` raised in place of ``cause``. It keeps the plain http refusal code
@@ -1160,7 +1183,9 @@ class Dataset(APIKeyAuth):
         elif not file_path:
             safe_name = os.path.basename(str(name or "").strip())
             if not safe_name or safe_name in (".", "..") or safe_name != str(name or "").strip():
-                raise DatasetError(f"Unsafe dataset name for default output filename: {name!r}")
+                raise DatasetError(
+                    f"Unsafe dataset name for default output filename: {name!r}. Pass file_path to name the file yourself."
+                )
             file_path = f"{safe_name}{extension or '.csv'}"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
@@ -1471,21 +1496,21 @@ class Dataset(APIKeyAuth):
     def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
         """Read a file of rows with every digit of its numbers."""
         try:
-            # Dates are read by column type: convert_dates goes by names such as "timestamp".
-            return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+            # Dates are read by column type: read_json itself goes by names such as "timestamp".
+            if not _PANDAS_3_1:
+                return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+            frame = pd.read_json(file_path, lines=lines, dtype=False, precise_float=True)
         except ValueError as error:
             if "Range error" not in str(error):
                 raise
-        # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
-        with open(file_path, encoding="utf-8") as file:
-            frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
+            # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
+            with open(file_path, encoding="utf-8") as file:
+                frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
         for name in frame.columns:
-            # As read_json does: a column of text where every cell is a number.
-            texts = frame[name].dropna()
-            if len(texts) and all(isinstance(text, str) for text in texts):
-                numbers = pd.to_numeric(frame[name], errors="coerce")
-                if numbers.notna().sum() == len(texts):
-                    frame[name] = numbers
+            cells = frame[name]
+            if cells.dtype == object:
+                cells = cells.where(cells.notna(), None)  # dtype=False gives NaN for a missing cell next to objects
+            frame[name] = _numbers_as_read_json(cells)
         return frame
 
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
@@ -1500,7 +1525,7 @@ class Dataset(APIKeyAuth):
         )
         if extension == ".csv":
             try:
-                return pd.read_csv(file_path, float_precision="round_trip")
+                return pd.read_csv(file_path, **_CSV_EXACT)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:

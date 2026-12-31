@@ -259,6 +259,26 @@ def test_context_client_and_skills_client_avoid_models_and_resources():
     assert not (loaded & forbidden), f"Unexpected eager imports: {sorted(loaded & forbidden)}"
 
 
+def test_the_star_import_of_fi_brings_the_released_names_only():
+    """A new name here would replace a variable of a program that has the same name."""
+    import fi
+
+    names = {"sandbox": "mine", "experiments": "mine", "fleet": "mine", "Sandbox": "mine"}
+    exec("from fi import *", names)
+    assert {names[name] for name in ("sandbox", "experiments", "fleet", "Sandbox")} == {"mine"}
+    assert sorted(set(names) - {"sandbox", "experiments", "fleet", "Sandbox", "__builtins__"}) == [
+        "AddItemsResponse", "Annotation", "AnnotationLabel", "AnnotationQueue", "AsyncClient", "BulkAnnotationResponse",
+        "Client", "ExportToDatasetResponse", "ImportAnnotationsResponse", "QueueAgreement", "QueueAnalytics", "QueueDetail",
+        "QueueItem", "QueueProgress", "Score", "__version__",
+    ]
+    for name in (
+        "FutureAGIClient", "AsyncFutureAGIClient", "FleetClient", "AsyncFleetClient", "fleet", "sandbox", "Sandbox",
+        "AsyncSandbox", "Sandboxes", "AsyncSandboxes", "experiments", "ExperimentRun", "AsyncExperimentRun",
+    ):
+        assert name in dir(fi)
+        assert getattr(fi, name) is not None
+
+
 def test_top_level_and_submodule_exports_resolve_identically():
     import fi
     import fi.context

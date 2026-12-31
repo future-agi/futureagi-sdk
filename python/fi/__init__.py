@@ -112,6 +112,8 @@ def __dir__() -> List[str]:
     return sorted(set(globals()) | set(_LAZY_IMPORTS) | set(__all__))
 
 
+# What `from fi import *` brings, as released. A new name is not added here, because it could replace a variable of
+# the program with the same name; `from fi import Sandbox` works without it.
 __all__ = [
     "__version__",
     "AnnotationQueue",
@@ -129,17 +131,4 @@ __all__ = [
     "BulkAnnotationResponse",
     "Client",
     "AsyncClient",
-    "FutureAGIClient",
-    "AsyncFutureAGIClient",
-    "FleetClient",
-    "AsyncFleetClient",
-    "fleet",
-    "sandbox",
-    "Sandbox",
-    "AsyncSandbox",
-    "Sandboxes",
-    "AsyncSandboxes",
-    "experiments",
-    "ExperimentRun",
-    "AsyncExperimentRun",
 ]
