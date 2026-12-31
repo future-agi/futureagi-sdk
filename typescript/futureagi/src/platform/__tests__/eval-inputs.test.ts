@@ -14,7 +14,7 @@ const TRACE = "0af76519-16cd-43dd-8448-eb211c80319c";
 const BOTH = "def evaluate(output=None, expected=None, **kwargs):\n    return output == expected\n";
 const POSITIONAL = "def evaluate(output, expected):\n    return output == expected\n";
 const SETTINGS = "def evaluate(output, expected, limit=3, strict=False):\n    return output == expected\n";
-const OPTIONAL = "def evaluate(output, expected=None, max_words=100):\n    return bool(output)\n";
+const OPTIONAL = "def evaluate(output, expected=None):\n    return bool(output)\n";
 const ANY_NAME = "def evaluate(**kwargs):\n    return bool(kwargs)\n";
 const WHOLE_ROW = { run_config: { data_injection: { full_row: true } } };
 
@@ -148,7 +148,7 @@ describe("evals.run", () => {
     const attached = {
       mapping: { output: "output-id", expected: "old-id" },
       run_config: { pass_threshold: 0.9, agent_mode: "quick" },
-      params: { limit: 7 },
+      params: { limit: 7, strict: false },
       reason_column: false,
     };
     const mapping = { output: "output", expected: "answer" };
@@ -209,7 +209,7 @@ describe("evals.run", () => {
   describe("a config for an attached evaluation, without a mapping in the call", () => {
     const mapping = { output: "output-id", expected: "answer-id" };
     const judgePrompt = { rule_prompt: "the prompt from when it was attached" };
-    const attached = { mapping, run_config: { pass_threshold: 0.4, agent_mode: "quick" }, config: judgePrompt, params: { limit: 7 } };
+    const attached = { mapping, run_config: { pass_threshold: 0.4, agent_mode: "quick" }, config: judgePrompt, params: { limit: 7, strict: false } };
     const strict = { run_config: { pass_threshold: 0.9 } };
 
     test("a threshold alone counts, and all the rest stays", async () => {
@@ -243,7 +243,7 @@ describe("evals.run", () => {
     });
 
     test("two evaluations in one call take it, and each keeps its own settings", async () => {
-      const second = { id: "second", name: "other", template_id: "template", pinned_version_id: null, config: { mapping, run_config: { pass_threshold: 0.8, check_internet: true } } };
+      const second = { id: "second", name: "other", template_id: "template", pinned_version_id: null, config: { mapping, run_config: { pass_threshold: 0.8, check_internet: true }, params: { limit: 3, strict: false } } };
       const { run, changes } = server(SETTINGS, { attached, others: [second] });
       await run({ evalTemplates: ["quality", "other"], config: strict });
       expect(changes.map(([step]) => step)).toEqual(["edit_and_run_user_eval", "edit_and_run_user_eval", "start_evals_process"]);
@@ -400,7 +400,7 @@ describe("evals.run", () => {
       expect(await server(POSITIONAL, { template, attached }).run({ config })).toEqual({ ...sent, params: { limit: null, word: "a" } });
       // Later calls keep it, also without the code. A value for it in the call is a mistake.
       const versions = [{ id: "v2", version_number: 2, config_snapshot: { code: py("output, word='a'") } }];
-      const later = server(POSITIONAL, { template, attached: sent, pin: "v2", versions });
+      const later = server(POSITIONAL, { template, attached: { ...sent, params: { limit: null, word: "a" } }, pin: "v2", versions });
       expect(await later.run()).toBeUndefined();
       expect(await later.run({ config: { run_config: { pass_threshold: 0.9 } } })).toMatchObject({ params: { limit: null } });
       // Other code that takes it runs with the setting of the evaluator again.
@@ -441,8 +441,12 @@ describe("evals.run", () => {
       for (const params of [undefined, { strict: true }]) {
         await expect(run({ config: { config: { code }, params } })).rejects.toThrow(
           "Nothing was changed. The platform takes only the settings of the evaluator ('limit') in params, not 'strict': " +
-            "write the value in the code itself, map it to a column, or make a new version of the evaluator with this code.");
+            "make a new version of the evaluator with this code and repeat this call, or write the value into the code.");
       }
+      // Only a setting that is a text can take a cell, and an input is no setting.
+      await expect(run({ config: { config: { code: py("output, limit=5, tone='a'") } } })).rejects.toThrow("repeat this call, map it to a column, or write the value into the code.");
+      await expect(run({ config: { config: { code: py("output, gold, limit=5") }, params: { gold: "Paris" } } })).rejects.toThrow(
+        "in params, not 'gold': leave it out of params and map it to a column, or write the value into the code.");
       expect(changes).toEqual([]);
       expect(await run({ config: { config: { code } }, mapping: { output: "output", strict: "answer" } })).toMatchObject({ mapping: { output: "output-id", strict: "answer-id" } });
     });
@@ -452,7 +456,7 @@ describe("evals.run", () => {
       const { run, changes } = server(POSITIONAL, { template: evaluator({ word: "a" }) });
       for (const params of [undefined, { word: "" }]) {
         const error: any = await run({ config: { config: { code }, params } }).catch((e) => e);
-        expect(error.message).toContain("for an empty text in params, so write the value of 'word' in the code itself.");
+        expect(error.message).toContain("for an empty text in params, so write the value of 'word' into the code.");
         expect(error.message).not.toContain("Pass config");
       }
       expect(changes).toEqual([]);
@@ -495,8 +499,46 @@ describe("evals.run", () => {
       expect(await server(POSITIONAL).run({ config })).toEqual({ ...config, mapping });
     });
 
+    test("is sent with its language, also after code in another one", async () => {
+      const code = js("answer");
+      const config = { config: { code, code_language: "javascript" } };
+      expect(await server(POSITIONAL).run({ config })).toEqual({ config: { ...config.config, language: "javascript" }, mapping });
+      const attached = { mapping, config: { code, language: "javascript" } };
+      expect(await server(POSITIONAL, { attached }).run({ config: { config: { code: own } } })).toEqual({ config: { code: own, language: "python" }, mapping });
+    });
+
     test("must be a string", async () => {
-      await expect(server(POSITIONAL).run({ config: { config: { code: ["def"] } } })).rejects.toThrow("config.config.code must be the code as a string");
+      for (const code of [["def"], "", " \n"]) {
+        const { run, changes } = server(POSITIONAL);
+        await expect(run({ config: { config: { code } } })).rejects.toThrow("config.config.code must be the code as a string");
+        expect(changes).toEqual([]);
+      }
+    });
+
+    test("does not run with a default that is only stored, and does with a value that somebody chose", async () => {
+      const code = py("output, limit=9");
+      const saved = (version: number, limit: number) =>
+        ({ id: `v${version}`, version_number: version, is_default: version === 2, config_snapshot: { code: py(`output, limit=${limit}`), function_params_schema: { limit: { default: limit } } } });
+      const versions = [saved(2, 7), saved(1, 5)];
+      const template = { ...evaluator({ limit: 7 }), version_count: 2 };
+      const run = (limit: number, call: Json) => server(py("output, limit=7"), { template, versions, attached: { mapping: { output: "output-id" }, params: { limit } } }).run(call);
+      const config = { config: { code } };
+      for (const limit of [5, 7]) await expect(run(limit, { config })).rejects.toThrow("Pass config: { config: { code }, params: { limit: 9 } }.");
+      // Also when the evaluator and this code have the same new default.
+      const same = { config: { code: py("output, limit=7") } };
+      await expect(run(5, { config: same })).rejects.toThrow("Pass config: { config: { code }, params: { limit: 7 } }.");
+      expect(await run(7, { config: same })).toMatchObject({ params: { limit: 7 } });
+      expect(await run(3, { config })).toMatchObject({ params: { limit: 3 } });
+      expect(warnings()).toEqual([]);
+      // The evaluator itself runs, with a warning.
+      expect(await run(5, {})).toBeUndefined();
+      expect(warnings()).toEqual([
+        "Eval template 'quality' runs with { limit: 5 }, which was stored earlier, and not with the default in the code. To use the default, pass config: { params: { limit: 7 } }.",
+      ]);
+      warn.mockClear();
+      for (const limit of [3, 7]) expect(await run(limit, {})).toBeUndefined();
+      expect(await run(5, { config: { params: { limit: 5 } } })).toBeUndefined();
+      expect(warnings()).toEqual([]);
     });
   });
 
@@ -515,15 +557,127 @@ describe("evals.run", () => {
       expect(warnings()).toEqual([]);
     });
 
-    test("a new input of JavaScript code that has no value gives a warning", async () => {
+    describe("a setting that came after it was attached", () => {
+      const strict = "def evaluate(output, max_words=50, strict=True):\n    return output if strict else max_words\n";
+      const settings = { config: { function_params_schema: { max_words: { default: 50 }, strict: { default: true } } } };
+      const run_config = { pass_threshold: 0.4 };
+      const old = { mapping: { output: "output-id" }, run_config, params: { max_words: 20 } };
+
+      test("is sent with its default, since the platform would run None", async () => {
+        const full = { ...old, params: { max_words: 20, strict: true } };
+        const { run, changes } = server(strict, { attached: old, template: settings });
+        expect(await run()).toEqual(full);
+        // It still follows the evaluator.
+        expect(changes[0]).toEqual(["edit_and_run_user_eval", expect.objectContaining({ pinned_version_id: null })]);
+        expect(await run({ config: { params: { strict: false } } })).toEqual({ ...old, params: { max_words: 20, strict: false } });
+        expect(await server(strict, { attached: full, template: settings }).run()).toBeUndefined();
+        // Also the first settings that it gets, and for an evaluator that lists none.
+        const none = { mapping: old.mapping };
+        for (const template of [settings, undefined]) {
+          expect(await server(strict, { attached: none, template }).run()).toEqual({ ...none, params: { max_words: 50, strict: true } });
+        }
+        expect(await server(strict, { attached: { mapping: { ...old.mapping, strict: "answer-id" }, params: { max_words: 20 } }, template: settings }).run()).toBeUndefined();
+        expect(warnings()).toEqual([]);
+      });
+
+      test("is sent too when the evaluator had lost it, or earlier code did not take it", async () => {
+        const without = "def evaluate(output, max_words=50):\n    return output\n";
+        const attached = { ...old, params: { max_words: 20, strict: true } };
+        const lost = { config: { function_params_schema: { max_words: { default: 50 } } } };
+        const between = await server(without, { attached, template: lost }).run();
+        expect(between).toEqual(old);
+        expect(await server(strict, { attached: between as Json, template: settings }).run()).toEqual(attached);
+        expect(warnings()).toEqual([]);
+        // A null is what code without this setting leaves behind.
+        const withNull = { ...old, params: { max_words: 20, strict: null } };
+        const { run } = server(strict, { attached: withNull, template: settings });
+        expect(await run()).toEqual(attached);
+        expect(warnings()).toEqual([expect.stringContaining("had null for 'strict' from an earlier call. It runs with the default in its code, which is saved: { strict: true }.")]);
+        expect(await run({ config: { config: { code: strict } } })).toEqual({ ...old, config: { code: strict } });
+        warn.mockClear();
+        expect(await run({ config: { params: { strict: null } } })).toBeUndefined();
+        expect(warnings()).toEqual([]);
+      });
+
+      test("stays with the function in JavaScript, and is a warning when the platform would not take it", async () => {
+        const code = "function evaluate({ output, strict = true }) { return strict ? output : 0; }";
+        expect(await server(code, { language: "javascript", attached: old, template: { config: { function_params_schema: { strict: { default: true } } } } }).run()).toBeUndefined();
+        expect(warnings()).toEqual([]);
+        const versions = [
+          { id: "v2", version_number: 2, is_default: true, config_snapshot: { code: "def evaluate(output, max_words=50):\n    return 1\n" } },
+          { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: strict } },
+        ];
+        const template = { version_count: 2, config: { function_params_schema: { max_words: { default: 50 } } } };
+        expect(await server(strict, { attached: old, pin: "v1", versions, template }).run()).toBeUndefined();
+        expect(warnings()).toEqual([expect.stringContaining("'quality' runs with None for 'strict', and not with the default in the code. The platform takes no value for it")]);
+      });
+    });
+
+    describe("a new input", () => {
       const mapping = { output: "output-id", expected: "expected-id" };
-      const run = (parameters: string) =>
-        server(`function evaluate({ ${parameters} }) { return 1; }`, { language: "javascript", attached: { mapping } }).run();
-      expect(await run("output, expected")).toBeUndefined();
-      expect(await run("output, expected, gold")).toBeUndefined();
-      expect(warnings()).toEqual([]);
-      expect(await run("output, gold")).toBeUndefined();
-      expect(warnings()).toEqual([expect.stringContaining("runs without a value for 'gold'. Add it to mapping")]);
+      const columns = ["output", "expected", "gold"];
+      const python = (parameters: string) => `def evaluate(${parameters}):\n    return 0.9\n`;
+      const javascript = (parameters: string) => `function evaluate({ ${parameters} }) { return 0.9; }`;
+
+      test.each([
+        ["python", python("output, expected, gold")],
+        ["python", python("output, expected, gold=None")],
+        ["python", python("output, expected, gold: Optional[str] = None")],
+        ["javascript", javascript("output, expected, gold")],
+        ["javascript", javascript("output, expected, gold = null")],
+      ])("takes the column with its name, with a warning: %s %j", async (language, code) => {
+        const { run } = server(code, { language, columns, attached: { mapping } });
+        expect(await run()).toEqual({ mapping: { ...mapping, gold: "gold-id" } });
+        expect(warnings()).toEqual([expect.stringContaining("The mapping of 'quality' had nothing for 'gold', so the columns with these names are used")]);
+        // With another call that says it, nothing is guessed.
+        warn.mockClear();
+        expect(await server(code, { language, columns, attached: { mapping: { ...mapping, gold: "gold-id" } } }).run()).toBeUndefined();
+        expect(warnings()).toEqual([]);
+      });
+
+      test.each([
+        ["python", python("output, expected, gold=None")],
+        ["python", python("output, expected, gold=['Paris']")],
+        ["javascript", javascript("output, expected, gold")],
+        ["javascript", javascript("output, expected, gold = null")],
+      ])("without a column gives a warning at each call: %s %j", async (language, code) => {
+        const { run } = server(code, { language, columns: ["output", "expected"], attached: { mapping } });
+        expect(await run()).toBeUndefined();
+        expect(await run({ config: { run_config: { pass_threshold: 0.9 } } })).toEqual({ mapping, run_config: { pass_threshold: 0.9 } });
+        expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("runs without a value for 'gold'. Add it to mapping")));
+        warn.mockClear();
+        await run({ config: { params: { gold: null } } });
+        expect(warnings()).toEqual([]);
+      });
+
+      test("is not looked for in a built-in evaluator, which stays as it is attached", async () => {
+        const code = "def evaluate(output, expected, gold=None, strict=True):\n    return output == expected\n";
+        expect(await server(code, { columns, attached: { mapping }, template: { owner: "system" } }).run()).toBeUndefined();
+        expect(warnings()).toEqual([]);
+      });
+
+      test("with a list as default does not take a column, and the mapping of a call cannot leave it out in silence", async () => {
+        const code = python("output, expected, gold=['Paris']");
+        expect(await server(code, { columns, attached: { mapping } }).run()).toBeUndefined();
+        expect(await server(code, { columns }).run({ mapping: { output: "output", expected: "expected" } })).toEqual({ mapping });
+        expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("runs without a value for 'gold'.")));
+        warn.mockClear();
+        // None is what the code expects then, and JavaScript code has its own list.
+        await server(python("output, expected, gold=None"), { columns }).run({ mapping: { output: "output", expected: "expected" } });
+        await server(javascript("output, expected, gold = []"), { language: "javascript", columns: ["output", "expected"] }).run();
+        expect(warnings()).toEqual([]);
+      });
+
+      test("with a default and no column at all is refused, with every way to go on", async () => {
+        const call = (template?: Json) => server(python("output, gold=['Paris']"), { template }).run();
+        const byColumn = 'Pass mapping, for example { "gold": "<column>" }, or ';
+        await expect(call()).rejects.toThrow(`${byColumn}a value for all rows, config: { params: { gold: "<value>" } }, or config: { data_injection`);
+        // The platform takes only the settings of the evaluator in params, and a list is never left out: the code would get None.
+        const error: any = await call({ config: { function_params_schema: { limit: { default: 5 } } } }).catch((e) => e);
+        expect(error.message).toContain(`${byColumn}config: { data_injection`);
+        expect(error.message).not.toContain("leaves out");
+        await expect(server(python("output, gold=None")).run()).rejects.toThrow("A mapping that leaves out 'gold' runs with None, the default in the code. Columns:");
+      });
     });
 
     test("keeps all of it when the code takes every name", async () => {
@@ -616,7 +770,7 @@ describe("evals.run", () => {
 
   test.each([
     ["def evaluate():\n    return True\n", "python"],
-    ["def evaluate(limit=3, strict=True, context=None):\n    return True\n", "python"],
+    ["def evaluate(context=None):\n    return True\n", "python"],
     ["def evaluate(**kwargs):\n    return True\n", "python"],
     ["function evaluate() { return true; }", "javascript"],
   ])("an evaluator without inputs runs: %j", async (code, language) => {
@@ -640,7 +794,12 @@ describe("evals.run", () => {
       expect(await server(code).run({ config: WHOLE_ROW })).toEqual({ ...WHOLE_ROW, mapping });
       expect(await server(code, { template: { config: { data_injection: { full_row: true } } } }).run()).toEqual({ mapping });
     }
-    expect(warnings()).toEqual([]);
+    // The first one never reads the row, so it lacks a value all the same.
+    expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("runs without a value for 'expected'.")));
+    warn.mockClear();
+    await server("def evaluate(**kwargs): return kwargs.get('truth')").run({ config: WHOLE_ROW });
+    await server("def evaluate(output, expected=None, row_context=None): return bool(row_context)").run({ config: WHOLE_ROW });
+    expect(warnings()).toEqual([expect.stringContaining("may read 'truth', which has no value")]);
   });
 
   test.each([
@@ -652,7 +811,93 @@ describe("evals.run", () => {
     for (const attached of [undefined, { mapping: {} }]) {
       expect(await server(code, { language, attached }).run()).toEqual({ mapping: { output: "output-id" } });
     }
-    expect(warnings()).toEqual(Array(2).fill(expect.stringMatching(/runs without a value for 'input'\. .*full_row: true/)));
+    expect(warnings()).toEqual(Array(2).fill(
+      "The code of eval template 'quality' reads the row, which it gets only with config: { data_injection: { full_row: true } }. " +
+        "The function must take row_context or **kwargs."));
+  });
+
+  test.each([
+    ["def evaluate(row_context=None): return bool(row_context)", "python"],
+    ["def evaluate(output, context=None): return bool(context) and output", "python"],
+    ["def evaluate(**kwargs): return kwargs.get('row_context')", "python"],
+    ["function evaluate({ output, row_context }) { return row_context ? output : 0; }", "javascript"],
+  ])("code that reads the row says at each call that it does not get it: %j", async (code, language) => {
+    for (const attached of [undefined, { mapping: { output: "output-id" } }]) {
+      await server(code, { language, attached }).run();
+      await server(code, { language, attached }).run({ config: WHOLE_ROW });
+    }
+    expect(warnings()).toEqual(Array(2).fill(expect.stringContaining("reads the row, which it gets only with config")));
+  });
+
+  test.each([
+    ["def evaluate(output): context = len(output); return context", "python"],
+    ["function evaluate({ output }) { const context = output; return context; }", "javascript"],
+  ])("a variable called context is not the row: %j", async (code, language) => {
+    await server(code, { language }).run();
+    expect(warnings()).toEqual([]);
+  });
+
+  test.each([
+    ["def evaluate(output, **kwargs): return output == kwargs.get('expected')", "python", "may read 'expected', which has no value"],
+    ["def evaluate(output, **kwargs): return output == kwargs['expected']", "python", "may read 'expected', which has no value"],
+    ["function evaluate({ output, ...rest }) { return output === rest.expected; }", "javascript", "may read 'expected', which has no value"],
+    ["function evaluate({ output, ...rest }) { return output === rest?.['expected']; }", "javascript", "may read 'expected', which has no value"],
+    ["def evaluate(output, **kwargs): return compare(output, kwargs)", "python", "may read more than 'output'. Pass mapping with all"],
+    ["function evaluate({ output, ...rest }) { return compare(output, rest); }", "javascript", "may read more than 'output'. Pass mapping with all"],
+  ])("code that may read another name than its inputs says so: %j", async (code, language, warning) => {
+    const columns = ["output", "expected"];
+    const attached = { mapping: { output: "output-id" } };
+    await server(code, { language, columns }).run();
+    await server(code, { language, columns, attached }).run();
+    expect(warnings()).toEqual(Array(2).fill(expect.stringContaining(warning)));
+    warn.mockClear();
+    const full = { output: "output-id", expected: "expected-id" };
+    expect(await server(code, { language, columns }).run({ mapping: { output: "output", expected: "expected" } })).toEqual({ mapping: full });
+    expect(await server(code, { language, columns, attached: { mapping: full } }).run()).toBeUndefined();
+    expect(warnings()).toEqual([]);
+  });
+
+  test("settings of a function called main are sent, since the platform does not know them", async () => {
+    const { run } = server("def main(output, strict: bool = True):\n    return output if strict else 0\n");
+    expect(await run()).toEqual({ mapping: { output: "output-id" }, params: { strict: true } });
+    expect(warnings()).toEqual([]);
+  });
+
+  test("an empty text in params that the platform replaces gives a warning", async () => {
+    const code = "def evaluate(output, word='a'):\n    return output == word\n";
+    const template = { config: { function_params_schema: { word: { default: "a" } } } };
+    await server(code, { template }).run({ config: { params: { word: "" } } });
+    expect(warnings()).toEqual([`For an empty text in params, the platform uses the default of eval template 'quality': { word: "a" }.`]);
+  });
+
+  test("a call that maps a number or a boolean setting to a column hears that the code gets a text", async () => {
+    const code = "def evaluate(output, strict=True, tone='a'):\n    return output if strict else tone\n";
+    const mapping = { output: "output", strict: "answer", tone: "answer" };
+    const sent = await server(code).run({ mapping });
+    expect(warnings()).toEqual([`The code of eval template 'quality' gets the mapped value of 'strict' as text: "false" counts as true, and "5" is no number.`]);
+    warn.mockClear();
+    await server(code, { attached: sent as Json }).run();
+    expect(warnings()).toEqual([]);
+  });
+
+  test("a config of a wrong kind is refused before any change", async () => {
+    for (const config of ["text", [], { config: "text" }, { run_config: [] }, { params: "x" }, { mapping: "x" }]) {
+      const { run, changes } = server(POSITIONAL);
+      await expect(run({ config })).rejects.toThrow(/^config[.\w]* must be an object$/);
+      expect(changes).toEqual([]);
+    }
+  });
+
+  test("an old version of the function in a comment is not read", async () => {
+    const code = "// function evaluate({ output, tags }) { return tags; }\n/* function evaluate({ tags }) {} */\nfunction evaluate({ output, /* the answer */ answer }) { return output === answer; }";
+    expect(await server(code, { language: "javascript" }).run()).toEqual({ mapping: { output: "output-id", answer: "answer-id" } });
+  });
+
+  test("code that takes every name and reads none of them gives no warning", async () => {
+    for (const [code, language] of [["def evaluate(output, **kwargs): return output", "python"], ["function evaluate({ output, ...rest }) { return output; }", "javascript"]]) {
+      await server(code, { language }).run();
+    }
+    expect(warnings()).toEqual([]);
   });
 
   test.each([
@@ -694,7 +939,7 @@ describe("evals.run", () => {
 describe("evals.scoreTraces", () => {
   const OUTPUT = { output: "output.value" };
   const IN_AND_OUT = { output: "output.value", input: "input.value" };
-  const score = async (code: string, params: Json, detailStatus = 200) => {
+  const score = async (code: string, params: Json, detailStatus = 200, configs: Json[] = []) => {
     const created: Json[] = [];
     const posts: string[] = [];
     const client = new Client({
@@ -704,14 +949,15 @@ describe("evals.scoreTraces", () => {
         const reply = (result: unknown, status = 200) =>
           new Response(JSON.stringify({ status: true, result }), { status, headers: { "content-type": "application/json" } });
         if (path.endsWith("/eval-templates/list/")) return reply({ items: [{ id: "template", name: "quality", owner: "user" }] });
-        if (path.endsWith("/detail/")) return reply({ id: "template", required_keys: [], code, code_language: "python" }, detailStatus);
+        const schema = Object.fromEntries([...codeInputs(code, "python").settings].map(([key, { value }]) => [key, { default: value }]));
+        if (path.endsWith("/detail/")) return reply({ id: "template", required_keys: [], code, code_language: "python", config: { function_params_schema: schema } }, detailStatus);
         if (init.method === "POST") posts.push(path);
         if (path === "/tracer/custom-eval-config/" && init.method === "POST") {
           created.push(JSON.parse(String(init.body)));
           return reply({ id: "config" });
         }
         if (path === "/tracer/custom-eval-config/") {
-          return new Response(JSON.stringify({ count: 0, next: null, results: [], total_pages: 1, current_page: 1 }), {
+          return new Response(JSON.stringify({ count: configs.length, next: null, results: configs, total_pages: 1, current_page: 1 }), {
             headers: { "content-type": "application/json" },
           });
         }
@@ -750,6 +996,20 @@ describe("evals.scoreTraces", () => {
     expect(error).toBeInstanceOf(ScoreTracesError);
     expect(error.message).toContain("needs a value for 'reference'");
     expect(posts).toEqual([]);
+  });
+
+  test("a config that was made before the evaluator had its settings of today gives a warning", async () => {
+    const code = "def evaluate(output, limit=3, strict=True): ...";
+    const config = (params: Json) => [{ id: "config", name: "quality", project: PROJECT, eval_template: "template", mapping: OUTPUT, config: { params } }];
+    await score(code, {}, 200, config({ limit: 3, strict: true }));
+    expect(warnings()).toEqual([]);
+    const { error, mapping } = await score(code, {}, 200, config({ limit: 5 }));
+    expect([error, mapping]).toEqual([undefined, undefined]);
+    const keeps = 'The scoring config "quality" exists already and is not changed, so pass configName too.';
+    expect(warnings()).toEqual([
+      expect.stringMatching(new RegExp(`runs with None for 'strict', .*Pass config: { params: { strict: true } }\\. ${keeps}`)),
+      expect.stringMatching(new RegExp(`runs with { limit: 5 }, .*pass config: { params: { limit: 3 } }\\. ${keeps}`)),
+    ]);
   });
 
   test("a mapping that cannot be checked is used as it is", async () => {
@@ -827,15 +1087,41 @@ def evaluate(input: Any, output: Any, expected: Any, context: dict, **kwargs):
     expect(await server(code, { language, attached: { mapping: {} } }).run()).toEqual({ mapping });
     expect(await server(code, { language }).run({ mapping: { output: "output" } })).toEqual({ mapping });
     expect(warnings()).toEqual(Array(3).fill(expect.stringContaining("runs without a value for 'expected'. Add")));
-    expect(await server(code, { language, attached: { mapping } }).run()).toBeUndefined();
-    expect(warnings()).toHaveLength(3);
+    // Also while the column is there: that the mapping leaves it out may be meant.
+    for (const columns of [["output"], ["output", "expected"]]) {
+      expect(await server(code, { language, columns, attached: { mapping } }).run()).toBeUndefined();
+    }
+    expect(warnings()).toEqual(Array(5).fill(expect.stringContaining("runs without a value for 'expected'. Add")));
     // The columns are taken when they are there.
     const columns = ["input", "output", "expected"];
     expect(await server(code, { language, columns }).run()).toEqual({ mapping: { input: "input-id", output: "output-id", expected: "expected-id" } });
-    // As code of the call, the one that is compared needs a word: null is enough.
+    // Code of the call runs without the one that is compared too, with a warning. A null says that it is meant.
     const config = { config: { code } };
-    await expect(server(POSITIONAL, { language }).run({ config })).rejects.toThrow("needs a column or a value for 'expected'.");
-    expect(await server(POSITIONAL, { language }).run({ config: { ...config, params: { expected: null } } })).toEqual({ ...config, params: { expected: null }, mapping });
+    const withSettings = { config: { function_params_schema: { max_words: { default: 50 } } } };
+    for (const template of [undefined, withSettings]) {
+      warn.mockClear();
+      const own = (call: Json, more: Json = {}) => server(POSITIONAL, { language, template, ...more }).run(call);
+      const lacks = expect.stringContaining("runs without a value for 'expected'. Add");
+      expect(await own({ config })).toMatchObject({ ...config, mapping });
+      expect(warnings()).toEqual([expect.stringContaining("takes the columns with the names of its inputs: 'output'"), lacks]);
+      expect(await own({ config, mapping: { output: "output" } })).toEqual({ ...config, mapping });
+      expect(warnings().slice(2)).toEqual([lacks]);
+      // An evaluator with settings takes no other name in params, so the null is not sent.
+      const byNull = await own({ config: { ...config, params: { expected: null } } });
+      expect(byNull).toEqual({ ...config, mapping, params: template ? {} : { expected: null } });
+      expect(warnings().slice(3)).toEqual([expect.stringContaining("takes the columns")]);
+      const columns = ["output", "expected"];
+      expect(await own({ config, mapping: { output: "output" } }, { columns })).toEqual({ ...config, mapping });
+      expect(await own({ config }, { columns })).toMatchObject({ mapping: { output: "output-id", expected: "expected-id" } });
+    }
+  });
+
+  test("a missing input is undefined in JavaScript, so === null does not handle it", async () => {
+    const code = js("expected === null ? 1 : Number(output === expected)");
+    await expect(server(code, { language: "javascript" }).run({ config: { config: { code } } })).rejects.toThrow("needs a column or a value for 'expected'");
+    for (const [condition, count] of [["== null", 1], ["!= null", 1], ["!== undefined", 1], ["=== null", 0]] as const) {
+      expect(codeInputs(js(`expected ${condition} ? 1 : output`), "javascript").mayBeNone?.size).toBe(count);
+    }
   });
 
   test.each([
@@ -846,6 +1132,9 @@ def evaluate(input: Any, output: Any, expected: Any, context: dict, **kwargs):
     ["python", "def evaluate(output, reference):\n    return output\n", ["output", "reference"], []],
     ["javascript", "function evaluate({ input, output }) { return check('https://example.com', input, output); }", [], []],
     ["javascript", "function evaluate({ input, output }) { /* input */ return output; } // input", [], ["input"]],
+    ["javascript", "function evaluate({ input, output }) { return output + `//${1 + '}'.length} input`; }", [], []],
+    ["javascript", "function evaluate({ input, output }) { return /[/]\\/\\//.test(output); // it's the input\n}", [], ["input"]],
+    ["javascript", "function evaluate({ input, output }) { return output / 2; } // input / 2", [], ["input"]],
   ])("is read from the code: %s %j", (language, code, required, optional) => {
     const inputs = codeInputs(code, language);
     expect([...inputs.required]).toEqual(required);
