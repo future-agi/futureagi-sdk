@@ -32,11 +32,20 @@ describe("Experiments uploadResults, external runs, pairwiseJudge, and result re
   it("does not replace all sources of an experiment by none", async () => {
     const transport = new FakeTransport(() => ({ result: { appended: false } }));
     const exps = new Experiments(transport as never);
-    await expect(exps.addVariant("exp-1", { sources: [], appendOnly: false })).rejects.toThrow(
-      /sources is empty.*nothing was sent/,
-    );
-    expect(transport.calls).toHaveLength(0);
     const source = { prompt_id: "p-1", prompt_version: "v-1", model: "gpt-4o" };
+    for (const appendOnly of [false, true, undefined, null]) {
+      await expect(exps.addVariant("exp-1", { sources: [], appendOnly: appendOnly as never })).rejects.toThrow(
+        /sources is empty.*nothing was sent/,
+      );
+    }
+    for (const appendOnly of ["false", "0", "", "true", 0, 1, {}, []]) {
+      for (const sources of [[], [source as never]]) {
+        await expect(exps.addVariant("exp-1", { sources, appendOnly: appendOnly as never })).rejects.toThrow(
+          /appendOnly must be true or false.*Nothing was sent/,
+        );
+      }
+    }
+    expect(transport.calls).toHaveLength(0);
     await exps.addVariant("exp-1", { sources: [source as never], appendOnly: false });
     expect(transport.calls[0]!.body).toMatchObject({ append_only: false, prompt_config: [source] });
   });

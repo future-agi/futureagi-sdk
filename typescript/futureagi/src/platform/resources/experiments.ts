@@ -1979,11 +1979,16 @@ export class Experiments extends ExperimentsResource {
       ...(params.extra ?? {}),
     };
     // Append by default; appendOnly: false sends a full update that replaces the experiment's sources.
-    body.append_only = params.appendOnly ?? true;
-    if (!body.append_only && asList(body.prompt_config).length === 0) {
+    const appendOnly: unknown = params.appendOnly ?? true;
+    if (typeof appendOnly !== "boolean") {
+      // The server reads a text such as "false" as false, and would replace the sources.
+      throw new TypeError(`appendOnly must be true or false, not ${JSON.stringify(appendOnly)}. Nothing was sent.`);
+    }
+    body.append_only = appendOnly;
+    if (asList(body.prompt_config).length === 0) {
       throw new Error(
-        "sources is empty: appendOnly: false replaces all sources of the experiment, so nothing was sent. " +
-          "List the sources to keep.",
+        "sources is empty, so nothing was sent. List the sources to add, or, with appendOnly: false, which replaces " +
+          "all sources of the experiment, the sources to keep.",
       );
     }
     const evaluations = asList(params.evaluations ?? []);

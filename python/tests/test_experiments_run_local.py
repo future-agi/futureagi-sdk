@@ -58,6 +58,26 @@ def test_run_local_fetches_pages_and_preserves_row_ids() -> None:
     assert result["run_id"] == "run-1"
 
 
+@pytest.mark.parametrize("answer, status, error", [
+    ({"output": None, "error": "model is down"}, "failed", "model is down"),
+    ({"output": "part", "error": "model is down"}, "failed", "model is down"),
+    ({"error": "model is down"}, "failed", "model is down"),
+    ({"output": None, "error": RuntimeError("model is down")}, "failed", "RuntimeError: model is down"),
+    ({"output": None, "error": {"code": 500}, "status": None}, "failed", {"code": 500}),
+    ({"output": None, "error": "model is down", "status": "failed"}, "failed", "model is down"),
+    ({"output": "yes", "error": "a warning", "status": "completed"}, "completed", None),
+    ({"output": "yes", "error": None}, "completed", None),
+    ({"output": "yes", "error": ""}, "completed", None),
+    ({"output": "yes", "error": False}, "completed", None),
+    ({"output": "yes"}, "completed", None),
+], ids=str)
+def test_run_local_reads_an_error_that_the_task_returns(answer, status, error) -> None:
+    transport = _Transport()
+    Experiments(transport).run_local("ds-1", lambda values: answer, wait=False)  # type: ignore[arg-type]
+    item = [entry for entry in transport.calls if entry[1].endswith("/results/")][0][3]["items"][0]  # type: ignore[index]
+    assert (item["status"], item.get("error")) == (status, error)
+
+
 def test_run_local_uploads_numpy_and_missing_outputs() -> None:
     outputs = iter([np.int64(4), {"output": [np.float32(0.5), float("nan")], "latency_ms": np.float64(2.0)}])
     transport = _Transport()

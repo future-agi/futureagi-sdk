@@ -302,6 +302,7 @@ def test_delete_kb_takes_a_column_of_names(kb_server, library, make):
 FAILING = {
     "create_kb": lambda client: client.create_kb("temporary", ["/does/not/exist.txt"]),
     "create_kb, refused by the server": lambda client: client.create_kb("temporary"),
+    "create_kb, the name of the open one": lambda client: client.create_kb("alpha"),
     "update_kb": lambda client: client.update_kb("omega", file_paths=["/does/not/exist.txt"]),
     "update_kb, no such name": lambda client: client.update_kb("gone", new_name="new"),
     "delete_files_from_kb": lambda client: client.delete_files_from_kb([], kb_name="omega"),

@@ -167,7 +167,7 @@ export class KnowledgeBase extends APIKeyAuth {
     /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
     public readonly ready: Promise<void>;
     private _initError?: SDKException;
-    /** The call that named another Knowledge Base than the open one and has not succeeded, for deleteKb(). */
+    /** The createKb, or the call for another Knowledge Base than the open one, that has not succeeded, for deleteKb(). */
     private _unfinished?: string;
     /** Ids of deleted files: the answers to an update hold them until the server has removed the files. */
     private _deletedFiles = new Set<string>();
@@ -416,8 +416,9 @@ export class KnowledgeBase extends APIKeyAuth {
      * such as `{}`, `{ kbIds: [] }`, or a variable that is `undefined` or `null`, is an error, and nothing is deleted.
      *
      * `updateKb` and `deleteFilesFromKb` open the Knowledge Base that they name, and `createKb` opens the new one.
-     * When such a call for another Knowledge Base than the open one fails, `deleteKb()` without an argument is an
-     * error until one succeeds. For a clean-up, give `kbIds`.
+     * After a `createKb` that failed, also one with the name of the open Knowledge Base, or after one of the other two
+     * failed for another Knowledge Base than the open one, `deleteKb()` without an argument is an error until such a
+     * call succeeds. For a clean-up, give `kbIds`.
      */
     async deleteKb(target?: {
         kbNames?: string | string[];

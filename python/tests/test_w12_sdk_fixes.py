@@ -246,6 +246,11 @@ def test_add_variant_does_not_replace_all_sources_by_none(async_mode: bool) -> N
     assert transport.calls[0][3]["append_only"] is False
     assert len(transport.calls[0][3]["prompt_config"]) == 1
 
+    # None, as a wrapper passes it on, is the default and does not replace the other sources.
+    add(sources=[source], append_only=None)
+    add(sources=[source])
+    assert [call[3]["append_only"] for call in transport.calls[1:]] == [True, True]
+
 
 def test_refused_scores_name_what_the_server_needs() -> None:
     with pytest.raises(

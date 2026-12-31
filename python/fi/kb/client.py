@@ -135,7 +135,7 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
 
 class KnowledgeBase(APIKeyAuth):
 
-    # The call that named another Knowledge Base than the open one and has not succeeded, for delete_kb().
+    # The create_kb, or the call for another Knowledge Base than the open one, that has not succeeded, for delete_kb().
     _unfinished: Optional[str] = None
 
     def __init__(
@@ -352,8 +352,9 @@ class KnowledgeBase(APIKeyAuth):
         (None, an empty text or an empty list), or a list has an empty entry, it is an error and nothing is deleted.
 
         update_kb and delete_files_from_kb open the Knowledge Base that they name, and create_kb opens the new one.
-        When such a call for another Knowledge Base than the open one fails, delete_kb() without arguments is an
-        error until one succeeds. For a clean-up, give the ID.
+        After a create_kb that failed, also one with the name of the open Knowledge Base, or after one of the other
+        two failed for another Knowledge Base than the open one, delete_kb() without arguments is an error until such
+        a call succeeds. Calls without a name go on with the open one. For a clean-up, give the ID.
         """
         try:
             has_argument = kb_ids is not _NOT_GIVEN or kb_names is not _NOT_GIVEN

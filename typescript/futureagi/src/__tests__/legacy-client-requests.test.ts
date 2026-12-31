@@ -582,6 +582,7 @@ describe('KnowledgeBase that holds an open Knowledge Base', () => {
     const rowsOfTwo = [{ id: 'old-id', name: 'library' }, { id: 'other-id', name: 'other' }];
     const failing: [string, (kb: KnowledgeBase) => Promise<unknown>][] = [
         ['createKb', kb => kb.createKb('temporary', ['/does/not/exist.txt'])],
+        ['createKb with the name of the open one', kb => kb.createKb('library', ['/does/not/exist.txt'])],
         ['updateKb', kb => kb.updateKb({ kbName: 'other', filePaths: ['/does/not/exist.txt'] })],
         ['updateKb, no such name', kb => kb.updateKb({ kbName: 'gone', newName: 'new' })],
         ['deleteFilesFromKb', kb => kb.deleteFilesFromKb({ kbName: 'other', fileNames: [] })],

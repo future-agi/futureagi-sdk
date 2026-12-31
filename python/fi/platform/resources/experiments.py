@@ -2019,6 +2019,10 @@ class Experiments(ExperimentsResource):
         related result fields.  Rows are fetched in bounded pages and retain their
         source ``row_id`` when uploaded.
 
+        A row is ``failed`` when ``task`` raises, and also when it returns a mapping with
+        an ``error`` that is not empty and no ``status`` of its own.  The error text is
+        uploaded with the row.
+
         ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
         rows on the platform, pass ``evaluators=[metric_id]`` and call
         `evaluate_external_run` with the ``run_id`` of the result, the same
@@ -2082,7 +2086,13 @@ class Experiments(ExperimentsResource):
                         )
                 else:
                     item = {"output": result}
-                item.setdefault("status", "completed")
+                error = item.get("error")
+                if isinstance(error, BaseException):
+                    item["error"] = f"{type(error).__name__}: {error}"
+                if not item.get("status"):
+                    # A task that catches its own error returns it. An empty one is no error.
+                    has_error = bool(error.strip() if isinstance(error, str) else error)
+                    item["status"] = "failed" if has_error else "completed"
             except Exception as exc:
                 item = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
             if row_id:
@@ -2556,13 +2566,14 @@ class Experiments(ExperimentsResource):
 
         ``append_only=False`` sends a full update instead: the server replaces the
         experiment's sources with ``sources`` and removes any source not listed.
-        An empty ``sources`` is then an error, and nothing is sent.
+        An empty ``sources`` is then an error, and nothing is sent.  ``None`` is the
+        default, ``True``.
         """
         body: Dict[str, Any] = {
             "prompt_config": [_serialize_source(s) for s in as_list(sources)],
             **extra,
         }
-        body["append_only"] = bool(append_only)
+        body["append_only"] = True if append_only is None else bool(append_only)
         _refuse_empty_replacement(body)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
@@ -3818,7 +3829,7 @@ class AsyncExperiments(AsyncExperimentsResource):
             "prompt_config": [_serialize_source(s) for s in as_list(sources)],
             **extra,
         }
-        body["append_only"] = bool(append_only)
+        body["append_only"] = True if append_only is None else bool(append_only)
         _refuse_empty_replacement(body)
         if evaluations:
             body["user_eval_metrics"] = [_serialize_eval(e) for e in as_list(evaluations)]
