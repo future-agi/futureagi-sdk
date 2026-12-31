@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import importlib.util
+import sys
+import types
 
 import pytest
 
@@ -303,6 +305,46 @@ class TestTrimMessages:
         ]
         result = trim_messages(messages, "gpt-4o")
         assert result is not messages
+
+    def test_developer_messages_are_kept_like_system_messages(self) -> None:
+        from fi.gateway._tokens import trim_messages
+
+        messages: list[dict[str, Any]] = [
+            {"role": "developer", "content": "Answer in French."},
+            {"role": "user", "content": "First message " * 50},
+            {"role": "user", "content": "Latest question"},
+        ]
+        result = trim_messages(messages, "gpt-4o", max_tokens=100)
+        assert result == [messages[0], messages[2]]
+
+
+class TestSpecialTokensInText:
+    """Users write texts such as <|endoftext|>: they are text, not control tokens."""
+
+    @pytest.fixture(params=["fake", "installed"])
+    def tiktoken(self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+        """tiktoken is optional: the fake has its rule for special tokens, one token per word."""
+        if request.param == "installed":
+            pytest.importorskip("tiktoken")
+            return
+
+        def encode(text: str, *, disallowed_special: Any = "all") -> list[int]:
+            if disallowed_special == "all" and "<|endoftext|>" in text:
+                raise ValueError("Encountered text corresponding to disallowed special token '<|endoftext|>'.")
+            return [1] * len(text.split())
+
+        fake = types.SimpleNamespace(encoding_for_model=lambda model: types.SimpleNamespace(encode=encode))
+        monkeypatch.setitem(sys.modules, "tiktoken", fake)
+
+    @pytest.mark.usefixtures("tiktoken")
+    def test_text_with_a_special_token_is_counted(self) -> None:
+        from fi.gateway._tokens import encode, is_prompt_caching_valid, token_counter, trim_messages
+
+        text = "a <|endoftext|> b"
+        assert token_counter("gpt-4o", text=text) == len(encode("gpt-4o", text)) >= 3
+        messages = [{"role": "system", "content": text}, {"role": "user", "content": text}]
+        assert trim_messages(messages, "gpt-4o") == messages
+        assert is_prompt_caching_valid("gpt-4o", messages) == (False, "No caching indicators found")
 
 
 # ---------------------------------------------------------------------------
