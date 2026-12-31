@@ -7,7 +7,13 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from fi.gateway.callbacks.base import CallbackHandler, CallbackRequest, CallbackResponse
+from fi.gateway.callbacks.base import (
+    CallbackHandler,
+    CallbackRequest,
+    CallbackResponse,
+    redact_body,
+    redact_response_body,
+)
 
 
 @dataclass
@@ -114,6 +120,8 @@ class _RecordingChatCompletions:
         result = self._recorder._client.chat.completions.create(**kwargs)
         req_data = {k: v for k, v in kwargs.items() if k != "extra_headers"}
         resp_data = result.model_dump() if hasattr(result, "model_dump") else {}
+        if getattr(self._recorder._client, "redact_messages", False) is True:
+            req_data, resp_data = redact_body(req_data), redact_response_body(resp_data)
         self._recorder._interactions.append(Interaction(request=req_data, response=resp_data))
         return result
 

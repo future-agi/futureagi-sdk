@@ -143,11 +143,12 @@ _REDACTED = "[REDACTED]"
 
 
 def redact_callback_request(options: RequestOptions) -> RequestOptions:
-    """A copy of the request for callbacks only, with the message content removed. The body the
-    provider receives is untouched."""
+    """A copy of the request for callbacks only, with its texts and uploaded files removed. The
+    body the provider receives is untouched."""
     from fi.gateway.callbacks.base import redact_body
 
-    return replace(options, body=redact_body(options.body))
+    files = dict.fromkeys(options.files, _REDACTED) if options.files else options.files
+    return replace(options, body=redact_body(options.body), files=files)
 
 
 def _stream_result(stream: Any) -> Any:
@@ -543,7 +544,7 @@ class BaseClient(ABC):
             return
         cumulative = owner._track_cost(cost)
         if cumulative is not None and cost > 0:
-            self._dispatch_callback("on_cost_update", options, cost, cumulative)
+            self._dispatch_callback("on_cost_update", self._for_callbacks(options), cost, cumulative)
 
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
         """Call a method on all registered callbacks, swallowing exceptions."""
