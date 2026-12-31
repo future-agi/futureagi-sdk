@@ -271,6 +271,43 @@ test('createNewVersion sends one draft after a committed write returns 504', asy
     });
 });
 
+test.each([
+    [undefined, 60_000, 300_000],
+    [5_000, 60_000, 300_000],
+    [400_000, 400_000, 400_000],
+    [Infinity, 2 ** 31 - 1, 2 ** 31 - 1],
+])('with a timeout of %s, prompt writes wait %s ms and uploads %s ms', async (timeout, write, upload) => {
+    const limits: Array<number | undefined> = [];
+    const watch = (client: APIKeyAuth, answer: unknown) => {
+        (client as any).request = async (config: { timeout?: number }) => {
+            limits.push(config.timeout);
+            return answer;
+        };
+        return client as any;
+    };
+    const folder = mkdtempSync(join(tmpdir(), 'kb-timeout-'));
+    try {
+        const file = join(folder, 'notes.txt');
+        writeFileSync(file, 'text');
+        const template = () => new PromptTemplate({ id: 'prompt-id', version: 'v1', messages: [new UserMessage('Hello')] });
+        const options = { ...credentials, fiBaseUrl: 'http://127.0.0.1:9', timeout };
+        const history = { results: [{ template_version: 'v1', is_draft: true }] };
+        await watch(new Prompt(template(), options), history).saveCurrentDraft();
+        await watch(new Prompt(template(), options), {}).commitCurrentVersion();
+        await watch(new Prompt(template(), options), history).listTemplateVersions();
+        await watch(new Prompt(template(), options), {})._createNewDraft();
+        await watch(new Prompt(template(), options), {}).delete();
+        expect(limits.splice(0)).toEqual([write, write, write, write, write, write]);
+
+        const kb = watch(new KnowledgeBase(undefined, options), { id: 'kb-id', result: { kb_id: 'kb-id', kb_name: 'library', file_ids: [] } });
+        await kb.createKb('library', [file]).catch(() => undefined);
+        expect(limits).toContain(upload);
+        expect(limits.filter(limit => limit !== undefined && limit !== upload)).toEqual([]);
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+});
+
 test.each([undefined, 2])('PATCH retries only with a per-request attempt count (%s)', async attempts => {
     let calls = 0;
     await withApi((_req, _body, res) => {
