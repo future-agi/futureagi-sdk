@@ -177,11 +177,13 @@ def test_names_that_are_the_same_number_keep_their_columns(monkeypatch, workdir,
         ("2024-01-01", "2024-01-01 00:00", "2024-01-02", "2024-01-03"),
         ("2024-01", "2024-02", "2024-03", "2024-04"),
         ("2024-01", "2024-01-15", "2024", "2024-02"),
+        ("1", "2", "3", "4"),
+        ("1", "1.0", "01", "0.5"),
     ],
     ids=str,
 )
-def test_names_that_are_dates_keep_the_values_of_their_columns(monkeypatch, workdir, names, parse_json, fmt):  # noqa: F811
-    """read_json reads such names as dates: two can be the same, and "2024-01" finds every day of the month."""
+def test_names_that_are_not_text_for_pandas_keep_their_columns(monkeypatch, workdir, names, parse_json, fmt):  # noqa: F811
+    """read_json reads such names as numbers or dates: "1" is not found, and "2024-01" finds every day of the month."""
     if fmt == "xlsx":
         pytest.importorskip("openpyxl")
     kinds = DataTypeChoices
@@ -197,7 +199,30 @@ def test_names_that_are_dates_keep_the_values_of_their_columns(monkeypatch, work
     parsed = parse_json or fmt.startswith("json")
     assert frame.iloc[:, 3].tolist() == ([[1], [2]] if parsed else ["[1]", "[2]"])
     # The names stay as pandas reads them.
-    assert isinstance(frame.columns, pd.DatetimeIndex) == fmt.startswith("json")
+    assert any(isinstance(name, str) for name in frame.columns) != fmt.startswith("json")
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "jsonl", "xlsx"])
+@pytest.mark.parametrize("parse_json", [False, True])
+@pytest.mark.parametrize("filled", [(0,), (1,), (3,), (0, 3), ()], ids=str)
+def test_empty_rows_stay_in_the_frame(monkeypatch, workdir, filled, parse_json, fmt):  # noqa: F811
+    """read_excel leaves out the empty rows at the end of a sheet."""
+    if fmt == "xlsx":
+        pytest.importorskip("openpyxl")
+    kinds = DataTypeChoices
+    types = {"text": kinds.TEXT, "count": kinds.INTEGER, "tags": kinds.ARRAY, "meta": kinds.JSON}
+    rows = [("007", "5", "[1]", '{"a": 1}') if i in filled else (None,) * 4 for i in range(4)]
+
+    frame = _served(monkeypatch, types, rows).download(f"out.{fmt}", load_to_pandas=True, parse_json=parse_json)
+
+    assert list(frame.columns) == list(types) and frame.index.tolist() == [0, 1, 2, 3]
+    for name in types:
+        assert frame[name].notna().tolist() == [i in filled for i in range(4)]
+    assert frame["text"].dropna().tolist() == ["007"] * len(filled)
+    assert frame["count"].dropna().tolist() == [5] * len(filled)
+    if parse_json:
+        assert frame["tags"].tolist() == [[1] if i in filled else None for i in range(4)]
+        assert frame["meta"].tolist() == [{"a": 1} if i in filled else None for i in range(4)]
 
 
 def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811

@@ -1190,7 +1190,7 @@ class Dataset(APIKeyAuth):
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
-            self._write_dataset_pages(
+            row_count = self._write_dataset_pages(
                 file_path,
                 format=format,
                 structured_cells=structured_cells,
@@ -1199,21 +1199,24 @@ class Dataset(APIKeyAuth):
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
+                suffix = extension or os.path.splitext(file_path)[1].lower()
+                if suffix == ".xlsx" and len(frame) < row_count:
+                    frame = frame.reindex(range(row_count))  # read_excel leaves out empty rows at the end
                 labels = frame.columns
-                # read_json reads names that are all dates as dates. Then "2024-01" stands for each day of the month,
-                # and two names can be one date, so the cells are put back under the names of the dataset.
-                by_date = isinstance(labels, pd.DatetimeIndex) and len(labels) == len(column_types)
-                if by_date:
+                # read_json reads names that are all numbers or all dates as such. Then "1" is not found, "2024-01" stands
+                # for each day of the month, and two names can be one, so the cells are put back under the dataset's names.
+                renamed = len(labels) == len(column_types) and not all(isinstance(label, str) for label in labels)
+                if renamed:
                     frame.columns = list(column_types)
                 for column_name, values in (structured_cells or {}).items():
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
                     )
                 frame = self._restore_text_cells(frame, text_cells or {})
-                if (extension or os.path.splitext(file_path)[1].lower()) != ".csv":
+                if suffix != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
                 frame = self._restore_missing_cells(frame, column_types)
-                if by_date:
+                if renamed:
                     frame.columns = labels
                 return frame
         finally:
@@ -1228,8 +1231,8 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None,
         text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
-    ) -> None:
-        """Write every page of the dataset to ``file_path``.
+    ) -> int:
+        """Write every page of the dataset to ``file_path`` and return the number of rows.
 
         The pages are staged in a private temporary file (mode 0600, removed on
         every path), and ``file_path`` is opened only after the last page has
@@ -1403,6 +1406,7 @@ class Dataset(APIKeyAuth):
                 _write_excel(rows, staged)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
                 shutil.copyfileobj(source, target)
+            return row_count
         finally:
             if os.path.exists(staged):
                 os.remove(staged)
