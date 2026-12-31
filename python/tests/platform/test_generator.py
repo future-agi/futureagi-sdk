@@ -648,7 +648,7 @@ def test_a_202_response_is_typed_and_released_untyped_methods_stay_untyped():
     """202 Accepted carries a schema like 200/201 (Jaya, #104); scenarios.create shipped in 0.7.0
     as a dict, so it stays untyped until a release may break."""
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
-    assert pygen._return_annotation(ops["simulation.environments.run"], is_async=False)[0] == "models.HarnessRunCreateResponse"
+    assert pygen._return_annotation(ops["simulation.environments.run"], is_async=False)[0] == "models.HarnessRunSubmitResponse"
     assert pygen._return_annotation(ops["simulation.executions.insights.start"], is_async=False)[0] == "models.TestExecutionDebugAnalysisResponse"
     assert ops["simulation.scenarios.create"].returns is None
 
