@@ -22,7 +22,8 @@ def client() -> KnowledgeBase:
 def test_a_single_file_path_is_accepted(client, tmp_path):
     path = tmp_path / "notes.md"
     path.write_text("# Notes\n", encoding="utf-8")
-    assert client._check_file_paths(str(path)) == [str(path)]
+    for given in (str(path), path, [str(path)], [path], (path,)):
+        assert client._check_file_paths(given) == [str(path)]
 
 
 def test_a_directory_skips_hidden_files(client, tmp_path):

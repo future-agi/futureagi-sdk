@@ -11,6 +11,7 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._utils import path_segment
 from fi.gateway.types.responses import ResponseObject, ResponseStreamEvent
 
 
@@ -113,7 +114,7 @@ class Responses:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -141,7 +142,7 @@ class Responses:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -158,7 +159,8 @@ class Responses:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
+            answers_json=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -224,7 +226,7 @@ class AsyncResponses:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -252,7 +254,7 @@ class AsyncResponses:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -269,7 +271,8 @@ class AsyncResponses:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
+            answers_json=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import datetime
+import enum
 import json
 import sys
 from typing import Any, Dict, List, Literal, Optional, Union
 
 import httpx
 import jsonschema
+import pydantic
 import pytest
 from fi.gateway import AgentCC, function_to_dict
 
@@ -200,14 +203,41 @@ def test_unannotated_parameters_keep_string_default():
     }
 
 
-class Unsupported:
-    pass
+class Color(enum.Enum):
+    RED = "red"
+
+
+class Order(pydantic.BaseModel):
+    id: int
+
+
+TEXT = {"type": "string"}
 
 
 @pytest.mark.parametrize(
-    "annotation",
-    [Unsupported, set[int], tuple[int, str], dict[int, str], list[Unsupported]],
+    ("annotation", "expected"),
+    [
+        (datetime.date, TEXT),
+        (Color, TEXT),
+        (Order, TEXT),
+        (tuple, TEXT),
+        (tuple[int, str], TEXT),
+        (set[int], TEXT),
+        (dict[int, str], TEXT),
+        (Literal[1.5], TEXT),
+        ("NotImported", TEXT),
+        (list[Order], {"type": "array", "items": TEXT}),
+        (Optional[datetime.date], {"anyOf": [TEXT, {"type": "null"}]}),
+        (Union[datetime.date, Color], {"anyOf": [TEXT, TEXT]}),
+    ],
 )
-def test_unsupported_annotations_raise_instead_of_becoming_strings(annotation):
-    with pytest.raises(TypeError, match="Unsupported.*annotation"):
-        parameter_schema(annotation)
+def test_other_annotations_become_strings_with_one_warning(annotation, expected, caplog):
+    assert parameter_schema(annotation) == expected
+    [record] = caplog.records
+    assert (record.name, record.levelname) == ("agentcc", "WARNING")
+    assert "tool: parameter 'value' is described to the model as a string" in record.getMessage()
+
+
+def test_known_annotations_give_no_warning(caplog):
+    function_to_dict(lookup)
+    assert caplog.records == []

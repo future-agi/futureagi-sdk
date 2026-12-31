@@ -12,6 +12,11 @@ interface RequestConfig {
     url: string;
     headers?: Record<string, string>;
     params?: Record<string, any>;
+    /**
+     * Sent as a multipart form, together with `data`. A value is a File, a Blob, bytes (a Buffer, a typed array or an
+     * ArrayBuffer), a stream (of Node or of the web), a list of these, or text. A stream can be read only once, so
+     * a form with one is not sent again after a failure.
+     */
     files?: Record<string, any>;
     data?: Record<string, any>;
     json?: Record<string, any>;
@@ -54,7 +59,24 @@ enum ModelProvider {
     CEREBRAS = "cerebras",
     FRIENDLIAI = "friendliai",
     AZURE_AI = "azure_ai",
-    HUGGINGFACE = "huggingface"
+    HUGGINGFACE = "huggingface",
+    VERTEX_AI = "vertex_ai",
+    PALM = "palm",
+    REPLICATE = "replicate",
+    COHERE_CHAT = "cohere_chat",
+    NLP_CLOUD = "nlp_cloud",
+    OPENROUTER = "openrouter",
+    ALEPH_ALPHA = "aleph_alpha",
+    AI21 = "ai21",
+    ELEVENLABS = "elevenlabs",
+    DEEPGRAM = "deepgram",
+    INWORLD = "inworld",
+    RIME = "rime",
+    NEUPHONIC = "neuphonic",
+    HUME = "hume",
+    CARTESIA = "cartesia",
+    LMNT = "lmnt",
+    TYPESAFE = "typesafe"
 }
 
 interface ApiKey {

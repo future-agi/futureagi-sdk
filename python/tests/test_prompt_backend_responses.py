@@ -326,8 +326,24 @@ def test_generation_bad_request_keeps_sdk_exception(client, transport, operation
     assert client._last_generation_id == "prior-job"
 
 
-@pytest.mark.parametrize("by_name", [False, True])
-@pytest.mark.parametrize("status", [403, 404, 500])
+def test_delete_of_a_template_that_is_gone_warns_and_drops_the_cached_copy(client, transport, monkeypatch):
+    said = []
+    monkeypatch.setattr(
+        "fi.prompt.client.logger.warning", lambda message, *args, **kwargs: said.append(message % args)
+    )
+    key = transport.cache.make_key(NAME, label="production")
+    transport.cache.set(key, client.template)
+    transport.replies.append((404, {"message": "Not found."}))
+
+    assert client.delete() is True
+
+    assert client.template is None
+    assert transport.cache.get_stale(key) is None
+    assert len(transport.calls) == 1
+    assert len(said) == 1 and NAME in said[0] and TEMPLATE_ID in said[0]
+
+
+@pytest.mark.parametrize("by_name, status", [(False, 403), (False, 500), (True, 403), (True, 404), (True, 500)])
 def test_rejected_http_delete_keeps_cache(client, transport, by_name, status):
     original = client.template
     key = transport.cache.make_key(NAME, label="production")
@@ -420,8 +436,9 @@ def test_delete_preserves_distinct_name_containing_selector_syntax(client, trans
         found.close()
 
 
-@pytest.mark.parametrize("by_name", [False, True])
-@pytest.mark.parametrize("status", [302, 403, 404, 500])
+@pytest.mark.parametrize(
+    "by_name, status", [(False, 302), (False, 403), (False, 500), (True, 302), (True, 403), (True, 404), (True, 500)]
+)
 def test_unsuccessful_delete_raises_before_changing_state(client, transport, by_name, status):
     original = client.template
     keys = [

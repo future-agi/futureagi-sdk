@@ -54,7 +54,7 @@ class _StreamSeen(CallbackHandler):
         self.events.append("chunk")
 
     def on_stream_end(self, request, stream, completion) -> None:
-        self.events.append(f"stream_end:{stream.chunk_count}")
+        self.events.append(f"stream_end:{stream.chunk_count}" + (":early" if stream.stopped_early else ""))
 
     def on_request_end(self, request, response) -> None:
         self.events.append(f"request_end:{response.status_code}:{response.agentcc.cost}")
@@ -138,7 +138,7 @@ def test_sync_responses_invalid_json_raises_before_stream_start():
             with pytest.raises(json.JSONDecodeError):
                 gw.responses.create(model="m", input="q", stream=True)
 
-    assert seen.events == ["request_start", "error:JSONDecodeError"]
+    assert seen.events == ["request_start", "error:StreamNotJSONError"]
     assert sess.request_count == 0
 
 
@@ -190,17 +190,17 @@ def test_async_responses_json_body_that_cannot_be_decoded_is_reported_as_an_erro
                     await stream.__anext__()
                 await stream.aclose()  # already closed by the failure: no second report
         assert sess.request_count == 0
-        assert seen.events == ["request_start", "stream_start", "error:JSONDecodeError"]
+        assert seen.events == ["request_start", "stream_start", "error:StreamNotJSONError"]
 
     asyncio.run(scenario())
 
 
-# A stream closed before its end (a loop that stops, an early close, cancellation) is an error,
-# not a finished request: `on_error` fires once and nothing is added to the session.
+# A stream that the program stops before its end (a loop that stops, an early close, cancellation) is
+# a request, not an error: it counts in the session, and `on_stream_end` says that it was stopped early.
 
 
 @respx.mock
-def test_sync_stream_loop_stopped_early_is_an_error_and_counts_zero():
+def test_sync_stream_loop_stopped_early_counts_once():
     respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
     seen = _StreamSeen()
     with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
@@ -211,14 +211,25 @@ def test_sync_stream_loop_stopped_early_is_an_error_and_counts_zero():
             stream.close()
             stream.close()  # idempotent
 
-    assert (sess.request_count, sess.total_cost) == (0, 0)
-    assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+    assert (sess.request_count, sess.total_cost) == (1, 0.5)
+    assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1:early", "request_end:200:0.5"]
 
 
 @respx.mock
-def test_sync_chat_stream_stopped_after_finish_reason_is_an_early_close():
+def test_a_redacting_client_also_says_that_a_stream_was_stopped_early():
+    respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
+    seen = _StreamSeen()
+    with Gateway(api_key="k", base_url=BASE, callbacks=[seen], redact_messages=True) as gw:
+        stream = gw.chat.completions.create(model="m", messages=MSG, stream=True)
+        next(iter(stream))
+        stream.close()
+    assert "stream_end:1:early" in seen.events
+
+
+@respx.mock
+def test_sync_chat_stream_stopped_after_finish_reason_is_stopped_early():
     # Chat streams have no terminal event: a usage chunk may follow the finish_reason chunk, so
-    # stopping there, before `[DONE]`, is an early close.
+    # stopping there, before `[DONE]`, is stopping early.
     respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
     seen = _StreamSeen()
     with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw:
@@ -229,12 +240,12 @@ def test_sync_chat_stream_stopped_after_finish_reason_is_an_early_close():
                     break
             stream.close()
 
-    assert (sess.request_count, sess.total_cost) == (0, 0)
-    assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "error:StreamError"]
+    assert (sess.request_count, sess.total_cost) == (1, 0.5)
+    assert seen.events == ["request_start", "stream_start", "chunk", "chunk", "stream_end:2:early", "request_end:200:0.5"]
 
 
 @respx.mock
-def test_async_stream_loop_stopped_early_is_an_error_and_counts_zero():
+def test_async_stream_loop_stopped_early_counts_once():
     respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a"), _chunk("b", "stop")), headers=SSE_HEADERS))
 
     async def scenario():
@@ -246,14 +257,14 @@ def test_async_stream_loop_stopped_early_is_an_error_and_counts_zero():
                     break
                 await stream.aclose()
                 await stream.aclose()  # idempotent
-                assert (sess.request_count, sess.total_cost) == (0, 0)
-                assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+                assert (sess.request_count, sess.total_cost) == (1, 0.5)
+                assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1:early", "request_end:200:0.5"]
 
     asyncio.run(scenario())
 
 
 @respx.mock
-def test_async_stream_aclose_before_consumption_is_an_error_and_counts_zero():
+def test_async_stream_aclose_before_consumption_counts_once():
     respx.post(CHAT).mock(return_value=httpx.Response(200, content=_sse(_chunk("a", "stop")), headers=SSE_HEADERS))
 
     async def scenario():
@@ -263,8 +274,8 @@ def test_async_stream_aclose_before_consumption_is_an_error_and_counts_zero():
                 stream = await gw.chat.completions.create(model="m", messages=MSG, stream=True)
                 await stream.aclose()
                 await stream.aclose()  # idempotent
-                assert (sess.request_count, sess.total_cost) == (0, 0)
-                assert seen.events == ["request_start", "stream_start", "error:StreamError"]
+                assert (sess.request_count, sess.total_cost) == (1, 0.5)
+                assert seen.events == ["request_start", "stream_start", "stream_end:0:early", "request_end:200:0.5"]
 
     asyncio.run(scenario())
 
@@ -368,7 +379,7 @@ class _BlockingBody(httpx.AsyncByteStream):
         self.closed = True
 
 
-def test_async_stream_cancelled_during_iteration_is_an_error_and_counts_zero(monkeypatch):
+def test_async_stream_cancelled_during_iteration_is_stopped_early(monkeypatch):
     body = _BlockingBody(_sse(_chunk("a"), done=False))
     response = httpx.Response(200, headers=SSE_HEADERS, stream=body)
 
@@ -397,8 +408,8 @@ def test_async_stream_cancelled_during_iteration_is_an_error_and_counts_zero(mon
                     await task
                 await stream.aclose()  # already closed by the cancellation: no second report
                 assert len(got) == 1
-                assert (sess.request_count, sess.total_cost) == (0, 0)
-                assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+                assert (sess.request_count, sess.total_cost) == (1, 0.5)
+                assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1:early", "request_end:200:0.5"]
                 assert body.closed and response.is_closed
 
     asyncio.run(scenario())
@@ -489,7 +500,7 @@ def _serve_async(monkeypatch, response: httpx.Response) -> None:
     monkeypatch.setattr(AsyncBaseClient, "_stream_request", stream_request)
 
 
-def test_sync_stream_interrupted_during_iteration_is_an_error_and_counts_zero(monkeypatch):
+def test_sync_stream_interrupted_during_iteration_is_stopped_early(monkeypatch):
     body = _FailingBody(_sse(_chunk("a"), done=False), KeyboardInterrupt())
     response = httpx.Response(200, headers=SSE_HEADERS, stream=body)
     _serve_sync(monkeypatch, response)
@@ -504,9 +515,36 @@ def test_sync_stream_interrupted_during_iteration_is_an_error_and_counts_zero(mo
             stream.close()  # already closed by the interrupt: no second report
 
     assert len(got) == 1
+    assert (sess.request_count, sess.total_cost) == (1, 0.5)
+    assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1:early", "request_end:200:0.5"]
+    assert body.closed and response.is_closed
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_a_stream_that_the_network_cuts_is_still_an_error(monkeypatch, mode):
+    first, cut = _sse(_chunk("a"), done=False), httpx.ReadError("connection reset")
+    seen = _StreamSeen()
+    if mode == "sync":
+        _serve_sync(monkeypatch, httpx.Response(200, headers=SSE_HEADERS, stream=_FailingBody(first, cut)))
+        with Gateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw, gw.session(name="s") as sess:
+            stream = gw.chat.completions.create(model="m", messages=MSG, stream=True)
+            with pytest.raises(StreamError, match="Stream interrupted"):
+                list(stream)
+            stream.close()
+    else:
+        _serve_async(monkeypatch, httpx.Response(200, headers=SSE_HEADERS, stream=_AsyncFailingBody(first, cut)))
+
+        async def scenario():
+            async with AsyncGateway(api_key="k", base_url=BASE, callbacks=[seen]) as gw, gw.session(name="s") as sess:
+                stream = await gw.chat.completions.create(model="m", messages=MSG, stream=True)
+                with pytest.raises(StreamError, match="Stream interrupted"):
+                    [chunk async for chunk in stream]
+                await stream.aclose()
+                return sess
+
+        sess = asyncio.run(scenario())
     assert (sess.request_count, sess.total_cost) == (0, 0)
     assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
-    assert body.closed and response.is_closed
 
 
 def test_sync_cache_hit_interrupted_during_read_is_an_error_and_counts_zero(monkeypatch):

@@ -156,6 +156,77 @@ def test_add_evaluation_works_without_ai_evaluation(monkeypatch, without_ai_eval
     assert add_eval.json["config"]["mapping"] == columns
 
 
+CODE_EVALUATOR = {"name": "same_answer", "eval_id": 0, "id": "t-code", "config": {"required_keys": []}}
+
+
+def _add_code_evaluation(monkeypatch, mapping, evaluator=CODE_EVALUATOR):
+    """Add an evaluation to a dataset with the columns ``answer`` and ``truth``; return its requests."""
+    dataset = _dataset()
+    monkeypatch.setattr(dataset, "get_column_id", {"answer": "c-answer", "truth": "c-truth"}.get)
+    sent = _sent(monkeypatch, dataset, answers=[[evaluator]])
+    dataset.add_evaluation(
+        name="same", eval_template="same_answer", required_keys_to_column_names=mapping, model="gpt-4o-mini"
+    )
+    return [config.json for config in sent if config.url.endswith("/add_user_eval/")]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [{"required_keys": []}, {}, {"required_keys": ["output"], "optional_keys": ["expected"]}],
+    ids=["none", "not-given", "optional"],
+)
+def test_every_mapped_column_reaches_an_evaluator(monkeypatch, keys):
+    evaluator = {**CODE_EVALUATOR, "config": keys}
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": "truth"}, evaluator)
+    assert add["config"]["mapping"] == {"output": "c-answer", "expected": "c-truth"}
+
+
+@pytest.mark.parametrize("extra", ["truth", "no such column", None, ""])
+def test_a_key_that_an_evaluator_does_not_declare_is_left_out(monkeypatch, caplog, extra):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": ["output"]}}
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "summary": extra}, evaluator)
+    assert add["config"]["mapping"] == {"output": "c-answer"}
+    assert "has no input 'summary'" in caplog.text
+
+
+@pytest.mark.parametrize("keys", [{"required_keys": []}, {"required_keys": ["output"], "optional_keys": ["expected"]}], ids=str)
+def test_an_optional_input_may_be_none(monkeypatch, keys):
+    evaluator = {**CODE_EVALUATOR, "config": keys}
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": None}, evaluator)
+    assert add["config"]["mapping"] == {"output": "c-answer"}
+
+
+@pytest.mark.parametrize("keys", [{"required_keys": []}, {"required_keys": ["output"], "optional_keys": ["expected"]}], ids=str)
+@pytest.mark.parametrize("column", ["trth", ""])
+def test_a_column_that_does_not_exist_is_left_out_when_nothing_needs_it(monkeypatch, caplog, keys, column):
+    """The released version ignores it, and the evaluator may score right without it."""
+    [add] = _add_code_evaluation(monkeypatch, {"output": "answer", "expected": column}, {**CODE_EVALUATOR, "config": keys})
+    assert add["config"]["mapping"] == {"output": "c-answer"}
+    assert f"has no column '{column}' for the input 'expected'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("column", "error", "message"),
+    [
+        ("trth", DatasetError, "Column 'trth' \\(mapped from key 'expected'\\) not found"),
+        ("", DatasetValidationError, "key 'expected' cannot be empty"),
+    ],
+)
+def test_a_required_key_needs_a_column(monkeypatch, column, error, message):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": ["output", "expected"]}}
+    with pytest.raises(error, match=message):
+        _add_code_evaluation(monkeypatch, {"output": "answer", "expected": column}, evaluator)
+
+
+@pytest.mark.parametrize("kind", ["CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator"])
+@pytest.mark.parametrize("mapping", [{"output": "answer"}, {"row": "no such column"}, {"model": "truth"}], ids=str)
+def test_an_evaluator_with_a_prompt_and_no_variables_gets_no_mapping(monkeypatch, caplog, kind, mapping):
+    evaluator = {**CODE_EVALUATOR, "config": {"required_keys": [], "eval_type_id": kind}}
+    [add] = _add_code_evaluation(monkeypatch, mapping, evaluator)
+    assert add["config"]["mapping"] == {}
+    assert f"has no input '{next(iter(mapping))}'" in caplog.text
+
+
 def test_the_dataset_module_imports_nothing_from_ai_evaluation():
     import ast
 

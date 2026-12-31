@@ -1,7 +1,9 @@
 // client.simulation's hand-written wait helpers, against a fake fetch (no backend).
 
 import { Client } from "../client";
-import { conversationBusy, openQuestion, WaitTimeoutError } from "../index";
+import {
+  APIConnectionError, APIError, conversationBusy, InternalServerError, NotFoundError, openQuestion, RateLimitError, WaitTimeoutError,
+} from "../index";
 import type { FetchLike } from "../transport";
 
 const BASE = "https://backend.test";
@@ -64,6 +66,103 @@ describe("simulation wait helpers", () => {
     const { fetch } = scripted({ [JOB]: [ok(job("running"))] });
     await expect(client(fetch).simulation.waitForJob("j1", { timeoutMs: 5, pollIntervalMs: 5 })).rejects.toBeInstanceOf(WaitTimeoutError);
     await expect(client(fetch).simulation.waitForJob("j1", { timeoutMs: 0 })).rejects.toBeInstanceOf(RangeError);
+  });
+
+  test("a wait uses its whole time when the interval is longer, and reads once more at the end", async () => {
+    const { fetch, seen } = scripted({ [JOB]: [ok(job("running")), ok(job("completed"))] });
+    const started = Date.now();
+    const result = await client(fetch).simulation.waitForJob("j1", { timeoutMs: 200, pollIntervalMs: 60_000 });
+    expect((result.status as { state: string }).state).toBe("completed");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    expect(seen).toHaveLength(2);
+  });
+
+  describe("a request that is under way when the time is up", () => {
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+    /** Waits for a job with a client that tries again, and returns the outcome, its time and the number of requests. */
+    const waitFor = async (answer: FetchLike, options = {}, timeoutMs = 100) => {
+      let calls = 0;
+      const counted: FetchLike = (url, init) => {
+        calls += 1;
+        return answer(url, init);
+      };
+      const patient = new Client({ apiKey: "k", secretKey: "s", baseUrl: BASE, fetch: counted, maxRetries: 5, ...options });
+      const started = Date.now();
+      const result: any = await patient.simulation.waitForJob("j1", { timeoutMs, pollIntervalMs: 60_000 }).catch((e) => e);
+      return { result, ms: Date.now() - started, calls };
+    };
+
+    test("returns its answer when that says finished, however late", async () => {
+      const { result, ms, calls } = await waitFor(() => pause(400).then(() => reply(ok(job("completed")))));
+      expect(result.status.state).toBe("completed");
+      expect(ms).toBeGreaterThanOrEqual(390);
+      expect(calls).toBe(1);
+    });
+
+    test("ends the wait with a WaitTimeoutError when the job still runs", async () => {
+      const { result, calls } = await waitFor(() => pause(300).then(() => reply(ok(job("running")))));
+      expect([result.constructor, result.name, result.message, calls]).toEqual([WaitTimeoutError, "WaitTimeoutError", "job j1 did not finish within 100ms", 1]);
+      expect(result).not.toBeInstanceOf(APIConnectionError);
+    });
+
+    test("is not sent again without an answer, and gives an error of both classes", async () => {
+      const stalled: FetchLike = (_url, init) =>
+        new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+      const { result, ms, calls } = await waitFor(stalled, { timeout: 300 });
+      expect(result).toBeInstanceOf(APIConnectionError);
+      expect(result).toBeInstanceOf(WaitTimeoutError);
+      expect([result.name, result.message]).toEqual(["APIConnectionError", "job j1 did not finish within 100ms; the server did not answer the last request"]);
+      expect(result.cause).toBeInstanceOf(APIConnectionError);
+      expect(result.cause).not.toBeInstanceOf(WaitTimeoutError);
+      expect(ms).toBeLessThan(1_500);
+      expect(calls).toBe(1);
+    });
+
+    test.each([
+      [503, InternalServerError],
+      [429, RateLimitError],
+      [408, APIError],
+    ])("is not sent again after a %i, and gives an error of both classes", async (status, type) => {
+      const busy = { message: "busy", code: "later" };
+      const { result, calls } = await waitFor(() => pause(200).then(() => reply(busy, status, { "retry-after": "20", "x-request-id": "r1" })));
+      expect(result.constructor).toBe(type);
+      expect(result).toBeInstanceOf(WaitTimeoutError);
+      expect(result).toMatchObject({ message: `job j1 did not finish within 100ms; the last answer was ${status} busy`, status, code: "later", body: busy, requestId: "r1" });
+      expect(calls).toBe(1);
+    });
+
+    test("a pause before another try ends at the limit, where the last one starts", async () => {
+      const answers = [reply({}, 503, { "retry-after": "20" }), reply(ok(job("completed")))];
+      const { result, ms, calls } = await waitFor(async () => answers.shift()!);
+      expect(result.status.state).toBe("completed");
+      expect(ms).toBeGreaterThanOrEqual(95);
+      expect(ms).toBeLessThan(2_000);
+      expect(calls).toBe(2);
+    });
+
+    test("an error before the limit is the client's own, after its usual tries", async () => {
+      const failing: FetchLike = async () => reply({ message: "down" }, 500, { "retry-after": "0" });
+      const down = await waitFor(failing, { maxRetries: 2 }, 5_000);
+      expect([down.result.constructor, down.result.message, down.calls]).toEqual([InternalServerError, "500 down", 3]);
+      expect(down.result).not.toBeInstanceOf(WaitTimeoutError);
+      // An answer that is never tried again is the client's own error at any time.
+      const late = await waitFor(() => pause(200).then(() => reply({ message: "gone" }, 404)));
+      expect([late.result.constructor, late.result.message, late.calls]).toEqual([NotFoundError, "404 gone", 1]);
+      expect(late.result).not.toBeInstanceOf(WaitTimeoutError);
+    });
+  });
+
+  test("waitForRun shares one limit between the job and its execution, and reports the caller's", async () => {
+    const { fetch } = scripted({ [JOB]: [ok(job("completed"))], "/simulate/test-executions/te1/": [{ status: "evaluating" }] });
+    const wait = client(fetch).simulation.waitForRun("j1", { timeoutMs: 50, pollIntervalMs: 60_000, testExecutionId: "te1" });
+    await expect(wait).rejects.toThrow("test execution te1 did not finish within 50ms");
+  });
+
+  test("a limit that a timer cannot hold is a limit all the same", async () => {
+    const { fetch } = scripted({ [JOB]: [ok(job("running")), ok(job("completed"))] });
+    expect(await client(fetch).simulation.waitForJob("j1", { timeoutMs: Infinity, pollIntervalMs: 1 })).toMatchObject({ status: { state: "completed" } });
   });
 
   test("waitForRun waits for grading after a completed, failed or canceled job", async () => {

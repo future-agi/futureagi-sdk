@@ -49,14 +49,25 @@ class SafeProject:
                 7,
             )
         self.path = Path(os.path.abspath(project))
+        # An ancestor is only entered, never listed, and a shared /home often allows
+        # just that. O_PATH asks for no read permission; systems without it still do.
+        enter = getattr(os, "O_PATH", os.O_RDONLY)
+        parts = self.path.parts[1:]
         self.fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         try:
-            for part in self.path.parts[1:]:
+            for position, part in enumerate(parts, start=1):
+                access = os.O_RDONLY if position == len(parts) else enter
                 fd = os.open(
-                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd
+                    part, access | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd
                 )
                 os.close(self.fd)
                 self.fd = fd
+        except PermissionError as exc:
+            os.close(self.fd)
+            raise InstallationError(
+                "destination_forbidden",
+                "No permission to read the project or to enter a directory above it.",
+            ) from exc
         except OSError as exc:
             os.close(self.fd)
             raise InstallationError(
@@ -280,6 +291,20 @@ def decode(content: str | None) -> bytes | None:
     return value
 
 
+def is_utf8(content: bytes | None) -> bool:
+    try:
+        (content or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def shown_text(content: bytes | None) -> str:
+    """Text for a review. A character that is not UTF-8 is shown as "?"; the file keeps its bytes."""
+    text = (content or b"").decode("utf-8", "replace")
+    return text if is_utf8(content) else text.replace("\ufffd", "?")
+
+
 class Change(FrozenModel):
     path: str
     before_sha256: str | None
@@ -368,6 +393,18 @@ class InstallPlan(FrozenModel):
         return canonical_json(self.model_dump())
 
     def review(self) -> dict[str, object]:
+        warnings = list(self.warnings)
+        other = [
+            c.path
+            for c in self.changes
+            if c.path in ("AGENTS.md", "CLAUDE.md") and not is_utf8(c.after_bytes)
+        ]
+        if other:
+            # Said here and not in the plan, whose digest covers its own warnings.
+            warnings.append(
+                f"Not UTF-8 text: {', '.join(other)}. Your bytes are kept; a character that cannot be read is "
+                'shown as "?" in the comparison and in exports.'
+            )
         return {
             "schema": 1,
             "operation": self.operation,
@@ -390,7 +427,7 @@ class InstallPlan(FrozenModel):
                 for c in self.changes
             ],
             "preserved": self.preserved,
-            "warnings": self.warnings,
+            "warnings": warnings,
             "delivery": "not_observed",
             "globally_atomic": False,
         }
@@ -500,12 +537,18 @@ def write_plan(path: Path, plan: InstallPlan) -> None:
     """Write an explicit private plan without overwriting a preexisting file."""
     absolute = Path(os.path.abspath(path))
     with SafeProject(absolute.parent) as parent:
-        fd = os.open(
-            absolute.name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=parent.fd,
-        )
+        try:
+            fd = os.open(
+                absolute.name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=parent.fd,
+            )
+        except FileExistsError as exc:
+            raise InstallationError(
+                "filesystem_error",
+                "The plan file already exists; name a new one.",
+            ) from exc
         with os.fdopen(fd, "wb") as stream:
             stream.write(plan.to_bytes())
             stream.flush()

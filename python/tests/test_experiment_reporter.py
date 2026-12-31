@@ -19,6 +19,32 @@ from fi.experiments import (
 )
 
 
+def test_numpy_scores_count_and_a_nan_score_leaves_the_mean_alone() -> None:
+    np = pytest.importorskip("numpy")
+    reporter = ExperimentTestReporter(dry_run=True)
+    reporter.record("t-1", scores={"acc": np.float32(1), "n": np.int64(3), "ok": np.bool_(True)})
+    reporter.record("t-2", scores={"acc": float("nan"), "only": float("nan")})
+    summary = reporter.finalize().summary
+
+    assert reporter.records[0].scores["ok"] == {"score": 1.0, "passed": True}
+    assert summary["per_evaluator"]["acc"] == {"mean_score": 1.0, "count": 1}
+    assert summary["per_evaluator"]["only"] == {"mean_score": None, "count": 0}
+    assert summary["mean_score"] == pytest.approx(5 / 3)
+
+
+def test_the_report_file_is_strict_json(tmp_path: Path) -> None:
+    reporter = ExperimentTestReporter(dry_run=True, output_file=tmp_path / "report.json")
+    reporter.record("t-1", output={"at": Path("a/b")}, scores={"judge": float("nan")})
+    reporter.finalize()
+
+    def refuse(constant: str) -> None:
+        raise AssertionError(f"{constant} is not valid JSON")
+
+    [result] = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"), parse_constant=refuse)["results"]
+    assert result["output"] == {"at": str(Path("a/b"))}
+    assert result["scores"]["judge"]["score"] is None
+
+
 def test_experiment_test_reporter_preserves_identity_io_scores_and_provenance(
     tmp_path: Path,
 ) -> None:

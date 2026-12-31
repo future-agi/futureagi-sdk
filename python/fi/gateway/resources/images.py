@@ -6,6 +6,7 @@ from typing import Any
 
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._exceptions import MissingModelError
 from fi.gateway.types.image import ImageResponse
 
 
@@ -48,7 +49,7 @@ class Images:
         if kwargs:
             body.update(kwargs)
         if not isinstance(body.get("model"), str) or not body["model"].strip():
-            raise ValueError("model must be a non-empty string for image generation")
+            raise MissingModelError("model must be a non-empty string for image generation")
 
         from fi.gateway._utils import parse_timeout
 
@@ -101,7 +102,7 @@ class AsyncImages:
         if kwargs:
             body.update(kwargs)
         if not isinstance(body.get("model"), str) or not body["model"].strip():
-            raise ValueError("model must be a non-empty string for image generation")
+            raise MissingModelError("model must be a non-empty string for image generation")
 
         from fi.gateway._utils import parse_timeout
 

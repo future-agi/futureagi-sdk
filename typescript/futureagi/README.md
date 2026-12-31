@@ -105,7 +105,7 @@ when creating resources, and supply any local files named by the example.
 
 ### 0. The platform client (every API, one object)
 
-`Client` covers the whole platform (283 operations across Skills, contexts, datasets, prompts, evals, traces, annotation
+`Client` covers the whole platform (Skills, contexts, datasets, prompts, evals, traces, annotation
 queues, knowledge bases, gateways, dashboards, ...). It is generated from the API contract, so method
 names match the Python SDK and the MCP tools; see `sdkgen/README.md` in the repository.
 
@@ -128,7 +128,8 @@ is retried only by methods whose idempotency key the server deduplicates). Exten
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
 
-The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) keep working unchanged.
+The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) are still there next to it. The
+[releases page](https://github.com/future-agi/futureagi-sdk/releases) lists what changed in each version.
 
 ### 1. Create a dataset & add rows
 
@@ -167,6 +168,9 @@ async function main() {
 await main();
 ```
 
+The `timeout` option of a client is in milliseconds. `Dataset` calls use it from
+`1000` on; they ignore a smaller value, with a warning, and use 30 seconds.
+
 ### 2. Create, compile & run a prompt template
 
 ```ts
@@ -200,10 +204,26 @@ console.log(await client.prompts.runStatus(id, { template_version: version }));
 `client.prompts.runStatus` returns its output; see the `prompts.run` entry of the
 [SDK reference](https://github.com/future-agi/futureagi-sdk/blob/main/docs/sdk-reference/prompts.mdx).
 
+`Prompt.getTemplateByName(name)` fetches the version labelled `production`. When
+no version has that label, the server chooses: the default version, else the
+newest committed one, else the newest draft. One warning per prompt name says
+which version is used. An uncommitted draft can change at any time, so commit and
+label the version your application should use, or ask for one:
+
+```ts
+await Prompt.assignLabelToTemplateVersion('translator', 'v1', 'production');
+const live = await Prompt.getTemplateByName('translator');
+const first = await Prompt.getTemplateByName('translator', { version: 'v1' });
+```
+
+A `version` or `label` that you ask for and that does not exist throws an
+`SDKException`. With `allowDefaultFallback: false`, a missing `production` label
+throws `TemplateNotFound`.
+
 ### 3. Build a knowledge base
 
 Use the platform client for file uploads. Supply an existing file in
-one of the supported formats: PDF, DOCX, TXT or RTF (not Markdown). For this
+one of the supported formats: PDF, DOCX, TXT, RTF or Markdown. For this
 example, create `notes.txt` in your project directory with the text you want to
 upload; paths are relative to the directory where you run the command.
 
@@ -235,8 +255,12 @@ import {
 Constants and error classes are exported both as flat named exports at the
 package root and under the `constants` and `errors` namespaces.
 
-See the full **TypeDoc API reference** at  
-<https://futureagi.com/docs/sdk/typescript>.
+See the [SDK reference](https://github.com/future-agi/futureagi-sdk/tree/main/docs/sdk-reference) for every
+operation of the platform client.
+
+[Scoring with code evaluators](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)
+says where `client.evals.run` and `client.evals.scoreTraces` take each value from, what their
+warnings mean, and what the known limits are.
 
 ## Keys over plain http
 
@@ -381,7 +405,9 @@ console.log(status());
 
 `FI_SKILLS_TRACING=off` disables tracing and its info logs;
 `FI_SKILLS_TRACING=load_only` emits only loads, without current-span enrichment,
-shared attribution registry or stamping. Programmatic configuration wins over
+shared attribution registry or stamping. Case and surrounding spaces do not matter:
+`false`, `0` and `no` also mean `off`, `true`, `1` and `yes` also mean `on`, and any
+other value keeps tracing on and logs one warning. Programmatic configuration wins over
 the environment; `configure()` clears programmatic overrides. First reads log
 one informational diagnostic per setup, never credentials, contents or paths.
 
@@ -472,9 +498,15 @@ qualification. No local execution is a substitute for that gate.
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`new Sandboxes(client)` from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new FutureAGIClient().sandboxes` and `Sandbox`, also from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
+
+Sandboxes refuse the default key of the organization with the error `403 omega_key_not_admitted`, and the key of a viewer with `403 omega_viewer_not_admitted`.
+
+Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+
+Sandbox requests go to `platformBaseUrl`, or to `/omega/api` under `baseUrl`. Without either option the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox` uses the same rule. A `Client` that you pass as `client` is used as it is.
 
 ## Contributing
 
@@ -495,6 +527,6 @@ Older standalone TypeScript/JavaScript packages have been retired or consolidate
 | Legacy Package | Status | Replacement |
 | --- | --- | --- |
 | `@future-agi/ai-evaluation` | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
-| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | `npm install @future-agi/sdk` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | None yet: `@future-agi/sdk` has no TypeScript gateway client (for Python, use `fi.gateway` in `futureagi`) |
 
 Note: `@traceai/vercel` (from `future-agi/traceAI`) remains the active OpenTelemetry tracing package for Vercel AI SDK applications and is distinct from deprecated `@agentcc/vercel`.

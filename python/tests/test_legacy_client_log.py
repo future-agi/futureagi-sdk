@@ -60,6 +60,18 @@ def test_log_warns_and_maps_404_to_endpoint_removed_error():
     assert error.__cause__.response.status_code == 404
     assert error.get_error_code() == "ENDPOINT_REMOVED"
     assert "Client.log()" in str(error)
+    assert isinstance(error, HTTPError)  # what 0.9.0 raised: `except requests.HTTPError` catches it
+    assert (error.response.status_code, error.request) == (404, error.__cause__.request)
+    restored = pickle.loads(pickle.dumps(error))
+    assert type(restored) is type(error) and str(restored) == str(error)
+
+
+def test_the_warning_of_log_announces_no_removal():
+    with FuturesSession() as session, patch.object(session, "send", return_value=_response(404)):
+        with pytest.warns(DeprecationWarning, match=DEPRECATION) as caught, pytest.raises(EndpointRemovedError):
+            _log(_client(session))
+    [text] = [str(warning.message) for warning in caught if "Client.log()" in str(warning.message)]
+    assert "does not work" in text and "traceAI" in text and "will be removed" not in text
 
 
 def test_log_does_not_convert_non_404_errors():

@@ -14,19 +14,33 @@ from fi.datasets.dataset import Dataset
 from fi.datasets.types import Cell, Column, DataTypeChoices, DatasetConfig, DatasetTable, Row
 from fi.gateway._base_client import BaseClient, RetryConfig
 from fi.platform._transport import _backoff
+from fi.utils import _http_guard
 from fi.utils._http_guard import requests_redirect_check
 
 
-def test_cross_origin_https_redirect_refused_for_keyed_request():
-    hook = requests_redirect_check(keyed=True, allow_insecure_http=False)
+@pytest.mark.parametrize("allow_insecure_http", [None, False, True])
+def test_cross_origin_https_redirect_refused_for_keyed_request(allow_insecure_http):
+    hook = requests_redirect_check(keyed=True, allow_insecure_http=allow_insecure_http)
     resp = SimpleNamespace(
         is_redirect=True,
         url="https://api.futureagi.com/v1/datasets",
         headers={"location": "https://attacker.example.com/steal"},
         request=SimpleNamespace(headers={"X-Api-Key": "ak_test", "X-Secret-Key": "sk_test"}),
     )
-    with pytest.raises(ValueError, match="across origins"):
+    with pytest.raises(ValueError, match="redirect to https://attacker.example.com was not followed.*across origins"):
         hook(resp)
+
+
+def test_redirect_is_judged_by_the_url_requests_connects_to(monkeypatch):
+    monkeypatch.setattr(_http_guard, "requests_redirect_target", lambda response, strict=True: "https://other.example.com/v2")
+    resp = SimpleNamespace(
+        is_redirect=True,
+        url="https://api.futureagi.com/v1/datasets",
+        headers={"location": "/v2"},
+        request=SimpleNamespace(headers={"X-Api-Key": "ak_test"}),
+    )
+    with pytest.raises(ValueError, match="across origins"):
+        requests_redirect_check(keyed=True, allow_insecure_http=None)(resp)
 
 
 def test_same_origin_https_redirect_allowed_for_keyed_request():

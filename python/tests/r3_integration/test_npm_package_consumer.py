@@ -19,7 +19,7 @@ def consumer_gate(tmp_path):
     shutil.copyfile(ROOT / "typescript/futureagi/scripts/check-consumer.sh", script)
     consumers = package / "consumer"
     consumers.mkdir()
-    for name in ("consumer.mts", "context-consumer.mjs", "tsconfig.json"):
+    for name in ("consumer.mts", "consumer.cts", "context-consumer.mjs", "tsconfig.json"):
         (consumers / name).write_text("{}")
     binaries = tmp_path / "bin"
     binaries.mkdir()

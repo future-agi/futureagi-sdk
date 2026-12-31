@@ -1,3 +1,4 @@
+import copyreg
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from enum import Enum, unique
@@ -46,6 +47,10 @@ class SDKException(Exception):
         self.__cause__ = cause
         super().__init__(message or self.get_message()) # Use get_message if no specific message is passed
 
+    def __reduce__(self):
+        # The default rebuilds with ``cls(*args)``, which fails for subclasses whose arguments are not one message.
+        return copyreg.__newobj__, (type(self), *self.args), self.__dict__
+
     def __str__(self) -> str:
         """Default string representation for all exceptions."""
         # If a specific message was passed to constructor, use it. Otherwise, use get_message().
@@ -66,6 +71,11 @@ class SDKException(Exception):
 
 
 # Custom Dataset Exceptions
+class ChangedWriteError(SDKException, ValueError):
+    """A redirect was not followed because it would turn a write into another request. ``.code`` is
+    ``insecure_http_origin``, as for the other requests that are refused; ``fi.datasets`` raises a ``DatasetError``."""
+
+
 class DatasetError(SDKException):
     """Base exception for all dataset operations."""
 
@@ -222,6 +232,16 @@ class MissingAuthError(SDKException):
     
     def __repr__(self) -> str: # Custom repr might be useful here
         return f"MissingAuthError(missing_api_key={self.missing_api_key}, missing_secret_key={self.missing_secret_key})"
+
+
+class EmptyBaseURLError(SDKException, ValueError):
+    """A request was not sent: FI_BASE_URL is set but blank, so the address of the server is not known."""
+
+    def get_message(self) -> str:
+        return "FI_BASE_URL is empty. Set it to the address of your server, or remove the variable to use https://api.futureagi.com."
+
+    def get_error_code(self) -> str:
+        return "EMPTY_BASE_URL"
 
 
 class InvalidAuthError(SDKException):
@@ -514,8 +534,11 @@ class PromptLabelAssignmentFailed(SDKException):
         cause: Optional[Exception] = None,
         new_draft_open: bool = False,
         draft_error: Optional[BaseException] = None,
+        failed_labels: Optional[List[str]] = None,
     ) -> None:
         self.label = label
+        # Every label that could not be applied; ``label`` is the first of them.
+        self.failed_labels = list(failed_labels or [label])
         self.version = version
         self.committed = True
         self.new_draft_open = new_draft_open
@@ -525,6 +548,8 @@ class PromptLabelAssignmentFailed(SDKException):
         # Set when opening the next draft failed too (new_draft_open is then False).
         self.draft_error = draft_error
         message = f"Version '{version}' was committed, but label '{label}' could not be assigned to it: {cause}."
+        if len(self.failed_labels) > 1:
+            message += f" These labels are missing too: {', '.join(repr(other) for other in self.failed_labels[1:])}."
         if new_draft_open:
             message += (
                 f" A new draft is open. To apply the label, call assign_label('{label}', version='{version}')."

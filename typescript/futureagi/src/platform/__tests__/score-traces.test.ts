@@ -72,6 +72,8 @@ interface Backend {
   /** Template list items. */
   templates?: Json[];
   requiredKeys?: string[];
+  /** More fields of the template. */
+  template?: Json;
   /** Task status per task read; the last one repeats. */
   taskStatus?: string[];
   /** Root-span eval rows per trace, one entry per readback after the task is created; the last one repeats. */
@@ -82,6 +84,10 @@ interface Backend {
   projectPages?: Json[][];
   /** Root-span rows from earlier runs: present before the task is created, and kept after it. */
   earlier?: Record<string, Json[]>;
+  /** What the task lists as written, one entry per read; the last one repeats. Without it the server has no such list. */
+  written?: Json[][];
+  /** The rows in `scores` take the place of the earlier ones, as when the server writes a new result. */
+  replaces?: boolean;
   /** Answer `${method} ${path}` with this status and body instead. */
   fail?: Record<string, { status: number; body: unknown }>;
 }
@@ -110,6 +116,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
   const calls: Seen[] = [];
   let taskCreated = false;
   let taskReads = 0;
+  let listReads = 0;
   const readbacks: Record<string, number> = {};
   const fetch: FetchLike = async (url, init) => {
     const u = new URL(url);
@@ -132,7 +139,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       return json(200, ok({ items, total: items.length, page: 0, page_size: 100 }));
     }
     if (method === "GET" && u.pathname === `/model-hub/eval-templates/${TEMPLATE}/detail/`) {
-      return json(200, ok({ id: TEMPLATE, name: "is_json", required_keys: state.requiredKeys ?? ["text"] }));
+      return json(200, ok({ id: TEMPLATE, name: "is_json", required_keys: state.requiredKeys ?? ["text"], ...state.template }));
     }
     if (method === "GET" && u.pathname === "/tracer/custom-eval-config/") {
       return json(200, { count: state.configs.length, next: null, previous: null, results: state.configs, total_pages: 1, current_page: 1 });
@@ -157,6 +164,12 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       taskReads += 1;
       return json(200, { id: TASK, project: PROJECT, name: "task", status, run_type: "historical", row_type: "spans", evals: [CONFIG] });
     }
+    if (method === "GET" && u.pathname === "/tracer/eval-task/get_usage/" && state.written) {
+      const items = state.written[Math.min(listReads++, state.written.length - 1)];
+      // Two for each page.
+      const page = Number(u.searchParams.get("page"));
+      return json(200, ok({ eval_task_id: TASK, logs: { count: items.length, results: items.slice(page * 2 - 2, page * 2), has_more: items.length > page * 2 } }));
+    }
     const trace = /^\/tracer\/trace\/([^/]+)\/$/.exec(u.pathname);
     if (method === "GET" && trace && ROOT[trace[1]]) {
       const id = trace[1];
@@ -164,7 +177,7 @@ function backend(state: Backend): { fetch: FetchLike; calls: Seen[] } {
       if (taskCreated) {
         readbacks[id] = (readbacks[id] ?? 0) + 1;
         const sequence = state.scores?.[id] ?? [[]];
-        rows = [...rows, ...sequence[Math.min(readbacks[id] - 1, sequence.length - 1)]];
+        rows = [...(state.replaces ? [] : rows), ...sequence[Math.min(readbacks[id] - 1, sequence.length - 1)]];
       }
       return json(200, traceDetail(id, rows));
     }
@@ -467,7 +480,8 @@ describe("client.evals.scoreTraces", () => {
       ...fast,
     })) as Score[];
 
-    expect(routes(calls)).not.toContain(`GET /model-hub/eval-templates/${TEMPLATE}/detail/`);
+    // The mapping is checked against the inputs of the template.
+    expect(routes(calls)).toContain(`GET /model-hub/eval-templates/${TEMPLATE}/detail/`);
     expect(calls.find((c) => c.path === "/tracer/custom-eval-config/")!.query.name).toBe("json_reply");
     expect(calls.find((c) => c.method === "POST" && c.path === "/tracer/custom-eval-config/")!.body).toEqual({
       eval_template: TEMPLATE,
@@ -586,6 +600,243 @@ describe("client.evals.scoreTraces", () => {
     const lookups = calls.filter((c) => c.path === "/tracer/project/");
     expect(lookups.map((c) => [c.query.page_number, c.query.page_size])).toEqual([["0", "100"], ["1", "100"]]);
     expect(scores[0].status).toBe("completed");
+  });
+
+  describe("with a server that lists what a task has written", () => {
+    const LIST = "GET /tracer/eval-task/get_usage/";
+    const TRACE = `GET /tracer/trace/${T1}/`;
+    const wrote = (id: string, detail: Json) => ({ span_id: ROOT[id], eval_name: "is_json", detail: { output_bool: null, output_float: null, output_str: "", ...detail } });
+    const yes = { output_type: "pass_fail", output_bool: true };
+    const params = { project: PROJECT, traceIds: [T1], evalTemplate: "is_json" };
+    const run = async (state: Partial<Backend>, extra: Json = {}) => {
+      const { fetch, calls } = backend({ configs: [existing()], replaces: true, ...state });
+      const scores = (await scorer(client(fetch)).scoreTraces({ ...params, ...fast, ...extra })) as Score[];
+      const after = routes(calls).slice(routes(calls).indexOf("POST /tracer/eval-task/") + 1);
+      return { scores, after, calls };
+    };
+    /** Two reads of the results: right after the task, and 26 seconds later. */
+    const twoReads = async (state: Partial<Backend>) => {
+      const { fetch } = backend({ configs: [existing()], replaces: true, taskStatus: ["completed"], ...state });
+      const handle = (await scorer(client(fetch)).scoreTraces({ ...params, wait: false })) as Handle;
+      const first = await handle.results();
+      const now = Date.now();
+      const clock = jest.spyOn(Date.prototype, "getTime").mockImplementation(() => now + 26_000);
+      try {
+        return [first[0], (await handle.results())[0]];
+      } finally {
+        clock.mockRestore();
+      }
+    };
+
+    test("the same score again is completed as soon as the task has written it", async () => {
+      const old = row({ result: true, score: 100 });
+      const { scores, after, calls } = await run({ earlier: { [T1]: [old] }, scores: { [T1]: [[old]] }, written: [[], [wrote(T1, yes)]] });
+      expect(scores).toEqual([
+        { traceId: T1, spanId: ROOT[T1], evalName: "is_json", configId: CONFIG, taskId: TASK, status: "completed", result: true, score: 100, passed: true, error: null },
+      ]);
+      expect(after.filter((r) => r === LIST)).toHaveLength(2);
+      expect(calls.find((c) => c.path.endsWith("/get_usage/"))!.query).toMatchObject({ eval_task_id: TASK, eval_id: CONFIG });
+    });
+
+    test.each([
+      [{ output_type: "percentage", output_float: 0.170525 }, { result: null, score: 17.05, passed: null }],
+      [{ output_type: "pass_fail", output_bool: false }, { result: false, score: 0, passed: false }],
+    ])("a new score is returned while the trace still shows the old one: %j", async (detail, score) => {
+      const old = row({ result: true, score: 40.2 });
+      const { scores, after } = await run({ earlier: { [T1]: [old] }, scores: { [T1]: [[old]] }, written: [[wrote(T1, detail)]] });
+      expect(scores[0]).toMatchObject({ status: "completed", ...score });
+      expect(after).toEqual([LIST]);
+    });
+
+    test("a score on the trace that this task has not written is not its result", async () => {
+      const { scores } = await run({ scores: { [T1]: [[passed]] }, written: [[]] });
+      expect(scores[0]).toMatchObject({ status: "pending", result: null });
+    });
+
+    test("a failed evaluation is read from the trace once the task has ended", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom" });
+      const { scores } = await run({ taskStatus: ["running", "completed"], scores: { [T1]: [[failed]] }, written: [[]] });
+      expect(scores[0]).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    test("a failure on the trace while the task runs, which can be that of another task, is not its result", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom of another task" });
+      expect((await run({ scores: { [T1]: [[failed]] }, written: [[]] })).scores[0]).toMatchObject({ status: "pending", error: null });
+      const { scores } = await run({ scores: { [T1]: [[failed]] }, written: [[], [], [wrote(T1, yes)]] });
+      expect(scores[0]).toMatchObject({ status: "completed", result: true, error: null });
+    });
+
+    test("one that fails again in the same way is failed after the time that a trace may lag", async () => {
+      const failed = row({ status: "errored", error: true, explanation: "boom" });
+      const [first, later] = await twoReads({ earlier: { [T1]: [failed] }, scores: { [T1]: [[failed]] }, written: [[]] });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "failed", error: "boom" });
+    });
+
+    test("an old score is never the result of a task that wrote none", async () => {
+      const [first, later] = await twoReads({ earlier: { [T1]: [passed] }, scores: { [T1]: [[passed]] }, written: [[]] });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result" });
+    });
+
+    // Composite evaluators, and those of the form for custom evaluators, have no output type in the list.
+    test.each([
+      [{ output_float: 0.6000000000000001 }, { result: null, score: 60, passed: null }],
+      [{ output_float: 0 }, { result: null, score: 0, passed: null }],
+      [{ output_bool: true }, { result: true, score: 100, passed: true }],
+      [{ output_bool: false }, { result: false, score: 0, passed: false }],
+    ])("a value without an output type is the result, whatever the trace shows: %j", async (detail, score) => {
+      const old = row({ result: null, score: 40 });
+      const { scores, after } = await run({ scores: { [T1]: [[old]] }, written: [[wrote(T1, { output_type: null, ...detail })]] });
+      expect(scores[0]).toMatchObject({ status: "completed", error: null, ...score });
+      expect(after).toEqual([LIST]);
+    });
+
+    test.each([
+      ["deterministic", '{"score": 0.0, "choice": "good"}'],
+      [null, "good"],
+      ["choices", '["good"]'],
+    ])("a choice counts when the trace says the same as the task: %s %s", async (output_type, output_str) => {
+      const written = [[wrote(T1, { output_type, output_str })]];
+      const good = row({ result: ["good"], output_type: "choices" });
+      // The row of another task, which can arrive after this one has started, is not its result.
+      const bad = row({ result: ["bad"], output_type: "choices" });
+      for (const earlier of [[], [bad], [good]]) {
+        const { scores } = await run({ earlier: { [T1]: earlier }, scores: { [T1]: [[bad], [good]] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result: ["good"], score: null, error: null });
+      }
+      const [first] = await twoReads({ earlier: { [T1]: [good] }, scores: { [T1]: [[good]] }, written });
+      expect(first).toMatchObject({ status: "completed", result: ["good"] });
+    });
+
+    test.each([
+      ["deterministic", '{"score": 1.0, "choice": "good"}', ["good"]],
+      ["deterministic", '{"score": 0.75, "choices": ["good", "fine", "good"]}', ["good", "fine"]],
+      ["choices", '["good", "fine"]', ["good", "fine"]],
+      ["choices", '[{"choice": "good"}, {"choices": ["fine", "good"]}]', ["good", "fine"]],
+      ["choices", "good", ["good"]],
+      ["choices", "42", ["42"]],
+      ["choices", "None", ["None"]],
+      [null, "good", ["good"]],
+      [null, "None", ["None"]],
+      [null, '{"score": 1.0, "choice": "good"}', ["good"]],
+    ])("a choice is a list at once, whatever the trace shows: %s %s", async (output_type, output_str, result) => {
+      // An evaluator of the form for custom evaluators has no output type in the list, but its template has.
+      const template = { output_type: null, config: { output: "choices" } };
+      const next = row({ result: ["bad"], output_type: "choices" });
+      for (const rows of [[], [next]]) {
+        const { scores, after } = await run({ template, earlier: { [T1]: rows }, scores: { [T1]: [rows] }, written: [[wrote(T1, { output_type, output_str })]] });
+        expect(scores[0]).toMatchObject({ status: "completed", result, score: null, passed: null, error: null });
+        expect(after).not.toContain(TRACE);
+      }
+    });
+
+    // Evaluators of the form that have the choices only in the explanation, the text is empty: another LLM that may give
+    // several (`data.result`), and Future AGI Agents, with one choice or several (`data`).
+    test.each([
+      ["another LLM, two choices", { data: { result: ["red", "blue"] }, reason: "x" }, ["red", "blue"]],
+      ["another LLM, one choice", { data: { result: ["red"] }, reason: "x" }, ["red"]],
+      ["another LLM, a long reason, which the server cuts", '{"data": {"result": ["red", "a ] \\"b\\""]}, "model": "m", "reason": "long [truncated]', ["red", 'a ] "b"']],
+      ["Future AGI Agents, two choices", { data: ["red", "blue"], reason: "x" }, ["red", "blue"]],
+      ["Future AGI Agents, one choice", { data: ["red"], reason: "x" }, ["red"]],
+      [
+        "Future AGI Agents, a long reason, which the server cuts",
+        '{"data": ["red", "a ] \\"b\\""], "model": "m", "output": "choices", "reason": "{\\"data\\": [\\"green\\"]} [truncated]',
+        ["red", 'a ] "b"'],
+      ],
+    ])("choices of the form are a list at once, whatever the trace shows: %s", async (_what, results_explanation, result) => {
+      const next = row({ result: ["green"], output_type: "choices" });
+      for (const rows of [[], [next]]) {
+        const written = [[wrote(T1, { output_type: null, results_explanation })]];
+        const { scores, after } = await run({ earlier: { [T1]: rows }, scores: { [T1]: [rows] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result, score: null, passed: null, error: null });
+        expect(after).toEqual([LIST]);
+      }
+    });
+
+    test("an explanation without choices is no result", async () => {
+      // Of a list that is itself cut, no part is the result.
+      const cut = ['{"data": {"result": ["red", "bl [truncated]', '{"data": ["red", "bl [truncated]', '{"data": ["red", [truncated]'];
+      for (const results_explanation of [null, {}, { data: { result: [] } }, { data: { result: "red" } }, { data: [] }, { data: "red" }, "[truncated]", ...cut]) {
+        const [first, later] = await twoReads({ written: [[wrote(T1, { output_type: null, results_explanation })]] });
+        expect(first.status).toBe("pending");
+        expect(later).toMatchObject({ status: "failed", result: null });
+      }
+      // A score or a verdict counts before it.
+      for (const results_explanation of [{ data: { result: ["red"] } }, { data: ["red"] }]) {
+        const number = await run({ written: [[wrote(T1, { output_type: null, output_float: 0.5, results_explanation })]] });
+        expect(number.scores[0]).toMatchObject({ status: "completed", result: null, score: 50 });
+        const verdict = await run({ written: [[wrote(T1, { output_type: null, output_bool: true, results_explanation })]] });
+        expect(verdict.scores[0]).toMatchObject({ status: "completed", result: true, score: 100, passed: true });
+      }
+    });
+
+    test("a score made from a choice has its text and its number, whatever the trace shows", async () => {
+      const text = '{"score": 0.5, "choice": "fine"}';
+      const next = row({ result: '{"score": 0.0, "choice": "bad"}', score: 0 });
+      const written = [[wrote(T1, { output_type: "percentage", output_float: 0.5, output_str: text })]];
+      for (const rows of [[], [next]]) {
+        const { scores } = await run({ scores: { [T1]: [rows] }, written });
+        expect(scores[0]).toMatchObject({ status: "completed", result: text, score: 50, passed: null, error: null });
+      }
+    });
+
+    test("a choice that the task shows only in part is read from the trace", async () => {
+      const written = [[wrote(T1, { output_type: "choices", output_str: "a long cho [truncated]" })]];
+      const { scores } = await run({ scores: { [T1]: [[row({ result: ["bad"] })], [row({ result: ["a long choice"] })]] }, written });
+      expect(scores[0]).toMatchObject({ status: "completed", result: ["a long choice"] });
+    });
+
+    test("without an answer about the template, a choice counts when the trace says the same", async () => {
+      const path = `GET /model-hub/eval-templates/${TEMPLATE}/detail/`;
+      const { scores } = await run(
+        { fail: { [path]: { status: 503, body: { detail: "busy" } } }, scores: { [T1]: [[], [row({ result: ["good"] })]] }, written: [[wrote(T1, { output_type: null, output_str: "good" })]] },
+        { mapping: { text: "output.value" } },
+      );
+      expect(scores[0]).toMatchObject({ status: "completed", result: ["good"] });
+    });
+
+    test("a text that the trace never shows is returned as the task has written it, also when it is cut", async () => {
+      const other = row({ result: "other text" });
+      const [first, later] = await twoReads({ scores: { [T1]: [[other]] }, written: [[wrote(T1, { output_type: null, output_str: "my text" })]] });
+      expect(first.status).toBe("pending");
+      expect(later).toMatchObject({ status: "completed", result: "my text", score: null });
+      const long = row({ result: "my text and more" });
+      const cut = await run({ scores: { [T1]: [[other], [long]] }, written: [[wrote(T1, { output_type: null, output_str: "my text [truncated]" })]] });
+      expect(cut.scores[0]).toMatchObject({ status: "completed", result: "my text and more" });
+    });
+
+    test("a composite evaluator whose parts all failed is failed with the reason, and a choice named None is a result", async () => {
+      const none = { ...wrote(T1, { output_type: null, output_str: "None" }), reason: "[part] (FAILED: boom)" };
+      const composite = await run({ scores: { [T1]: [[row({ result: "None" })]] }, written: [[none]] });
+      expect(composite.scores[0]).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result: [part] (FAILED: boom)" });
+      const choice = await run({ scores: { [T1]: [[row({ result: ["None"] })]] }, written: [[none]] });
+      expect(choice.scores[0]).toMatchObject({ status: "completed", result: ["None"], error: null });
+    });
+
+    test("an evaluation is never completed without a value", async () => {
+      for (const rows of [[], [row({})]]) {
+        const [first, later] = await twoReads({ scores: { [T1]: [rows] }, written: [[wrote(T1, { output_type: null })]] });
+        expect(first.status).toBe("pending");
+        expect(later).toMatchObject({ status: "failed", result: null, score: null, error: "the evaluation gave no result" });
+      }
+    });
+
+    test("every page of the list is read, and a failed task ends the wait for the others", async () => {
+      const { scores, after } = await run(
+        { taskStatus: ["failed"], written: [[wrote(T1, yes), wrote(T2, yes), wrote(T3, yes)]] },
+        { traceIds: [T1, T2, T3, T4] },
+      );
+      expect(scores.map((s) => [s.status, s.error])).toEqual([["completed", null], ["completed", null], ["completed", null], ["failed", "eval task failed"]]);
+      expect(after.filter((r) => r === LIST)).toHaveLength(2);
+    });
+
+    test("a server without the list is asked for it once", async () => {
+      const { scores, after } = await run({ scores: { [T1]: [[], [], [passed]] } }, { timeoutMs: 5000 });
+      expect(scores[0]).toMatchObject({ status: "completed", result: "Passed" });
+      expect(after.filter((r) => r === LIST)).toHaveLength(1);
+      expect(after.filter((r) => r === TRACE)).toHaveLength(3);
+    });
   });
 
   test("an empty mapping path is refused before any request", async () => {

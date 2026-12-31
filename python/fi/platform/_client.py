@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any, Dict, Mapping
 
+from fi.utils._default_property import default_property
 from fi.utils.constants import API_KEY_ENVVAR_NAME, SECRET_KEY_ENVVAR_NAME, get_base_url
 
 from ._resource import ResourceSet
@@ -39,44 +40,77 @@ if TYPE_CHECKING:
         pass
 else:
 
-    class _LazyResourcesMeta(type):
-        @property
-        def _resources(cls) -> Dict[str, type]:
-            for base in cls.__mro__:
-                if "_resources" in base.__dict__ and base is not ResourceSet:
-                    return base.__dict__["_resources"]
-            from .resources import AsyncResources, Resources
+    class _LoadedAtFirstUse:
+        """The ``_resources`` of this package, before `fi.platform.resources` is imported."""
 
-            return AsyncResources._resources if cls._is_async_client else Resources._resources
+        def __get__(self, client: Any, cls: type) -> Dict[str, type]:
+            from . import resources  # noqa: F401  # its `load_into` puts the resources in the place of this object
 
-    class _LazyResourceSet(ResourceSet, metaclass=_LazyResourcesMeta):
-        _is_async_client: bool = False
+            return cls._resources
 
+    # The resources of version 0.9.0. One that came later gives way to a class that has used its name before.
+    _FIRST_RESOURCES = frozenset(
+        "account agents alerts annotation_queues annotations context_credentials contexts dashboards datasets "
+        "error_clusters evals experiments file_knowledge_bases gateway knowledge_bases models optimizations projects "
+        "prompts provider_keys scores sessions simulation skill_consumption skills spans sql traces usage workspaces".split()
+    )
+
+    class _LazyResourceSet(ResourceSet):
         def _init_resources(self, transport: Any) -> None:
-            for base in type(self).__mro__:
-                if "_resources" in base.__dict__ and base is not ResourceSet:
-                    for name, cls in base.__dict__["_resources"].items():
+            self._transport = transport
+            mine = type(self)
+            for base in mine.__mro__:
+                if base in (_SyncClientBase, _AsyncClientBase):
+                    break
+                if "_resources" in base.__dict__:
+                    for name, cls in base._resources.items():
                         setattr(self, name, cls(transport))
                     return
 
+            # The resources of this package are made at their first use, by `__getattr__`. Python does not get there for
+            # a name that the class of a program has too, nor when that class looks names up or sets them in its own way.
+            def taken(name: str) -> bool:
+                return name in self.__dict__ or any(name in base.__dict__ for base in mine.__mro__)
+
+            own_way = any(
+                getattr(mine, hook) is not getattr(_LazyResourceSet, hook)
+                for hook in ("__getattr__", "__getattribute__", "__setattr__")
+            )
+            if own_way:
+                now = [name for name in mine._resources if name in _FIRST_RESOURCES or not taken(name)]
+            else:
+                now = [name for name in _FIRST_RESOURCES if taken(name)]
+            for name in now:
+                if getattr(getattr(mine, name, None), "fset", True) is not None:  # not a property that cannot be set
+                    setattr(self, name, mine._resources[name](transport))
+
         def __getattr__(self, name: str) -> Any:
-            if name.startswith("_"):
-                raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
-            cls = type(self)._resources.get(name)
+            cls = None if name.startswith("_") else type(self)._resources.get(name)
             if cls is not None:
                 instance = cls(self._transport)
                 setattr(self, name, instance)
                 return instance
+            following = getattr(super(), "__getattr__", None)  # of a class that stands behind the client
+            if following is not None:
+                return following(name)
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
         def __dir__(self) -> list[str]:
             return sorted(set(super().__dir__()) | set(type(self)._resources))
 
     class _SyncClientBase(_LazyResourceSet):
-        _is_async_client = False
+        _resources = _LoadedAtFirstUse()
 
     class _AsyncClientBase(_LazyResourceSet):
-        _is_async_client = True
+        _resources = _LoadedAtFirstUse()
+
+    def load_into(base: type, given: type) -> type:
+        """Make ``base``, which the clients inherit from, the class ``given`` that names all resources.
+
+        So a client is a real subclass of `Resources`, and `Resources` need not be loaded before its first use."""
+        for name in ("__module__", "__name__", "__qualname__", "__doc__", "__annotations__", "_resources"):
+            setattr(base, name, getattr(given, name))
+        return base
 
 
 def _config(
@@ -158,7 +192,7 @@ class Client(_SyncClientBase):
         self._insights_resource: Any = None
         self._init_resources(self._transport)
 
-    @property
+    @default_property
     def insights(self) -> Insights:
         """Read-only Insights resource (`fi.platform.resources.insights.Insights`)."""
         if self._insights_resource is None:
@@ -167,24 +201,16 @@ class Client(_SyncClientBase):
             self._insights_resource = Insights(self._transport)
         return self._insights_resource
 
-    @property
+    @default_property
     def fleet(self) -> Any:
-        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server."""
-        if self._fleet_client is None:
-            from fi.fleet import FleetClient
+        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server.
 
-            cfg = self._transport.config
-            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
-            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
-            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
-            self._fleet_client = FleetClient(
-                url=fleet_url,
-                api_key=fleet_key,
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                workspace_id=cfg.workspace_id,
-            )
-        return self._fleet_client
+        Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import FleetClient
+        from fi.fleet.client import fleet_of
+
+        return fleet_of(self, FleetClient)
 
     def request(
         self,
@@ -257,7 +283,7 @@ class AsyncClient(_AsyncClientBase):
         self._insights_resource: Any = None
         self._init_resources(self._transport)
 
-    @property
+    @default_property
     def insights(self) -> AsyncInsights:
         """Read-only async Insights resource (`fi.platform.resources.insights.AsyncInsights`)."""
         if self._insights_resource is None:
@@ -266,24 +292,16 @@ class AsyncClient(_AsyncClientBase):
             self._insights_resource = AsyncInsights(self._transport)
         return self._insights_resource
 
-    @property
+    @default_property
     def fleet(self) -> Any:
-        """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server."""
-        if self._fleet_client is None:
-            from fi.fleet import AsyncFleetClient
+        """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server.
 
-            cfg = self._transport.config
-            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
-            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
-            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
-            self._fleet_client = AsyncFleetClient(
-                url=fleet_url,
-                api_key=fleet_key,
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                workspace_id=cfg.workspace_id,
-            )
-        return self._fleet_client
+        Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import AsyncFleetClient
+        from fi.fleet.client import fleet_of
+
+        return fleet_of(self, AsyncFleetClient)
 
     async def request(
         self,

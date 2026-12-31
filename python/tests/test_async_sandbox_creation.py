@@ -73,7 +73,7 @@ def owned(monkeypatch):
     def make(**kw) -> Tuple[_Transport, _OwnedClient]:
         transport = _Transport(**kw)
         client = _OwnedClient(transport)
-        monkeypatch.setattr(sandbox_client, "AsyncClient", lambda: client)
+        monkeypatch.setattr(sandbox_client, "_default_async_client", lambda: client)
         return transport, client
 
     return make

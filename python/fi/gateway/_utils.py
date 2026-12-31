@@ -3,25 +3,32 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from typing import Any
+from urllib.parse import quote, unquote
 
 import httpx
 
 from fi.gateway._constants import DEFAULT_TIMEOUT
+from fi.utils._timeouts import limit_connect
 
 
 def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
     """Convert a user-supplied timeout value to an httpx.Timeout.
 
     Args:
-        timeout: A float (applied uniformly), a Timeout dataclass, or None for default.
+        timeout: A float (opening the connection gets at most ``MAX_CONNECT_TIMEOUT`` of it),
+            a Timeout dataclass, or None for default.
     """
     if timeout is None:
-        return httpx.Timeout(DEFAULT_TIMEOUT)
+        return limit_connect(DEFAULT_TIMEOUT)
     if isinstance(timeout, (int, float)):
-        return httpx.Timeout(float(timeout))
+        return limit_connect(timeout)
+    if isinstance(timeout, httpx.Timeout):
+        return timeout
     # Timeout dataclass from _base_client
     if hasattr(timeout, "connect"):
         return httpx.Timeout(
@@ -30,7 +37,43 @@ def parse_timeout(timeout: float | Any | None) -> httpx.Timeout:
             write=timeout.write,
             pool=timeout.pool,
         )
-    return httpx.Timeout(DEFAULT_TIMEOUT)
+    return limit_connect(DEFAULT_TIMEOUT)
+
+
+def path_segment(value: Any, name: str, *, safe: str = "") -> str:
+    """``value`` quoted for use inside a URL path, so that it cannot reach another route.
+    ``safe`` holds the characters kept as they are (model ids contain ``/``). An id that is already quoted
+    (``a%2Fb``) is kept as well."""
+    text = str(value if value is not None else "")
+    if any(unquote(part).strip() in ("", ".", "..") for part in (text.split("/") if "/" in safe else [text])):
+        raise ValueError(f"{name} is empty or not an id: {text!r}")
+    return re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", quote(text, safe=safe + "%"))
+
+
+def request_for_error(request: httpx.Request) -> httpx.Request:
+    """The method and URL of ``request`` for an error to keep: its headers hold the API key."""
+    return httpx.Request(request.method, request.url.copy_with(userinfo=b""))
+
+
+def response_for_error(response: Any, content: bytes | None = None) -> Any:
+    """A copy of an ``httpx.Response`` for an error to keep. Its request has the method and the URL only: the
+    headers of the one that was sent hold the API key. ``content`` is the body when it was read as a stream."""
+    if not isinstance(response, httpx.Response):
+        return response
+    headers = httpx.Headers(response.headers)
+    # The content is already decoded; with these headers httpx would decode it again.
+    for name in ("content-encoding", "content-length"):
+        headers.pop(name, None)
+    if content is None:
+        content = b""
+        with suppress(httpx.ResponseNotRead):
+            content = response.content
+    extensions = {"reason_phrase": response.reason_phrase.encode("ascii", "ignore")}
+    kept = httpx.Response(response.status_code, headers=headers, content=content, extensions=extensions)
+    with suppress(RuntimeError):  # a response made by hand has neither
+        kept.request = request_for_error(response.request)
+        kept.elapsed = response.elapsed
+    return kept
 
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
@@ -134,9 +177,9 @@ def health_check(
         AgentCCError: code ``insecure_http_origin``, when the key may not be sent to ``base_url`` over plain http;
             ``FI_ALLOW_INSECURE_HTTP=1`` allows it.
     """
-    from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+    from fi.gateway._env import check_headers, clean_api_key, clean_base_url, env_api_key, env_base_url
 
-    resolved_key = api_key or env_api_key()
+    resolved_key = clean_api_key(api_key or env_api_key())
     resolved_url = clean_base_url(base_url or env_base_url())
     if not resolved_url:
         return {"status": "error", "error": "base_url is required"}
@@ -147,6 +190,7 @@ def health_check(
 
     direct = _direct_kwargs(resolved_url, headers)
     try:
+        check_headers(headers, resolved_key)
         start = time.monotonic()
         if model is None:
             # The gateway's liveness route (it has no /health)
@@ -190,12 +234,14 @@ def check_valid_key(api_key: str, base_url: str) -> bool:
     ``insecure_http_origin``) when the key may not be sent to ``base_url`` over plain http; ``FI_ALLOW_INSECURE_HTTP=1``
     allows it. A trailing ``/v1`` on ``base_url`` is removed, as for the clients.
     """
-    from fi.gateway._env import clean_base_url
+    from fi.gateway._env import check_headers, clean_api_key, clean_base_url
 
     base_url = clean_base_url(base_url)
+    api_key = clean_api_key(api_key)
     headers = {"Authorization": f"Bearer {api_key}"}
     direct = _direct_kwargs(base_url, headers)
     try:
+        check_headers(headers, api_key)
         response = httpx.get(
             f"{base_url}/v1/models",
             headers=headers,

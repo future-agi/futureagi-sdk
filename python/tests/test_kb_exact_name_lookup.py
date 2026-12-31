@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fi.kb import KnowledgeBase
-from fi.utils.errors import SDKException
+from fi.utils.errors import InvalidAuthError, SDKException
 
 KB_PATH = "/model-hub/knowledge-base/"
 KB_LIST_PATH = "/model-hub/knowledge-base/list/"
@@ -39,6 +39,10 @@ def _make_kb_server(records: list[dict[str, str]]):
             query = parse_qs(url.query).get("search", [""])[0]
             # Mimic backend substring search (case-insensitive contains).
             matched = [row for row in records if query.lower() in row["name"].lower()]
+            refused = [row["status"] for row in matched if "status" in row]
+            if refused:
+                self.send_error(refused[0])
+                return
             self._reply({"table_data": matched})
 
         def _record_write(self):
@@ -167,19 +171,54 @@ def test_duplicate_exact_names_fail_without_writing_or_deleting(kb_server):
     assert writes == []
 
 
-def test_delete_kb_batch_aborts_when_any_name_is_missing_or_ambiguous(kb_server):
-    records = [
-        {"id": "00000000-0000-4000-8000-000000000001", "name": "alpha"},
-        {"id": "00000000-0000-4000-8000-000000000002", "name": "beta-prod"},
-        {"id": "00000000-0000-4000-8000-000000000003", "name": "dup"},
-        {"id": "00000000-0000-4000-8000-000000000004", "name": "dup"},
-    ]
-    client, _base_url, writes = kb_server(records)
+RECORDS = [
+    {"id": "00000000-0000-4000-8000-000000000001", "name": "alpha"},
+    {"id": "00000000-0000-4000-8000-000000000002", "name": "beta-prod"},
+    {"id": "00000000-0000-4000-8000-000000000003", "name": "dup"},
+    {"id": "00000000-0000-4000-8000-000000000004", "name": "dup"},
+    {"id": "00000000-0000-4000-8000-000000000005", "name": "omega"},
+]
 
-    with pytest.raises(SDKException, match="not found"):
-        client.delete_kb(kb_names=["alpha", "beta"])
+
+@pytest.mark.parametrize("names", [["alpha", "gone", "omega", "beta"], ["gone", "beta", "alpha", "omega"]])
+def test_delete_kb_leaves_out_a_missing_name_with_a_warning(kb_server, caplog, names):
+    client, _base_url, writes = kb_server(RECORDS)
+
+    assert client.delete_kb(kb_names=names) is client
+
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"], RECORDS[4]["id"]]})]
+    # "beta" is a part of a name that exists, which is not enough.
+    warned = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warned) == 2
+    assert any("'gone'" in message for message in warned) and any("'beta'" in message for message in warned)
+
+
+@pytest.mark.parametrize("ids", [None, RECORDS[0]["id"]])
+def test_delete_kb_deletes_nothing_when_no_name_exists(kb_server, ids):
+    client, _base_url, writes = kb_server(RECORDS)
+
+    with pytest.raises(SDKException, match="None of the provided Knowledge Base names"):
+        client.delete_kb(kb_names=["gone", "beta"], kb_ids=ids)
+    with pytest.raises(SDKException, match="'gone' not found"):
+        client.delete_kb(kb_names=["gone"], kb_ids=ids)
+    assert writes == []
+
+
+def test_delete_kb_batch_aborts_when_a_name_is_ambiguous(kb_server):
+    client, _base_url, writes = kb_server(RECORDS)
 
     with pytest.raises(SDKException, match="Multiple Knowledge Bases found"):
-        client.delete_kb(kb_names=["alpha", "dup"])
+        client.delete_kb(kb_names=["alpha", "gone", "dup"])
 
+    assert writes == []
+
+
+@pytest.mark.parametrize("status, error", [(401, InvalidAuthError), (403, InvalidAuthError), (500, SDKException)])
+def test_delete_kb_batch_aborts_when_a_name_cannot_be_looked_up(kb_server, status, error):
+    client, _base_url, writes = kb_server([*RECORDS, {"id": "", "name": "refused", "status": status}])
+
+    with pytest.raises(error) as caught:
+        client.delete_kb(kb_names=["alpha", "gone", "refused"])
+
+    assert "not found" not in str(caught.value)
     assert writes == []

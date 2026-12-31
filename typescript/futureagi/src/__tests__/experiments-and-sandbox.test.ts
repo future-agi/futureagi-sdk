@@ -123,7 +123,7 @@ describe("ExperimentRun and dataset native run options", () => {
     expect(new TextDecoder().decode(await run.download())).toContain("row-1,0.91");
     expect((await run.rerunCells({ sourceIds: ["s1"], cells: { s1: ["row-1"] } })).rerun).toBe(true);
     expect(((await run.rerun({ name: "ts-eval-2" })) as Record<string, any>).experiment_id).toBe("exp-ts-2");
-    expect((await run.compare({ compareExperimentIds: ["exp-ts-2"], evalTemplateIds: ["tpl-1"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
+    expect((await run.compare({ evalTemplateIds: ["tpl-1"] })).compared).toEqual(["exp-ts-1", "exp-ts-2"]);
     expect((await run.cancel()).stopped).toBe(true);
     expect(run.status).toBe("stopped");
   });
@@ -245,7 +245,7 @@ describe("Sandbox TypeScript client exports", () => {
         return { id: "sbx-ts-1", status: "running" };
       }
       if (method === "GET" && path === "/workspace/sandboxes/settings") {
-        return { capabilities: { templates: ["python", "node"], sizes: ["small", "medium"] } };
+        return { caps: { templates: ["python", "node"], sizes: ["small", "medium"] } };
       }
       if (method === "DELETE" && path === "/workspace/sandboxes/sbx-ts-1") {
         return { id: "sbx-ts-1", deleted: true };
@@ -396,7 +396,7 @@ describe("Sandbox TypeScript client exports", () => {
     ]);
     expect(createBody.prompt_config[3].http.protocol).toBe("voice");
 
-    expect((await exps.createTraceRun("ds-1", { traceIds: ["tr-a"] })).trace_run_id).toBe("tr-ts-1");
+    expect((await exps.createTraceRun("ds-1", { projectId: "proj-1" })).trace_run_id).toBe("tr-ts-1");
     const qt = await exps.quickTest("ds-1", { sources: [sources[0]!], rowId: "r-1" });
     expect(qt.runId).toBe("run-qt");
     expect((await exps.carryOverPreview({ startFromExperimentId: "exp-prev", datasetId: "ds-1", sources: [sources[0]!] })).carried_over).toBe(3);
@@ -410,7 +410,7 @@ describe("Sandbox TypeScript client exports", () => {
     expect((await exps.controlRun("run-ts-777", "pause")).action).toBe("pause");
     expect((await exps.getSchedule("exp-ts-99")).frequency).toBe("daily");
     expect((await exps.setSchedule("exp-ts-99", { frequency: "weekly" })).frequency).toBe("weekly");
-    expect((await exps.recordRun("exp-ts-99", "child-ts-2", { items: [{ row_id: "r-1" }], scores: [] })).recorded).toBe(true);
+    expect((await exps.recordRun("exp-ts-99", "child-ts-2")).recorded).toBe(true);
 
     const exprWaited = await ds.runExpressionColumn("ds-1", { name: "len", expression: "len(output)", wait: true, pollIntervalMs: 1, sleep: async () => {} });
     expect(exprWaited.column_id).toBe("expr-ts-1");

@@ -1,4 +1,4 @@
-"""`futureagi experiments gate` CLI command: fail CI on newly failing or unmatched cases."""
+"""`futureagi-py experiments gate` CLI command: fail CI on newly failing or unmatched cases."""
 
 from __future__ import annotations
 

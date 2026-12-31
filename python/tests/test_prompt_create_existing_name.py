@@ -1,10 +1,10 @@
 """``Prompt.create()`` for a name the server already has, and the name lookup it relies on.
 
 ``Prompt(PromptTemplate(name=...))`` looks the name up on the by-name route (the label route answers a name without
-a label or version with HTTP 400). ``create()`` sends the create-draft request only after the server answers that
-the name does not exist: a found name, or a name the server holds more than once, raises ``TemplateAlreadyExists``,
-and any other failure of the lookup (a denial, a refused plain-http request, a transport failure, a server error) is
-raised as it is. A duplicate refusal from create-draft is raised as ``TemplateAlreadyExists`` too, whichever field of
+a label or version with HTTP 400). ``create()`` sends the create-draft request when the server answers that the name
+does not exist, and when the lookup gets no usable answer (a transport failure, 429 or 5xx). A found name, or a name
+the server holds more than once, raises ``TemplateAlreadyExists``, and any other failure of the lookup (a denial, a
+refused plain-http request) is raised as it is. A duplicate refusal from create-draft is raised as ``TemplateAlreadyExists`` too, whichever field of
 the error body carries its code, or when the body carries only the server's message for it.
 
 The server here is a fake transport that answers by method and path. Every request the SDK tries to send, a refused
@@ -24,7 +24,7 @@ from requests_futures.sessions import FuturesSession
 
 import fi.prompt.client as prompt_client
 from fi.api.auth import HttpClient
-from fi.prompt import Prompt, PromptTemplate
+from fi.prompt import ModelConfig, Prompt, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
 from fi.utils.routes import Routes
 
@@ -162,8 +162,6 @@ def test_create_of_a_new_name_looks_it_up_by_name_and_creates_it_once(server):
 LOOKUP_FAILURES = {
     "unauthenticated": ((401, {"detail": "Authentication credentials were not provided."}), InvalidAuthError),
     "denied": ((403, {"detail": "forbidden"}), InvalidAuthError),
-    "server-error": ((500, {"detail": "server error"}), requests.HTTPError),
-    "connection-error": (requests.ConnectionError, requests.ConnectionError),
     "other-bad-request": ((400, _bad_request("Failed to retrieve template: invalid workspace")), SDKException),
 }
 
@@ -190,6 +188,39 @@ def test_a_failed_lookup_is_raised_by_create_and_nothing_is_created(server, fail
     assert prompt.template.id is None
 
 
+NO_ANSWER = {
+    "server-error": (500, {"detail": "server error"}),
+    "unavailable": (503, {"detail": "try again"}),
+    "too-many-requests": (429, {"detail": "slow down"}),
+    "connection-error": requests.ConnectionError,
+    "timeout": requests.ReadTimeout,
+}
+
+
+@pytest.mark.parametrize("failure", list(NO_ANSWER), ids=list(NO_ANSWER))
+def test_a_lookup_that_gets_no_answer_does_not_stop_the_create(server, monkeypatch, failure):
+    server.answers = {("GET", BY_NAME_PATH): NO_ANSWER[failure], ("POST", CREATE_PATH): CREATED}
+    warnings: List[str] = []
+    monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: warnings.append(message % args))
+
+    prompt = Prompt(_template(), **KEYS).create()
+
+    assert str(prompt.template.id) == NEW_ID
+    assert server.creates() == 1, server.attempts
+    assert NAME in warnings[-1] and "without the check" in warnings[-1]
+
+
+def test_the_server_refuses_a_name_it_has_when_the_lookup_got_no_answer(server):
+    server.answers = {
+        ("GET", BY_NAME_PATH): NO_ANSWER["unavailable"],
+        ("POST", CREATE_PATH): (400, {"status": False, "code": "TEMPLATE_ALREADY_EXIST", "message": ALREADY_EXISTS_TEXT}),
+    }
+
+    with pytest.raises(TemplateAlreadyExists) as error:
+        Prompt(_template(), **KEYS).create()
+    assert error.value.template_name == NAME
+
+
 def test_create_of_a_name_held_more_than_once_raises_template_already_exists(server):
     server.answers = {("GET", BY_NAME_PATH): NAME_HELD_TWICE, ("POST", CREATE_PATH): CREATED}
 
@@ -212,6 +243,50 @@ def test_the_constructor_does_not_report_a_failed_lookup_as_not_found(server, mo
 
     assert any("InvalidAuthError" in warning for warning in warnings), warnings
     assert not any("not found" in warning.lower() for warning in warnings), warnings
+
+
+OWN = [{"role": "user", "content": "my text"}]
+OWN_MODEL = ModelConfig(model_name="gpt-4o", temperature=0.1)
+
+
+def _contents(prompt) -> list:
+    return [message["content"] if isinstance(message, dict) else message.content for message in prompt.template.messages]
+
+
+def test_the_text_in_the_code_is_kept_when_the_server_has_the_name(server, monkeypatch):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND, ("GET", LABEL_PATH): NAME_FOUND}
+    warnings: List[str] = []
+    monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: warnings.append(message % args))
+    template = PromptTemplate(name=NAME, messages=OWN, model_configuration=OWN_MODEL)
+
+    prompt = Prompt(template, **KEYS)
+
+    assert _contents(prompt) == ["my text"]
+    assert prompt.template.model_configuration == OWN_MODEL
+    assert (str(prompt.template.id), prompt.template.version) == (EXISTING_ID, "v1")
+    assert len(warnings) == 1 and "open()" in warnings[0], warnings
+    assert (template.id, template.version) == (None, None)  # it can be used with other keys
+
+    # What the warning says: open() loads the stored prompt, and only once.
+    assert _contents(prompt.open()) == ["Hello"]
+    sent = len(server.received)
+    assert _contents(prompt.open()) == ["Hello"]
+    assert len(server.received) == sent
+
+
+def test_model_settings_without_messages_are_kept_too(server):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND}
+    prompt = Prompt(PromptTemplate(name=NAME, model_configuration=OWN_MODEL), **KEYS)
+    assert (prompt.template.model_configuration, prompt.template.messages) == (OWN_MODEL, [])
+    assert str(prompt.template.id) == EXISTING_ID
+
+
+def test_a_template_with_only_a_name_loads_the_stored_prompt(server):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND}
+    prompt = Prompt(PromptTemplate(name=NAME), **KEYS)
+    assert _contents(prompt) == ["Hello"]
+    assert prompt.open() is prompt
+    assert len(server.received) == 1
 
 
 def test_a_refused_plain_http_lookup_is_raised_by_create_and_no_create_is_tried(server):

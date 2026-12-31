@@ -771,6 +771,59 @@ def test_strict_mode_rejects_a_response_missing_the_contracts_required_fields():
     assert _client(ok, strict_responses=True).datasets.create(new_dataset_name="x").dataset_id == "d1"
 
 
+_DATASET_ROW_0_9_0 = {
+    "id": "1", "name": "d", "number_of_datapoints": 1, "number_of_experiments": 0, "number_of_optimisations": 0,
+    "derived_datasets": 0, "created_at": "2026-01-01", "dataset_type": "t",
+}
+
+
+def test_strict_mode_warns_about_a_field_that_servers_of_0_9_0_do_not_send():
+    answer = lambda row: lambda r: httpx.Response(200, json={"status": True, "result": {"datasets": [row], "total_pages": 1}})  # noqa: E731
+    with pytest.warns(fp.ResponseShapeWarning, match="^DatasetListItem: the server did not send source, updated_at$"):
+        [row] = _client(answer(_DATASET_ROW_0_9_0), strict_responses=True).datasets.list().to_list()
+    assert (row.name, row.source) == ("d", None)
+    current = {**_DATASET_ROW_0_9_0, "source": "build", "updated_at": "2026-01-01"}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", fp.ResponseShapeWarning)
+        assert _client(answer(current), strict_responses=True).datasets.list().to_list()[0].source == "build"
+    unnamed = {name: value for name, value in _DATASET_ROW_0_9_0.items() if name != "name"}
+    with pytest.raises(fp.ResponseValidationError, match=r"missing required field\(s\): name\b"):
+        _client(answer(unnamed), strict_responses=True).datasets.list().to_list()
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_a_write_that_an_older_server_answers_with_a_text_is_read_as_0_9_0_read_it(strict):
+    client = lambda result: _client(lambda r: httpx.Response(200, json={"status": True, "result": result}), strict_responses=strict)  # noqa: E731
+    created = "Experiment created successfully. experiment_id=e-1"
+    with pytest.warns(fp.ResponseShapeWarning, match="^experiments.create: the server did not send an object"):
+        assert client(created).experiments.create(name="n", dataset_id="d", prompt_config=[], user_eval_metrics=[]) == created
+    items = [{"source_type": "trace", "source_id": "abc"}]
+    older = {"added": 1, "duplicates": 0, "errors": ["Not found: trace=abc"], "queue_status": "active"}
+    with pytest.warns(fp.ResponseShapeWarning, match="^annotation_queues.items.add: the server did not send an object"):
+        result = client(older).annotation_queues.items.add("q", items=items)
+    assert (result.added, result.errors) == (1, ["Not found: trace=abc"])
+    current = {**older, "errors": [{"error": "Not found", "source_id": "abc"}]}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", fp.ResponseShapeWarning)
+        assert client(current).annotation_queues.items.add("q", items=items).errors[0].source_id == "abc"
+
+
+def test_strict_mode_still_refuses_an_older_answer_without_its_required_fields():
+    unread = {"added": 1, "errors": ["Not found: trace=abc"], "queue_status": "active"}
+    with pytest.raises(fp.ResponseValidationError, match=r"missing required field\(s\): duplicates\b"):
+        _client(lambda r: httpx.Response(200, json={"status": True, "result": unread}), strict_responses=True).annotation_queues.items.add("q", items=[])
+
+
+def test_strict_mode_warns_about_an_actor_write_of_a_server_without_the_role_note():
+    written = {
+        "actions": [], "actors": [], "channel_options": [], "channels": {}, "has_caller": True, "id_hint": "h", "limit_fields": [],
+        "record_max_chars": 1, "record_schemas": {}, "reserved_ids": [], "revision": 2, "source": "draft", "trigger_fields": [],
+    }
+    client = _client(lambda r: httpx.Response(200, json={"status": True, "result": written}), strict_responses=True)
+    with pytest.warns(fp.ResponseShapeWarning, match="^HarnessActorWritten: the server did not send role_note$"):
+        assert client.simulation.environments.actors.create("e", actor={"id": "a"}).revision == 2
+
+
 _EVAL_GROUP_DETAIL = {
     "status": True,
     "result": {
@@ -873,11 +926,14 @@ async def _request_async(handler, method: str, options: fp.RequestOptions) -> ob
     fp.RequestOptions(idempotency_key="caller-key"),
     _transport.with_idempotency_key(fp.RequestOptions(), "generated-key"),
 ])
-def test_redirect_that_would_resend_a_write_body_is_refused(method, status, options):
+def test_a_write_follows_a_redirect_on_the_same_server_with_its_body(method, status, options):
     seen: list[httpx.Request] = []
-    with pytest.raises(fp.APIConnectionError, match=f"{status} redirect.*re-send.*{method}"):
-        _client(_redirect_once(seen, status)).request(method, "/x/", body={"a": 1}, options=options)
-    assert len(seen) == 1
+    assert _client(_redirect_once(seen, status)).request(method, "/x/", body={"a": 1}, options=options) == {"ok": True}
+    assert [(r.method, r.url.path, r.content) for r in seen] == [
+        (method, "/x/", b'{"a":1}'),
+        (method, "/redirected/", b'{"a":1}'),
+    ]
+    assert seen[0].headers.get("idempotency-key") == seen[1].headers.get("idempotency-key")
 
 
 @pytest.mark.parametrize("method,status", [
@@ -889,11 +945,50 @@ def test_redirect_that_would_resend_a_write_body_is_refused(method, status, opti
     fp.RequestOptions(idempotency_key="caller-key"),
     _transport.with_idempotency_key(fp.RequestOptions(), "generated-key"),
 ])
-def test_redirect_that_would_resend_a_write_body_is_refused_async(method, status, options):
+def test_a_write_follows_a_redirect_on_the_same_server_with_its_body_async(method, status, options):
     seen: list[httpx.Request] = []
-    with pytest.raises(fp.APIConnectionError, match=f"{status} redirect.*re-send.*{method}"):
-        asyncio.run(_request_async(_redirect_once(seen, status), method, options))
+    assert asyncio.run(_request_async(_redirect_once(seen, status), method, options)) == {"ok": True}
+    assert [(r.method, r.url.path, r.content) for r in seen] == [
+        (method, "/x/", b'{"a":1}'),
+        (method, "/redirected/", b'{"a":1}'),
+    ]
+
+
+def test_an_upload_follows_a_redirect_with_its_file():
+    seen: list[httpx.Request] = []
+    client = _client(_redirect_once(seen, 308))
+    client.datasets.create_from_file(file=("a.csv", b"q\n1\n"), new_dataset_name="x", model_type="t")
+    assert len(seen) == 2
+    assert all(b"q\n1\n" in r.content for r in seen)
+
+
+@pytest.mark.parametrize("location", ["https://backend.test/x/", "http://backend.test:81/x/", "http://other.test/x/"])
+def test_a_write_never_follows_a_redirect_to_another_scheme_port_or_host(location):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(307, headers={"location": location})
+
+    with pytest.raises(fp.APIConnectionError, match="was not followed: it leaves"):
+        _client(handler).request("POST", "/x/", body={"a": 1})
     assert len(seen) == 1
+
+
+def test_redirected_writes_are_logged_once_for_each_client(caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/new"):
+            return httpx.Response(200, json={"status": True, "result": {"ok": True}})
+        return httpx.Response(307, headers={"location": f"/new{request.url.path}?token=t"})
+
+    client = _client(handler)
+    client.request("GET", "/x/")
+    assert caplog.messages == []
+    client.request("POST", "/x/", body={"a": 1})
+    client.request("PATCH", "/y/", body={"a": 1})
+    assert caplog.messages == [
+        f"307 redirect: POST was sent again to {BASE}/new/x/. Check that FI_BASE_URL is the final address of your server."
+    ]
 
 
 @pytest.mark.parametrize("status", [301, 302, 303])

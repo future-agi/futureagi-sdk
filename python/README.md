@@ -127,7 +127,9 @@ never raised into the application.
 
 The two primary controls are `FI_SKILLS_TRACING=off` and
 `configure(skills_tracing="off")`; programmatic configuration wins. `on` is the
-default. `load_only` records load spans without current-span enrichment, a trace
+default. The variable ignores case and surrounding spaces: `false`, `0` and `no` also
+mean `off`, `true`, `1` and `yes` also mean `on`, and any other value keeps tracing on
+and logs one warning. `load_only` records load spans without current-span enrichment, a trace
 registry, or processor stamping. `configure()` restores environment and provider
 discovery. Reference-only switches: `SkillsClient(client, tracing=False)`,
 `ContextClient(client, tracing=False)`, `snapshot.read_file(path, trace=False)` and
@@ -200,6 +202,8 @@ The SDK sends API keys to `https://` URLs. A request that carries a key to a pla
 - the host is loopback: `localhost`, an address in `127.0.0.0/8`, or `::1`; or
 - the opt-in is on: set `FI_ALLOW_INSECURE_HTTP=1`, or pass `allow_insecure_http=True` to the client. An `allow_insecure_http` value other than `True` (such as `False`) turns the opt-in off for that client, whatever the variable says.
 
+Bearer and Basic values of an `Authorization` header count as keys. A token of another kind, such as `Token ...` for a server of your own, is sent over plain `http://`, with one warning for each host.
+
 ```python
 from fi.platform import Client
 from fi.gateway import Gateway
@@ -212,7 +216,11 @@ datasets = Dataset(fi_base_url="http://platform.internal:8000", allow_insecure_h
 
 Any other keyed plain-`http://` request is refused before a connection is made, with `ValueError` (`AgentCCError` for `fi.gateway`) whose `.code` is `"insecure_http_origin"`. `0.0.0.0`, `::ffff:127.0.0.1`, `localhost.localdomain`, names under `.localhost` and `host.docker.internal` are not loopback for this rule and need the opt-in. The opt-in does not unlock a host written with userinfo, non-ASCII characters, `%`, a trailing dot, or an IPv4 address in a short, whole-number, hex, octal or zero-padded form. `health_check`, `check_valid_key` and `ProviderAPIKeyClient` read the opt-in from `FI_ALLOW_INSECURE_HTTP` only.
 
+The clients of a self-hosted server, `FleetClient` and `FutureAGIClient` with a `platform_token` (and their async versions), also send the key over plain `http://` to a private host, with one warning for each host: an address in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`, a name without a dot, a name that ends in `.internal`, `.home.arpa` or `.svc.cluster.local`, or a cluster name such as `console.team.svc`. Any other host over plain `http://` needs the opt-in, also a cluster name in the short form `console.team`. These clients keep using the proxy settings of the environment or of the `http_client` you pass in.
+
 A keyed plain-`http://` request goes directly to the host and not through `HTTP_PROXY`, `ALL_PROXY`, a session `proxies` setting or an `httpx` proxy. When you pass your own `httpx` client as `http_client` to `fi.platform` or `fi.gateway`, the transport it selects for the URL (from its `proxy=`, its `mounts`, and the environment proxies it read under `trust_env`) must go through no proxy; otherwise the request is refused with the same error. A transport counts as going through no proxy only when its connection pool is exactly `httpcore.ConnectionPool` or `httpcore.AsyncConnectionPool` with httpcore's own network backend; any other pool or backend is treated as one that may use a proxy. `https://` requests use your proxy settings as configured. These rules apply to the `fi` package in this distribution; see the [changelog](https://github.com/future-agi/futureagi-sdk/blob/main/python/CHANGELOG.md) for the full list.
+
+A keyed request does not follow a redirect to another origin (scheme, host or port). The clients built on `requests` (such as `Dataset`, `Prompt` and `KnowledgeBase`) make two exceptions: with the opt-in they follow one from `http://` to `https://` on the same host name, and they always follow one between `localhost`, `127.0.0.1` and `::1`. In all other cases, use the address the server redirects to as the base URL. A request that creates, changes or deletes something follows a redirect from `http://` to `https://` only with status 307 or 308, or 301 for a deletion without data, because the others do not pass it on as it was sent.
 
 ---
 
@@ -302,7 +310,7 @@ client.template.messages = [
     {"role": "system", "content": "You are a concise, empathetic customer support agent."},
     {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
 ]
-client.save_current_draft()
+client.create_new_version()  # Open v2 as a draft with the new messages
 client.commit_current_version("Concise variant")
 
 # Create labels explicitly and assign them to committed versions
@@ -316,6 +324,8 @@ client.assign_label("variant-b", version="v2")
 compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
+
+When the server already has a prompt with this name, `Prompt(template)` keeps the messages and model settings in your code and logs a warning; `client.open()` loads the server's prompt in their place. `Prompt(PromptTemplate(name="customer_support"))`, with only a name, loads it at once.
 
 **A/B Testing Example:**
 
@@ -348,16 +358,24 @@ print(f"Response: {response.choices[0].message.content}")
 
 This section describes `fi.prompt.Prompt.get_template_by_name` in the Python SDK (the `futureagi` package).
 
-`Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, it raises `TemplateNotFound`; it does not serve another version unless you ask for one:
+`Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, the server chooses: the default version, else the newest committed one, else the newest draft. One warning per prompt name says which version is used. An uncommitted draft can change at any time, so commit and label the version your application should use, or ask for one:
 
 ```python
 from fi.prompt import Prompt, PromptTemplate
-from fi.utils.errors import TemplateNotFound
 
-# Raises TemplateNotFound when no version is labelled "production".
+# The version labelled "production", else the server's choice with a warning.
 prompt = Prompt.get_template_by_name("customer_support")
 
-# Use your own template when the server answers that the template, label or version does not exist.
+# Choose the version for every caller, or for this call.
+Prompt.assign_label_to_template_version(
+    template_name="customer_support", version="v1", label="production"
+)
+prompt = Prompt.get_template_by_name("customer_support", version="v1")
+
+# Raise TemplateNotFound when no version is labelled "production".
+prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=False)
+
+# Use your own template when the server has no such template, or not the label or version you ask for.
 # A warning is logged, and the fallback is not cached, so the next call asks the server again.
 prompt = Prompt.get_template_by_name(
     "customer_support",
@@ -366,15 +384,9 @@ prompt = Prompt.get_template_by_name(
         messages=[{"role": "system", "content": "You are a helpful customer support agent."}],
     ),
 )
-
-# Earlier releases served the template's default version whenever the "production" lookup failed with
-# a not-found answer or another bad request. allow_default_fallback=True is narrower: the default version
-# is fetched only when the server answers that no version has the "production" label or that the template
-# does not exist (TemplateNotFound or HTTP 404). A warning is logged each time the default version is fetched.
-prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=True)
 ```
 
-Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the default version. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
+A `version` or `label` that you ask for and that does not exist raises `TemplateNotFound`. Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the server's choice. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
 
 Fetched templates are cached in the process, per name, version or label, and caller (API keys, base URL and plain `http://` opt-in), for 5 minutes by default. `ttl_sec` sets how long the template a call fetches (in the foreground or in the background) stays fresh; it does not change entries other calls stored. It takes a number of seconds from 0 to 86400 (one day); a negative, NaN, infinite or larger value raises `ValueError`:
 
@@ -383,21 +395,22 @@ prompt = Prompt.get_template_by_name("customer_support", label="production", ttl
 ```
 
 - Within the TTL, a call is answered from the cache without a request.
-- During one more TTL after that, a call returns the cached copy at once and fetches the template again in the background; calls after that fetch completes get the result.
-- When that background fetch is refused (401/403), rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A network failure, timeout, 429 or 5xx keeps the cached copy.
-- A call made later than that (the copy expired more than one TTL ago) fetches the template itself, and so does any call after the TTL when no background worker runs in the process (for example in a process forked after `fi.prompt` was imported). Such a call returns the cached copy only when its fetch gets no answer.
+- After the TTL, the next call fetches the template again and returns the result.
+- When that fetch gets no answer (network failure, timeout, 429 or 5xx), the call returns the cached copy, however old it is, and logs a warning.
+- Every other error of that fetch is raised. An answer that the keys are refused (401/403) or that the template, label or version is gone also drops the cached copy.
+- With `refresh_in_background=True`, a call during one more TTL does not wait for that fetch: it returns the cached copy at once and fetches the template again in the background, for the calls after it. When that background fetch is refused, rejected as a bad request, or answered that the template, label or version is gone, the cached copy is dropped and the next call fetches and raises the error. A call made later than that, or in a process without a background worker (for example one forked after `fi.prompt` was imported), fetches the template itself.
 - With `ttl_sec=0`, that call neither uses nor stores a cached copy: it always fetches in the foreground, never returns a copy another call cached (fresh or stale, even when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server refuses the template or answers that it is gone.
 - A background fetch that finishes after another call dropped the cached copy (for example because the server answered that the template is gone), or after another call stored a template it fetched itself, does not store its result.
 - Each call returns a template of its own: a deep copy of the cached template (fresh, served while it is fetched again, or returned when a fetch gets no answer) or of your `fallback`, and a template a call fetches is cached as a deep copy. Changing the returned `prompt.template`, down to its messages and metadata, or through the `Prompt`'s methods, does not change the cached template or what other calls in the process get.
 
-A label moved to another version (a promotion or a rollback) therefore reaches a process within twice the TTL the cached copy was stored with (the TTL plus the one TTL in which an expired copy is still served while it is fetched again): while the server answers, no call returns a copy fetched longer ago than that. With the default TTL, that is 10 minutes. The one exception is a call whose fetch gets no answer (network failure, timeout, 429 or 5xx), which may return an older cached copy.
+A label moved to another version (a promotion or a rollback) therefore reaches a process when the TTL of the cached copy is over: with the default TTL, after 5 minutes at the latest. With `refresh_in_background=True` it takes up to twice the TTL. The one exception is a call whose fetch gets no answer, which returns the cached copy.
 
 ### 📚 Knowledge Base (RAG)
 
 Manage documents for retrieval-augmented generation. Supply existing local files
-in the supported formats: PDF, DOCX, TXT or RTF. The example expects `manual.pdf`,
-`faq.txt`, `guide.docx` and `updates.pdf` in the current directory; Markdown is not
-supported. It deletes the example knowledge base at the end.
+in the supported formats: PDF, DOCX, TXT, RTF or Markdown (`.md`). The example expects
+`manual.pdf`, `faq.txt`, `guide.docx` and `updates.pdf` in the current directory. It
+deletes the example knowledge base at the end.
 
 ```python
 from fi.kb import KnowledgeBase
@@ -432,7 +445,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi-py sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -449,6 +462,8 @@ with client.sandboxes.create(body={"name": "hello"}) as sbx:
     print(res.stdout)
 ```
 
+A command that fails does not raise. It succeeded only when `res.exit_code == 0`. A command that was killed, for example because memory ran out, has either `exit_code` 137 or no exit code (`None`) with `signal` set, such as `SIGKILL`. `exit_code == 0` is false in both cases. `timeout_seconds=` sets how long a command may run, in whole seconds; `res.timed_out` says that the service stopped it at its limit.
+
 In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
 
 ```python
@@ -456,16 +471,18 @@ import asyncio
 from fi.sandbox import AsyncSandbox
 
 async def main():
-    async with AsyncSandbox.create(template="python") as sbx:
+    async with AsyncSandbox.create() as sbx:
         res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
         print(res.stdout)
 
-    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    sbx = await AsyncSandbox.create(env={"GREETING": "hello"})  # awaiting works too
     async with sbx:
-        print((await sbx.exec("echo hello")).stdout)
+        print((await sbx.exec("echo $GREETING")).stdout)
 
 asyncio.run(main())
 ```
+
+A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi-py sandbox templates`, lists the templates and sizes the server has.
 
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
@@ -482,8 +499,10 @@ await sbx.delete();
 ```
 
 ```bash
-futureagi sandbox --help
+futureagi-py sandbox --help
 ```
+
+Sandbox requests go to `platform_base_url`, or to `/omega/api` under `base_url`. Without either argument the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox`, `AsyncSandbox` and the command line use the same rule. A client that you pass as `client=` is used as it is.
 
 ### 🛰️ Gateway (Agent Command Center)
 
@@ -500,8 +519,10 @@ reply = gw.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
+- With `stream=True` every chunk has a choice. The last one also has the `usage` and `agentcc_metadata["cost"]`; after the loop they are on `stream.usage` and `stream.agentcc.cost`. With `stream_options={"include_usage": True}` they come in one more chunk, without choices, as from OpenAI.
 - `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
-- Routing, fallbacks, caching and guardrails: pass `config=fi.gateway.GatewayConfig(...)`.
+- Cache and time limit of a request: pass `config=fi.gateway.GatewayConfig(...)`. For chat completions it also takes fallbacks, gateway retries and mirroring (not with `stream=True`), for example `GatewayConfig(fallback=FallbackConfig(targets=[FallbackTarget("gpt-4o-mini")]))`; these need gateway v1.68.0 or later. Each retry and each mirrored request is one more paid model call, and the client's own `max_retries` repeats the gateway's. Load balancing, conditional routing and guardrail policies are set on the key or organization.
+- A request that a guardrail blocks raises `GuardrailBlockedError`, which is also a `PermissionDeniedError`. An answer that a guardrail blocks raises it too, but with `stream=True` the call has already returned: reading the stream then raises a `StreamError` with the reason in its text. A check that only warns lets the reply through: `reply.agentcc.guardrail_action` is `"warn"` and `reply.agentcc.guardrails_triggered` names the checks.
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.
 - Managing gateways (keys, providers, request logs, analytics) is a platform API: `fi.Client().gateway`.
@@ -514,6 +535,8 @@ A connection-establishment or connection-pool failure before send raises
 `error.request_not_sent is True`. The same typed evidence is available
 on sync and async non-streaming connection errors after their retry budget is
 exhausted. `False` means there is no pre-send proof, not that dispatch occurred.
+A connection that is lost after the request went out raises `ConnectionLostError`.
+It is not an `APIConnectionError`, because the gateway may have run the request.
 
 If your application wants one additional attempt, catch only the stream-opening
 error and require the boolean `True`, not a message or a timeout class alone:
@@ -587,6 +610,80 @@ else:
     hold.settle(charge(reply.agentcc.cost if reply.agentcc is not None else None))
 ```
 
+### 🛸 Fleet (Omega agents)
+
+`fi.fleet` creates, runs and schedules agents on an Omega console or agent server that you or your company run. The address of the Future AGI platform does not work with `fi.fleet` yet, and `FI_API_KEY` and `FI_BASE_URL` are not used for it. Set these two, also for `Client().fleet`:
+
+| Variable | Omega console | Omega agent server |
+|---|---|---|
+| `OMEGA_CONSOLE_URL` | the address you open the console with, without a path | the address of the server, such as `http://127.0.0.1:4100` |
+| `OMEGA_API_KEY` | the operator key: the `OMEGA_OS_API_KEY` the console was started with. Ask the person who runs it. If people sign in to the console, use a key of your own, see below | the token of the server; in the Docker stack `docker compose exec omega-server cat /data/serve-token` shows it |
+
+The operator key may do everything on the console, so keep it on a server and out of code. This creates an agent on a console, asks it something and prints the answer:
+
+```python
+from fi.fleet import FleetClient
+
+fleet = FleetClient()  # reads OMEGA_CONSOLE_URL and OMEGA_API_KEY
+
+fleet.create(
+    "triage",
+    purpose="Triage of new issues",
+    markdown="Label each issue as bug, feature or question.",
+)
+fleet.deploy("triage")
+
+run = fleet.invoke("triage", "The app crashes when I open the settings.")
+print(run.status, run.output)
+```
+
+`run.is_waiting` is true when the agent asks for an approval: `fleet.approvals()` lists what waits, and `approve(id)` or `reject(id, reason=...)` decides. A name can be used once: `create` with the name of an agent that is there, or was deleted, raises `FleetConflictError`. To remove the agent, stop it first:
+
+```python
+fleet.undeploy("triage")
+fleet.delete("triage")
+```
+
+**A console where people sign in.** Make a key of your own on its page Organization > API Keys, with the scopes `runs:read` and `runs:write`, and set it as `OMEGA_API_KEY`. Use `mode="workspace"`: the agents belong to your workspace, are described with `purpose` and `responsibilities`, and are called by their `id`, not by their name. What the operator key creates is not shown to people who are signed in.
+
+```python
+from fi.fleet import FleetClient
+
+team = FleetClient(mode="workspace")
+agent = team.create(
+    "Triage",
+    purpose="Triage of new issues",
+    responsibilities=["Label each issue as bug, feature or question"],
+)
+run = team.invoke(agent.id, "The app crashes when I open the settings.")
+print(run.status, run.output)
+
+team.delete(agent.id)
+```
+
+**An agent server** takes its agents from your project: `fleet.list()` names them, `invoke` runs them, and `create` is refused.
+
+`AsyncFleetClient` has the same methods for `await`.
+
+A schedule gives the default agent a prompt again and again:
+
+```python
+schedule = fleet.schedules.create("Label the issues of today.", "weekdays")
+print(schedule.id, schedule.cadence)
+```
+
+`fleet.schedules.delete(schedule.id)` removes it.
+
+| `cadence` | Runs |
+|---|---|
+| `"hourly"` | at the start of each hour |
+| `"daily"`, `"weekdays"`, `"weekly"`, `"monthly"` | at 09:00 UTC: each day, Monday to Friday, on Monday, on the first of the month |
+| `"15m"`, `"every 6h"`, `"1d"` | each time after this many minutes, hours or days, at least one minute |
+| `"30 8 * * 1-5"` | a cron line with five fields, in UTC; days are numbers, 0 is Sunday |
+| `{"kind": "cron", "expr": "30 8 * * 1-5", "tz": "Europe/Berlin"}` | the same in a time zone |
+
+An agent server takes only the cron line; `agent_id` names the entry, without it the first one runs.
+
 ---
 
 ## 🎯 Core Use Cases
@@ -605,6 +702,7 @@ else:
 
 - **[Complete Documentation](https://docs.futureagi.com/docs/sdk)**
 - **[Dataset SDK Guide](https://docs.futureagi.com/docs/dataset/guides/create-a-dataset)**
+- **[Scoring with Code Evaluators, and its Known Limits](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)**
 - **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
 - **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
@@ -650,10 +748,14 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 
 | Surface | Target Service | Credentials |
 |---|---|---|
-| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi-py evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi-py sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
+Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
+
+Sandboxes refuse the default key of the organization with the error `403 omega_key_not_admitted`, and the key of a viewer with `403 omega_viewer_not_admitted`.
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your key pair. They are separate from Omega local score comparison and Omega server runtime commands.
 
 ---
 

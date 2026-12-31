@@ -1,25 +1,29 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosRequestConfig, AxiosError, AxiosAdapter, AxiosHeaders, CanceledError, InternalAxiosRequestConfig } from 'axios';
 import FormDataNode from 'form-data';
-import { PassThrough, pipeline } from 'node:stream';
+import { PassThrough, pipeline, Readable } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
+import { randomUUID } from 'node:crypto';
 import { BoundedExecutor } from '../utils/executor';
 import { 
     MissingAuthError, 
     DatasetNotFoundError, 
     InvalidAuthError,
     RateLimitError,
+    SDKException,
     ServerError,
-    ServiceUnavailableError 
+    ServiceUnavailableError
 } from '../utils/errors';
 import { 
     AUTH_ENVVAR_NAME, 
     DEFAULT_SETTINGS, 
     get_base_url 
 } from '../utils/constants';
+import { refuseBlankBaseUrl } from '../utils/blank-base-url';
 import { RequestConfig, HttpMethod, ModelProvider } from './types';
+import { PACKAGE_USER_AGENT } from './user-agent';
 import { carriesKey, isCredentialHeader, directHttpAgent, flattenHeaders, hasUserinfo, insecureHttpAllowed, insecureHttpCause, insecureHttpError, isLoopback, isTunnelRefusal, ownProxyAuthorization, plainHttpRoute, proxyFor, tlsSettingsOf, tunnelAgent } from '../utils/plain-http';
 
 // The plain-http rule (see utils/plain-http) for the axios sender. A request is judged when it is sent: by the adapter
@@ -30,8 +34,9 @@ import { carriesKey, isCredentialHeader, directHttpAgent, flattenHeaders, hasUse
 // https request for which a proxy applies (the axios `proxy` option, or the proxy variables of the environment as axios
 // reads them) is sent through that proxy only inside a CONNECT tunnel, with TLS to its host inside the tunnel: the
 // axios http adapter (also in place of the axios fetch adapter) sends it with a tunnel agent of the SDK and no axios
-// proxy. A keyed https request that would otherwise reach a proxy in absolute form (a key added after this judgement) is
-// refused when Node creates it.
+// proxy. A proxy that the caller's own adapter sets later gets the request inside a CONNECT tunnel of axios. A keyed https
+// request that would otherwise reach a proxy in absolute form (a key added after this judgement) is refused when Node
+// creates it.
 //
 // Redirects are followed here, one hop at a time, whatever the adapter: each hop is judged again. A hop to the origin
 // of the first request keeps its headers. A hop to any other origin (another host or port, or https to http) is sent
@@ -149,6 +154,149 @@ function bodyConsumed(data: unknown): boolean {
     return !!(data.readableEnded || data.readableDidRead || data.destroyed || data.errored || data._released === true || partialBodies.has(data as object) || readSources.has(data as object));
 }
 
+// The values of an upload are told apart by their shape. The classes are not compared: jsdom has its own Blob and File
+// and no ReadableStream, and a polyfill has its own classes too.
+
+/** Whether `value` is a Blob or a File of any class. */
+function isBlob(value: any): value is Blob & { name?: string } {
+    return typeof value?.slice === 'function' && typeof value.size === 'number' && typeof value.type === 'string';
+}
+
+/** A web stream of any class as a Node stream (`Readable.fromWeb` takes only Node's own class). */
+function nodeStream(source: any): Readable {
+    const reader = source.getReader();
+    return new Readable({
+        read() {
+            reader.read().then(
+                ({ done, value }: any) => this.push(done ? null : typeof value === 'string' ? value : uploadValue(value)),
+            ).catch((error: Error) => this.destroy(error));
+        },
+        destroy(error, callback) {
+            reader.cancel(error).then(() => callback(error), () => callback(error));
+        },
+    });
+}
+
+/** The content of a Blob. The Blob of an older jsdom can be read only with a FileReader. */
+async function blobBytes(blob: Blob): Promise<Buffer> {
+    if (typeof blob.arrayBuffer === 'function') {
+        return uploadValue(await blob.arrayBuffer());
+    }
+    return new Promise((resolve, reject) => {
+        const reader = new (globalThis as any).FileReader();
+        reader.onload = () => resolve(uploadValue(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(blob);
+    });
+}
+
+async function streamBytes(stream: any): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+        chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+}
+
+/** A value of an upload with all kinds of bytes as a Buffer and all kinds of streams as a Node stream. */
+function uploadValue(value: any): any {
+    if (typeof value?.getReader === 'function') {
+        return nodeStream(value);
+    }
+    const kind = (object: unknown) => Object.prototype.toString.call(object).slice(8, -1);
+    if (['ArrayBuffer', 'SharedArrayBuffer'].includes(kind(value))) {
+        return uploadValue(new Uint8Array(value));
+    }
+    if (!ArrayBuffer.isView(value)) {
+        return value;
+    }
+    const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    // Shared memory is copied: Node 18 can end the process when it is handed on.
+    return kind(value.buffer) === 'SharedArrayBuffer' ? Buffer.from(bytes) : bytes;
+}
+
+/** The parts of a form: one for each field. A list of files is one part for each file, under the same name. */
+function uploadParts(fields: Array<[string, any]>): Array<[string, any]> {
+    return fields.flatMap(([key, value]) => {
+        const items: any[] = (Array.isArray(value) ? value : [value]).map(uploadValue);
+        const list = Array.isArray(value) && !items.some((item) => isStream(item) || Buffer.isBuffer(item) || isBlob(item));
+        return list ? [[key, value]] : items.map((item): [string, any] => [key, item]);
+    });
+}
+
+/** The line breaks of a form, as FormData sends them. */
+const formText = (value: unknown): string => String(value).replace(/\r?\n|\r/g, '\r\n');
+
+/** The platform's own FormData with these parts, or `undefined` when it cannot hold one of them. */
+function platformForm(parts: Array<[string, any]>): FormData | undefined {
+    const form = new FormData();
+    for (const [key, value] of parts) {
+        // Bytes would need a Blob, and outside Node a form sends a file name with that (empty or "blob").
+        if (Buffer.isBuffer(value)) {
+            return undefined;
+        }
+        form.append(key, value);
+    }
+    // A Blob of a class that is not the platform's is held as the text "[object Blob]".
+    const held = Array.from((form as any).values());
+    return parts.some(([, value], index) => isBlob(value) && typeof held[index] === 'string') ? undefined : form;
+}
+
+/** `body` that a logger writes as its size, not as its content: the error of a failed request holds it in its config. */
+function loggedAsSize<T extends object>(body: T, size?: number): T {
+    const value = () => `[request body${size === undefined ? '' : `, ${size} bytes`}]`;
+    return Object.defineProperties(body, { toJSON: { value }, [Symbol.for('nodejs.util.inspect.custom')]: { value } });
+}
+
+/** A form in memory, in the format of the platform's FormData. */
+async function encodedForm(parts: Array<[string, any]>): Promise<{ body: Buffer; headers: Record<string, string> }> {
+    const boundary = `----futureagi-${randomUUID()}`;
+    const quoted = (text: unknown) => `"${String(text).replace(/\n/g, '%0A').replace(/\r/g, '%0D').replace(/"/g, '%22')}"`;
+    const chunks: Buffer[] = [];
+    for (const [key, value] of parts) {
+        const file = isBlob(value) ? `; filename=${quoted(value.name ?? 'blob')}` : '';
+        const bytes = isBlob(value) ? await blobBytes(value) : isStream(value) ? await streamBytes(value) : Buffer.isBuffer(value) ? value : undefined;
+        const type = bytes ? `\r\nContent-Type: ${String((isBlob(value) && value.type) ||'application/octet-stream').replace(/[\r\n]/g, '')}` : '';
+        chunks.push(
+            Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name=${quoted(key)}${file}${type}\r\n\r\n`),
+            bytes ?? Buffer.from(formText(value)),
+            Buffer.from('\r\n'),
+        );
+    }
+    const body = Buffer.concat([...chunks, Buffer.from(`--${boundary}--\r\n`)]);
+    return { body: loggedAsSize(body, body.length), headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` } };
+}
+
+/**
+ * The multipart body of an upload, with its headers. A form without a stream can be sent again on a retry and after a
+ * redirect: it is the platform's own FormData, or a Buffer when that cannot hold the values. A stream can be read only
+ * once: a form with one is built with `form-data`. In a bundle for a worker or a browser `form-data` is the platform's
+ * FormData, which cannot hold a stream: the stream is read into memory there.
+ */
+async function multipartBody(fields: Array<[string, any]>): Promise<{ body: unknown; headers: Record<string, string> }> {
+    const parts = uploadParts(fields);
+    const streams = parts.some(([, value]) => isStream(value));
+    if (!streams || typeof FormDataNode.prototype.getHeaders !== 'function') {
+        const body = streams ? undefined : platformForm(parts);
+        return body ? { body, headers: { 'Content-Type': 'multipart/form-data' } } : encodedForm(parts);
+    }
+    const form = loggedAsSize(new FormDataNode());
+    for (const [key, value] of parts) {
+        if (isStream(value) || Buffer.isBuffer(value)) {
+            form.append(key, value);
+        } else if (isBlob(value)) {
+            form.append(key, typeof value.stream === 'function' ? nodeStream(value.stream()) : await blobBytes(value), {
+                filename: value.name ?? 'blob',
+                contentType: value.type || 'application/octet-stream',
+                knownLength: value.size,
+            });
+        } else {
+            form.append(key, formText(value));
+        }
+    }
+    return { body: form, headers: form.getHeaders() };
+}
+
 /** The error axios gives for a canceled request (its CanceledError takes the message and then the config). */
 function canceled(config: InternalAxiosRequestConfig): Error {
     return new (CanceledError as unknown as new (message: string | undefined, config: unknown) => Error)(undefined, config);
@@ -201,7 +349,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
             // Over the copy limit: the rest of the body is passed on as it arrives, with no copy.
             cleanup();
             stream.pause?.();
-            const rest = new PassThrough();
+            const rest = loggedAsSize(new PassThrough());
             for (const held of chunks) {
                 rest.write(held);
             }
@@ -213,7 +361,7 @@ async function replayableBody(config: InternalAxiosRequestConfig): Promise<unkno
         };
         const onEnd = () => {
             cleanup();
-            resolve(Buffer.concat(chunks));
+            resolve(loggedAsSize(Buffer.concat(chunks), size));
         };
         const onError = (error: unknown) => {
             cleanup();
@@ -278,27 +426,16 @@ function discardBody(data: unknown): void {
 /** A request target in absolute form (`scheme://host/path`), as axios writes it for a request to a proxy. */
 const ABSOLUTE_FORM = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-/** Whether `agent` is the CONNECT-tunneling agent axios (>= 1.20) installs for a `config.proxy` setting. */
-function isAxiosInstalledTunnel(agent: unknown): boolean {
-    if (typeof agent !== 'object' || agent === null) {
-        return false;
-    }
-    return Object.getOwnPropertySymbols(agent).some((sym) => sym.description === 'axios.http.installedTunnel');
-}
-
 /** A transport for the axios http adapter that creates the request with `http.ClientRequest` and `agent`, so a
  * process-wide wrapper of `http.request` or `https.request` does not pick its agent, and refuses it when its agent is
  * not `agent` or when it is addressed to a proxy. */
 function agentTransport(agent: http.Agent, how: string, timeout?: number): { request(options: http.RequestOptions, callback: (response: http.IncomingMessage) => void): http.ClientRequest } {
     return {
         request(options, callback) {
-            // A request in absolute form or carrying an axios-installed tunnel agent is addressed to a proxy
-            // set by an adapter function after the client judged the request.
-            if (ABSOLUTE_FORM.test(String(options.path ?? '')) || isAxiosInstalledTunnel(options.agent)) {
-                const where = ABSOLUTE_FORM.test(String(options.path ?? ''))
-                    ? originOf(String(options.path))
-                    : String(options.hostname || options.host || 'target');
-                throw insecureHttpError(`The request to ${where} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
+            // A request in absolute form is addressed to a proxy: one that an adapter function set after the request was judged.
+            // For an https address axios sets a tunnel agent for such a proxy; `agent` takes its place.
+            if (ABSOLUTE_FORM.test(String(options.path ?? ''))) {
+                throw insecureHttpError(`The request to ${originOf(String(options.path))} cannot be sent ${how}: it is addressed to a proxy set after the client read the request.`);
             }
             // `timeout` also bounds the wait for a connection (a proxy tunnel included), before axios's own timer starts.
             const request = new http.ClientRequest({ ...options, agent, ...(timeout ? { timeout } : {}) }, callback);
@@ -542,15 +679,13 @@ function judgedAgent(inner: http.Agent, allowInsecureHttp: unknown, secure = fal
             if (name === 'addRequest') {
                 return (request: RequestInternals, options: Record<string, unknown>) => {
                     const absolute = ABSOLUTE_FORM.test(request.path);
-                    const lateProxyTunnel = isAxiosInstalledTunnel(target);
                     const headers = request.getHeaders();
                     const judged = absolute ? Object.fromEntries(Object.entries(headers).filter(([name]) => name.trim().toLowerCase() !== 'proxy-authorization')) : headers;
-                    if (!carriesKey(judged) && !((absolute || lateProxyTunnel) && chainKeyed)) {
+                    if (!carriesKey(judged) && !(absolute && chainKeyed)) {
                         return target.addRequest(request, options);
                     }
-                    if ((absolute && !/^http:/i.test(request.path)) || lateProxyTunnel) {
-                        const where = absolute ? originOf(request.path) : String(options.hostname || options.host || 'target');
-                        return request.onSocket(null, insecureHttpError(`The request to ${where} was not sent: it carries credentials and would reach a proxy set after the client read the request.`));
+                    if (absolute && !/^http:/i.test(request.path)) {
+                        return request.onSocket(null, insecureHttpError(`The request to ${originOf(request.path)} was not sent: it carries credentials and would reach a proxy outside a CONNECT tunnel.`));
                     }
                     if (!absolute && secure) {
                         return target.addRequest(request, options);
@@ -620,6 +755,87 @@ function attemptsOf(value: unknown, fallback: number): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : fallback;
 }
 
+/** Whether the server refused the request itself, so the same request gets the same answer: a 4xx but for the ones
+ * that ask to come back later. */
+function isRefusal(status: number): boolean {
+    return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
+}
+
+/** Whether a successful answer is an HTML page: the base URL is that of a website, for example of the app. An answer
+ * that only has the content type of one, as a gateway may give JSON or an empty body, is not. */
+function isWebPage(response: AxiosResponse): boolean {
+    return (
+        response.status >= 200 &&
+        response.status < 300 &&
+        typeof response.data === 'string' &&
+        response.data.trimStart().startsWith('<') &&
+        /^\s*text\/html/i.test(String(getHeaderCaseInsensitive(response.headers, 'content-type') ?? ''))
+    );
+}
+
+/**
+ * @internal
+ * The reason the server gives in an error response, without the credentials the request carried; '' when it gives none
+ * (an HTML page, as a proxy answers with, is not a reason). `fields` are the parts of the body to look in, in order.
+ */
+export function responseReason(
+    response: AxiosResponse | undefined,
+    fields: readonly string[] = ['message', 'detail', 'error', 'result'],
+): string {
+    let data: any = response?.data;
+    if (typeof data === 'string' && /^\s*[{[]/.test(data)) {
+        try {
+            data = JSON.parse(data); // a request for text, such as a CSV export, gets its error as text too
+        } catch {
+            /* not JSON: the text itself */
+        }
+    }
+    let reason = '';
+    if (typeof data === 'string') {
+        reason = data.trimStart().startsWith('<') ? '' : data.trim();
+    } else if (data) {
+        const stated = fields.map(field => data[field]).find(Boolean) || (Object.keys(data).length ? data : '');
+        try {
+            reason = typeof stated === 'string' ? stated : JSON.stringify(stated) ?? '';
+        } catch {
+            /* a body that cannot be written as text */
+        }
+    }
+    for (const secret of sentSecrets(flattenHeaders([response?.config?.headers]))) {
+        reason = reason.split(secret).join('[REDACTED]');
+    }
+    // What follows "Bearer" is a token when it has a digit or is long, else a word of the sentence.
+    return reason.replace(/\b(Bearer\s+)(?=\S*\d|\S{16})\S+/gi, '$1[REDACTED]');
+}
+
+const PLAIN_WORDS = /^[a-z]{1,12}(?:[-_ ][a-z]{1,12})*$/i;
+/** The header is the credential itself, and does not only tell something about one, as X-Auth-Mode does. */
+const IS_CREDENTIAL = /(?:key|secret|token|passw\w*|credentials?|auth\w*|session|cookie|id)$/i;
+
+/** The credentials in these request headers and their parts, such as the token of "Bearer <token>", longest first. */
+function sentSecrets(headers: Record<string, string>): string[] {
+    const secrets = new Set<string>();
+    for (const [name, value] of Object.entries(headers)) {
+        if (!isCredentialHeader(name)) continue;
+        if (IS_CREDENTIAL.test(name.trim()) || !PLAIN_WORDS.test(value.trim())) secrets.add(value.trim());
+        for (const part of value.split(/[\s;,=]+/)) {
+            if (!PLAIN_WORDS.test(part)) secrets.add(part);
+        }
+    }
+    return [...secrets].filter(secret => secret.length >= 8).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * @internal
+ * The error of a 401 or 403 with the server's reason. A 401 is about the keys, for example an expired one, so the
+ * general advice to check them follows the reason.
+ */
+export function authError(response: AxiosResponse): InvalidAuthError {
+    const reason = responseReason(response);
+    if (response.status !== 401 || !reason) return new InvalidAuthError(reason);
+    return new InvalidAuthError(`${reason.replace(/[.\s]+$/, '')}. ${new InvalidAuthError().message}`);
+}
+
 /**
  * Generic response handler for parsing and validating HTTP responses
  */
@@ -646,20 +862,7 @@ export abstract class ResponseHandler<T = any, U = any> {
      */
     public static _handleError(response: AxiosResponse): never {
         const status = response?.status || 500;
-        let message: string | undefined;
-        if (response?.data) {
-            const d: any = response.data;
-            message = d.message || d.detail || d.result;
-
-            // If nothing explicit, stringify the whole payload so callers see something meaningful
-            if (!message) {
-                try {
-                    message = JSON.stringify(d);
-                } catch {
-                    /* ignore */
-                }
-            }
-        }
+        let message = responseReason(response);
 
         if (!message) {
             const url = response?.config?.url ? ` – ${response.config.url}` : '';
@@ -671,7 +874,7 @@ export abstract class ResponseHandler<T = any, U = any> {
         switch (status) {
             case 401:
             case 403:
-                throw new InvalidAuthError();
+                throw authError(response);
             case 404:
                 throw new DatasetNotFoundError(message);
             case 429:
@@ -683,7 +886,7 @@ export abstract class ResponseHandler<T = any, U = any> {
             case 504:
                 throw new ServerError(message);
             default:
-                throw new Error(`HTTP ${status}: ${message}`);
+                throw new SDKException(`HTTP ${status}: ${message}`);
         }
     }
 }
@@ -790,7 +993,7 @@ export class HttpClient {
             timeout: this._defaultTimeout,
             headers: {
                 'Content-Type': 'application/json',
-                ...(config.userAgent && !hasUserAgent ? { 'User-Agent': config.userAgent } : {}),
+                ...(hasUserAgent ? {} : { 'User-Agent': config.userAgent || PACKAGE_USER_AGENT }),
                 ...callerHeaders,
             },
             // Enable connection pooling
@@ -850,6 +1053,7 @@ export class HttpClient {
         config: RequestConfig, 
         responseHandler?: typeof ResponseHandler
     ): Promise<T | AxiosResponse> {
+        if (!config.url?.includes('://')) refuseBlankBaseUrl(this._baseUrl); // a whole address needs no base URL
         const requestConfig: AxiosRequestConfig = {
             method: config.method,
             url: config.url,
@@ -860,21 +1064,13 @@ export class HttpClient {
             ...(config.responseType ? { responseType: config.responseType } : {}),
         };
 
-        // Handle file uploads using `form-data` so Node ReadStreams stream actual bytes with boundary headers
+        // Handle file uploads
         if (config.files && Object.keys(config.files).length > 0) {
-            const formData = new FormDataNode();
-            Object.entries(config.files).forEach(([key, file]) => {
-                formData.append(key, file);
-            });
-            if (config.data) {
-                Object.entries(config.data).forEach(([key, value]) => {
-                    formData.append(key, value);
-                });
-            }
-            requestConfig.data = formData;
+            const multipart = await multipartBody([...Object.entries(config.files), ...Object.entries(config.data || {})]);
+            requestConfig.data = multipart.body;
             requestConfig.headers = {
                 ...requestConfig.headers,
-                ...formData.getHeaders(),
+                ...multipart.headers,
             };
         }
 
@@ -896,7 +1092,7 @@ export class HttpClient {
                     response = await this._axiosInstance.request(requestConfig);
                     lastResponse = response;
 
-                    if (idempotent || explicitRetryOptIn) {
+                    if ((idempotent || explicitRetryOptIn) && !isRefusal(response.status) && !isWebPage(response)) {
                         return this._settleResponse<T>(response, responseHandler);
                     }
                 } catch (error) {
@@ -941,8 +1137,8 @@ export class HttpClient {
                     continue;
                 }
 
-                // A request that is not idempotent was answered: the answer is final, whatever its status, and an error
-                // of its handling is thrown at once.
+                // The answer is final (any answer to a request that is not idempotent is): an error of its handling is
+                // thrown at once.
                 return this._settleResponse<T>(response, responseHandler);
             }
 
@@ -955,6 +1151,15 @@ export class HttpClient {
      * a status of 400 or more.
      */
     private _settleResponse<T>(response: AxiosResponse, responseHandler?: typeof ResponseHandler): T | AxiosResponse {
+        // A plain HttpClient may read web pages; the clients with API keys talk to the API only.
+        if (isWebPage(response) && (responseHandler || this instanceof APIKeyAuth)) {
+            const base = originOf(this._baseUrl);
+            const answered = originOf(requestUrl(response.config));
+            throw new SDKException(
+                `${base} answered with a web page${answered === base ? '' : ` (after a redirect to ${answered})`}, ` +
+                    'not with the API. Check the base URL (fiBaseUrl or FI_BASE_URL).'
+            );
+        }
         if (responseHandler) {
             return ResponseHandler.parse<T, any>(response, responseHandler);
         }
@@ -1064,21 +1269,19 @@ export class APIKeyAuth extends HttpClient {
             baseUrl: this._baseUrl,
             hasApiKey: Boolean(this._fiApiKey),
             hasSecretKey: Boolean(this._fiSecretKey),
+            timeout: this._defaultTimeout,
+            retryAttempts: this._defaultRetryAttempts,
+            retryDelay: this._defaultRetryDelay,
         };
     }
 
     [Symbol.for('nodejs.util.inspect.custom')](): string {
-        return `${this.constructor.name}(baseUrl=${JSON.stringify(this._baseUrl)}, apiKey=[REDACTED], secretKey=[REDACTED])`;
+        return (
+            `${this.constructor.name}(baseUrl=${JSON.stringify(this._baseUrl)}, apiKey=[REDACTED], secretKey=[REDACTED], ` +
+            `timeout=${this._defaultTimeout}, retryAttempts=${this._defaultRetryAttempts}, retryDelay=${this._defaultRetryDelay})`
+        );
     }
 }
-
-const SENSITIVE_HEADER_NAMES = new Set([
-    'x-api-key',
-    'x-secret-key',
-    'authorization',
-    'proxy-authorization',
-    'cookie',
-]);
 
 function redactHeadersInPlace(headers: unknown): void {
     if (!headers || typeof headers !== 'object') {
@@ -1086,7 +1289,7 @@ function redactHeadersInPlace(headers: unknown): void {
     }
     if (headers instanceof AxiosHeaders) {
         for (const key of Object.keys(headers.toJSON())) {
-            if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+            if (isCredentialHeader(key)) {
                 headers.set(key, '[REDACTED]');
             }
         }
@@ -1094,14 +1297,38 @@ function redactHeadersInPlace(headers: unknown): void {
     }
     const record = headers as Record<string, unknown>;
     for (const key of Object.keys(record)) {
-        if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+        if (isCredentialHeader(key)) {
             record[key] = '[REDACTED]';
         }
     }
 }
 
+/** A copy of a request config that is safe to log: no credential, no body, and no agent (its sockets hold sent headers). */
+function redactedConfig(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
+    const { httpAgent: _http, httpsAgent: _https, [HOP]: _hop, ...rest } = config as HopConfig;
+    const redacted = { ...rest } as InternalAxiosRequestConfig;
+    if (config.headers) {
+        const headers = config.headers instanceof AxiosHeaders
+            ? new AxiosHeaders(config.headers.toJSON() as any)
+            : { ...(config.headers as Record<string, unknown>) };
+        redactHeadersInPlace(headers);
+        redacted.headers = headers as any;
+    }
+    const auth = { username: '[REDACTED]', password: '[REDACTED]' };
+    if (config.auth) {
+        redacted.auth = auth;
+    }
+    if (config.proxy && config.proxy.auth) {
+        redacted.proxy = { ...config.proxy, auth };
+    }
+    if (config.data !== undefined) {
+        redacted.data = '[REDACTED]';
+    }
+    return redacted;
+}
+
 /**
- * Redact credential headers on an AxiosError in-place before rethrowing so
+ * Redact credentials and the request body on an AxiosError in-place before rethrowing so
  * console.error, util.inspect, JSON.stringify, and telemetry never leak keys.
  */
 export function sanitizeAxiosError(error: unknown): void {
@@ -1109,28 +1336,10 @@ export function sanitizeAxiosError(error: unknown): void {
         return;
     }
     if (error.config) {
-        if (error.config.headers) {
-            const clonedHeaders = error.config.headers instanceof AxiosHeaders
-                ? new AxiosHeaders(error.config.headers.toJSON() as any)
-                : { ...(error.config.headers as Record<string, unknown>) };
-            redactHeadersInPlace(clonedHeaders);
-            error.config = { ...error.config, headers: clonedHeaders as any };
-        }
-        if (error.config.auth) {
-            error.config = { ...error.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
-        }
+        error.config = redactedConfig(error.config);
     }
     if (error.response?.config) {
-        if (error.response.config.headers) {
-            const clonedHeaders = error.response.config.headers instanceof AxiosHeaders
-                ? new AxiosHeaders(error.response.config.headers.toJSON() as any)
-                : { ...(error.response.config.headers as Record<string, unknown>) };
-            redactHeadersInPlace(clonedHeaders);
-            error.response.config = { ...error.response.config, headers: clonedHeaders as any };
-        }
-        if (error.response.config.auth) {
-            error.response.config = { ...error.response.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
-        }
+        error.response.config = redactedConfig(error.response.config);
     }
     for (const holder of [error, error.response]) {
         if (holder && typeof holder === 'object' && 'request' in holder && (holder as any).request !== undefined) {

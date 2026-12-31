@@ -8,7 +8,7 @@ import statistics
 import threading
 from typing import Any
 
-from fi.gateway.callbacks.base import CallbackHandler, CallbackRequest, CallbackResponse
+from fi.gateway.callbacks.base import CallbackHandler, CallbackRequest, CallbackResponse, StreamInfo
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _CONTROL_ESCAPES = {"\r": "\\r", "\n": "\\n", "\t": "\\t"}
@@ -116,6 +116,15 @@ class MetricsCallback(CallbackHandler):
                 cost = getattr(meta, "cost", None)
                 if cost is not None:
                     self._total_cost += float(cost)
+            usage = response.body.get("usage") if isinstance(response.body, dict) else None
+            # A GET reads a stored answer, whose tokens were counted when it was made.
+            if isinstance(usage, dict) and request.method != "GET":
+                self._total_tokens += usage.get("total_tokens") or 0
+
+    def on_stream_end(self, request: CallbackRequest, stream: StreamInfo, completion: Any) -> None:
+        # The on_request_end that follows a stream has no body.
+        with self._lock:
+            self._total_tokens += getattr(getattr(stream, "usage", None), "total_tokens", None) or 0
 
     def on_error(self, request: CallbackRequest, error: Exception) -> None:
         with self._lock:

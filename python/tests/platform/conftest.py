@@ -39,6 +39,13 @@ def client():
         yield client
 
 
+def pytest_collection_modifyitems(items):
+    """The paired backend is current, so a field that only older servers leave out fails a strict live test too."""
+    for item in items:
+        if "client" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.filterwarnings("error:.*the server did not send:fi.platform.ResponseShapeWarning"))
+
+
 # --------------------------------------------------------------------------- #
 # Skills routes: derive required coverage from the paired product contract and
 # the running stack's effective consumption setting. The live route probe is

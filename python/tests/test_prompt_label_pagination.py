@@ -80,7 +80,7 @@ class FakeServer:
 def make_client(server, template=None):
     client = Prompt.__new__(Prompt)
     client._base_url = BASE
-    client._pending_label = None
+    client._pending_labels = {}
     client.template = template
 
     def request(config, response_handler=None):
@@ -200,7 +200,77 @@ def test_commit_with_unresolvable_label_does_not_report_success():
     # The commit request was sent; no label assignment was.
     paths = [path for _, path, _, _ in server.posts()]
     assert paths == [f"model-hub/prompt-templates/{TEMPLATE_ID}/commit/"]
-    assert client._pending_label is None
+    assert client._pending_labels == {}
+
+
+def test_every_label_queued_on_a_draft_is_assigned_by_the_commit(monkeypatch):
+    server = FakeServer(label_names=["Production", "Staging", "Canary"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v1", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+
+    assert client.assign_label("production")["queued"] is True
+    assert client.assign_label("Missing")["queued"] is True
+    assert client.assign_label("Staging", version="v1")["queued"] is True
+    assert client.assign_label("Production")["queued"] is True
+    with pytest.raises(PromptLabelAssignmentFailed) as error:
+        client.commit_current_version("msg", label="canary")
+
+    assert error.value.label == "Missing"
+    assert [path for _, path, _, _ in server.posts()] == [
+        f"model-hub/prompt-templates/{TEMPLATE_ID}/commit/",
+        *(f"model-hub/prompt-labels/{TEMPLATE_ID}/label-{i}/assign-label-by-id/" for i in range(3)),
+    ]
+    assert client._pending_labels == {}
+
+
+@pytest.mark.parametrize("label", ["Staging", None])
+def test_a_waiting_label_stays_with_its_template(monkeypatch, label):
+    """One client that goes on with another template must not move the label of the first one, such as Production."""
+    server = FakeServer(label_names=["Production", "Staging"])
+    first = SimpleNamespace(id="template-1", name="Trial", version="v1", metadata=None)
+    second = SimpleNamespace(id="template-2", name="Checkout", version="v2", metadata=None)
+    client = make_client(server, template=first)
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+    client.assign_label("Production")
+
+    client.template = second
+    client.commit_current_version("msg", label=label)
+    assert [path for _, path, _, _ in server.posts()][1:] == (
+        ["model-hub/prompt-labels/template-2/label-1/assign-label-by-id/"] if label else []
+    )
+
+    client.template = first
+    server.calls.clear()
+    client.commit_current_version("msg")
+    assert [path for _, path, _, _ in server.posts()][1:] == ["model-hub/prompt-labels/template-1/label-0/assign-label-by-id/"]
+
+
+def test_every_label_that_fails_is_named(monkeypatch):
+    server = FakeServer(label_names=["Production"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v1", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+    monkeypatch.setattr(client, "_create_new_draft", lambda: None)
+    for label in ("Missing-1", "Production", "Missing-2"):
+        client.assign_label(label)
+
+    with pytest.raises(PromptLabelAssignmentFailed, match="'Missing-1' could not .*missing too: 'Missing-2'") as error:
+        client.create_new_version()
+    assert (error.value.label, error.value.failed_labels) == ("Missing-1", ["Missing-1", "Missing-2"])
+
+
+@pytest.mark.parametrize("remove", ["remove_label", "remove_label_from_current_version"])
+def test_a_waiting_label_can_be_taken_back(monkeypatch, remove):
+    server = FakeServer(label_names=["Production", "Staging"])
+    client = make_client(server, template=SimpleNamespace(id=TEMPLATE_ID, name="Target", version="v2", metadata=None))
+    monkeypatch.setattr(client, "_current_version_is_draft", lambda: True)
+    client.assign_label("Production")
+
+    assert getattr(client, remove)("production")["queued"] is False
+    assert server.posts() == []
+    client.commit_current_version("msg", label="Staging")
+    assert [path for _, path, _, _ in server.posts()][1:] == [
+        f"model-hub/prompt-labels/{TEMPLATE_ID}/label-1/assign-label-by-id/"
+    ]
 
 
 def test_commit_with_resolvable_label_on_later_page_succeeds():

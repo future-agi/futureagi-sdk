@@ -33,6 +33,9 @@ class AgentCCMetadata(BaseModel):
     cache_status: str | None = None
     model_used: str | None = None
     guardrail_triggered: bool = False
+    # Of an answer that a check triggered on without blocking it: "warn" or "log", and the names of the checks.
+    guardrail_action: str | None = None
+    guardrails_triggered: list[str] = Field(default_factory=list)
     fallback_used: bool = False
     routing_strategy: str | None = None
     timeout_ms: int | None = None
@@ -49,7 +52,9 @@ class AgentCCMetadata(BaseModel):
             HEADER_RESPONSE_CACHE,
             HEADER_RESPONSE_COST,
             HEADER_RESPONSE_FALLBACK_USED,
+            HEADER_RESPONSE_GUARDRAIL_ACTION,
             HEADER_RESPONSE_GUARDRAIL_TRIGGERED,
+            HEADER_RESPONSE_GUARDRAILS_TRIGGERED,
             HEADER_RESPONSE_LATENCY,
             HEADER_RESPONSE_MODEL_USED,
             HEADER_RESPONSE_PROVIDER,
@@ -67,6 +72,8 @@ class AgentCCMetadata(BaseModel):
         if rl_limit is not None or rl_remaining is not None or rl_reset is not None:
             ratelimit = RateLimitInfo(limit=rl_limit, remaining=rl_remaining, reset=rl_reset)
 
+        triggered = headers.get(HEADER_RESPONSE_GUARDRAILS_TRIGGERED, "").split(",")
+
         return cls(
             request_id=headers.get(HEADER_RESPONSE_REQUEST_ID, "unknown"),
             trace_id=headers.get(HEADER_RESPONSE_TRACE_ID, "unknown"),
@@ -76,6 +83,8 @@ class AgentCCMetadata(BaseModel):
             cache_status=headers.get(HEADER_RESPONSE_CACHE),
             model_used=headers.get(HEADER_RESPONSE_MODEL_USED),
             guardrail_triggered=headers.get(HEADER_RESPONSE_GUARDRAIL_TRIGGERED, "").lower() == "true",
+            guardrail_action=headers.get(HEADER_RESPONSE_GUARDRAIL_ACTION),
+            guardrails_triggered=[name.strip() for name in triggered if name.strip()],
             fallback_used=headers.get(HEADER_RESPONSE_FALLBACK_USED, "").lower() == "true",
             routing_strategy=headers.get(HEADER_RESPONSE_ROUTING_STRATEGY),
             timeout_ms=_int_or_none(headers.get(HEADER_RESPONSE_TIMEOUT)),

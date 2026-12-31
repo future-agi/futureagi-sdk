@@ -28,11 +28,11 @@ def _mock_stream(path, *events, header_cost=None):
 )
 @respx.mock
 def test_chat_stream_credits_final_cost_once(event_cost, header_cost, expected):
-    chunk = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": []}
-    final = dict(chunk)
+    final = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": []}
+    chunk = {**final, "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": None}]}
     if event_cost is not None:
         final["agentcc_metadata"] = {"cost": event_cost}
-    route = _mock_stream("chat/completions", chunk, final, header_cost=header_cost)
+    route = _mock_stream("chat/completions", chunk, chunk, final, header_cost=header_cost)
     with Gateway(api_key="test", base_url=BASE) as gw, gw.session() as session:
         stream = gw.chat.completions.create(model="m", messages=[{"role": "user", "content": "hi"}], stream=True)
         assert route.calls.last.request.headers["x-agentcc-include-metadata"] == "true"
@@ -46,8 +46,8 @@ def test_chat_stream_credits_final_cost_once(event_cost, header_cost, expected):
 
 @respx.mock
 def test_async_legacy_stream_credits_final_cost_once():
-    event = {"id": "c1", "created": 1, "model": "m", "choices": [], "agentcc_metadata": {"cost": 0.125}}
-    route = _mock_stream("completions", event)
+    event = {"id": "c1", "created": 1, "model": "m", "choices": [{"index": 0, "text": "hi", "finish_reason": "stop"}]}
+    route = _mock_stream("completions", event, {**event, "choices": [], "agentcc_metadata": {"cost": 0.125}})
 
     async def scenario():
         async with AsyncGateway(api_key="test", base_url=BASE) as gw, gw.session() as session:

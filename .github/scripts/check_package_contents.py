@@ -1,4 +1,4 @@
-"""Check the Skills, Context and telemetry entry points in release archives."""
+"""Check the entry points and legal files in release archives."""
 import argparse
 import json
 import tarfile
@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 MODULES = ("skills", "context", "telemetry")
+LEGAL_FILES = ("LICENSE", "NOTICE")
 
 
 def check_wheel(path):
@@ -17,6 +18,13 @@ def check_wheel(path):
                 raise ValueError(f"{path}: missing {name}")
         if "fi/experiments/reporter.py" not in files:
             raise ValueError(f"{path}: missing fi/experiments/reporter.py")
+        for name in LEGAL_FILES:
+            if not any(file.endswith(f".dist-info/licenses/{name}") for file in files):
+                raise ValueError(f"{path}: missing {name} in dist-info/licenses")
+        # Anything else lands directly in the user's site-packages.
+        stray = sorted(file for file in files if not file.startswith("fi/") and ".dist-info/" not in file)
+        if stray:
+            raise ValueError(f"{path}: files outside fi/ and dist-info: {', '.join(stray)}")
 
 
 def check_tarball(path):
@@ -24,6 +32,10 @@ def check_tarball(path):
         files = {member.name for member in archive if member.isfile()}
         with archive.extractfile("package/package.json") as manifest:
             package = json.load(manifest)
+
+    tests = [name for name in files if "/__tests__/" in name]
+    if tests:
+        raise ValueError(f"{path}: {len(tests)} test files, for example {min(tests)}")
 
     for module in (*MODULES, "experiments", "experiments/reporter"):
         export = package.get("exports", {}).get(f"./{module}", {})

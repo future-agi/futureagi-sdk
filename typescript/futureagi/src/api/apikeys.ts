@@ -1,4 +1,5 @@
-import { APIKeyAuth, ResponseHandler } from './auth';
+import { APIKeyAuth, ResponseHandler, responseReason } from './auth';
+import { SDKException } from '../utils/errors';
 import { handwrittenUserAgent } from './user-agent';
 import { AUTH_ENVVAR_NAME, get_base_url } from '../utils/constants';
 import { ModelProvider, ApiKey, RequestConfig, HttpMethod } from './types';
@@ -6,8 +7,19 @@ import { Routes } from '../utils/routes';
 import { AxiosResponse } from 'axios';
 import { insecureHttpCause } from '../utils/plain-http';
 
+/** The largest page the server gives; it holds one key for every provider. */
+const PAGE_SIZE = 100;
+
+/** The server stores each of these providers under one name. */
+const SERVER_NAMES: Partial<Record<ModelProvider, ModelProvider>> = {
+    [ModelProvider.GOOGLE]: ModelProvider.GEMINI,
+    [ModelProvider.VERTEX_AI_TEXT]: ModelProvider.VERTEX_AI,
+    [ModelProvider.VERTEX_AI_CHAT]: ModelProvider.VERTEX_AI,
+    [ModelProvider.VERTEX_AI_CODE_TEXT]: ModelProvider.VERTEX_AI,
+};
+
 function canonicalProvider(provider?: ModelProvider): ModelProvider | undefined {
-    return provider === ModelProvider.GOOGLE ? ModelProvider.GEMINI : provider;
+    return provider && (SERVER_NAMES[provider] ?? provider);
 }
 
 /**
@@ -61,10 +73,10 @@ class ProviderAPIKeyResponseHandler extends ResponseHandler<ApiKey | ApiKey[] | 
      */
     public static _handleError(response: AxiosResponse): never {
         if (response.status >= 400) {
-            const message = response.data?.message || response.statusText || 'API key operation failed';
-            throw new Error(`API Key Error [${response.status}]: ${message}`);
+            const message = responseReason(response) || response.statusText || 'API key operation failed';
+            throw new SDKException(`API Key Error [${response.status}]: ${message}`);
         }
-        throw new Error('Unknown API key error');
+        throw new SDKException('Unknown API key error');
     }
 }
 
@@ -75,9 +87,26 @@ class ProviderAPIKeyWriteResponseHandler extends ProviderAPIKeyResponseHandler {
     }
 }
 
+interface ApiKeyPage {
+    apiKeys: ApiKey[];
+    more: boolean;
+}
+
+/** One page of stored keys, and whether another page follows. */
+class ProviderAPIKeyPageHandler extends ResponseHandler<ApiKeyPage, never> {
+    public static _parseSuccess(response: AxiosResponse): ApiKeyPage {
+        const apiKeys = ProviderAPIKeyResponseHandler._parseSuccess(response);
+        return { apiKeys: Array.isArray(apiKeys) ? apiKeys : [], more: Boolean(response.data?.next) };
+    }
+
+    public static _handleError(response: AxiosResponse): never {
+        return ProviderAPIKeyResponseHandler._handleError(response);
+    }
+}
+
 /**
  * Client for API key operations
- * 
+ *
  * This client can be used in two ways:
  * 1. As class methods for simple one-off operations:
  *    ProviderAPIKeyClient.setApiKey(apiKey)
@@ -158,19 +187,29 @@ class ProviderAPIKeyClient extends APIKeyAuth {
      * Internal method to get API key by provider
      */
     private async _getApiKey(provider: ModelProvider): Promise<ApiKey | undefined> {
-        const response = await this.request(
-            {
-                method: HttpMethod.GET,
-                url: `${this.baseUrl}/${Routes.model_hub_api_keys}`
-            } as RequestConfig,
-            ProviderAPIKeyResponseHandler
-        ) as ApiKey[];
+        const canonical = canonicalProvider(provider);
+        return (await this._storedApiKeys()).find(apiKey => canonicalProvider(apiKey.provider) === canonical);
+    }
 
-        if (Array.isArray(response)) {
-            const canonical = canonicalProvider(provider);
-            return response.find(apiKey => canonicalProvider(apiKey.provider) === canonical);
+    /**
+     * Every stored key, from every page the server has
+     */
+    private async _storedApiKeys(): Promise<ApiKey[]> {
+        const stored: ApiKey[] = [];
+        for (let page = 1; ; page++) {
+            const { apiKeys, more } = await this.request(
+                {
+                    method: HttpMethod.GET,
+                    url: `${this.baseUrl}/${Routes.model_hub_api_keys}`,
+                    params: { page, limit: PAGE_SIZE }
+                },
+                ProviderAPIKeyPageHandler
+            ) as ApiKeyPage;
+            stored.push(...apiKeys);
+            if (!more) {
+                return stored;
+            }
         }
-        return undefined;
     }
 
     // Class methods for simple operations
@@ -243,14 +282,7 @@ class ProviderAPIKeyClient extends APIKeyAuth {
     } = {}): Promise<ApiKey[]> {
         // The apiKey object is required for the constructor, but not used in this method.
         const instance = this._getInstance({} as ApiKey, options);
-        const response = await instance.request(
-            {
-                method: HttpMethod.GET,
-                url: `${instance.baseUrl}/${Routes.model_hub_api_keys}`
-            } as RequestConfig,
-            ProviderAPIKeyResponseHandler
-        );
-        return Array.isArray(response) ? response : [];
+        return instance._storedApiKeys();
     }
 }
 

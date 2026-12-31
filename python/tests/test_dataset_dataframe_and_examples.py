@@ -187,18 +187,72 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
     )
     assert transport.calls[0][0] == "GET"
     assert transport.calls[0][1] == "/model-hub/develops/ds-prompt-1/get-dataset-table/"
-    assert transport.calls[0][2]["sort"] == "question"
+    # The column's id is looked up first. The rows then keep the order of the server.
+    assert transport.calls[0][2] == {"column_config_only": "true"}
+    assert json.loads(transport.calls[1][2]["sort"]) == [{"column_id": "col-q", "type": "ascending"}]
     assert res["dataset_id"] == "ds-prompt-1"
     assert res["columns"] == ["question", "answer"]
     assert res["total_returned"] == 2
     assert res["truncated_fields"] is True
-    assert [ex["row_id"] for ex in res["examples"]] == ["r-2", "r-1"]
-    assert res["examples"][0]["values"] == {"question": "Alpha question", "answer": "A"}
-    assert res["examples"][1]["values"] == {"question": "Beta question ", "answer": "B"}
+    assert [ex["row_id"] for ex in res["examples"]] == ["r-1", "r-2"]
+    assert res["examples"][0]["values"] == {"question": "Beta question ", "answer": "B"}
+    assert res["examples"][1]["values"] == {"question": "Alpha question", "answer": "A"}
+
+    newest_first = datasets.get_examples("ds-prompt-1", order_by="order", order="desc")
+    assert [ex["row_id"] for ex in newest_first["examples"]] == ["r-2", "r-1"]
+    assert "sort" not in transport.calls[-1][2]
+    with pytest.raises(ValueError, match="'missing' is not in the dataset"):
+        datasets.get_examples("ds-prompt-1", order_by="missing")
 
     selected = datasets.get_examples("ds-prompt-1", row_ids=["r-2"], fields=["answer"])
     assert [ex["row_id"] for ex in selected["examples"]] == ["r-2"]
     assert selected["examples"][0]["values"] == {"answer": "A"}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("order_by", ["order", "row_id"])
+def test_datasets_get_examples_orders_the_whole_dataset(order_by, is_async) -> None:
+    rows = [{"row_id": f"r-{i:04d}", "order": i, "col-q": {"cell_value": str(i)}} for i in range(500)]
+
+    def answer(method, path, query):
+        size = query.get("page_size", 1)  # the lookup of the columns has no page
+        start = query.get("current_page_index", 0) * size
+        return {"result": {
+            "column_config": [{"id": "col-q", "name": "question"}],
+            "table": rows[start : start + size],
+            "metadata": {"has_more": start + size < len(rows), "total_pages": -(-len(rows) // size)},
+        }}
+
+    def examples(offset):
+        call = {"order_by": order_by, "order": "desc", "limit": 20, "offset": offset}
+        if is_async:
+            return asyncio.run(AsyncDatasets(_StubAsyncTransport(answer)).get_examples("ds-1", **call))  # type: ignore[arg-type]
+        return Datasets(_StubSyncTransport(answer)).get_examples("ds-1", **call)  # type: ignore[arg-type]
+
+    assert [row["order"] for row in examples(0)["examples"]] == list(range(499, 479, -1))
+    last = examples(480)
+    assert [row["order"] for row in last["examples"]] == list(range(19, -1, -1))
+    assert (examples(0)["has_more"], last["has_more"]) == (True, False)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("name", ["id", "order", "row_id"])
+def test_datasets_get_examples_orders_by_a_column_with_the_name_of_a_row_key(name, is_async) -> None:
+    column = "0f0e0d0c-0b0a-4908-8706-050403020100"
+    rows = [{"row_id": f"r-{9 - i}", "order": 9 - i, column: {"cell_value": str(i)}} for i in range(3)]
+    transport = (_StubAsyncTransport if is_async else _StubSyncTransport)(lambda m, p, q: {
+        "result": {"column_config": [{"id": column, "name": name}], "table": rows, "metadata": {"has_more": False}}})
+
+    def examples(order_by):
+        if is_async:
+            return asyncio.run(AsyncDatasets(transport).get_examples("ds-1", order_by=order_by))  # type: ignore[arg-type]
+        return Datasets(transport).get_examples("ds-1", order_by=order_by)  # type: ignore[arg-type]
+
+    for order_by in (name, column, column.upper()):
+        assert [row["values"][name] for row in examples(order_by)["examples"]] == ["0", "1", "2"]
+        assert json.loads(transport.calls[-1][2]["sort"]) == [{"column_id": column, "type": "ascending"}]
+    with pytest.raises(ValueError, match="'1f0e0d0c-0b0a-4908-8706-050403020100' is not in the dataset"):
+        examples("1f0e0d0c-0b0a-4908-8706-050403020100")
 
 
 def test_datasets_get_examples_json_encodes_search_query() -> None:
@@ -216,8 +270,31 @@ def test_datasets_get_examples_json_encodes_search_query() -> None:
         adatasets = AsyncDatasets(atransport)  # type: ignore[arg-type]
         await adatasets.get_examples("ds-prompt-1", search="beta6")
         assert json.loads(atransport.calls[0][2]["search"]) == {"key": "beta6", "type": ["text"]}
+        await adatasets.get_examples("ds-prompt-1", order_by="question", order="desc")
+        assert json.loads(atransport.calls[-1][2]["sort"]) == [{"column_id": "col-q", "type": "descending"}]
 
     asyncio.run(_run_async())
+
+
+def test_rows_of_a_waited_column_give_the_value_and_the_cell() -> None:
+    cell = {"cell_value": "Paris", "status": "pass"}
+    transport = _StubSyncTransport(
+        lambda m, p, q: {"result": {"column_id": "c-1"}} if m == "POST" else {
+            "result": {
+                "column_config": [{"id": "c-1", "name": "answer", "status": "Completed"}],
+                "table": [{"row_id": "r-1", "order": 0, "c-1": cell}, {"row_id": "r-2", "order": 1}],
+                "metadata": {"has_more": False},
+            }
+        }
+    )
+    datasets = Datasets(transport)  # type: ignore[arg-type]
+
+    waited = datasets.run_prompt("ds-1", name="answer", model="m", messages=[{"role": "user", "content": "x"}], wait=True)
+
+    assert [(row["row_id"], row["output"], row.get("cell")) for row in waited["rows"]] == [
+        ("r-1", "Paris", cell),
+        ("r-2", None, None),
+    ]
 
 
 def test_datasets_get_examples_rejects_out_of_bounds_and_scope_mismatch_sync_and_async() -> (

@@ -538,7 +538,7 @@ def test_an_operation_the_catalog_does_not_select_stays_out_of_the_sdk():
         (
             "annotation_queues.get",
             {"optional_in_response": ["label_ids"], "note": "n"},
-            "already made optional by annotation_queues.create",
+            "annotation_queues.create: .* already made optional by annotation_queues.get",
         ),
         (
             "annotation_queues.get",
@@ -552,9 +552,9 @@ def test_a_contract_fix_the_contract_no_longer_needs_fails_the_build(
 ):
     """Each fix is a backend bug with a note; once the backend fixes it, the fix must go."""
     with pytest.raises(generate.CatalogError, match=message):
-        generate.load(copy.deepcopy(CONTRACT), _with(op_id, contract_fix=fix))
+        generate.load(_fresh_contract(), _with(op_id, contract_fix=fix))
     # `body_fields` too: the score value patch is stale once the contract marks the field itself.
-    contract = copy.deepcopy(CONTRACT)
+    contract = _fresh_contract()
     contract["definitions"]["CreateScore"]["properties"]["value"]["x-json-value"] = True
     with pytest.raises(generate.CatalogError, match="body_fields.value is stale"):
         generate.load(contract, CATALOG)

@@ -4,16 +4,29 @@ from __future__ import annotations
 
 import contextvars
 import math
+import os
 import threading
+import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 from fi.gateway._constants import (
     AGENTCC_PARAM_TO_HEADER,
     DEFAULT_MAX_RETRIES,
+    HEADER_SESSION_ID,
     NOT_GIVEN,
 )
-from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+from fi.gateway._env import clean_api_key, clean_base_url, env_api_key, env_base_url
+
+
+def _timeout_of_a_copy(timeout: Any, client_timeout: Any) -> Any:
+    """The timeout of a client made by ``with_options()``: a number keeps the client's own connect limit."""
+    if timeout is NOT_GIVEN:
+        return client_timeout
+    from fi.gateway._utils import parse_timeout
+    from fi.utils._timeouts import for_call
+
+    return for_call(parse_timeout(timeout), parse_timeout(client_timeout))
 
 
 class AgentCC:
@@ -63,7 +76,7 @@ class AgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "
@@ -112,11 +125,17 @@ class AgentCC:
         self._cost_lock = threading.Lock()
         # The active session lives in a ContextVar: each thread and each asyncio task sees its own.
         self._session_var: contextvars.ContextVar[Any] = contextvars.ContextVar(f"agentcc_session_{id(self)}", default=None)
+        # The clients this one was made from with `with_options()`, nearest first. Weak: a session
+        # that is entered keeps its own client alive.
+        self._copied_from: tuple[weakref.ref[Any], ...] = ()
 
     @property
     def _active_session(self) -> Any:
-        """The session entered in the current thread or task, or None."""
-        return self._session_var.get()
+        """The session entered in the current thread or task, or None. A copy made by
+        `with_options()` is in the session of the client it was made from unless it has its own."""
+        from fi.gateway._session import active_session
+
+        return active_session(self)
 
     @_active_session.setter
     def _active_session(self, session: Any) -> None:
@@ -124,7 +143,8 @@ class AgentCC:
 
     @property
     def redact_messages(self) -> bool:
-        """Whether message content should be redacted before sending."""
+        """Whether callbacks, and what records through them, get requests and answers without their
+        texts and files, on every endpoint. The request that is sent and your answer do not change."""
         return self._redact_messages
 
     @redact_messages.setter
@@ -137,9 +157,11 @@ class AgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+        """Create a session context whose id, name and path are sent with chat, completions, responses, audio and
+        ``files.create`` calls made in it. Embeddings, images, moderations, rerank and the other calls do not
+        send them.
 
-        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
+        ``metadata`` stays local, on the ``Session``, and is not sent to the gateway.
 
         Usage::
 
@@ -151,11 +173,14 @@ class AgentCC:
 
         return SessionContext(self, session_id=session_id, name=name, metadata=metadata)
 
+    # For a client made by ``with_options()``: the base client whose pool it uses, and the process it was made in.
+    _shared_from: tuple[Any, int] | None = None
+
     def _get_base_client(self) -> Any:
         if self._base_client is None:
             from fi.gateway._base_client import SyncBaseClient
 
-            self._base_client = SyncBaseClient(
+            base_client = SyncBaseClient(
                 api_key=self._api_key,
                 base_url=self._base_url,
                 timeout=self._timeout,
@@ -170,7 +195,10 @@ class AgentCC:
                 retry_policy=self._retry_policy,
                 allow_insecure_http=self._allow_insecure_http,
             )
-            self._base_client._owner = self  # lets responses update the active session
+            base_client._owner = self  # lets responses update the active session
+            if self._shared_from is not None:
+                base_client._shared_from, base_client._pid = self._shared_from
+            self._base_client = base_client
         return self._base_client
 
     @property
@@ -315,6 +343,9 @@ class AgentCC:
     ) -> AgentCC:
         """Return a new client with merged configuration, sharing the connection pool.
 
+        Inside a `session()` block of this client the new one is in that session too, unless it has a
+        session or a ``session_id`` of its own.
+
         ``extra_headers`` replace the parent's ``default_headers`` whatever the case of the name, as
         on a request: ``{"cache-control": ...}`` replaces a ``Cache-Control`` default."""
         from fi.gateway._base_client import _put_header, _put_headers
@@ -328,10 +359,12 @@ class AgentCC:
         if extra_query:
             new_query.update(extra_query)
 
-        new = AgentCC(
+        new = _blank_copy(self)
+        AgentCC.__init__(
+            new,
             api_key=self._api_key,
             base_url=self._base_url,
-            timeout=timeout if timeout is not NOT_GIVEN else self._timeout,
+            timeout=_timeout_of_a_copy(timeout, self._timeout),
             max_retries=max_retries if max_retries is not NOT_GIVEN else self._max_retries,
             default_headers=new_headers or None,
             default_query=new_query or None,
@@ -354,8 +387,12 @@ class AgentCC:
         new._base_url = self._base_url
         # Share the connection pool only: timeout, retries, headers, session and metadata
         # live on the base client, so the new client needs its own.
+        new._shared_from = self._shared_from
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
+            new._shared_from = (self._base_client, os.getpid())
+        if session_id is NOT_GIVEN and all(name.lower() != HEADER_SESSION_ID for name in new_headers):
+            new._copied_from = (weakref.ref(self), *(ref for ref in self._copied_from if ref() is not None))
         new._user_copied = True
         return new
 
@@ -373,7 +410,7 @@ class AgentCC:
         self.close()
 
     def __repr__(self) -> str:
-        return f"AgentCC(base_url={self._base_url!r}, api_key='***')"
+        return f"AgentCC(base_url={self._base_url!r}, api_key={_end_of(self._api_key)!r})"
 
 
 class AsyncAgentCC:
@@ -423,7 +460,7 @@ class AsyncAgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "
@@ -472,11 +509,17 @@ class AsyncAgentCC:
         self._cost_lock = threading.Lock()
         # The active session lives in a ContextVar: each thread and each asyncio task sees its own.
         self._session_var: contextvars.ContextVar[Any] = contextvars.ContextVar(f"agentcc_session_{id(self)}", default=None)
+        # The clients this one was made from with `with_options()`, nearest first. Weak: a session
+        # that is entered keeps its own client alive.
+        self._copied_from: tuple[weakref.ref[Any], ...] = ()
 
     @property
     def _active_session(self) -> Any:
-        """The session entered in the current thread or task, or None."""
-        return self._session_var.get()
+        """The session entered in the current thread or task, or None. A copy made by
+        `with_options()` is in the session of the client it was made from unless it has its own."""
+        from fi.gateway._session import active_session
+
+        return active_session(self)
 
     @_active_session.setter
     def _active_session(self, session: Any) -> None:
@@ -484,7 +527,8 @@ class AsyncAgentCC:
 
     @property
     def redact_messages(self) -> bool:
-        """Whether message content should be redacted before sending."""
+        """Whether callbacks, and what records through them, get requests and answers without their
+        texts and files, on every endpoint. The request that is sent and your answer do not change."""
         return self._redact_messages
 
     @redact_messages.setter
@@ -497,9 +541,11 @@ class AsyncAgentCC:
         name: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Any:
-        """Create a session context whose id is sent (``x-agentcc-session-id``) on each request made in it.
+        """Create a session context whose id, name and path are sent with chat, completions, responses, audio and
+        ``files.create`` calls made in it. Embeddings, images, moderations, rerank and the other calls do not
+        send them.
 
-        ``name`` and ``metadata`` stay local, on the ``Session``, and are not sent to the gateway.
+        ``metadata`` stays local, on the ``Session``, and is not sent to the gateway.
 
         Usage::
 
@@ -685,10 +731,12 @@ class AsyncAgentCC:
         if extra_query:
             new_query.update(extra_query)
 
-        new = AsyncAgentCC(
+        new = _blank_copy(self)
+        AsyncAgentCC.__init__(
+            new,
             api_key=self._api_key,
             base_url=self._base_url,
-            timeout=timeout if timeout is not NOT_GIVEN else self._timeout,
+            timeout=_timeout_of_a_copy(timeout, self._timeout),
             max_retries=max_retries if max_retries is not NOT_GIVEN else self._max_retries,
             default_headers=new_headers or None,
             default_query=new_query or None,
@@ -708,6 +756,8 @@ class AsyncAgentCC:
         new._base_url = self._base_url  # already cleaned; see AgentCC.with_options
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
+        if session_id is NOT_GIVEN and all(name.lower() != HEADER_SESSION_ID for name in new_headers):
+            new._copied_from = (weakref.ref(self), *(ref for ref in self._copied_from if ref() is not None))
         new._user_copied = True
         return new
 
@@ -723,4 +773,20 @@ class AsyncAgentCC:
         await self.aclose()
 
     def __repr__(self) -> str:
-        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"
+        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key={_end_of(self._api_key)!r})"
+
+
+def _end_of(key: str) -> str:
+    """What a printed client shows of its key: enough to tell one key from another, and nothing of a short key."""
+    return f"...{key[-4:]}" if len(key) > 14 else "***"
+
+
+_Client = TypeVar("_Client")
+
+
+def _blank_copy(client: _Client) -> _Client:
+    """An object of the client's class with its attributes, for `__init__` of the base class to set up. The
+    class's own `__init__` is not called: a subclass may take other arguments."""
+    copy = object.__new__(type(client))
+    copy.__dict__.update(client.__dict__)
+    return copy

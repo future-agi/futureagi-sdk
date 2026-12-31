@@ -10,7 +10,7 @@ import pytest
 from fi.api.auth import APIKeyAuth
 from fi.prompt.cache import PromptCache
 from fi.prompt.client import Prompt, PromptResponseHandler
-from requests import ConnectionError, HTTPError, Request, Response, Session
+from requests import ConnectionError, ConnectTimeout, HTTPError, ReadTimeout, Request, Response, Session
 from requests.adapters import HTTPAdapter
 from requests_futures.sessions import FuturesSession
 
@@ -285,6 +285,67 @@ def test_redirected_transport_failure_does_not_use_unconfirmed_stale_scope(
         backend.fetch(version="v1")
     assert len(calls) - calls_before == 6
     assert calls[-1]["headers"]["X-Workspace-Id"] == "synthetic-workspace-b"
+
+
+def test_redirected_transport_failure_uses_the_copy_of_the_final_identity(
+    backend, monkeypatch
+):
+    backend.cache._ttl_sec = -1
+    replies = [
+        (200, {"result": snapshot("Default workspace stale")}),
+        (200, {"result": snapshot("Workspace B stale")}),
+    ]
+    _, active_headers = redirect_transport(monkeypatch, replies)
+    backend.fetch(version="v1")
+    active_headers["X-Workspace-Id"] = "synthetic-workspace-b"
+    backend.fetch(version="v1")
+    active_headers.clear()
+
+    replies.extend([("redirect", None), ("connection-error", None)] * 3)
+    assert backend.fetch(version="v1").compile() == [
+        {"role": "user", "content": "Workspace B stale"}
+    ]
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+@pytest.mark.parametrize("error", [ConnectionError, ConnectTimeout, ReadTimeout])
+def test_an_unreachable_server_is_covered_by_the_cached_copy_however_old(
+    backend, monkeypatch, redirected, error
+):
+    down = []
+
+    def send(adapter, request, **kwargs):
+        response = Response()
+        response.request = request
+        response.url = request.url
+        if redirected and "redirected=1" not in request.url:
+            response.status_code = 307
+            response.headers["Location"] = request.url + "&redirected=1"
+            response._content = b""
+            return response
+        if down:
+            raise error("Synthetic transport failure", request=request)
+        response.status_code = 200
+        response._content = json.dumps({"result": snapshot("Saved prompt")}).encode()
+        return response
+
+    monkeypatch.setattr(FuturesSession, "request", _REAL_FUTURES_REQUEST)
+    monkeypatch.setattr(HTTPAdapter, "send", send)
+    monkeypatch.setattr("fi.api.auth.time.sleep", lambda seconds: None)
+    said = []
+    monkeypatch.setattr(
+        "fi.prompt.client.logger.warning", lambda message, *args: said.append(message % args)
+    )
+    first = backend.fetch(label="production")
+    for item in backend.cache._store.values():
+        item.expiry = 0  # years ago
+    down.append(True)
+
+    for calls in (1, 2):
+        assert backend.fetch(label="production").compile() == first.compile()
+        assert len(said) == calls and "stale cached template" in said[-1]
+    with pytest.raises(error):  # another caller has no copy to use
+        backend.fetch(label="production", fi_api_key="another-key")
 
 
 @pytest.mark.parametrize("by_name", [False, True])

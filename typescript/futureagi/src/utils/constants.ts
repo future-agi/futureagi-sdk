@@ -22,6 +22,9 @@ export const RESERVED_TAG_COLS: string[] = [];
 export const SECRET_KEY_ENVVAR_NAME = "FI_SECRET_KEY";
 export const API_KEY_ENVVAR_NAME = "FI_API_KEY";
 
+const CLOUD_BASE_URL = "https://api.futureagi.com";
+let warnedEmptyBaseUrl = false;
+
 export function get_base_url(): string {
     /**
      * Get the base URL from environment variable at runtime.
@@ -32,8 +35,20 @@ export function get_base_url(): string {
     
     Returns:
         str: The base URL for the FutureAGI API
+
+    An empty FI_BASE_URL also means the cloud address, with one warning for each
+    process, because the API keys of someone who runs their own server go there.
+    Only spaces are returned as they are: see refuseBlankBaseUrl in blank-base-url.ts.
     */
-    return process.env.FI_BASE_URL || "https://api.futureagi.com";
+    const baseUrl = process.env.FI_BASE_URL ?? CLOUD_BASE_URL;
+    if (baseUrl === "") {
+        if (!warnedEmptyBaseUrl) {
+            warnedEmptyBaseUrl = true;
+            console.warn(`[futureagi] FI_BASE_URL is empty, so requests go to ${CLOUD_BASE_URL}. Set it to the address of your server, or remove the variable.`);
+        }
+        return CLOUD_BASE_URL;
+    }
+    return baseUrl;
 }
 
 // Session settings (milliseconds, matching platform/client.ts)

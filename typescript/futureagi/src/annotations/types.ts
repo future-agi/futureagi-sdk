@@ -32,7 +32,7 @@ export interface BulkAnnotationResponse {
 export interface AnnotationRecord {
   'context.span_id': string;
   'annotation.notes'?: string;
-  [key: string]: string | number | boolean | undefined;
+  [key: string]: string | number | boolean | string[] | undefined;
 }
 
 export interface BackendAnnotationRecord {
