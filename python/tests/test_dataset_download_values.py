@@ -97,23 +97,28 @@ def test_json_records_encodes_every_date_type_and_missing_marker():
 @pytest.mark.parametrize(
     "kwargs", [{}, {"format": "csv"}, {"file_path": "out.csv"}, {"format": "json"}, {"format": "jsonl"}], ids=str
 )
-def test_pandas_download_keeps_text_that_looks_missing(monkeypatch, workdir, kwargs):  # noqa: F811
+def test_pandas_download_reads_the_marks_of_a_missing_cell_as_pandas_does(monkeypatch, workdir, kwargs):  # noqa: F811
+    """As in 0.9.0: read_csv takes them for missing cells, and read_json keeps them next to words."""
     types = {"text": DataTypeChoices.TEXT, "count": DataTypeChoices.INTEGER}
     dataset = _served(monkeypatch, types, [(text, "1") for text in LITERALS], [(None, "")])
 
     frame = dataset.download(load_to_pandas=True, **kwargs)
 
-    assert frame["text"].tolist()[:-1] == LITERALS
-    assert frame["text"].isna().tolist() == [False] * len(LITERALS) + [True]
+    kept = LITERALS if "json" in str(kwargs) else ["007", "plain"]
+    assert frame["text"].dropna().tolist() == kept
+    assert frame["text"].isna().tolist() == [text not in kept for text in LITERALS] + [True]
     # A typed column still reads "" as missing.
     assert frame["count"].isna().tolist() == [False] * len(LITERALS) + [True]
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"format": "json"}], ids=str)
-def test_pandas_download_keeps_literals_next_to_numeric_text(monkeypatch, workdir, kwargs):  # noqa: F811
-    dataset = _served(monkeypatch, {"text": DataTypeChoices.TEXT}, [("1",), ("NaN",)])
+@pytest.mark.parametrize("mark", ["", "NaN", "N/A", "NA", "null", "None", None])
+def test_numbers_with_missing_cells_load_as_numbers(monkeypatch, workdir, mark):  # noqa: F811
+    served = {"score": DataTypeChoices.TEXT}, [("1",), ("0",)], [(mark,)]
 
-    assert dataset.download(load_to_pandas=True, **kwargs)["text"].tolist() == ["1", "NaN"]
+    score = _served(monkeypatch, *served).download(load_to_pandas=True)["score"]
+    assert score.mean() == 0.5 and score.isna().tolist() == [False, False, True]
+    _served(monkeypatch, *served).download("out.json")
+    assert [row["score"] for row in json.loads((workdir[0] / "out.json").read_text())] == ["1", "0", mark]
 
 
 def test_text_columns_that_lost_nothing_load_as_before(monkeypatch, workdir):  # noqa: F811
