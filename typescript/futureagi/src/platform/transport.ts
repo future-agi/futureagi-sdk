@@ -301,7 +301,7 @@ function backoffMs(attempt: number, retryAfter: string | null): number {
 }
 
 /** Milliseconds until the next try of a call that may be tried again, or undefined when there is none. */
-function retryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
+function limitedRetryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
   if (retryAfterExceedsBudget(retryAfter)) {
     return undefined;
   }
@@ -314,7 +314,13 @@ function retryDelay(attempt: number, maxRetries: number, retryAfter: string | nu
   return attempt < maxRetries ? Math.min(backoffMs(attempt, retryAfter), left + 1) : undefined;
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Milliseconds to wait before a request is sent again, or null when it is not. `status` is null without an answer. */
+export function retryDelay(method: string, status: number | null, retryAfter: string | null, attempt: number, maxRetries: number): number | null {
+  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status) && !retryAfterExceedsBudget(retryAfter);
+  return repeat ? backoffMs(attempt, retryAfter) : null;
+}
 
 /** An ad-hoc operation for an endpoint the catalog does not describe (`client.request`). */
 export function rawOperation(method: string, path: string, unwrap: string | null = "result", multipart = false, decode: Operation["decode"] = "json"): Operation {
@@ -750,7 +756,7 @@ export class Transport {
         let batchText: string | undefined;
         // A write re-issued as a GET after a redirect (the only method change followRedirect makes) repeats only that GET.
         const delay = canRetry(op, response.status, replaySafe || IDEMPOTENT_METHODS.has(method))
-          ? retryDelay(attempt, maxRetries, response.headers.get("retry-after"), limit)
+          ? limitedRetryDelay(attempt, maxRetries, response.headers.get("retry-after"), limit)
           : undefined;
         if (delay !== undefined) {
           if (response.status === 429) {
@@ -775,7 +781,7 @@ export class Transport {
         if (error instanceof APIConnectionError || (error as { code?: unknown } | null)?.code === INSECURE_HTTP_CODE) {
           throw error; // a refused redirect or address: a decision, not a transport failure
         }
-        const delay = canRetry(op, null) ? retryDelay(attempt, maxRetries, null, limit) : undefined;
+        const delay = canRetry(op, null) ? limitedRetryDelay(attempt, maxRetries, null, limit) : undefined;
         if (delay !== undefined) {
           await sleep(delay);
           attempt++;

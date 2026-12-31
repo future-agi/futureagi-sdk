@@ -1,7 +1,7 @@
 // TypeScript Sandbox client built on the shared `@future-agi/sdk` platform transport.
 
 import { APIConnectionError, APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
-import type { FetchLike } from "../platform/transport";
+import { FetchLike, retryDelay, sleep } from "../platform/transport";
 import { insecureHttpCause, plainHttpRoute } from "../utils/plain-http";
 
 export class SandboxError extends Error {
@@ -538,6 +538,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
   private readonly _extraHeaders: Record<string, string>;
   private readonly _allowInsecureHttp?: boolean;
   private readonly _timeout?: number;
+  private readonly _maxRetries: number;
   private readonly _fetch: FetchLike;
 
   constructor(opts: {
@@ -548,10 +549,12 @@ class BearerSandboxTransport implements SandboxTransportLike {
     extraHeaders?: Record<string, string>;
     allowInsecureHttp?: boolean;
     timeout?: number;
+    maxRetries?: number;
     fetch?: FetchLike;
   }) {
     this._allowInsecureHttp = opts.allowInsecureHttp;
     this._timeout = opts.timeout;
+    this._maxRetries = opts.maxRetries ?? 2;
     this._baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this._token = opts.token;
     this._workspaceId = opts.workspaceId;
@@ -585,6 +588,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
     const headers: Record<string, string> = {
       ...this._extraHeaders,
       Authorization: `Bearer ${this._token}`,
+      ...(options?.idempotencyKey === undefined ? {} : { "Idempotency-Key": options.idempotencyKey }),
       ...(options?.headers ?? {}),
     };
     if (this._workspaceId) headers["x-omega-workspace"] = this._workspaceId;
@@ -606,12 +610,15 @@ class BearerSandboxTransport implements SandboxTransportLike {
     // of a redirect that leaves it.
     plainHttpRoute(url.toString(), true, this._allowInsecureHttp);
     const timeout = Math.ceil(options?.timeout ?? this._timeout ?? 0);
-    // Timers take 31 bits: a longer limit, like Infinity, is none.
-    const signal = timeout > 0 && timeout <= MAX_TIMER ? AbortSignal.timeout(timeout) : undefined;
+    const maxRetries = options?.maxRetries ?? this._maxRetries;
     let target = url;
     let res: Response;
     let text: string;
-    for (let redirects = 0; ; redirects += 1) {
+    let redirects = 0;
+    let attempt = 0;
+    for (;;) {
+      // Timers take 31 bits: a longer limit, like Infinity, is none.
+      const signal = timeout > 0 && timeout <= MAX_TIMER ? AbortSignal.timeout(timeout) : undefined;
       try {
         res = await this._fetch(target.toString(), {
           method,
@@ -622,6 +629,12 @@ class BearerSandboxTransport implements SandboxTransportLike {
         });
         text = await res.text();
       } catch (err) {
+        const wait = retryDelay(method, null, null, attempt, maxRetries);
+        if (wait !== null) {
+          await sleep(wait);
+          attempt += 1;
+          continue;
+        }
         let reason = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
         // The runtime repeats a header value that it refuses.
         for (const value of Object.values(headers)) {
@@ -629,12 +642,19 @@ class BearerSandboxTransport implements SandboxTransportLike {
         }
         throw new SandboxConnectionError(`${method} ${url.origin}: ${reason}`);
       }
-      if (res.type !== "opaqueredirect" && (res.status < 300 || res.status >= 400)) break;
+      if (res.type !== "opaqueredirect" && (res.status < 300 || res.status >= 400)) {
+        const wait = retryDelay(method, res.status, res.headers.get("retry-after"), attempt, maxRetries);
+        if (wait === null) break;
+        await sleep(wait);
+        attempt += 1;
+        continue;
+      }
       const next = withinOrigin(target, res.headers.get("location"));
       if (method !== "GET" || !next || redirects >= MAX_REDIRECTS) {
         throw new SandboxError(`${url.origin} answered with a redirect, which is not followed; check platformBaseUrl`);
       }
       target = next;
+      redirects += 1;
     }
     let parsed: unknown = {};
     if (text) {
@@ -780,6 +800,7 @@ export class FutureAGIClient {
         extraHeaders: { ...(config.defaultHeaders ?? {}), ...(config.extraHeaders ?? {}) },
         allowInsecureHttp: config.allowInsecureHttp,
         timeout: config.timeout,
+        maxRetries: config.maxRetries,
         fetch: config.fetch,
       });
       this.sandboxes = new FutureAGISandboxes(new Sandboxes(transport));
