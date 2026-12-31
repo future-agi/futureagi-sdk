@@ -1376,7 +1376,8 @@ def _extract_cell_score(cell, threshold):
     except (TypeError, ValueError, OverflowError):
         score = math.nan
     if not 0 <= score <= 1:
-        return None, result, None, "Unscorable evaluation result"
+        given = f"The result is {value}, but evals.run needs a score between 0 and 1"
+        return None, result, None, "Unscorable evaluation result" if math.isnan(score) else given
     return score, result, score >= threshold, None
 
 

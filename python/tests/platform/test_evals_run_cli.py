@@ -1685,6 +1685,23 @@ def test_unscorable_cell_does_not_pass_even_with_zero_threshold(cell):
     assert (result.status, result.summary.passed, result.summary.failed, result.summary.no_result) == ("failed", 0, 0, 1)
 
 
+@pytest.mark.parametrize("value, text", [
+    ("85", "The result is 85, but evals.run needs a score between 0 and 1"),
+    (-1, "The result is -1, but evals.run needs a score between 0 and 1"),
+    ("{'score': 7, 'choice': 'good'}", "The result is 7, but evals.run needs a score between 0 and 1"),
+    ("excellent", "Unscorable evaluation result"),
+])
+def test_a_number_that_is_no_score_is_named_in_the_error(value, text):
+    handler, _ = _mock_dataset_eval_api(
+        stats_sequence=[{"status": "Completed"}], rows=[{"row_id": "r", "col-json": {"cell_value": value}}],
+    )
+    with Client(api_key="k", secret_key="s", base_url="https://api.example.com",
+                http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
+        result = client.evals.run(dataset=DATASET_ID, eval_templates="is_json")
+    assert result.rows[0].errors == {"is_json": text}
+    assert result.summary.no_result == 1
+
+
 def test_no_wait_does_not_fetch_old_scores():
     handler, _ = _mock_dataset_eval_api()
     with Client(api_key="k", secret_key="s", base_url="https://api.example.com",

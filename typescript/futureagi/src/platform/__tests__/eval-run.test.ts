@@ -138,6 +138,17 @@ test.each(["Completed", "PartialCompleted"])("rows without a result are neither 
   expect(summary).toEqual({ totalRows: 10, ...counts, perEval: { quality: { ...counts, averageScore: 0.6667 } } });
 });
 
+test.each([
+  ["85", "The result is 85, but evals.run needs a score between 0 and 1"],
+  [-1, "The result is -1, but evals.run needs a score between 0 and 1"],
+  ["{'score': 7, 'choice': 'good'}", "The result is 7, but evals.run needs a score between 0 and 1"],
+  ["excellent", "Unscorable evaluation result"],
+])("a number that is no score is named in the error: %p", async (cell_value, text) => {
+  const { rows, summary } = await ended([{ status: "pass", cell_value }]);
+  expect(rows[0]!.errors).toEqual({ quality: text });
+  expect(summary.noResult).toBe(1);
+});
+
 test("a skipped row does not make a run partial, and is not in its rate", async () => {
   expect(await ended([PASS, NOT_APPLICABLE])).toMatchObject({ status: "completed", error: null, summary: { passed: 1, skipped: 1, passRate: 1 } });
   const nothing = await ended([NOT_APPLICABLE, NOT_APPLICABLE]);

@@ -468,7 +468,9 @@ function parseCell(cell: unknown, limit: number) {
   if (typeof value === "number" && value >= 0 && value <= 1) {
     return { score: value, result, passed: value >= limit, error: null };
   }
-  return { score: null, result: result ?? null, passed: null, error: "Unscorable evaluation result" };
+  const given = `The result is ${value}, but evals.run needs a score between 0 and 1`;
+  const error = typeof value === "number" && !Number.isNaN(value) ? given : "Unscorable evaluation result";
+  return { score: null, result: result ?? null, passed: null, error };
 }
 
 /** Counts the rows by what the evaluations `names` say about each of them. */
