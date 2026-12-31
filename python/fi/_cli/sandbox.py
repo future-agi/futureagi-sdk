@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, TextIO
 
 if TYPE_CHECKING:
-    from fi.sandbox import Sandboxes
+    from fi.sandbox import ExecResult, Sandboxes
 
 
 class _Output:
@@ -125,6 +125,13 @@ def _cmd_create(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
 
 def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
+    # argparse takes everything after the id as the command, also `--timeout 5` in `exec ID --timeout 5 -- ls`.
+    if cmd_parts and cmd_parts[0].startswith("--") and cmd_parts[0] != "--":
+        options = argparse.ArgumentParser(prog="futureagi sandbox exec SANDBOX_ID")
+        options.add_argument("--json", action="store_true", help="output JSON")
+        _add_exec_arguments(options)
+        args = options.parse_args(cmd_parts, args)
+        cmd_parts, out.json = list(args.command), args.json
     if cmd_parts and cmd_parts[0] == "--":
         cmd_parts = cmd_parts[1:]
     # The words form a shell line, so `ls '|' wc -l` is a pipeline. One of several that holds a space stays one word.
@@ -159,7 +166,20 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return 0 if res.exit_code == 0 else res.exit_code
+    return _exit_code(res)
+
+
+def _exit_code(res: ExecResult) -> int:
+    """The exit code of the command, 124 at its time limit (as `timeout` has it) and 1 when it has none. Says on stderr
+    what the output cannot show."""
+    if res.timed_out:
+        sys.stderr.write("error: the command reached its time limit and was stopped\n")
+        return 124
+    if res.exit_code is None:
+        sys.stderr.write(f"error: the command has no exit code: {res.error or res.signal or 'no reason given'}\n")
+    if res.truncated:
+        sys.stderr.write("warning: the output is cut: it was longer than the service returns\n")
+    return 1 if res.exit_code is None else res.exit_code
 
 
 def _cmd_delete(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -273,7 +293,7 @@ def _exec_file_op(api: Sandboxes, sandbox_id: str, command: str, out: _Output) -
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return int(res.exit_code or 0)
+    return _exit_code(res)
 
 
 def _cmd_get(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -339,7 +359,7 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             )
         )
         res = sb.exec(cmd)
-        exit_code = int(res.exit_code or 0)
+        exit_code = _exit_code(res)
         if out.json:
             out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": exit_code})
         elif exit_code == 0:
@@ -353,10 +373,14 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             f"import base64, pathlib, sys; sys.stdout.write(base64.b64encode(pathlib.Path({src!r}).read_bytes()).decode('ascii'))"
         )
         res = sb.exec(cmd)
-        if int(res.exit_code or 0) != 0:
+        exit_code = _exit_code(res)
+        if exit_code != 0:
             if res.stderr:
                 sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
-            return int(res.exit_code or 1)
+            return exit_code
+        if res.truncated:
+            sys.stderr.write(f"error: {src} is too large to copy, so {local_path} was not written\n")
+            return 1
         local_path.parent.mkdir(parents=True, exist_ok=True)
         local_path.write_bytes(base64.b64decode(res.stdout.strip().encode("ascii")))
         if out.json:
@@ -440,6 +464,12 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
     return _handler
 
 
+def _add_exec_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
+    p.add_argument("--timeout", type=int, default=None, help="command timeout in whole seconds")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     sb_parser = subparsers.add_parser(
         "sandbox",
@@ -472,9 +502,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
     p = add("exec", "run a command inside a sandbox", _cmd_exec)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
-    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
-    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
-    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
+    _add_exec_arguments(p)
 
     p = add("delete", "delete a sandbox", _cmd_delete)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")

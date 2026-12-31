@@ -74,7 +74,8 @@ class _MockSandboxApi:
         if request.method == "POST" and is_exec:
             cmd = json.loads(request.content or b"{}").get("command", "")
             out = "42\n" if "6 * 7" in cmd else "hello\n"
-            return httpx.Response(200, json={"stdout": out, "stderr": "", "exit_code": 0}, request=request)
+            events = f"event: stdout\ndata: {json.dumps({'data': out})}\n\nevent: exit\ndata: {json.dumps({'exitCode': 0})}\n\n"
+            return httpx.Response(200, text=events, headers={"content-type": "text/event-stream"}, request=request)
         if request.method == "GET" and sb_id:
             return httpx.Response(200, json={"sandbox": {"id": sb_id}}, request=request)
         if request.method == "DELETE" and sb_id:
