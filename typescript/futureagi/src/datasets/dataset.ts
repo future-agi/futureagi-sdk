@@ -36,13 +36,14 @@ import {
 
 const DEFAULT_API_TIMEOUT = 30000; // 30 seconds in milliseconds
 const MIN_API_TIMEOUT = 1000;
+const LONGEST_TIMER = 2 ** 31 - 1; // a longer one ends at once
 let shortTimeoutWarned = false;
 
 /** The time limit of dataset calls. They took no notice of the client's timeout before, so a value that was meant as
  * seconds, such as 30, did no harm: it is still left out. */
 function apiTimeout(timeout: number | undefined): number {
     if (!timeout) return DEFAULT_API_TIMEOUT;
-    if (timeout >= MIN_API_TIMEOUT) return timeout;
+    if (timeout >= MIN_API_TIMEOUT) return Math.min(timeout, LONGEST_TIMER); // Infinity is no limit
     if (!shortTimeoutWarned) {
         shortTimeoutWarned = true;
         console.warn(
@@ -1074,10 +1075,11 @@ export class Dataset extends APIKeyAuth {
         const datasetTable = { ...page, rows: [...page.rows] };
         while (true) {
             const { has_more, next_page_index, total_pages } = page.metadata ?? {};
-            const moreByCount = Number.isSafeInteger(total_pages) && pageIndex + 1 < total_pages;
-            if (has_more == null && total_pages == null && page.rows.length >= pageSize) {
-                throw new DatasetError(`Incomplete dataset download: missing pagination metadata on page ${pageIndex}.`);
-            }
+            // An older server says nothing about pages: a full page can have another one after it.
+            const uncounted = has_more == null && total_pages == null;
+            const moreByCount = uncounted
+                ? page.rows.length >= pageSize
+                : Number.isSafeInteger(total_pages) && pageIndex + 1 < total_pages;
             if (!(has_more ?? moreByCount)) break;
             if (pagesFetched > 1 && page.rows.length === 0) {
                 throw new DatasetError(`Incomplete dataset download: empty page ${pageIndex} reported more pages.`);
@@ -1091,8 +1093,13 @@ export class Dataset extends APIKeyAuth {
                 throw new DatasetError(`Incomplete dataset download: invalid next page after page ${pageIndex}.`);
             }
             pageIndex = next;
+            const firstRow = page.rows[0]?.row_id;
             page = await this._getPage(pageIndex, pageSize);
             pagesFetched += 1;
+            if (uncounted && firstRow && page.rows[0]?.row_id === firstRow) {
+                console.warn(`The server sends the same ${page.rows.length} rows for every page of dataset '${name}'. The download may be incomplete.`);
+                break;
+            }
             datasetTable.rows.push(...page.rows);
             datasetTable.metadata = page.metadata;
         }
@@ -1108,11 +1115,12 @@ export class Dataset extends APIKeyAuth {
         if (filePath) {
             outputPath = filePath;
         } else {
-            const safeBase = path.basename(String(name ?? '').trim());
-            if (!safeBase || safeBase === '.' || safeBase === '..' || safeBase !== String(name ?? '').trim()) {
-                throw new DatasetError(`Unsafe dataset name for default output filename: ${JSON.stringify(name)}`);
+            // A name with a slash leads to a folder below the current one, never out of it.
+            const parts = String(name ?? '').split(/[\\/]/).map(part => part.trim());
+            if (path.parse(name).root || parts.some(part => ['', '.', '..'].includes(part))) {
+                throw new DatasetError(`The dataset name ${JSON.stringify(name)} is no file name: give download() a file path.`);
             }
-            outputPath = `${safeBase}.${format ?? 'csv'}`;
+            outputPath = `${name}.${format ?? 'csv'}`;
         }
         const pathFormat = path.extname(outputPath).slice(1).toLowerCase();
         const inferredFormat = format ?? (['csv', 'json', 'jsonl'].includes(pathFormat) ? pathFormat : 'csv');

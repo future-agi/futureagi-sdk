@@ -164,7 +164,13 @@ class PromptResponseHandler extends ResponseHandler<
       method === HttpMethod.GET &&
       (url.includes(Routes.get_template_by_name) || url.includes(Routes.prompt_label_get_by_name))
     ) {
-      return this._toPromptTemplate(body);
+      const template = this._toPromptTemplate(body);
+      // 0.4.0 gave the whole answer: its fields can still be read, and are not listed.
+      const answer: Record<string, any> = !wrapped ? {} : template.status ? { result: body } : { result: body, status: data.status };
+      for (const [name, value] of Object.entries(answer)) {
+        Object.defineProperty(template, name, { value, enumerable: false, configurable: true, writable: true });
+      }
+      return template;
     }
 
     // POST create template endpoint returns { result: {...} }
@@ -1124,9 +1130,14 @@ export class Prompt extends APIKeyAuth {
   }
 
   /** Compile the template messages with provided variables.
-   * Replaces {{var}} occurrences in string contents; preserves structured contents.
+   * Replaces {{var}} occurrences in string contents; preserves structured contents. A prompt read from the platform has
+   * a system message, which can be empty, and holds text as `[{ type: 'text', text }]`. With `plainText: true` an empty
+   * system message is left out, and a message of text parts only has one string as its content.
    */
-  public compile(variables: Variables = {}): Array<{ role: string; content: string | any[] }> {
+  public compile(
+    variables: Variables = {},
+    { plainText = false }: { plainText?: boolean } = {},
+  ): Array<{ role: string; content: string | any[] }> {
     if (!this.template || !this.template.messages) {
       throw new SDKException('Template must be loaded before compilation.');
     }
@@ -1134,7 +1145,9 @@ export class Prompt extends APIKeyAuth {
     const substitute = (text: string): string =>
       text.replace(/\{\{([^{}]+)\}\}/g, (written, inner: string) => {
         const name = inner.trim();
-        return Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : written;
+        if (Object.prototype.hasOwnProperty.call(variables, name)) return String((variables as any)[name]);
+        // The name of a variable without a value has no blanks around it, so that a later step finds `{{name}}`.
+        return /^\w+$/.test(name) ? `{{${name}}}` : written;
       });
 
     const isPlainTextBlock = (part: any): boolean => {
@@ -1151,10 +1164,7 @@ export class Prompt extends APIKeyAuth {
         return substitute(content);
       }
       if (Array.isArray(content)) {
-        if (content.length === 0) {
-          return '';
-        }
-        if (content.every(isPlainTextBlock)) {
+        if (plainText && content.every(isPlainTextBlock)) {
           return content.map((part: any) => substitute(part.text)).join('');
         }
         return content.map((part: any) => {
@@ -1170,14 +1180,8 @@ export class Prompt extends APIKeyAuth {
       return substitute(String(content));
     };
 
-    const isEmptySystemMessage = (role: string, content: string | any[]): boolean => {
-      if (role !== 'system') return false;
-      if (typeof content === 'string') return content.trim() === '';
-      if (Array.isArray(content)) {
-        return content.length === 0 || (content.every(isPlainTextBlock) && content.every((part: any) => part.text.trim() === ''));
-      }
-      return false;
-    };
+    const isLeftOut = (role: string, content: string | any[]): boolean =>
+      plainText && role === 'system' && typeof content === 'string' && content.trim() === '';
 
     const compiled: Array<{ role: string; content: string | any[] }> = [];
     for (const msg of this.template.messages) {
@@ -1189,7 +1193,7 @@ export class Prompt extends APIKeyAuth {
           for (const it of arr) {
             const r = it.role;
             const normalized = normalizeContent(it.content);
-            if (isEmptySystemMessage(r, normalized)) continue;
+            if (isLeftOut(r, normalized)) continue;
             compiled.push({ role: r, content: normalized });
           }
           continue;
@@ -1201,7 +1205,7 @@ export class Prompt extends APIKeyAuth {
 
       const role: string = (msg as any).role;
       const normalized = normalizeContent((msg as any).content);
-      if (isEmptySystemMessage(role, normalized)) {
+      if (isLeftOut(role, normalized)) {
         continue;
       }
       compiled.push({ role, content: normalized });
