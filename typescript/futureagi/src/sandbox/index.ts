@@ -6,6 +6,9 @@ import { insecureHttpCause, plainHttpRoute } from "../utils/plain-http";
 import { ExecResult, execOptions, readExecAnswer } from "./exec";
 
 export class SandboxError extends Error {
+  /** When `fork` fails after it made some copies: those copies. They keep running. */
+  copies: readonly Sandbox[] = [];
+
   constructor(message: string) {
     super(message);
     this.name = "SandboxError";
@@ -151,6 +154,16 @@ function normalizeActivityPage(payload: unknown): SandboxActivityPage {
   };
 }
 
+/** Whether a refusal is about a hibernated sandbox. The text of others, such as a full workspace, can name hibernation
+ * too, so the state in the answer decides when there is one. */
+function isHibernated(status: number, body: unknown, message: string): boolean {
+  if (status !== 409) return false;
+  const refusal = isRecord(body) && isRecord(body.error) ? body.error : body;
+  const detail = isRecord(refusal) ? refusal.detail : undefined;
+  if (isRecord(detail) && detail.state) return detail.state === "hibernated";
+  return message.toLowerCase().includes("is hibernated");
+}
+
 function mapApiError(err: unknown, target: string): Error {
   const refusal = insecureHttpCause(err);
   if (refusal) return refusal; // keeps its code
@@ -159,7 +172,7 @@ function mapApiError(err: unknown, target: string): Error {
   if (err instanceof NotFoundError || (err instanceof APIError && err.status === 404)) {
     return new SandboxNotFoundError(`${target}: ${err.message}`);
   }
-  if (err instanceof APIError && err.status === 409 && err.message.toLowerCase().includes("hibernat")) {
+  if (err instanceof APIError && isHibernated(err.status, err.body, err.message)) {
     return new SandboxHibernatedError(`${target}: ${err.message}`);
   }
   const msg = err instanceof Error ? err.message : String(err);
@@ -386,8 +399,13 @@ export class Sandbox {
     }
   }
 
-  static templates(params: { client?: Client; options?: RequestOptions } = {}): Promise<SandboxTemplatesCatalog> {
-    return new Sandboxes(params.client).templates(params.options);
+  static async templates(params: { client?: Client; options?: RequestOptions } = {}): Promise<SandboxTemplatesCatalog> {
+    const api = new Sandboxes(params.client);
+    try {
+      return await api.templates(params.options);
+    } catch (err) {
+      throw mapApiError(err, "sandbox templates");
+    }
   }
 
   async exec(command: string, params: SandboxExecOptions = {}): Promise<ExecResult> {
@@ -406,6 +424,8 @@ export class Sandbox {
     }
   }
 
+  /** Create `count` (1 to 10) new sandboxes from `snapshotId`, or take a fresh snapshot first. When one of them fails,
+   * the error's `copies` holds those that were made: use or delete them. */
   async fork(
     snapshotId?: string,
     params: { count?: number; options?: RequestOptions } = {},
@@ -426,11 +446,18 @@ export class Sandbox {
       for (let i = 0; i < n; i++) {
         const restored = await this._sandboxes.snapshotsRestore(this.id, snapId, params.options);
         const newId = String(restored.id ?? restored.sandbox_id ?? "");
+        if (!newId) throw new SandboxError(`sandbox ${this.id}, snapshot ${snapId}: the restore returned no id`);
         copies.push(new Sandbox(newId, this._sandboxes, restored));
       }
       return copies;
     } catch (err) {
-      throw mapApiError(err, `sandbox ${this.id}, snapshot ${snapId}`);
+      const failure = mapApiError(err, `sandbox ${this.id}, snapshot ${snapId}`);
+      if (failure instanceof SandboxError && copies.length > 0) {
+        const ids = copies.map((copy) => copy.id).join(", ");
+        failure.message += ` (made before: ${copies.length} of ${n} copies, still running: ${ids})`;
+        failure.copies = copies;
+      }
+      throw failure;
     }
   }
 
@@ -687,7 +714,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
       if (res.status === 404) {
         throw new SandboxNotFoundError(msg);
       }
-      if (res.status === 409 && msg.toLowerCase().includes("hibernat")) {
+      if (isHibernated(res.status, parsed, msg)) {
         throw new SandboxHibernatedError(msg);
       }
       throw new SandboxError(msg);
