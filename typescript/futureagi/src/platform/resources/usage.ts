@@ -21,6 +21,13 @@ export class UsageEndpointUnavailableError extends NotFoundError {}
 /** The deployment does not provide the usage overview endpoint. */
 export class UsageOverviewUnavailableError extends UsageEndpointUnavailableError {}
 
+/** The text of a 404 when the server has no such route. With any other text the route exists and the server gives a reason. */
+const NO_SUCH_ROUTE = /^404 (?:HTTP 404|not found\.?)?$/i;
+
+function isMissingRoute(error: unknown): error is NotFoundError {
+  return error instanceof NotFoundError && NO_SUCH_ROUTE.test(error.message);
+}
+
 export type LedgerExportFormat = "json" | "csv";
 
 export interface UsagePeriodParams {
@@ -241,7 +248,7 @@ export class Usage extends UsageResource {
     try {
       return await super.overview(params, options);
     } catch (error) {
-      if (!(error instanceof NotFoundError)) throw error;
+      if (!isMissingRoute(error)) throw error;
       throw new UsageOverviewUnavailableError(
         "This deployment does not provide the usage overview endpoint (GET /usage/v2/usage-overview/).",
         error.status,
@@ -259,7 +266,7 @@ export class Usage extends UsageResource {
     try {
       return await this._t.raw("GET", path, args, options);
     } catch (error) {
-      if (!(error instanceof NotFoundError)) throw error;
+      if (!isMissingRoute(error)) throw error;
       throw new UsageEndpointUnavailableError(
         `This deployment does not provide the requested billing/usage endpoint (GET ${path}).`,
         error.status,

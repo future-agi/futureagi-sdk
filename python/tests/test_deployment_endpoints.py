@@ -100,11 +100,65 @@ def test_images_accept_model_from_argument_or_extra_body(arguments, asynchronous
     assert json.loads(calls[0].content) == {"prompt": "A tree", "n": 2, "model": "test-model"}
 
 
+USAGE_CALLS = [
+    ("overview", ()), ("time_series", ("traces",)), ("workspace_breakdown", ("traces",)), ("billing_overview", ()),
+    ("plans_and_addons", ()), ("pricing_catalog", ()), ("effective_limits", ()), ("budgets", ()), ("invoices", ()),
+    ("balance", ()), ("ledger_usage", ()), ("ledger_entries", ()), ("ledger_invoices", ()),
+]
+
+
+def _usage_404(method, args, content, asynchronous):
+    def respond(request):
+        return httpx.Response(404, content=content, headers={"x-request-id": "r1"})
+
+    settings = dict(api_key="k", secret_key="s", base_url=BASE_URL, max_retries=0)
+
+    async def run_async():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as transport:
+            async with AsyncClient(http_client=transport, **settings) as client:
+                with pytest.raises(NotFoundError) as caught:
+                    await getattr(client.usage, method)(*args)
+                return caught.value
+
+    if asynchronous:
+        return asyncio.run(run_async())
+    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+        with Client(http_client=transport, **settings) as client:
+            with pytest.raises(NotFoundError) as caught:
+                getattr(client.usage, method)(*args)
+            return caught.value
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("method,args", USAGE_CALLS)
+def test_a_404_of_a_usage_method_gives_the_reason_of_the_server(method, args, asynchronous):
+    ledger = {"error": {"code": "not_found", "message": "No such billing resource."}}
+    for body, reason in [({"status": False, "detail": "No data for this period"}, "No data for this period"),
+                         (ledger, "No such billing resource.")]:
+        error = _usage_404(method, args, json.dumps(body), asynchronous)
+        assert type(error) is NotFoundError
+        assert reason in str(error)
+        assert (error.status_code, error.body, error.request_id) == (404, body, "r1")
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("method,args", USAGE_CALLS)
+def test_a_404_of_a_usage_method_names_a_server_without_it(method, args, asynchronous):
+    from fi.platform.resources.usage import UsageEndpointUnavailableError
+
+    pages = ["<!doctype html><title>Not Found</title>", "", "404 page not found", "{}", '{"detail":""}', '{"detail":"Not Found"}',
+             '{"status":false,"message":"Not found.","detail":"Not found."}']
+    for page in pages:
+        error = _usage_404(method, args, page, asynchronous)
+        assert isinstance(error, UsageEndpointUnavailableError)
+        assert "This deployment does not provide" in str(error)
+
+
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize("status,error_type", [(404, NotFoundError), (401, AuthenticationError), (500, InternalServerError)])
 def test_usage_overview_errors_preserve_compatibility(status, error_type, asynchronous):
     calls = []
-    body = {"detail": "unavailable", "code": "test-code", "type": "test-type"}
+    body = {"detail": "Not found.", "code": "test-code", "type": "test-type"}
 
     def respond(request):
         calls.append(request)
