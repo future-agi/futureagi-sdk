@@ -226,6 +226,46 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
             )
 
 
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,call,params,lacking", [
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5}, "'strict'"),
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, None),
+    ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
+    ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
+    ("def evaluate(output): ...", {}, None, None),
+])
+def test_a_config_from_before_a_setting_of_the_evaluator_is_named(code, call, params, lacking, is_async) -> None:
+    """The runner gives the code None for the setting. The config may be used elsewhere, so it is not changed."""
+    config = {"id": CONFIG_ID, "name": "is_json", "project": PROJECT_ID, "eval_template": TEMPLATE_ID, "model": None,
+              "mapping": call.get("mapping", OUTPUT), "config": {} if params is None else {"params": params}}
+    handler, calls = _make_mock_api(existing_configs=[config], required_keys=[])
+
+    def with_code(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        if request.url.path.endswith("/detail/"):
+            return httpx.Response(200, json={"result": {**response.json()["result"], "code": code, "code_language": "python"}})
+        return response
+
+    transport = httpx.MockTransport(with_code)
+    settings: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call = {"trace_ids": [TRACE_UUID], "eval_template": "is_json", "project": PROJECT_ID, "wait": False, **call}
+
+    async def score_async() -> None:
+        async with httpx.AsyncClient(transport=transport) as http:
+            await AsyncClient(**settings, http_client=http).evals.score_traces(**call)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if is_async:
+            asyncio.run(score_async())
+        else:
+            with httpx.Client(transport=transport) as http:
+                Client(**settings, http_client=http).evals.score_traces(**call)
+    said = [str(item.message) for item in caught if "runs with None" in str(item.message)]
+    assert len(said) == (1 if lacking else 0) and (not lacking or lacking in said[0] and "config_name" in said[0])
+    assert ("POST", "/tracer/custom-eval-config/") not in calls
+
+
 def test_score_traces_sync_reuses_config_and_refuses_mismatch() -> None:
     existing = [
         {

@@ -24,6 +24,12 @@ _ROW_FLAGS = (
 )
 _JS_ENTRY = re.compile(r"\bfunction\s+(?:evaluate|main)\s*\(\s*(?:\{([^{}]*)\}\s*)?\)")
 _JS_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+_JS_STRING = re.compile(r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.DOTALL)
+_JS_TEMPLATE = re.compile(r"(?:\\.|\$(?!\{)|[^`\\$])*(?:`|\$\{)", re.DOTALL)  # up to its end or to the next expression
+_JS_REGEX = re.compile(r"/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/")
+_JS_WORD = re.compile(r"[\w$]+")
+# A "/" after one of these, or at the start, begins a regular expression. After anything else it divides.
+_JS_BEFORE_REGEX = frozenset([*"([{,;=:?!&|+-*%<>~^", "", "return", "typeof", "case", "in", "of", "delete", "void", "throw", "else", "do"])
 _JS_PARAMETER =re.compile(r"([A-Za-z_$][\w$]*)\s*(?:=\s*(\S.*))?", re.DOTALL)
 
 
@@ -49,6 +55,12 @@ class EvalInputs:
     # The code compares these with None, so it expects that they can be missing. They are in ``unsure`` too.
     may_be_none: FrozenSet[str] = frozenset()
     readable: bool = True
+    # A JavaScript function takes its own default for a setting without a value. The runner gives Python code None.
+    own_defaults: bool = False
+
+    def settings_without(self, *given: Iterable[str]) -> Mapping[str, Any]:
+        """The settings that would run with ``None``, and their defaults, when only ``given`` have a value."""
+        return {} if self.own_defaults else {key: value for key, value in self.settings.items() if not any(key in names for names in given)}
 
     def takes(self, key: str, whole_row: bool = False) -> bool:
         """Whether a value for ``key`` can be sent. With ``whole_row`` the runner fills the context by itself."""
@@ -156,6 +168,43 @@ def _python_inputs(code: str) -> EvalInputs:
     )
 
 
+def _without_javascript_comments(code: str) -> str:
+    """``code`` without comments. ``//`` in a string, a template or a regular expression is none, as in "https://..."."""
+    kept: List[str] = []
+    before = ""  # the last word or sign
+    open_braces: List[int] = []  # in each template expression that is not closed yet
+    at = 0
+    while at < len(code):
+        char = code[at]
+        comment = _JS_COMMENT.match(code, at)
+        if comment:
+            kept.append(" ")
+            at = comment.end()
+            continue
+        in_template = char == "`" or (char == "}" and open_braces and not open_braces[-1])
+        if in_template:
+            if char == "}":
+                open_braces.pop()
+            found = _JS_TEMPLATE.match(code, at + 1)
+            if found and found[0].endswith("${"):
+                open_braces.append(0)
+        elif char in "\"'":
+            found = _JS_STRING.match(code, at)
+        elif char == "/" and before in _JS_BEFORE_REGEX:
+            found = _JS_REGEX.match(code, at) or re.compile("/").match(code, at)
+        else:
+            found = _JS_WORD.match(code, at) or re.compile(".", re.DOTALL).match(code, at)
+            if open_braces and char in "{}":
+                open_braces[-1] += 1 if char == "{" else -1
+        if not found:
+            return code  # not closed: every name counts as used
+        kept.append(code[at:found.end()])
+        if not char.isspace():
+            before = "{" if in_template and found[0].endswith("${") else found[0]
+        at = found.end()
+    return "".join(kept)
+
+
 def _javascript_inputs(code: str) -> EvalInputs:
     """Read ``function evaluate({ output, expected, ...rest })``. Nothing there marks an input as required."""
     entry = _JS_ENTRY.search(code)
@@ -167,6 +216,7 @@ def _javascript_inputs(code: str) -> EvalInputs:
     may_be_none = set()
     settings = {}
     any_name = False
+    body = _without_javascript_comments(code)
     for part in (entry[1] or "").split(","):
         part = part.strip()
         if part.startswith("..."):
@@ -186,17 +236,17 @@ def _javascript_inputs(code: str) -> EvalInputs:
                     settings[name] = value
                 continue
             names.append(name)
-            body = _JS_COMMENT.sub("", code)
             if name in _STANDARD_INPUTS and len(re.findall(rf"\b{name}\b", body)) == 1:
                 unused.add(name)
             else:
-                if name in _STANDARD_INPUTS and re.search(rf"(?<![.\w$]){name}\s*[!=]==?\s*(?:null|undefined)\b", body):
+                # The runner leaves a missing input undefined, which is not === null.
+                if name in _STANDARD_INPUTS and re.search(rf"(?<![.\w$]){name}\s*(?:[!=]=\s*null|[!=]==?\s*undefined)\b", body):
                     may_be_none.add(name)
                 if default is None or name in may_be_none:
                     unsure.add(name)
     return EvalInputs(
         tuple(names), unsure=frozenset(unsure), optional=frozenset(unused), any_name=any_name, settings=settings,
-        may_be_none=frozenset(may_be_none),
+        may_be_none=frozenset(may_be_none), own_defaults=True,
     )
 
 

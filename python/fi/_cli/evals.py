@@ -105,7 +105,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="eval template name (repeat --eval for multiple templates)",
     )
     p.add_argument("--model", default=None, help="optional judge model name")
-    p.add_argument("--config", default=None, help="optional JSON object for eval template config")
+    p.add_argument(
+        "--config",
+        default=None,
+        help='optional JSON object with settings of the evaluation; "mapping" gives the inputs their columns and "params" '
+        'their values, for example {"mapping": {"output": "answer"}, "params": {"strict": true}}',
+    )
     p.add_argument("--timeout", type=float, default=120.0, help="polling timeout in seconds (default: 120)")
     p.add_argument("--poll-interval", type=float, default=2.0, help="poll interval in seconds (default: 2)")
     p.add_argument("--pass-threshold", type=float, default=None, help="numeric score threshold for pass/fail")
