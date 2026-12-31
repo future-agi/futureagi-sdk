@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import quote, urlparse
 
-from fi.experiments._verdict import task_status
+from fi.experiments._verdict import returned_status
 from fi.utils._json_values import refuse, to_json_value
 
 from ...utils._lists import as_list, one_list
@@ -2021,8 +2021,10 @@ class Experiments(ExperimentsResource):
         source ``row_id`` when uploaded.
 
         A row is ``failed`` when ``task`` raises, and also when it returns a mapping with
-        an ``error`` that is not empty, or a ``status`` such as ``failed``.  The error text
-        is uploaded with the row.  With the status ``completed`` the row is completed.
+        an ``error`` that is not empty, or a ``status`` such as ``failed`` beside its
+        ``output``.  The error text is uploaded with the row.  With the status
+        ``completed`` the row is completed.  A ``status`` without ``output`` or ``error`` is a
+        part of the answer: ``{"status": "pending", "order_id": 5}`` is a completed row.
 
         ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
         rows on the platform, pass ``evaluators=[metric_id]`` and call
@@ -2074,20 +2076,18 @@ class Experiments(ExperimentsResource):
                 values = dict(row)
             try:
                 result = task(values)
+                status, error, is_state = returned_status(result)
                 if isinstance(result, Mapping):
                     item = dict(result)
                     if "output" not in item:
+                        # A status that is not the one of the row stays in its answer.
+                        left_out = {"row_id", "example_id"} | ({"status"} if is_state else set())
                         item["output"] = item.get(
-                            "result",
-                            {
-                                key: value
-                                for key, value in item.items()
-                                if key not in {"status", "row_id", "example_id"}
-                            },
+                            "result", {key: value for key, value in item.items() if key not in left_out}
                         )
                 else:
                     item = {"output": result}
-                item["status"], item["error"] = task_status(item.get("status"), item.get("error"))
+                item.update(status=status, error=error)
             except Exception as exc:
                 item = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
             if row_id:

@@ -7,6 +7,7 @@ Pass, Passed, Fail and Failed are the words of the platform. A value that says n
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from fi.utils._json_values import to_json_value, to_single
@@ -45,6 +46,23 @@ _FAILED = frozenset({
     # Not ended, so there is no result to judge.
     "running", "pending", "queued", "processing", "not_started", "notstarted",
 })
+
+
+# The keys that name the output beside it. The runners read "response" and "result" like "output".
+_OUTPUT = frozenset({"output", "response", "result"})
+
+
+def returned_status(answer: Any) -> tuple[str, str | None, bool]:
+    """``completed``, ``failed`` or ``skipped`` for what a task returned, the error text, and whether its ``status`` says so.
+
+    A ``status`` is the one of the row only beside the output or an error. Alone it is a part of the answer:
+    ``{"status": "pending", "order_id": 5}`` is what a task that looks up an order found, and is judged as usual.
+    """
+    if not isinstance(answer, Mapping):
+        return "completed", None, False
+    has_error = task_status(None, answer.get("error"))[0] == "failed"
+    is_state = "status" in answer and (has_error or not _OUTPUT.isdisjoint(answer))
+    return (*task_status(answer.get("status") if is_state else None, answer.get("error")), is_state)
 
 
 def task_status(status: Any, error: Any) -> tuple[str, str | None]:

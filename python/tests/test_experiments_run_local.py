@@ -83,6 +83,19 @@ def test_run_local_reads_an_error_that_the_task_returns(answer, status, error) -
     assert (item["status"], item.get("error")) == (status, error)
 
 
+@pytest.mark.parametrize("answer", [
+    {"status": "pending", "order_id": 5},
+    {"status": "cancelled"},
+    {"status": "failed", "reason": "card declined"},
+    {"status": "failed", "reason": "card declined", "error": None},
+], ids=str)
+def test_run_local_keeps_a_status_of_the_answer_in_the_output(answer) -> None:
+    transport = _Transport()
+    Experiments(transport).run_local("ds-1", lambda values: answer, wait=False)  # type: ignore[arg-type]
+    item = [entry for entry in transport.calls if entry[1].endswith("/results/")][0][3]["items"][0]  # type: ignore[index]
+    assert (item["status"], item["output"], "error" in item) == ("completed", answer, False)
+
+
 def test_run_local_uploads_numpy_and_missing_outputs() -> None:
     outputs = iter([np.int64(4), {"output": [np.float32(0.5), float("nan")], "latency_ms": np.float64(2.0)}])
     transport = _Transport()

@@ -31,7 +31,7 @@ Normal invocations (without `preview`, `dryRun`, or `noUpload`) retain the stand
 
 `summary.passed` of `runExperiment` is the answer of its gate: `true` or `false` with `failUnder` or `maxErrorRate`. Without them it is `null`, because no gate was set, and `false` only when a task failed, or an evaluator threw or gave no score. The verdict of each row is in `rows[i].scores`.
 
-What the task returns is the output of the row. A task has failed when it threw, and also when it returned an object with an `error`, or with a `status` such as `"failed"`, `"timeout"` or `"running"`. The text is in `rows[i].error`, no evaluator runs on such a row, and an upload stores it as failed.
+What the task returns is the output of the row. A task has failed when it threw, and also when it returned an object with an `error`, or with an `output` and a `status` such as `"failed"`, `"timeout"` or `"running"`. A `status` without `output` or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is judged as usual. `run_local` and `python -m fi.experiments run` in Python follow the same rule. The text is in `rows[i].error`, no evaluator runs on such a row, and an upload stores it as failed.
 
 ## Python `pytest` Experiment Reporter
 

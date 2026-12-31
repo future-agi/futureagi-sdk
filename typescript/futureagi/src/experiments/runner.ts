@@ -39,7 +39,9 @@ export interface RunExperimentParams<TOutput = unknown> {
   dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
   /**
    * Task function invoked once per row. What it returns is the output of the row. A row has failed when the task threw,
-   * and also when it returned an object with an `error`, or with a `status` such as "failed", "timeout" or "running".
+   * and also when it returned an object with an `error`, or with an `output` and a `status` such as "failed", "timeout"
+   * or "running". A `status` without `output` or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is
+   * given to the evaluators as usual.
    */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
   /** Evaluators applied to each task output. */
@@ -181,20 +183,23 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** The words with which a task says that it has no answer. Every other status, such as 200, is a part of its output. */
+/**
+ * The words with which a task says, beside its `output` or `error`, that it has no answer. Every other status, such as
+ * 200, and every status alone, is a part of its answer.
+ */
 const FAILED_STATUS = new Set([
   "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "timeout",
   "running", "pending", "queued", "processing", "not_started",
 ]);
 
-/** The error in what a task returned: its `error`, or a `status` such as "failed". Undefined when it is an answer. */
+/** The error in what a task returned: its `error`, or a `status` such as "failed" beside `output`. Else undefined. */
 function returnedError(output: unknown): string | undefined {
   if (typeof output !== "object" || output === null || Array.isArray(output)) return undefined;
   const { error, status } = output as { error?: unknown; status?: unknown };
   const word = typeof status === "string" ? status.trim().toLowerCase() : "";
   if (word === "completed") return undefined;
   if (error === undefined || error === null || error === false || error === "") {
-    return FAILED_STATUS.has(word) ? `The task returned the status ${JSON.stringify(status)}.` : undefined;
+    return "output" in output && FAILED_STATUS.has(word) ?`The task returned the status ${JSON.stringify(status)}.` : undefined;
   }
   if (typeof error !== "object") return String(error);
   const { message } = error as { message?: unknown };

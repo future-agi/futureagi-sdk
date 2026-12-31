@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from fi.experiments._verdict import read_score, read_verdict, task_status
+from fi.experiments._verdict import read_score, read_verdict, returned_status
 from fi.utils._json_values import to_json_value, to_single
 from fi.utils.constants import get_base_url
 
@@ -734,7 +734,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             if row_span_id:
                 row_entry["root_span_id"] = row_span_id
             if row_exc is None:
-                status, error = task_status(out.get("status"), out.get("error")) if isinstance(out, dict) else ("completed", None)
+                status, error, _ = returned_status(out)
                 has_answer = status == "completed"
                 score = _coerce_score(out) if has_answer else None
                 if score is not None and not math.isfinite(score):

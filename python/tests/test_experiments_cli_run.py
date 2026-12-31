@@ -654,6 +654,20 @@ def test_cli_counts_an_error_that_the_target_returns(tmp_path, capsys, monkeypat
     assert (second["status"], second["error"]) == ("failed", error)
 
 
+@pytest.mark.parametrize("given", [
+    {"status": "pending", "order_id": 5}, {"status": "cancelled"}, {"status": "failed", "reason": "card declined"},
+])
+def test_cli_judges_a_status_of_the_answer_as_usual(tmp_path, capsys, monkeypatch, given):
+    rows = [{"row_id": ROW_1, "given": given}, {"row_id": ROW_2, "given": {**given, "score": 1.0}}]
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+    code, report = _run(tmp_path, capsys, _GIVEN, rows, "--dataset-id", "ds-1", "--upload", "--no-trace", "--max-error-rate", "0")
+    first, second = report["runs"][0]["rows"]
+    assert (code, first["status"], first["output"], "error" in first) == (0, "completed", given, False)
+    assert (second["status"], second["score"], second["passed"]) == ("completed", 1.0, True)
+    assert [item["status"] for item in transport.calls[-1][2]["items"]] == ["completed", "completed"]
+
+
 def test_cli_keeps_the_type_of_an_exception_that_the_target_returns(tmp_path, capsys):
     source = "def run(row):\n    return {'output': None, 'error': ValueError('too long')}\n"
     _, report = _run(tmp_path, capsys, source, [{"id": "a"}])

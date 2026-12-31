@@ -154,9 +154,9 @@ describe("runExperiment rows and gates", () => {
     [{ error: circular }, "[object Object]"],
     [{ status: 500, error: "server" }, "server"],
     [{ status: "failed", error: "no answer" }, "no answer"],
-    [{ status: " Failed " }, 'The task returned the status " Failed ".'],
+    [{ status: " Failed ", output: null }, 'The task returned the status " Failed ".'],
     [{ status: "timeout", output: "half" }, 'The task returned the status "timeout".'],
-    [{ status: "running" }, 'The task returned the status "running".'],
+    [{ status: "running", output: undefined }, 'The task returned the status "running".'],
   ])("a task that returns %p has failed", async (returned, error) => {
     const { uploads, client } = recordingClient();
     const judge = jest.fn(() => 1);
@@ -178,6 +178,10 @@ describe("runExperiment rows and gates", () => {
     [{ status: "completed", error: "a warning" }],
     [{ status: 200 }],
     [{ status: "refunded" }],
+    [{ status: "skipped", output: "x" }],
+    [{ status: "pending", orderId: 5 }],
+    [{ status: "cancelled" }],
+    [{ status: "failed", reason: "card declined", error: null }],
     [["error"]],
     ["error"],
     [null],
