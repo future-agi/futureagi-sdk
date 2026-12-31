@@ -268,8 +268,10 @@ function canRetry(op: Operation, status: number | null, replaySafe = false): boo
   return RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method);
 }
 
-/** The longest wait before the next try, also when the server asks for a longer one. */
-const MAX_RETRY_AFTER_SECONDS = 60;
+// A wait of up to a minute is kept as the server asks for it. For a longer one the call is tried again after 30 seconds:
+// a job that went through a short maintenance with 0.4.0 must not end at the first answer.
+const LONGEST_WAIT_SECONDS = 60;
+const MAX_RETRY_AFTER_SECONDS = 30;
 
 function parseRetryAfterSeconds(retryAfter: string | null): number | null {
   if (!retryAfter) {
@@ -285,7 +287,7 @@ function parseRetryAfterSeconds(retryAfter: string | null): number | null {
 function backoffMs(attempt: number, retryAfter: string | null): number {
   const seconds = parseRetryAfterSeconds(retryAfter);
   if (seconds !== null) {
-    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
+    return (seconds <= LONGEST_WAIT_SECONDS ? seconds : MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }

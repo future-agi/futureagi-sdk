@@ -28,8 +28,8 @@ describe("a Retry-After of the server", () => {
     ["GET", 429, "31", 31, undefined],
     ["GET", 503, "60", 60, undefined],
     ["PUT", 429, "45", 45, undefined],
-    ["GET", 429, "3600", 60, undefined],
-    ["POST", 429, "120", 60, scanKey()],
+    ["GET", 429, "3600", 30, undefined],
+    ["POST", 429, "120", 30, scanKey()],
   ])("%s after %i with %s s is sent again after %i s", async (method, status, retryAfter, seconds, options) => {
     const { client, sent } = busyServer(status, retryAfter, 1);
     const answer = client.request(method, "/simulate/agents/scan/", {}, options);

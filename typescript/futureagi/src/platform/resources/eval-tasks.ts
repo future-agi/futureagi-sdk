@@ -5,9 +5,9 @@ import type { RequestOptions } from "../transport";
 import { EvalsTasksResource, type EvalsTasksCreateParams as TaskCreateParams } from "./base";
 
 export interface EvalsTasksCreateParams extends TaskCreateParams {
-  /** @deprecated The server sets the start of a task itself. */
+  /** @deprecated The server sets it itself. To limit a task in time: `filters: { date_range: [start, end] }`. */
   start_time?: string | null;
-  /** @deprecated The server sets the end of a task itself. */
+  /** @deprecated See `start_time`. */
   end_time?: string | null;
 }
 
@@ -21,7 +21,10 @@ export class EvalsTasks extends EvalsTasksResource {
     if (start_time === undefined && end_time === undefined) return super.create(params, options);
     if (!timesWarned) {
       timesWarned = true;
-      console.warn("[futureagi] evals.tasks.create: the server sets the start and the end of a task itself and does not use start_time and end_time.");
+      console.warn(
+        "[futureagi] evals.tasks.create: the server sets start_time and end_time itself and does not use the values given. " +
+          "To limit a task in time, pass filters: { date_range: [start, end] }.",
+      );
     }
     return super.create(params, { ...options, extraBody: { start_time, end_time, ...options?.extraBody } });
   }

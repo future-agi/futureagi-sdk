@@ -44,12 +44,12 @@ test("a change is sent once", async () => {
   expect(failed.sent).toHaveLength(1);
 });
 
-test("a read waits as long as the server asks, 60 seconds at most", async () => {
+test("a read that the server asks to come back in 45 seconds is sent again then", async () => {
   jest.useFakeTimers();
   try {
-    const { sandboxes, sent } = open([429], {}, { "retry-after": "600" });
+    const { sandboxes, sent } = open([429], {}, { "retry-after": "45" });
     const answer = sandboxes.list();
-    await jest.advanceTimersByTimeAsync(59_000);
+    await jest.advanceTimersByTimeAsync(44_000);
     expect(sent).toHaveLength(1);
     await jest.advanceTimersByTimeAsync(1_000);
     await answer;
