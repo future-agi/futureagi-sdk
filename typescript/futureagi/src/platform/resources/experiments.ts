@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-import * as fs from "node:fs";
 // Hand-written additions to `client.experiments`.
 //
 // Provides typed run sources, the `ExperimentRun` handle (`wait`, `rows`,
@@ -569,7 +567,7 @@ function buildExperimentTraceUrl(params: {
   return null;
 }
 
-function openExternalUrl(url: string): void {
+async function openExternalUrl(url: string): Promise<void> {
   const safeUrl = validateHttpUrl(url);
   const platform = typeof process !== "undefined" ? process.platform : "linux";
   let cmd: string;
@@ -584,6 +582,11 @@ function openExternalUrl(url: string): void {
     cmd = "xdg-open";
     args = [safeUrl];
   }
+  // Loaded here, not at the top: the client is also bundled for browsers and edge runtimes. The built package maps this
+  // name (without "node:", which bundlers do not map) to an empty module for them, see `postbuild` in package.json. A
+  // bundler that reads no such map leaves an import with a `catch` unresolved instead of failing.
+  const { spawn } = await import("child_process").catch(() => ({ spawn: undefined }));
+  if (!spawn) throw new Error("open() cannot start a browser from this runtime. Give it an `opener` function.");
   const child = spawn(cmd, args, {
     detached: true,
     stdio: "ignore",
@@ -1174,7 +1177,7 @@ export class ExperimentRun {
     if (opts.opener) {
       await opts.opener(safeUrl);
     } else {
-      openExternalUrl(safeUrl);
+      await openExternalUrl(safeUrl);
     }
     return safeUrl;
   }
@@ -1558,7 +1561,8 @@ export class Experiments extends ExperimentsResource {
           ? new TextEncoder().encode(res)
           : new TextEncoder().encode(JSON.stringify(res));
     if (filePath) {
-      fs.writeFileSync(filePath, bytes);
+      const { writeFile } = await import("node:fs/promises");
+      await writeFile(filePath, bytes);
     }
     return bytes;
   }
