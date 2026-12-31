@@ -203,6 +203,22 @@ console.log(await client.prompts.runStatus(id, { template_version: version }));
 `client.prompts.runStatus` returns its output; see the `prompts.run` entry of the
 [SDK reference](https://github.com/future-agi/futureagi-sdk/blob/main/docs/sdk-reference/prompts.mdx).
 
+`Prompt.getTemplateByName(name)` fetches the version labelled `production`. When
+no version has that label, the server chooses: the default version, else the
+newest committed one, else the newest draft. One warning per prompt name says
+which version is used. An uncommitted draft can change at any time, so commit and
+label the version your application should use, or ask for one:
+
+```ts
+await Prompt.assignLabelToTemplateVersion('translator', 'v1', 'production');
+const live = await Prompt.getTemplateByName('translator');
+const first = await Prompt.getTemplateByName('translator', { version: 'v1' });
+```
+
+A `version` or `label` that you ask for and that does not exist throws an
+`SDKException`. With `allowDefaultFallback: false`, a missing `production` label
+throws `TemplateNotFound`.
+
 ### 3. Build a knowledge base
 
 Use the platform client for file uploads. Supply an existing file in
