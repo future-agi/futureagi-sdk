@@ -105,7 +105,7 @@ when creating resources, and supply any local files named by the example.
 
 ### 0. The platform client (every API, one object)
 
-`Client` covers the whole platform (283 operations across Skills, contexts, datasets, prompts, evals, traces, annotation
+`Client` covers the whole platform (Skills, contexts, datasets, prompts, evals, traces, annotation
 queues, knowledge bases, gateways, dashboards, ...). It is generated from the API contract, so method
 names match the Python SDK and the MCP tools; see `sdkgen/README.md` in the repository.
 
@@ -128,7 +128,8 @@ is retried only by methods whose idempotency key the server deduplicates). Exten
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
 
-The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) keep working unchanged.
+The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) are still there next to it. The
+[releases page](https://github.com/future-agi/futureagi-sdk/releases) lists what changed in each version.
 
 ### 1. Create a dataset & add rows
 

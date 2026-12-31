@@ -25,6 +25,10 @@ def check_tarball(path):
         with archive.extractfile("package/package.json") as manifest:
             package = json.load(manifest)
 
+    tests = [name for name in files if "/__tests__/" in name]
+    if tests:
+        raise ValueError(f"{path}: {len(tests)} test files, for example {min(tests)}")
+
     for module in (*MODULES, "experiments", "experiments/reporter"):
         export = package.get("exports", {}).get(f"./{module}", {})
         for condition in ("import", "require", "types"):

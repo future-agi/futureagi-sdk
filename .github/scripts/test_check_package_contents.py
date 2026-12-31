@@ -40,10 +40,10 @@ class PackageContentsTests(unittest.TestCase):
             archive.writestr("fi/experiments/reporter.py", "")
         return path
 
-    def tarball(self, omit=None):
+    def tarball(self, omit=None, extra=()):
         path = self.root / "sdk.tgz"
         files = {f"{name}.{ext}": b"" for name in (*MODULES, "experiments", "experiments/reporter") for ext in ("mjs", "cjs", "d.ts")}
-        files.update({"doctor.js": b"", "package.json": json.dumps(self.manifest).encode()})
+        files.update({"doctor.js": b"", "package.json": json.dumps(self.manifest).encode(), **{name: b"" for name in extra}})
         with tarfile.open(path, "w:gz") as archive:
             for name, data in files.items():
                 if name != omit:
@@ -77,6 +77,10 @@ class PackageContentsTests(unittest.TestCase):
         for name, error in (("telemetry.cjs", "./telemetry require"), ("doctor.js", "futureagi-telemetry")):
             with self.subTest(name=name):
                 self.check("--npm-tarball", self.tarball(omit=name), error=error)
+
+    def test_test_files_do_not_ship(self):
+        name = "dist/esm/kb/__tests__/kb.test.js"
+        self.check("--npm-tarball", self.tarball(extra=(name,)), error=f"1 test files, for example package/{name}")
 
     def test_peer_must_stay_optional(self):
         self.manifest["peerDependenciesMeta"]["@opentelemetry/api"]["optional"] = False
