@@ -5,12 +5,14 @@ import { format, inspect } from "node:util";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { runInNewContext } from "node:vm";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
 import { Pager } from "../pagination";
 import { OP_DATASETS_CREATE } from "../_operations";
-import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
+import { FetchLike, FileInput, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
 const BASE = "https://backend.test";
 
@@ -675,6 +677,94 @@ describe("multipart", () => {
     expect(files.map((f) => f.name)).toEqual(["notes.txt", "inline.txt", "upload"]);
     expect(await Promise.all(files.map((f) => f.text()))).toEqual(["from a path", "from a string", "hi"]);
   });
+
+  test("every kind of byte container is uploaded with its content", async () => {
+    const padded = new TextEncoder().encode("-hi-");
+    const part = padded.subarray(1, 3);
+    const shared = new SharedArrayBuffer(2);
+    new Uint8Array(shared).set(part);
+    const otherRealm = runInNewContext("new Uint8Array([104, 105])") as Uint8Array;
+    const kinds: FileInput[] = [Buffer.from("hi"), part, part.slice().buffer, new DataView(padded.buffer, 1, 2), shared, otherRealm, otherRealm.buffer];
+    const generated = (function* () {
+      yield* part;
+    })();
+    const items = [[104, 105], ["104", "105"], Uint16Array.from([104, 105]), part.values(), generated, new Set(part), { length: 2, 0: 104, 1: 105 }];
+    const contents = [...kinds, ...items, new Blob(["hi"])];
+    const file = [...kinds, ...contents.map((data) => ({ name: "a", data }))] as FileInput[];
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    const sent = (calls[0].body as FormData).getAll("file") as File[];
+    expect(await Promise.all(sent.map((f) => f.text()))).toEqual(file.map(() => "hi"));
+    expect(sent.map((f) => f.name)).toEqual(file.map((_, i) => (i < kinds.length ? "upload" : "a")));
+  });
+
+  test.each([{ data: "hi" }, { name: "", data: Buffer.from("hi") }, { name: null, data: new Blob(["hi"]) }])("content without a name is uploaded as 'upload' (%#)", async (value) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] });
+    const sent = (calls[0].body as FormData).get("file") as File;
+    expect([sent.name, await sent.text()]).toEqual(["upload", "hi"]);
+  });
+
+  test.each([undefined, "", null])("a File without a name beside it keeps its own (%#)", async (name) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    const file = [{ name, data: new File(["hi"], "notes.txt") }] as unknown as FileInput[];
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    expect(((calls[0].body as FormData).get("file") as File).name).toBe("notes.txt");
+  });
+
+  test("a Blob is never made from shared or resizable memory", async () => {
+    const memory = [new SharedArrayBuffer(2), new (ArrayBuffer as any)(2, { maxByteLength: 4 })];
+    const values = memory.flatMap((buffer) => [buffer, new Uint8Array(buffer), new DataView(buffer), Buffer.from(buffer)]);
+    const parts: unknown[] = [];
+    const RealBlob = globalThis.Blob;
+    globalThis.Blob = class extends RealBlob {
+      constructor(content: any[]) {
+        super(content);
+        parts.push(...content);
+      }
+    } as typeof Blob;
+    try {
+      const { fetch } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases.create({ name: "x", file: [...values, ...values.map((data) => ({ name: "a", data }))] as FileInput[] });
+    } finally {
+      globalThis.Blob = RealBlob;
+    }
+    expect(parts).toHaveLength(2 * values.length);
+    expect(parts.filter((part: any) => part.buffer instanceof SharedArrayBuffer || part.buffer.resizable)).toEqual([]);
+  });
+
+  describe.each(["create", "update"] as const)("fileKnowledgeBases.%s", (operation) => {
+    const run = async (file: unknown) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases[operation]({ kb_id: "kb1", name: "x", file: file as FileInput[] });
+      return calls[0].body;
+    };
+
+    test.each([[new File(["hi"], "a.txt"), "a.txt"], [{ name: "a.txt", data: "hi" }, "a.txt"], [new Blob(["hi"]), "upload"], [new TextEncoder().encode("hi").buffer, "upload"], [Buffer.from("hi"), "upload"]])(
+      "uploads a file given on its own (%#)",
+      async (file, name) => {
+        const sent = ((await run(file)) as FormData).getAll("file") as File[];
+        expect(await Promise.all(sent.map(async (f) => [f.name, await f.text()]))).toEqual([[name, "hi"]]);
+      },
+    );
+
+    test.each([[undefined], [null], [[]]])("sends no form without a file (%#)", async (file) => {
+      expect(await run(file)).toEqual(expect.any(String));
+    });
+
+    test.each([[Readable.from(["hi"])], [0], [false]])("refuses a value on its own that is not a file (%#)", async (file) => {
+      await expect(run(file)).rejects.toThrow(/a file must be a path/);
+    });
+  });
+
+  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ name: "a", data: ["hi"] }], [{ name: "a", data: new Set(["hi"]) }], [{ name: "a", data: { length: 1 } }], [{ name: "a", data: Readable.from(["hi"]) }]])(
+    "a value that is not a file is refused before anything is sent (%#)",
+    async (value) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await expect(client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] })).rejects.toThrow(/a file must be a path, bytes, a Blob/);
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   test("a list of plain values is a repeated form field; a list of objects stays one JSON field", async () => {
     const { fetch, calls } = fake(json(200, { status: true, result: { kb_id: "kb1", kb_name: "x", file_ids: [] } }));

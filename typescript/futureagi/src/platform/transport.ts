@@ -24,8 +24,14 @@ export interface Operation {
   wireModel?: string;
 }
 
-/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. */
-export type FileInput = string | Uint8Array | Blob | { name: string; data: Uint8Array | Blob | string };
+/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. In `data`, each item of a
+ * list of numbers is one byte. */
+export type FileInput =
+  | string
+  | ArrayBufferView
+  | ArrayBufferLike
+  | Blob
+  | { name: string; data: Uint8Array | DataView | ArrayBufferLike | Blob | string | readonly number[] };
 
 /** Any JSON value, for the request fields the backend accepts as such (`x-json-value` in the contract):
  * a string or number is as valid there as an object. */
@@ -359,14 +365,51 @@ async function toBlob(file: FileInput): Promise<{ name: string; blob: Blob }> {
     const { basename } = await import("node:path");
     return { name: basename(file), blob: new Blob([new Uint8Array(await readFile(file))]) };
   }
-  if (file instanceof Uint8Array) {
-    return { name: "upload", blob: new Blob([file]) };
-  }
   if (file instanceof Blob) {
-    return { name: (file as File).name ?? "upload", blob: file };
+    return { name: (file as File).name || "upload", blob: file };
   }
-  const data = file.data instanceof Blob ? file.data : new Blob([typeof file.data === "string" ? file.data : new Uint8Array(file.data)]);
-  return { name: file.name, blob: data };
+  const bytes = toBytes(file);
+  if (bytes !== undefined) {
+    return { name: "upload", blob: new Blob([bytes]) };
+  }
+  const { name, data } = (file ?? {}) as { name?: unknown; data?: unknown };
+  if (data instanceof Blob) {
+    return { name: String(name || (data as File).name || "upload"), blob: data };
+  }
+  const content = typeof data === "string" ? data : itemsToBytes(data) ?? toBytes(data);
+  if (content === undefined) {
+    throw new TypeError("a file must be a path, bytes, a Blob, or { name, data } with text, bytes or a Blob as data");
+  }
+  return { name: String(name || "upload"), blob: new Blob([content]) };
+}
+
+/** A buffer is told by its tag: one from another realm (a vm context, a jest test) is not an `instanceof` the class here. */
+function toBytes(value: unknown): Uint8Array | undefined {
+  const tag = (buffer: unknown) => Object.prototype.toString.call(buffer);
+  let bytes: Uint8Array;
+  if (ArrayBuffer.isView(value)) {
+    bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  } else if (/^\[object (Shared)?ArrayBuffer\]$/.test(tag(value))) {
+    bytes = new Uint8Array(value as ArrayBuffer);
+  } else {
+    return undefined;
+  }
+  // `Blob` does not take shared or resizable memory everywhere, and Node 18 ends the process on it: hand over a copy.
+  const { buffer } = bytes;
+  return tag(buffer) === "[object SharedArrayBuffer]" || (buffer as { resizable?: boolean }).resizable ? new Uint8Array(bytes) : bytes;
+}
+
+/** The content when each item stands for one byte: a typed array of any width, a list of numbers, or an iterator or
+ * array-like object of them. */
+function itemsToBytes(value: unknown): Uint8Array | undefined {
+  if (typeof value !== "object" || value === null || !(Symbol.iterator in value || "length" in value)) {
+    return undefined;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value as Uint8Array);
+  }
+  const items: unknown[] = Array.isArray(value) ? value : Array.from(value as Iterable<unknown> | ArrayLike<unknown>);
+  return items.every((item) => !Number.isNaN(Number(item))) ? new Uint8Array(items as number[]) : undefined;
 }
 
 async function buildBody(op: Operation, args: RequestArgs, options?: RequestOptions): Promise<{ body?: RequestInit["body"]; headers: Record<string, string> }> {
