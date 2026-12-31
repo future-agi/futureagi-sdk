@@ -629,7 +629,8 @@ _GIVEN = "def run(row):\n    return row['given']\n"
 @pytest.mark.parametrize("given,error,output", [
     ({"output": None, "error": "model is down"}, "model is down", None),
     ({"output": "half", "error": "cut off", "score": 1.0, "passed": True}, "cut off", "half"),
-    ({"error": {"code": 500}}, '{"code": 500}', {"error": {"code": 500}}),
+    ({"output": None, "status": "in_progress"}, 'The task returned the status "in_progress".', None),
+    ({"error": {"code": 500}}, '{"code":500}',{"error": {"code": 500}}),
     ({"output": "a", "status": "failed"}, 'The task returned the status "failed".', "a"),
     ({"output": "a", "status": "Error", "error": "no quota"}, "no quota", "a"),
     ({"output": "a", "status": "running", "passed": True}, 'The task returned the status "running".', "a"),
@@ -672,6 +673,18 @@ def test_cli_keeps_the_type_of_an_exception_that_the_target_returns(tmp_path, ca
     source = "def run(row):\n    return {'output': None, 'error': ValueError('too long')}\n"
     _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
     assert report["runs"][0]["rows"][0]["error"] == "ValueError: too long"
+
+
+@pytest.mark.parametrize("trace", [[], ["--no-trace"]])
+def test_cli_counts_an_exception_that_is_returned_as_a_value(tmp_path, capsys, trace):
+    source = (
+        "import asyncio\nasync def call():\n    raise ValueError('too long')\n"
+        "async def both():\n    return await asyncio.gather(call(), return_exceptions=True)\n"
+        "def run(row):\n    return asyncio.run(both())[0]\n"
+    )
+    code, report = _run(tmp_path, capsys, source, [{"id": "a"}], "--max-error-rate", "0", *trace)
+    [row] = report["runs"][0]["rows"]
+    assert (code, row["status"], row["error"], "output" in row) == (5, "failed", "ValueError: too long", False)
 
 
 @pytest.mark.parametrize("given", [

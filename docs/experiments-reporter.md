@@ -31,7 +31,20 @@ Normal invocations (without `preview`, `dryRun`, or `noUpload`) retain the stand
 
 `summary.passed` of `runExperiment` is the answer of its gate: `true` or `false` with `failUnder` or `maxErrorRate`. Without them it is `null`, because no gate was set, and `false` only when a task failed, or an evaluator threw or gave no score. The verdict of each row is in `rows[i].scores`.
 
-What the task returns is the output of the row. A task has failed when it threw, and also when it returned an object with an `error`, or with an `output` and a `status` such as `"failed"`, `"timeout"` or `"running"`. A `status` without `output` or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is judged as usual. `run_local` and `python -m fi.experiments run` in Python follow the same rule. The text is in `rows[i].error`, no evaluator runs on such a row, and an upload stores it as failed.
+What the task returns is the output of the row. `runExperiment`, and `run_local` and `python -m fi.experiments run` in Python, read it like this:
+
+| The task returns | The row |
+|---|---|
+| An `Error`, in Python an exception, also as a value | failed, as when it threw |
+| An `error` that is not empty | failed, with this text |
+| A `status` such as `failed`, `cancelled`, `timed_out`, `incomplete`, `running`, `in_progress`, `queued` or `not_started` beside its `output` (in Python also `result` or `response`) | failed |
+| The status `completed` | completed, also with an `error` |
+| The status `skipped` beside its output | Python: skipped. `runExperiment` has no skipped rows and judges it |
+| A `status` without an output or an error, such as `{"status": "pending", "order_id": 5}`, or another word, such as `archived` | an answer, judged as usual |
+
+Upper and lower case, blanks, `_` and `-` in a status make no difference. An empty error is no error: `null`, `None`, `false`, 0, `NaN`, a blank text, an empty list or an empty object. In Python only a dict is read like this; a dataclass or a model is an answer as it is. Do not return the `error` or `status` of the input row beside the output: it would be read as the one of the result.
+
+The text of the error is in `rows[i].error`, no evaluator runs on a failed row, and an upload stores it as failed.
 
 ## Python `pytest` Experiment Reporter
 

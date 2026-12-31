@@ -35,7 +35,7 @@ from typing import (
 )
 from urllib.parse import quote, urlparse
 
-from fi.experiments._verdict import returned_status
+from fi.experiments._verdict import exception_text, returned_status
 from fi.utils._json_values import refuse, to_json_value
 
 from ...utils._lists import as_list, one_list
@@ -2020,11 +2020,15 @@ class Experiments(ExperimentsResource):
         related result fields.  Rows are fetched in bounded pages and retain their
         source ``row_id`` when uploaded.
 
-        A row is ``failed`` when ``task`` raises, and also when it returns a mapping with
-        an ``error`` that is not empty, or a ``status`` such as ``failed`` beside its
-        ``output``.  The error text is uploaded with the row.  With the status
-        ``completed`` the row is completed.  A ``status`` without ``output`` or ``error`` is a
-        part of the answer: ``{"status": "pending", "order_id": 5}`` is a completed row.
+        A row is ``failed`` when ``task`` raises or returns an exception, and also when it
+        returns a dict with an ``error`` that is not empty, or with a ``status`` such as
+        ``failed``, ``timeout`` or ``in_progress`` beside its ``output`` (also ``result`` or
+        ``response``).  The error text is uploaded with the row.  With the status ``skipped``
+        the row is skipped, and with ``completed`` it is completed, also with an ``error``.
+        A ``status`` without an output or an error is a part of the answer:
+        ``{"status": "pending", "order_id": 5}`` is a completed row.  A dataclass or a model is
+        an answer as it is.  Do not return the ``error`` or ``status`` of the input row beside
+        the output: it would be read as the one of the result.
 
         ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
         rows on the platform, pass ``evaluators=[metric_id]`` and call
@@ -2079,6 +2083,8 @@ class Experiments(ExperimentsResource):
                 status, error, is_state = returned_status(result)
                 if isinstance(result, Mapping):
                     item = dict(result)
+                    if isinstance(item.get("error"), BaseException):
+                        item["error"] = error
                     if "output" not in item:
                         # A status that is not the one of the row stays in its answer.
                         left_out = {"row_id", "example_id"} | ({"status"} if is_state else set())
@@ -2086,10 +2092,10 @@ class Experiments(ExperimentsResource):
                             "result", {key: value for key, value in item.items() if key not in left_out}
                         )
                 else:
-                    item = {"output": result}
+                    item = {} if isinstance(result, BaseException) else {"output": result}
                 item.update(status=status, error=error)
             except Exception as exc:
-                item = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
+                item = {"status": "failed", "error": exception_text(exc)}
             if row_id:
                 item["row_id"] = row_id
             return item

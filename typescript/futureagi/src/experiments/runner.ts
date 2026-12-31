@@ -38,10 +38,12 @@ export interface RunExperimentParams<TOutput = unknown> {
   /** In-memory dataset rows or path to a local JSON/JSONL file. Without any row the run is an error. */
   dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
   /**
-   * Task function invoked once per row. What it returns is the output of the row. A row has failed when the task threw,
-   * and also when it returned an object with an `error`, or with an `output` and a `status` such as "failed", "timeout"
-   * or "running". A `status` without `output` or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is
-   * given to the evaluators as usual.
+   * Task function invoked once per row. What it returns is the output of the row. A row has failed when the task threw or
+   * returned an Error, and also when it returned an object with an `error` that is not empty, or with a `status` such as
+   * "failed", "timeout" or "in_progress" beside its `output`. With the status "completed" it has not failed, also with an
+   * `error`. There are no skipped rows: the status "skipped" is judged like every other answer. A `status` without `output`
+   * or `error` is a part of the answer: `{ status: "pending", orderId: 5 }` is given to the evaluators as usual. Do not
+   * return the `error` or `status` of the input row beside `output`: it would be read as the one of the result.
    */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
   /** Evaluators applied to each task output. */
@@ -184,24 +186,35 @@ function errorMessage(err: unknown): string {
 }
 
 /**
- * The words with which a task says, beside its `output` or `error`, that it has no answer. Every other status, such as
- * 200, and every status alone, is a part of its answer.
+ * The states without an answer that a task returns beside its `output` or `error`, in lower case and without blanks, "_"
+ * and "-". Every other status, such as 200, and every status alone, is a part of its answer. The Python runners have the
+ * same words; both tests read python/tests/fixtures/returned_answers.json.
  */
 const FAILED_STATUS = new Set([
-  "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "timeout",
-  "running", "pending", "queued", "processing", "not_started",
+  "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "cancelling", "timeout",
+  "timedout", "aborted", "expired", "incomplete",
+  "running", "inprogress", "pending", "queued", "processing", "notstarted", "requiresaction",
 ]);
 
-/** The error in what a task returned: its `error`, or a `status` such as "failed" beside `output`. Else undefined. */
-function returnedError(output: unknown): string | undefined {
-  if (typeof output !== "object" || output === null || Array.isArray(output)) return undefined;
-  const { error, status } = output as { error?: unknown; status?: unknown };
-  const word = typeof status === "string" ? status.trim().toLowerCase() : "";
-  if (word === "completed") return undefined;
-  if (error === undefined || error === null || error === false || error === "") {
-    return "output" in output && FAILED_STATUS.has(word) ?`The task returned the status ${JSON.stringify(status)}.` : undefined;
-  }
-  if (typeof error !== "object") return String(error);
+function isError(value: unknown): value is Error {
+  return value instanceof Error || Object.prototype.toString.call(value) === "[object Error]";
+}
+
+/** No error: null, undefined, false, 0, NaN, a blank text, an empty array or object, and a function, such as a method. */
+function isEmptyError(error: unknown): boolean {
+  if (!error || typeof error === "function") return true;
+  if (typeof error === "string") return error.trim() === "";
+  if (Array.isArray(error)) return error.length === 0;
+  if (typeof error !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(error);
+  const isPlain = prototype === null || Object.getPrototypeOf(prototype) === null;
+  return isPlain && !isError(error) && Object.keys(error).length === 0;
+}
+
+/** The text of an error that a task returned. */
+function returnedErrorText(error: unknown): string {
+  if (isError(error)) return [error.name || "Error", error.message].filter(Boolean).join(": ");
+  if (typeof error !== "object" || error === null) return String(error);
   const { message } = error as { message?: unknown };
   if (typeof message === "string" && message) return message;
   try {
@@ -209,6 +222,20 @@ function returnedError(output: unknown): string | undefined {
   } catch {
     return String(error);
   }
+}
+
+/**
+ * The error in what a task returned: an Error, its `error`, or a `status` such as "failed" beside `output`. Undefined
+ * for an answer, also for one with the status "completed" and an `error`.
+ */
+function returnedError(output: unknown): string | undefined {
+  if (isError(output)) return returnedErrorText(output);
+  if (typeof output !== "object" || output === null || Array.isArray(output)) return undefined;
+  const { error, status } = output as { error?: unknown; status?: unknown };
+  const word = typeof status === "string" ? status.toLowerCase().replace(/[\s_-]+/g, "") : "";
+  if (word === "completed") return undefined;
+  if (!isEmptyError(error)) return returnedErrorText(error);
+  return "output" in output && FAILED_STATUS.has(word) ? `The task returned the status ${JSON.stringify(status)}.` : undefined;
 }
 
 /**
@@ -319,9 +346,17 @@ export async function runExperiment<TOutput = unknown>(
       }
       // The task's own time: `latency_ms` of the uploaded result.
       const latencyMs = Date.now() - start;
-      const error = returnedError(output);
+      let error: string | undefined;
+      let hasOutput = !isError(output);
+      try {
+        error = returnedError(output);
+      } catch (err) {
+        // A getter of the output threw: an error of this row and not of the run.
+        error = errorMessage(err);
+        hasOutput = false;
+      }
       if (error !== undefined) {
-        results[idx] = { index: idx, rowId, input: row, output, error, scores, latencyMs };
+        results[idx] = { index: idx, rowId, input: row, ...(hasOutput ? { output } : {}), error, scores, latencyMs };
         continue;
       }
       const evaluatorErrors: Record<string, string> = {};

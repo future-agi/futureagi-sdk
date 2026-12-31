@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from fi.experiments._verdict import read_score, read_verdict, returned_status
+from fi.experiments._verdict import exception_text, read_score, read_verdict, returned_status
 from fi.utils._json_values import to_json_value, to_single
 from fi.utils.constants import get_base_url
 
@@ -733,6 +733,9 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 row_entry["trace_id"] = row_trace_id
             if row_span_id:
                 row_entry["root_span_id"] = row_span_id
+            if isinstance(out, BaseException):
+                # asyncio.gather(..., return_exceptions=True) gives an exception as a value.
+                row_exc = out
             if row_exc is None:
                 status, error, _ = returned_status(out)
                 has_answer = status == "completed"
@@ -777,7 +780,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             else:
                 failed += 1
                 row_entry["status"] = "failed"
-                row_entry["error"] = f"{type(row_exc).__name__}: {row_exc}"
+                row_entry["error"] = exception_text(row_exc)
                 row_entry["latency_ms"] = latency_ms
             row_results.append(row_entry)
 

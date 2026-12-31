@@ -148,7 +148,8 @@ describe("runExperiment rows and gates", () => {
   circular.self = circular;
   test.each<[unknown, string]>([
     [{ output: null, error: "model is down" }, "model is down"],
-    [{ error: new Error("timed out") }, "timed out"],
+    [{ error: new Error("timed out") }, "Error: timed out"],
+    [{ error: new Error() }, "Error"],
     [{ error: { code: 7 } }, '{"code":7}'],
     [{ error: true }, "true"],
     [{ error: circular }, "[object Object]"],
@@ -190,6 +191,51 @@ describe("runExperiment rows and gates", () => {
     expect(rows[0]!.error).toBeUndefined();
     expect(rows[0]!.output).toBe(returned);
     expect(summary).toMatchObject({ failedRows: 0, meanScore: 1, passed: true });
+  });
+
+  // The same table as python/tests/test_experiments_run_local.py. A tag stands for what JSON cannot hold.
+  type Case = { returned: unknown; is: "answer" | "failed" | "skipped"; typescript?: "answer"; error?: string };
+  const { cases } = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "../../../../python/tests/fixtures/returned_answers.json"), "utf8"),
+  ) as { cases: Case[] };
+  const untag = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+    const { $error, $value } = value as { $error?: [string, string]; $value?: string };
+    if ($error) return Object.assign(new Error($error[1]), { name: $error[0] });
+    if ($value) return $value === "NaN" ? NaN : undefined;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, untag(item)]));
+  };
+
+  test.each(cases.map((item) => [JSON.stringify(item.returned), item] as const))("reads what a task returned: %s", async (_name, item) => {
+    const { uploads, client } = recordingClient();
+    const returned = untag(item.returned);
+    const judge = jest.fn(() => 1);
+    const { rows } = await runExperiment({
+      dataset: [{ row_id: ROW_1 }], datasetId: DATASET_ID, client, upload: true, task: () => returned, evaluators: { judge },
+    });
+    const isAnswer = (item.typescript ?? item.is) === "answer";
+    expect(rows[0]!.error).toBe(isAnswer ? undefined : item.error);
+    expect(rows[0]!.output).toBe(returned instanceof Error ? undefined : returned);
+    expect(judge).toHaveBeenCalledTimes(isAnswer ? 1 : 0);
+    expect(uploads[0]![0]!.error).toBe(isAnswer ? undefined : item.error);
+  });
+
+  test("a method called error is no error, and a getter that throws fails only its row", async () => {
+    class Reply {
+      error() {
+        return "none";
+      }
+    }
+    class Broken {
+      get status(): string {
+        throw new Error("no status yet");
+      }
+    }
+    const returned = [new Reply(), new Broken(), "x"];
+    const { rows, summary } = await runExperiment({ dataset: [{}, {}, {}], task: (_row, i) => returned[i], evaluators: { judge: () => 1 } });
+    expect(rows.map((row) => row.error)).toEqual([undefined, "no status yet", undefined]);
+    expect("output" in rows[1]!).toBe(false);
+    expect(summary).toMatchObject({ failedRows: 1, succeededRows: 2 });
   });
 
   test("without a gate, a run whose rows all have a result has neither passed nor failed", async () => {

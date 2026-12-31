@@ -7,7 +7,10 @@ Pass, Passed, Fail and Failed are the words of the platform. A value that says n
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
+from enum import Enum
+from numbers import Number
 from typing import Any
 
 from fi.utils._json_values import to_json_value, to_single
@@ -40,11 +43,14 @@ def read_score(value: Any) -> float | None:
     return None if verdict is None else float(verdict)
 
 
-# Any other text that a task returns as its status, such as "archived", is a field of its answer.
+# The states without an answer, in lower case and without blanks, "_" and "-". Any other text that a task returns as its
+# status, such as "archived", is a part of its answer. runExperiment has the same words; both tests read
+# python/tests/fixtures/returned_answers.json.
 _FAILED = frozenset({
-    "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "timeout",
+    "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "cancelling", "timeout",
+    "timedout", "aborted", "expired", "incomplete",
     # Not ended, so there is no result to judge.
-    "running", "pending", "queued", "processing", "not_started", "notstarted",
+    "running", "inprogress", "pending", "queued", "processing", "notstarted", "requiresaction",
 })
 
 
@@ -55,12 +61,15 @@ _OUTPUT = frozenset({"output", "response", "result"})
 def returned_status(answer: Any) -> tuple[str, str | None, bool]:
     """``completed``, ``failed`` or ``skipped`` for what a task returned, the error text, and whether its ``status`` says so.
 
-    A ``status`` is the one of the row only beside the output or an error. Alone it is a part of the answer:
-    ``{"status": "pending", "order_id": 5}`` is what a task that looks up an order found, and is judged as usual.
+    An exception that is returned means failed, as one that is raised. Else only a dict is read. Its ``status`` is the
+    one of the row only beside the output (``output``, ``response`` or ``result``) or an error. Alone it is a part of the
+    answer: ``{"status": "pending", "order_id": 5}`` is what a task that looks up an order found, and is judged as usual.
     """
+    if isinstance(answer, BaseException):
+        return "failed", exception_text(answer), False
     if not isinstance(answer, Mapping):
         return "completed", None, False
-    has_error = task_status(None, answer.get("error"))[0] == "failed"
+    has_error = _error_text(answer.get("error")) is not None
     is_state = "status" in answer and (has_error or not _OUTPUT.isdisjoint(answer))
     return (*task_status(answer.get("status") if is_state else None, answer.get("error")), is_state)
 
@@ -68,20 +77,35 @@ def returned_status(answer: Any) -> tuple[str, str | None, bool]:
 def task_status(status: Any, error: Any) -> tuple[str, str | None]:
     """``completed``, ``failed`` or ``skipped`` for the ``status`` and ``error`` that a task returned, and the error text.
 
-    A status of the task's own counts first. Without one an error means failed, but not an empty one:
-    ``{"output": ..., "error": ""}`` is a usual form of a good answer.
+    A status of the task's own counts first: with ``completed`` the row is completed, also with an error. Without one an
+    error means failed, but not an empty one: ``{"output": ..., "error": ""}`` is a usual form of a good answer.
     """
-    word = status.strip().lower() if isinstance(status, str) else ""
-    error = to_single(error)
-    if isinstance(error, BaseException):
-        text: str | None = f"{type(error).__name__}: {error}"
-    elif isinstance(error, str):
-        text = error if error.strip() else None
-    else:
-        plain = to_json_value(error)
-        text = json.dumps(plain) if plain else None
+    status = status.value if isinstance(status, Enum) else status
+    word = re.sub(r"[\s_-]+", "", status.lower()) if isinstance(status, str) else ""
+    text = _error_text(error)
     if word in _FAILED:
-        return "failed", text or f'The task returned the status "{status}".'
+        return "failed", text or f"The task returned the status {json.dumps(status, ensure_ascii=False)}."
     if word in ("skipped", "skip"):
         return "skipped", text
     return "completed" if word == "completed" or text is None else "failed", text
+
+
+def exception_text(error: BaseException) -> str:
+    """``Type: message``, or only the type of an exception without a message."""
+    message = str(error)
+    return f"{type(error).__name__}: {message}" if message else type(error).__name__
+
+
+def _error_text(error: Any) -> str | None:
+    """The text of an error that a task returned. None for an empty one: None, False, 0, NaN, a blank text, [] or {}."""
+    error = to_single(error)
+    if isinstance(error, BaseException):
+        return exception_text(error)
+    if isinstance(error, str):
+        return error if error.strip() else None
+    if isinstance(error, Number) and (error == 0 or error != error):
+        return None
+    plain = error if isinstance(error, (bool, int, float)) else to_json_value(error)
+    if isinstance(plain, dict) and isinstance(plain.get("message"), str) and plain["message"]:
+        return plain["message"]
+    return json.dumps(plain, ensure_ascii=False, separators=(",", ":")) if plain else None

@@ -6,6 +6,7 @@ from dataclasses import replace as _replace
 from typing import Any, Collection, Dict, List, Optional, Tuple, Union
 import time
 import logging
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
@@ -83,6 +84,7 @@ IMPORT_POLL_INTERVAL = 1  # seconds
 _PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
 _CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_HEX_UUID = re.compile(r"[0-9a-f]{32}", re.IGNORECASE)
 
 
 def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
@@ -1763,9 +1765,15 @@ class Dataset(APIKeyAuth):
 
         params = {"search_text": dataset_name}
         given = _as_list(() if excluded_datasets is None else excluded_datasets)
+        for value in given:
+            if not isinstance(value, (str, uuid.UUID)):
+                raise DatasetValidationError(
+                    f"excluded_datasets takes IDs or names, not a {type(value).__name__}. The ID of a dataset is in its "
+                    "dataset_config.id."
+                )
         excluded = {(value if isinstance(value, str) else str(value)).strip() for value in given}
         # The server takes only IDs. A dataset that it leaves out is no second one with the same name.
-        excluded_ids = sorted(value.lower() for value in excluded if _UUID.fullmatch(value))
+        excluded_ids = sorted({str(uuid.UUID(value)) for value in excluded if _UUID.fullmatch(value) or _HEX_UUID.fullmatch(value)})
         if excluded_ids:
             params["excluded_dataset"] = excluded_ids
 

@@ -16,7 +16,7 @@ import pytest
 
 from fi.datasets.dataset import Dataset, DatasetResponseHandler, LRUCache
 from fi.datasets.types import DatasetConfig
-from fi.utils.errors import DatasetError, DatasetNotFoundError
+from fi.utils.errors import DatasetError, DatasetNotFoundError, DatasetValidationError
 from fi.utils.types import ModelTypes
 
 FIRST = "11111111-1111-4111-8111-111111111111"
@@ -163,7 +163,15 @@ def test_a_name_from_an_enum_is_a_name(serve, call):
     assert set(server.used) == {FIRST}
 
 
-@pytest.mark.parametrize("excluded", [[FIRST], FIRST, [uuid.UUID(FIRST)], [FIRST.upper()], ["daily"], [_Names.DAILY], (SECOND, FIRST)], ids=str)
+@pytest.mark.parametrize("excluded", [[object()], [None], [7], [["daily"]], SimpleNamespace(id=FIRST)], ids=["object", "None", "number", "list", "dataset"])
+def test_an_excluded_dataset_is_an_id_or_a_name(serve, excluded):
+    server = serve({FIRST: "daily"})
+    with pytest.raises(DatasetValidationError, match="excluded_datasets takes IDs or names, not a"):
+        Dataset.get_dataset_config("daily", excluded, **KEYS)
+    assert server.lookups == 0
+
+
+@pytest.mark.parametrize("excluded", [[FIRST], FIRST, [uuid.UUID(FIRST)], [FIRST.upper()], [FIRST.replace("-", "")],["daily"], [_Names.DAILY], (SECOND, FIRST)], ids=str)
 def test_an_excluded_dataset_is_never_returned(serve, excluded):
     server = serve({FIRST: "daily"})
     with pytest.raises(DatasetNotFoundError):

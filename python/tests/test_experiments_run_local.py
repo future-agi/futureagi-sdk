@@ -4,7 +4,9 @@ import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,6 +15,7 @@ import pandas as pd
 import pytest
 from pydantic import BaseModel
 
+from fi.experiments._verdict import returned_status
 from fi.platform._errors import BadRequestError, ConflictError
 from fi.platform.resources.experiments import AsyncExperiments, Experiments
 
@@ -58,12 +61,54 @@ def test_run_local_fetches_pages_and_preserves_row_ids() -> None:
     assert result["run_id"] == "run-1"
 
 
+class _State(Enum):
+    CUT = "in_progress"
+    DONE = "completed"
+
+
+class _Word(str, Enum):
+    LATE = "Timed out"
+
+
+# The same table as in the tests of runExperiment. A tag stands for what JSON cannot hold.
+_CASES = json.loads((Path(__file__).parent / "fixtures" / "returned_answers.json").read_text(encoding="utf-8"))["cases"]
+
+
+def _untag(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    if "$error" in value:
+        name, message = value["$error"]
+        return type(name, (Exception,), {})(*([message] if message else []))
+    if "$value" in value:
+        return float("nan") if value["$value"] == "NaN" else None
+    return {key: _untag(item) for key, item in value.items()}
+
+
+@pytest.mark.parametrize("case", _CASES, ids=lambda case: json.dumps(case["returned"]))
+def test_run_local_reads_what_a_task_returned(case) -> None:
+    returned = _untag(case["returned"])
+    transport = _Transport()
+    Experiments(transport).run_local("ds-1", lambda values: returned, wait=False)  # type: ignore[arg-type]
+    item = [entry for entry in transport.calls if entry[1].endswith("/results/")][0][3]["items"][0]  # type: ignore[index]
+    assert item["status"] == {"answer": "completed"}.get(case["is"], case["is"])
+    assert item.get("error") == case.get("error")
+    assert ("output" in item) is not isinstance(returned, Exception)
+    status, error, _ = returned_status(returned)
+    assert (status, error if status == "failed" else None) == (item["status"], case.get("error"))
+
+
 @pytest.mark.parametrize("answer, status, error", [
     ({"output": None, "error": "model is down"}, "failed", "model is down"),
     ({"output": "part", "error": "model is down"}, "failed", "model is down"),
     ({"error": "model is down"}, "failed", "model is down"),
     ({"output": None, "error": RuntimeError("model is down")}, "failed", "RuntimeError: model is down"),
-    ({"output": None, "error": {"code": 500}, "status": None}, "failed", '{"code": 500}'),
+    ({"output": None, "error": {"code": 500}, "status": None}, "failed", '{"code":500}'),
+    ({"output": None, "status": _State.CUT}, "failed", 'The task returned the status "in_progress".'),
+    ({"output": None, "status": _Word.LATE}, "failed", 'The task returned the status "Timed out".'),
+    ({"output": "yes", "status": _State.DONE, "error": "a warning"}, "completed", None),
+    ({"output": "yes", "error": Decimal(0)}, "completed", None),
+    ({"output": "yes", "error": np.float64("nan")}, "completed", None),
     ({"output": None, "status": "error"}, "failed", 'The task returned the status "error".'),
     ({"output": None, "status": "running"}, "failed", 'The task returned the status "running".'),
     ({"output": None, "status": "skipped"}, "skipped", None),
