@@ -348,16 +348,24 @@ print(f"Response: {response.choices[0].message.content}")
 
 This section describes `fi.prompt.Prompt.get_template_by_name` in the Python SDK (the `futureagi` package).
 
-`Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, it raises `TemplateNotFound`; it does not serve another version unless you ask for one:
+`Prompt.get_template_by_name(name)` with no `version` or `label` fetches the version labelled `production`. When no version of the template has that label, the server chooses: the default version, else the newest committed one, else the newest draft. One warning per prompt name says which version is used. An uncommitted draft can change at any time, so commit and label the version your application should use, or ask for one:
 
 ```python
 from fi.prompt import Prompt, PromptTemplate
-from fi.utils.errors import TemplateNotFound
 
-# Raises TemplateNotFound when no version is labelled "production".
+# The version labelled "production", else the server's choice with a warning.
 prompt = Prompt.get_template_by_name("customer_support")
 
-# Use your own template when the server answers that the template, label or version does not exist.
+# Choose the version for every caller, or for this call.
+Prompt.assign_label_to_template_version(
+    template_name="customer_support", version="v1", label="production"
+)
+prompt = Prompt.get_template_by_name("customer_support", version="v1")
+
+# Raise TemplateNotFound when no version is labelled "production".
+prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=False)
+
+# Use your own template when the server has no such template, or not the label or version you ask for.
 # A warning is logged, and the fallback is not cached, so the next call asks the server again.
 prompt = Prompt.get_template_by_name(
     "customer_support",
@@ -366,15 +374,9 @@ prompt = Prompt.get_template_by_name(
         messages=[{"role": "system", "content": "You are a helpful customer support agent."}],
     ),
 )
-
-# Earlier releases served the template's default version whenever the "production" lookup failed with
-# a not-found answer or another bad request. allow_default_fallback=True is narrower: the default version
-# is fetched only when the server answers that no version has the "production" label or that the template
-# does not exist (TemplateNotFound or HTTP 404). A warning is logged each time the default version is fetched.
-prompt = Prompt.get_template_by_name("customer_support", allow_default_fallback=True)
 ```
 
-Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the default version. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
+A `version` or `label` that you ask for and that does not exist raises `TemplateNotFound`. Only an answer that the template, label or version does not exist (`TemplateNotFound` or HTTP 404) leads to `fallback` or to the server's choice. A denial (401/403), any other bad request, a server error or a network failure is raised instead.
 
 Fetched templates are cached in the process, per name, version or label, and caller (API keys, base URL and plain `http://` opt-in), for 5 minutes by default. `ttl_sec` sets how long the template a call fetches (in the foreground or in the background) stays fresh; it does not change entries other calls stored. It takes a number of seconds from 0 to 86400 (one day); a negative, NaN, infinite or larger value raises `ValueError`:
 
