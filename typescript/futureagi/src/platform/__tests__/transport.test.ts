@@ -1,5 +1,7 @@
 // The hand-written transport, against an injected `fetch` (no backend, no mocking framework).
 
+import axios from "axios";
+import { format, inspect } from "node:util";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -106,6 +108,52 @@ describe("errors", () => {
     expect(error).toBeInstanceOf(BadRequestError);
     expect(error.message).toContain("new_dataset_name");
     expect(error.detail).toEqual({ new_dataset_name: ["This field may not be blank."] });
+  });
+
+  test.each([
+    [{ message: "", error: "the real reason" }, "400 the real reason"],
+    [{ message: "", detail: { name: ["required"] } }, '400 {"name":["required"]}'],
+    [{ message: "" }, "400 HTTP 400"],
+  ])("an empty field does not hide the reason in the next one (%#)", async (body, message) => {
+    const { fetch } = fake(json(400, body));
+    await expect(client(fetch).datasets.get("d1")).rejects.toMatchObject({ message, body });
+  });
+
+  test.each([
+    [{ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND api.test" }, "fetch failed: getaddrinfo ENOTFOUND api.test"],
+    [{ code: "ECONNREFUSED", message: "" }, "fetch failed: ECONNREFUSED"],
+    [{ code: "ECONNRESET", message: "fetch failed" }, "fetch failed"],
+    [{ code: "ERR_SSL", message: "wrong version number\n" }, "fetch failed: wrong version number"],
+    [undefined, "fetch failed"],
+  ])("a request without a response says why (%#)", async (reason, message) => {
+    const failure = Object.assign(new TypeError("fetch failed"), { cause: reason && Object.assign(new Error(reason.message), { code: reason.code }) });
+    const error = await client(fake(failure).fetch).datasets.get("d1").catch((e) => e);
+    expect(error).toBeInstanceOf(APIConnectionError);
+    expect(error.message).toBe(message);
+    expect(error.cause).toEqual({ name: "TypeError", message: "fetch failed", ...(reason && { cause: { name: "Error", ...reason } }) });
+  });
+
+  test("a failure in the caller's own fetch can be logged without the keys", async () => {
+    const viaAxios: FetchLike = async (url, init) => {
+      const { data, status } = await axios({ url, method: init.method, headers: init.headers as Record<string, string>, proxy: false });
+      return new Response(JSON.stringify(data), { status });
+    };
+    const keys = { apiKey: "print-me-not", secretKey: "print-me-not", baseUrl: "http://127.0.0.1:1" };
+    const error = await client(viaAxios, keys).datasets.get("d1").catch((e) => e);
+    expect(error).toBeInstanceOf(APIConnectionError);
+    expect(error.message).toBe("connect ECONNREFUSED 127.0.0.1:1");
+    expect(error.cause.code).toBe("ECONNREFUSED");
+    for (const printed of [inspect(error, { depth: Infinity, showHidden: true }), format(error), JSON.stringify(error), JSON.stringify(error.cause)]) {
+      expect(printed).not.toContain("print-me-not");
+    }
+  });
+
+  test("an error whose cause refers to itself can be serialized", async () => {
+    const failure = Object.assign(new Error("certificate for another name"), { code: "ERR_TLS_CERT_ALTNAME_INVALID", cert: {} as Record<string, unknown> });
+    failure.cert.issuerCertificate = failure.cert;
+    const error = await client(fake(Object.assign(failure, { cause: failure })).fetch).datasets.get("d1").catch((e) => e);
+    expect(JSON.stringify(error)).toBe('{"name":"APIConnectionError"}');
+    expect(() => JSON.stringify(error.cause)).not.toThrow();
   });
 
   test("a redirect without a target is an error, not an empty result", async () => {

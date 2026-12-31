@@ -6,7 +6,7 @@
 
 import { Client } from "@future-agi/sdk";
 import type { Auth, JsonValue, RequestOptions, WaitOptions } from "@future-agi/sdk/platform";
-import { WaitTimeoutError, openQuestion } from "@future-agi/sdk/platform";
+import { APIConnectionError, WaitTimeoutError, openQuestion } from "@future-agi/sdk/platform";
 import type { DashboardDetail, EvalGroupMember, EvalsGroupsGetResult, KnowledgeBaseItem, PromptsRunResult } from "@future-agi/sdk/platform/models";
 
 declare const c: Client;
@@ -86,5 +86,9 @@ await context.skillConsumption.manifest("resource-id", 7, {resolution_id: "lease
 await c.contextCredentials.issue({purpose: "consume", grants: [{kind: "skill", resource_id: "resource-id", labels: ["production"], version_ids: []}], binding_ids: [], expires_at: "2026-12-01T00:00:00Z", idempotency_key: "operation-id"});
 // @ts-expect-error A selector is exclusive, not both label and version.
 await snapshots.resolve("team-policy", { label: "production", version: 2 });
+
+// The `cause` of a connection error has the type that any Error has: it can be set, and declared in a subclass.
+export class OwnConnectionError extends APIConnectionError { cause?: Error; }
+export const setCause = (error: APIConnectionError) => { error.cause = new Error("x"); };
 
 export { templateId, mixed, text, sourceText };
